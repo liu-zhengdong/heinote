@@ -393,7 +393,7 @@ test("supports Database image copy, PublicShare lightbox with stepping & copy, a
   // AC-05: Open public share page and verify lightbox, stepping and copy image.
   const guest = await context.newPage();
   await guest.goto(shareUrl);
-  const publicImgs = guest.locator(".public-reader__image");
+  const publicImgs = guest.locator('.doc .mention[data-mention="image"]');
   await expect(publicImgs).toHaveCount(2);
   await publicImgs.first().click();
   await expect(guest.locator(".viewer__stage")).toBeVisible();

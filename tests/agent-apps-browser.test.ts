@@ -318,6 +318,7 @@ test("UC-15: tall public app and multi-page app share stay single-scroll on desk
   const treeUrl = new URL((await treeShare.json()).url as string, server.url).toString();
   await reader.goto(treeUrl);
   await reader.locator(".public-reader__nav a", { hasText: "HTML 能力展示" }).click();
+  await expect(reader.locator(".public-reader--app")).toBeVisible();
   await expect(reader.frameLocator("iframe.app-surface__frame").locator("#tall-title")).toHaveText("长页面应用");
 
   const desktopWithNav = await reader.evaluate(() => {

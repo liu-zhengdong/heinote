@@ -5,6 +5,9 @@ import { copyText } from "../core/clipboard";
 /** A page's own address: this app's, landing on the page — a block, which is
  *  a page, lands on it in the page it is shown in. */
 export function pageUrl(pageId: string): string {
+  if (window.location.pathname.startsWith("/s/")) {
+    return `${window.location.origin}${window.location.pathname}#page=${encodeURIComponent(pageId)}`;
+  }
   return `${window.location.origin}${window.location.pathname}#${pageId}`;
 }
 

@@ -292,8 +292,9 @@ export function PropertyEditor({
   if (property.type === "number" || property.type === "url" || property.type === "email" || property.type === "phone") {
     const link = property.type !== "number" ? value : "";
     if (readOnly) {
-      return link ? <span className="db__line"><PropertyLink property={property} value={value} /></span>
-        : <span className="db__line is-empty"><span className="db__meta-value" /></span>;
+      if (!value) return <span className="db__line is-empty"><span className="db__meta-value" /></span>;
+      if (link) return <span className="db__line"><PropertyLink property={property} value={value} /></span>;
+      return <span className="db__line"><span className="db__cell db__cell--line db__cell--number">{value}</span></span>;
     }
     return (
       <span className={`db__line ${value ? "" : "is-empty"}`}>

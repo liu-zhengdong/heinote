@@ -26,7 +26,7 @@ export interface MemoJumpTarget {
   nonce: number;
 }
 
-interface UiContextValue {
+export interface UiContextValue {
   toast(message: string, tone?: ToastTone): void;
   quickFindOpen: boolean;
   setQuickFindOpen(open: boolean): void;
@@ -76,12 +76,12 @@ interface UiContextValue {
   dismissImportJob(id: string): Promise<void>;
 }
 
-const UiContext = createContext<UiContextValue | null>(null);
+export const UiContext = createContext<UiContextValue | null>(null);
 
 /** Applies the member's theme choice to the document element, always as a
  *  concrete value: "system" is resolved here against the media query and
  *  re-resolved when the desk changes underneath it. */
-function useThemeAttribute(theme: string): void {
+export function useThemeAttribute(theme: string): void {
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "light" || theme === "dark") {

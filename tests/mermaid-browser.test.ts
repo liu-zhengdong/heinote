@@ -112,9 +112,9 @@ test("a shared page shows the diagram to a guest", async ({ page, browser }) => 
   const diagram = reader.locator(".mermaid svg");
   await expect(diagram).toBeVisible({ timeout: 30000 });
   await expect(diagram).toContainText("读者");
-  // The reader gets the picture alone: no editor, no language picker.
+  // The reader gets the picture alone: no editor, language picker stays disabled.
   await expect(reader.locator('.block__editable[contenteditable="true"]')).toHaveCount(0);
-  await expect(reader.locator(".block__code-lang")).toHaveCount(0);
+  await expect(reader.locator(".block__code-lang button")).toBeDisabled();
   await guest.close();
 });
 

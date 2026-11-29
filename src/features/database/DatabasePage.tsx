@@ -14,7 +14,7 @@ import { IconImage } from "../editor/PageIcon";
 import { pageIcon } from "../editor/page-decoration";
 import { consumeFresh } from "./fresh";
 import { DatabaseViews } from "./DatabaseViews";
-import { usePage } from "../../app/workspace-store";
+import { usePage, useWorkspaceStore } from "../../app/workspace-store";
 
 /** A database opened as a page of its own: its name, large, above the same
  *  database a document shows inline. */
@@ -32,7 +32,8 @@ export function DatabaseSheet({ database, readOnly: heldReadOnly = false, surfac
   readOnly?: boolean;
   surfaceContainer?: "main" | "peek";
 }) {
-  const { updatePage, canEdit, document: workspaceDoc, selectPage, undo, redo, canUndo, canRedo } = useWorkspace();
+  const { updatePage, canEdit, selectPage, undo, redo, canUndo, canRedo, shareToken } = useWorkspace();
+  const store = useWorkspaceStore();
   const { openPeek } = useUi();
   const mobile = useFold();
   const surfaceId = useId();
@@ -132,7 +133,7 @@ export function DatabaseSheet({ database, readOnly: heldReadOnly = false, surfac
             });
           }}
           onOpenPage={(href, full) => {
-            const target = workspaceDoc ? linkedPageId(href, workspaceDoc.state.pages) : null;
+            const target = linkedPageId(href, store.getState().pages);
             if (!target) return;
             if (full) selectPage(target);
             else openPeek(target);
@@ -140,7 +141,7 @@ export function DatabaseSheet({ database, readOnly: heldReadOnly = false, surfac
         />
       </div>
       <DatabaseViews databaseId={database.id} variant="page" readOnly={heldReadOnly} />
-      {heldReadOnly ? null : <RemoteCarets root={surfaceRef} />}
+      {heldReadOnly || shareToken ? null : <RemoteCarets root={surfaceRef} />}
     </article>
   );
 }

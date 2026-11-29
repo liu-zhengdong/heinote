@@ -1,5 +1,5 @@
 import "./side-peek.css";
-import { ChevronsDown, ChevronsRight, ChevronsUp, Maximize2, Redo2, Undo2, X } from "lucide-react";
+import { ChevronsDown, ChevronsRight, ChevronsUp, Link as LinkIcon, Maximize2, Redo2, Undo2, X } from "lucide-react";
 import {
   Suspense,
   lazy,
@@ -13,12 +13,14 @@ import { useActiveEditSurface } from "../../app/edit-surface";
 import { BottomSheet } from "../../components/BottomSheet";
 import { useLayer } from "../../components/layer-stack";
 import { Tooltip } from "../../components/Tooltip";
+import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { pageName } from "../../core/block-tree";
 import type { NotePage } from "../../core/types";
 import { useWorkspace, type PagePatch } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
+import { AppSurface } from "../artifact/AppSurface";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { PageActions } from "../topbar/PageActions";
 
@@ -96,7 +98,7 @@ export function usePeekLayout(shell: HTMLElement | null, paneLeft: number) {
 
 /** A database row's properties, set in the page between its title and its
  *  body — Notion's arrangement, so the row reads as one page. */
-function PageProperties({ page }: { page: NotePage }) {
+export function PageProperties({ page }: { page: NotePage }) {
   const { updatePage: writePage, canEdit, commitWrites, document, platform } = useWorkspace();
   const updatePage = (pageId: string, patch: PagePatch) => { if (canEdit(pageId)) writePage(pageId, patch); };
   const database = usePage(page.parent_id)?.database;
@@ -163,8 +165,9 @@ export function SidePeek({
    *  belongs to a row of the page the peek sits on, not that page. */
   onHistory?(): void;
 }) {
-  const { canEdit, selectPage, loadPages } = useWorkspace();
+  const { canEdit, selectPage, loadPages, shareToken } = useWorkspace();
   const { peekPageId, closePeek } = useUi();
+  const copyLink = useCopyPageLink();
   const mobile = useFold();
   const activeSurface = useActiveEditSurface();
   const page = usePage(peekPageId);
@@ -213,7 +216,7 @@ export function SidePeek({
      and commits the width on release — as the list's seam does. */
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
-    const shell = panelRef.current?.closest<HTMLElement>(".app-shell");
+    const shell = panelRef.current?.closest<HTMLElement>(".app-shell, .public-reader");
     if (!shell) return;
     const startX = event.clientX;
     let next = width;
@@ -237,9 +240,15 @@ export function SidePeek({
 
   const peekBody = drawn ? (
     drawn.kind === "database" ? (
-      <Suspense fallback={null}><DatabaseSheet database={drawn} surfaceContainer={mobile ? "peek" : "main"} /></Suspense>
+      <Suspense fallback={null}><DatabaseSheet database={drawn} readOnly={Boolean(shareToken)} surfaceContainer={mobile ? "peek" : "main"} /></Suspense>
     ) : drawn.kind === "app" ? (
-      <Suspense fallback={null}><AppPage page={drawn} /></Suspense>
+      shareToken ? (
+        drawn.app?.enabled
+          ? <AppSurface page={drawn} shareToken={shareToken} fill />
+          : <p className="public-reader__app-empty account-muted">小应用尚未启用。</p>
+      ) : (
+        <Suspense fallback={null}><AppPage page={drawn} /></Suspense>
+      )
     ) : drawn.block_tree === undefined ? (
       <div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>
     ) : (
@@ -323,7 +332,13 @@ export function SidePeek({
                 </button>
                 <span className="side-peek__spacer" />
                 <div className="side-peek__head-actions">
-                  <PageActions page={drawn} compact link onHistory={onHistory} />
+                  {shareToken ? (
+                    <button type="button" className="icon-btn" aria-label="Copy link" onClick={() => copyLink(drawn.id)}>
+                      <LinkIcon size={15} />
+                    </button>
+                  ) : (
+                    <PageActions page={drawn} compact link onHistory={onHistory} />
+                  )}
                   <button type="button" className="icon-btn" aria-label="Close side peek" onClick={closePeek}>
                     <X size={17} />
                   </button>
@@ -384,7 +399,15 @@ export function SidePeek({
             </button>
           </Tooltip>
           <span className="side-peek__spacer" />
-          <PageActions page={drawn} compact={width < COMPACT_BELOW} link onHistory={onHistory} />
+          {shareToken ? (
+            <Tooltip label="Copy link">
+              <button type="button" className="icon-btn" aria-label="Copy link" onClick={() => copyLink(drawn.id)}>
+                <LinkIcon size={15} />
+              </button>
+            </Tooltip>
+          ) : (
+            <PageActions page={drawn} compact={width < COMPACT_BELOW} link onHistory={onHistory} />
+          )}
         </header>
         <div ref={scrollRef} className="side-peek__scroll scroller">
           {/* A database is its views, an app its surface — never a page's words. */}

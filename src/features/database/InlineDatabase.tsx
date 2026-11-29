@@ -34,7 +34,7 @@ export function InlineDatabase({
    *  name input — the link's caption names it above. */
   pinnedViewId?: string;
 }) {
-  const { updatePage } = useWorkspace();
+  const { updatePage, shareToken } = useWorkspace();
   const inlineRef = useRef<HTMLDivElement | null>(null);
   const database = usePage(databaseId);
 
@@ -105,7 +105,7 @@ export function InlineDatabase({
           </>
         )}
       />
-      {historical ? null : <RemoteCarets root={inlineRef} />}
+      {historical || shareToken ? null : <RemoteCarets root={inlineRef} />}
     </div>
   );
 }

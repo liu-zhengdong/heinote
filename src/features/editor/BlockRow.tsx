@@ -58,6 +58,10 @@ export interface BlockRowProps {
    *  column before every line's. */
   frames?: number;
   readOnly: boolean;
+  /** Whether a folded link row may be expanded in-place (defaults to `!readOnly`). */
+  canToggle?: boolean;
+  /** Disable collaboration field subscriptions (e.g. unauthenticated public shares). */
+  disableCollaboration?: boolean;
   selected: boolean;
   lonely: boolean;
   dragging: boolean;
@@ -168,7 +172,7 @@ function RowMark({
         aria-haspopup="menu"
         disabled={disabled}
         data-tooltip="Show here"
-        data-tooltip-hint={readOnly ? "Right-click for more" : "Drag to move · right-click for more"}
+        data-tooltip-hint={readOnly ? (still ? "Right-click for more" : "Click to show here") : "Drag to move · right-click for more"}
         // A press that moves carries the link it marks (pictures.ts).
         onClick={() => { if (!still) onShow(); }}
         onContextMenu={(event) => {
@@ -194,7 +198,7 @@ function RowMark({
 }
 
 export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
-  const { block, depth, index, lineMarks = 0, frames = 0, readOnly, linkLine, actions } = props;
+  const { block, depth, index, lineMarks = 0, frames = 0, readOnly, canToggle = !readOnly, disableCollaboration = false, linkLine, actions } = props;
   const definition = blockDefinition(block.kind);
   const done = block.kind === "todo" && block.checked === true;
   // Emptiness is a fact about the model, never about the DOM: a
@@ -205,7 +209,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
     <InlineEditor
       block={block}
       readOnly={readOnly}
-      collaboration={props.owningPageId ? { pageId: props.owningPageId, key: blockField(blockRecordId(props.owningPageId, block.id)) } : undefined}
+      collaboration={props.owningPageId && !disableCollaboration ? { pageId: props.owningPageId, key: blockField(blockRecordId(props.owningPageId, block.id)) } : undefined}
       describe={actions.describeMention}
       onChange={(content, text, element, composing) => actions.change(block, content, text, element, composing)}
       onKeyDown={(event) => actions.keyDown(block, event)}
@@ -298,7 +302,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             label={linkLine.label}
             mark={linkLine.mark}
             count={linkLine.count}
-            still={linkLine.still || readOnly}
+            still={linkLine.still || !canToggle}
             readOnly={readOnly}
             onShow={() => actions.toggleLink(block)}
             onCount={(anchor) => actions.openBacklinks(linkLine.target, anchor)}

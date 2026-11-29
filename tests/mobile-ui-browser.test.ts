@@ -374,7 +374,7 @@ test("UC-55 AC-04: 公开分享底部目录胶囊、历史 peek 抽屉与全屏�
     const tocSheet = await waitSheetReady(reader, ".bottom-sheet.is-shown");
     await saveShot(reader, "05-public-share.png");
     await tocSheet.getByRole("link", { name: "第二章 · 安装说明" }).tap();
-    await expect(reader.getByRole("heading", { name: "第二章 · 安装说明", exact: true })).toBeVisible();
+    await expect(reader.locator(".doc__title")).toHaveText("第二章 · 安装说明");
     await expect(tocSheet).toBeHidden();
     expect(await reader.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {

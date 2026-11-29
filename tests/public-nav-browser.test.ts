@@ -58,7 +58,7 @@ test("the public reader's navigation shows the shared tree's levels", async ({ p
 
     // Clicking a leaf switches the document and marks the row current.
     await leaf.click();
-    await expect(reader.getByRole("heading", { name: "孙页", exact: true })).toBeVisible();
+    await expect(reader.locator(".doc__title")).toHaveText("孙页");
     await expect(leaf).toHaveAttribute("aria-current", "page");
 
     await reader.screenshot({ path: "test-results/public-nav-tree.png" });
@@ -68,7 +68,7 @@ test("the public reader's navigation shows the shared tree's levels", async ({ p
     const loneToken = await shareToken(page, server.url, lone.id);
     await reader.goto(`${server.url}/s/${loneToken}`);
     await expect(reader.locator(".public-reader__nav")).toHaveCount(0);
-    await expect(reader.getByRole("heading", { name: "单页", exact: true })).toBeVisible();
+    await expect(reader.locator(".doc__title")).toHaveText("单页");
 
     await guest.close();
   } finally {

@@ -188,7 +188,7 @@ test("public share page renders the shared outline without corrupting page hash 
     const guest = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const reader = await guest.newPage();
     await reader.goto(`${server.url}/s/${token}#page=${encodeURIComponent(childId)}`);
-    await expect(reader.locator(".public-reader__content h1")).toContainText("详细规格书");
+    await expect(reader.locator(".doc__title")).toHaveText("详细规格书");
 
     const rail = reader.locator(".page-outline__rail");
     await expect(rail).toBeVisible();
@@ -198,14 +198,14 @@ test("public share page renders the shared outline without corrupting page hash 
     await expect(card).toBeVisible();
     const items = card.locator(".page-outline__item");
     await expect(items).toHaveCount(8);
-    await expect(reader.locator(".public-reader__content h5")).toContainText("SQLite 事务边界");
-    await expect(reader.locator(".public-reader__content h6")).toContainText("冲突重试细节");
+    await expect(reader.locator(".doc .block--heading4")).toContainText("SQLite 事务边界");
+    await expect(reader.locator(".doc .block--heading5")).toContainText("冲突重试细节");
 
     // Jumping to a heading scrolls the public reader AND preserves the #page= hash.
     const beforeHash = await reader.evaluate(() => window.location.hash);
     await items.nth(6).click();
     await expect.poll(async () => {
-      return reader.locator(".public-reader").evaluate((el) => el.scrollTop);
+      return reader.locator(".public-reader__surface").evaluate((el) => el.scrollTop);
     }).toBeGreaterThan(300);
     expect(await reader.evaluate(() => window.location.hash)).toBe(beforeHash);
 
@@ -214,7 +214,7 @@ test("public share page renders the shared outline without corrupting page hash 
     await expect(reader.locator(".page-outline--pinned")).toBeVisible();
 
     const layoutCheck = await reader.evaluate(() => {
-      const content = document.querySelector(".public-reader__content")?.getBoundingClientRect();
+      const content = document.querySelector(".doc__inner")?.getBoundingClientRect();
       const outline = document.querySelector(".page-outline__card")?.getBoundingClientRect();
       if (!content || !outline) return { ok: false };
       return { ok: content.right <= outline.left + 1, contentRight: content.right, outlineLeft: outline.left };
