@@ -133,43 +133,33 @@ export const WORKSPACE_CAPABILITIES = {
     apis: ["POST /api/v1/pages/:id/restore"],
     cli: ["restore"],
   },
-
-  // ── Known Agent Parity Gaps (ratcheted: no new gaps allowed) ─────────────
   movePage: {
-    status: "gap",
-    uc: "UC-62 / UC-71",
-    reason: "Browser uses POST /api/pages/:id/transfer; Agents have no /api/v1 move endpoint",
-    suggestedApi: "POST /api/v1/pages/:id/move",
-    suggestedCli: "heinote move <page-id> --parent <id|top>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/:id/move"],
+    cli: ["move"],
   },
   movePages: {
-    status: "gap",
-    uc: "UC-70 / UC-71",
-    reason: "Batch reparenting/reordering has no /api/v1 endpoint",
-    suggestedApi: "POST /api/v1/pages/move",
-    suggestedCli: "heinote move <id...> --parent <id|top>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/:id/move"],
+    cli: ["move"],
   },
   groupPagesIntoDatabase: {
-    status: "gap",
-    uc: "UC-71",
-    reason: "Batch grouping ordinary pages into a new database is browser-only",
-    suggestedApi: "POST /api/v1/databases/from-pages",
-    suggestedCli: "heinote db-from-pages <page-id...>",
+    status: "exposed",
+    apis: ["POST /api/v1/databases/from-pages"],
+    cli: ["db-from-pages"],
   },
   convertDocumentToDatabase: {
-    status: "gap",
-    uc: "UC-71",
-    reason: "In-place document -> database conversion is browser-only",
-    suggestedApi: "POST /api/v1/pages/:id/convert",
-    suggestedCli: "heinote convert <page-id> --to database",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/:id/convert"],
+    cli: ["convert"],
   },
   convertDatabaseToDocument: {
-    status: "gap",
-    uc: "UC-71",
-    reason: "In-place database -> document conversion is browser-only",
-    suggestedApi: "POST /api/v1/pages/:id/convert",
-    suggestedCli: "heinote convert <database-id> --to document",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/:id/convert"],
+    cli: ["convert"],
   },
+
+  // ── Known Agent Parity Gaps (ratcheted: no new gaps allowed) ─────────────
   setPageShelved: {
     status: "gap",
     uc: "UC-63",
@@ -236,22 +226,19 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "GET /api/v1/pages/:id/markdown": { cli: "markdown", mcp: "read_page", docPath: "/pages/:id/markdown" },
   "PATCH /api/v1/pages/:id": { cli: "set-title", mcp: "edit_page", docPath: "/pages/:id" },
   "POST /api/v1/pages/:id/copy": { cli: "copy", docPath: "/pages/:id/copy" },
+  "POST /api/v1/pages/:id/move": { cli: "move", docPath: "/pages/:id/move" },
+  "POST /api/v1/pages/:id/convert": { cli: "convert", docPath: "/pages/:id/convert" },
   "POST /api/v1/pages/:id/operations": { cli: "ops", mcp: "edit_page", docPath: "/pages/:id/operations" },
   "GET /api/v1/pages/:id/proposals": { cli: "proposals" },
   "POST /api/v1/pages/:id/enable": { cli: "enable", docPath: "/pages/:id/enable" },
   "GET /api/v1/pages/:id/versions": { cli: "versions", docPath: "/pages/:id/versions" },
-  "GET /api/v1/pages/:id/events": {
-    cli: null,
-    cliGap: "Timeline events endpoint exists on /api/v1 but has no dedicated CLI subcommand",
-    suggestedCli: "events",
-    docPath: "/pages/:id/events",
-    docGap: "Endpoint exists in server/index.ts but is missing from docs/agent-api.md",
-  },
+  "GET /api/v1/pages/:id/events": { cli: "events", docPath: "/pages/:id/events" },
   "POST /api/v1/pages/:id/checkpoint": { cli: "checkpoint", docPath: "/pages/:id/checkpoint" },
   "POST /api/v1/pages/:id/restore": { cli: "restore", docPath: "/pages/:id/restore" },
 
   // ── Databases ──
   "POST /api/v1/databases": { cli: "db-create", docPath: "/databases" },
+  "POST /api/v1/databases/from-pages": { cli: "db-from-pages", docPath: "/databases/from-pages" },
   "GET /api/v1/databases/:id": { cli: "db", mcp: "read_page", docPath: "/databases/:id" },
   "POST /api/v1/databases/:id/properties": { cli: "db-prop", docPath: "/databases/:id/properties" },
   "PATCH /api/v1/databases/:id/properties/:propertyId": { cli: "db-prop", docPath: "/databases/:id/properties/:propertyId" },
@@ -259,12 +246,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "PATCH /api/v1/databases/:id/views/:viewId": { cli: "db-view", docPath: "/databases/:id/views/:viewId" },
   "POST /api/v1/databases/:id/rows": { cli: "row-create", mcp: "save_database_row", docPath: "/databases/:id/rows" },
   "PATCH /api/v1/databases/:id/rows/:rowId": { cli: "row-set", mcp: "save_database_row", docPath: "/databases/:id/rows/:rowId" },
-  "DELETE /api/v1/databases/:id/rows/:rowId": {
-    cli: null,
-    cliGap: "Deleting (trashing) a database row exists on /api/v1 but has no CLI subcommand",
-    suggestedCli: "row-delete",
-    docPath: "/databases/:id/rows/:rowId",
-  },
+  "DELETE /api/v1/databases/:id/rows/:rowId": { cli: "row-delete", docPath: "/databases/:id/rows/:rowId" },
   "POST /api/v1/databases/:id/query": { cli: "db-query", mcp: "query_database", docPath: "/databases/:id/query" },
 
   // ── Files & Bulk Imports ──
@@ -284,50 +266,14 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   // ── Memos (UC-64) ──
   "GET /api/v1/memos": { cli: "memos", mcp: "list_memos", docPath: "/memos" },
   "POST /api/v1/memos": { cli: "memo-add", mcp: "save_memo", docPath: "/memos" },
-  "PATCH /api/v1/memos/:id": {
-    cli: null,
-    cliGap: "Updating an existing memo exists on /api/v1 and MCP save_memo, but lacks a CLI subcommand",
-    suggestedCli: "memo-edit",
-    mcp: "save_memo",
-    docPath: "/memos/:id",
-  },
-  "DELETE /api/v1/memos/:id": {
-    cli: null,
-    cliGap: "Soft-deleting a memo exists on /api/v1 without a CLI subcommand",
-    suggestedCli: "memo-delete",
-    docPath: "/memos/:id",
-  },
-  "POST /api/v1/memos/:id/restore": {
-    cli: null,
-    cliGap: "Restoring a trashed memo exists on /api/v1 without a CLI subcommand",
-    suggestedCli: "memo-restore",
-    docPath: "/memos/:id/restore",
-  },
-  "POST /api/v1/memos/:id/promote": {
-    cli: null,
-    cliGap: "Promoting a memo into a workspace document exists on /api/v1 without a CLI subcommand",
-    suggestedCli: "memo-promote",
-    docPath: "/memos/:id/promote",
-  },
+  "PATCH /api/v1/memos/:id": { cli: "memo-edit", mcp: "save_memo", docPath: "/memos/:id" },
+  "DELETE /api/v1/memos/:id": { cli: "memo-delete", docPath: "/memos/:id" },
+  "POST /api/v1/memos/:id/restore": { cli: "memo-restore", docPath: "/memos/:id/restore" },
+  "POST /api/v1/memos/:id/promote": { cli: "memo-promote", docPath: "/memos/:id/promote" },
   "GET /api/v1/memos/tags": { cli: "memo-tags", docPath: "/memos/tags" },
-  "PUT /api/v1/memos/tags/pinned": {
-    cli: null,
-    cliGap: "Pinning memo tags exists on /api/v1 without a CLI subcommand",
-    suggestedCli: "memo-tag-pin",
-    docPath: "/memos/tags/pinned",
-  },
-  "POST /api/v1/memos/tags/rename": {
-    cli: null,
-    cliGap: "Renaming memo tags exists on /api/v1 without a CLI subcommand",
-    suggestedCli: "memo-tag-rename",
-    docPath: "/memos/tags/rename",
-  },
-  "POST /api/v1/memos/tags/delete": {
-    cli: null,
-    cliGap: "Deleting memo tags exists on /api/v1 without a CLI subcommand",
-    suggestedCli: "memo-tag-delete",
-    docPath: "/memos/tags/delete",
-  },
+  "PUT /api/v1/memos/tags/pinned": { cli: "memo-tag-pin", docPath: "/memos/tags/pinned" },
+  "POST /api/v1/memos/tags/rename": { cli: "memo-tag-rename", docPath: "/memos/tags/rename" },
+  "POST /api/v1/memos/tags/delete": { cli: "memo-tag-delete", docPath: "/memos/tags/delete" },
 
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
@@ -345,11 +291,8 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
  *  content route outside `/api/v1/*` must be registered here. */
 export const BROWSER_CONTENT_ROUTES: Record<string, BrowserRouteSpec> = {
   "POST /api/pages/:id/transfer": {
-    status: "gap",
-    uc: "UC-62 / UC-71",
-    reason: "Moves a page/subtree across parents or spaces (and into/out of databases), not yet exposed on /api/v1",
-    suggestedApi: "POST /api/v1/pages/:id/move",
-    suggestedCli: "heinote move <page-id> --parent <id|top>",
+    status: "exposed",
+    agentApi: "POST /api/v1/pages/:id/move",
   },
   "POST /api/pages/:id/purge": {
     status: "human_only",
@@ -405,34 +348,15 @@ export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
 export const TRACKED_CAPABILITY_GAPS: readonly (keyof WorkspaceActionsValue)[] = [
   "archivePage",
   "archivePages",
-  "convertDatabaseToDocument",
-  "convertDocumentToDatabase",
   "duplicatePage",
-  "groupPagesIntoDatabase",
-  "movePage",
-  "movePages",
   "restorePage",
   "restorePages",
   "setPageShelved",
   "setPagesShelved",
 ];
 
-export const TRACKED_ROUTE_GAPS: readonly string[] = [
-  "POST /api/pages/:id/transfer",
-];
+export const TRACKED_ROUTE_GAPS: readonly string[] = [];
 
-export const TRACKED_CLI_GAPS: readonly string[] = [
-  "DELETE /api/v1/databases/:id/rows/:rowId",
-  "DELETE /api/v1/memos/:id",
-  "GET /api/v1/pages/:id/events",
-  "PATCH /api/v1/memos/:id",
-  "POST /api/v1/memos/:id/promote",
-  "POST /api/v1/memos/:id/restore",
-  "POST /api/v1/memos/tags/delete",
-  "POST /api/v1/memos/tags/rename",
-  "PUT /api/v1/memos/tags/pinned",
-];
+export const TRACKED_CLI_GAPS: readonly string[] = [];
 
-export const TRACKED_DOC_GAPS: readonly string[] = [
-  "GET /api/v1/pages/:id/events",
-];
+export const TRACKED_DOC_GAPS: readonly string[] = [];

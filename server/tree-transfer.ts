@@ -69,7 +69,10 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
     const sourceTrash = store.pageTrashState(sourceScope, pageId);
     if (sourceTrash.purging) fail(404, "页面不存在。", "not_found");
     if (input.action === "move" && sourceTrash.archived) fail(409, "回收站中的页面不能移动，请先恢复。", "archived");
-    if (store.knowledgeBases.get(sourceScope)) fail(403, "页面不能迁入或迁出团队知识库。", "knowledge_base_boundary");
+    const sourceKb = store.knowledgeBases.get(sourceScope);
+    if (input.action !== "move" && sourceKb) {
+      fail(403, "页面不能迁入或迁出团队知识库。", "knowledge_base_boundary");
+    }
 
     const sourceRoot = store.record(sourceScope, "pages", pageId);
     if (!sourceRoot) fail(404, "页面不存在。", "not_found");
@@ -199,7 +202,18 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       const parentFound = store.page(actor, input.targetParentId);
       targetScope = parentFound.scope;
       store.scope(actor, externalScope(targetScope), true);
-      if (store.knowledgeBases.get(targetScope)) fail(403, "页面不能迁入或迁出团队知识库。", "knowledge_base_boundary");
+      const targetKb = store.knowledgeBases.get(targetScope);
+      if ((sourceKb || targetKb) && sourceScope !== targetScope) {
+        fail(403, "页面不能迁入或迁出团队知识库。", "knowledge_base_boundary");
+      }
+      if (sourceKb) {
+        if (sourceKb.homePageId === pageId) {
+          fail(400, "团队知识库首页不能移动。", "bad_request");
+        }
+        if (sourceKb.archived) {
+          fail(403, "知识库已归档，仅可查看。", "archived");
+        }
+      }
       const targetTrash = store.pageTrashState(targetScope, input.targetParentId);
       if (targetTrash.purging) fail(409, "目标父页面正在删除中。", "purging");
       if (targetTrash.archived) fail(409, "目标父页面在回收站中。", "archived");
@@ -210,6 +224,13 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       }
       if (targetParent.kind === "database" && sourceRoot.kind !== "document") {
         fail(400, "只有普通页面可以移入数据库。", "bad_request");
+      }
+    } else {
+      if (sourceKb) {
+        if (sourceKb.homePageId === pageId) {
+          fail(400, "团队知识库首页不能移动。", "bad_request");
+        }
+        fail(400, "团队知识库页面必须位于知识库目录内。", "bad_request");
       }
     }
 

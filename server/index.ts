@@ -17,6 +17,7 @@ import { attachCollaborationSocket, PresenceHub, type SocketCredentials } from "
 import { attachAgentFiles } from "./agent-files.ts";
 import { attachAgentImports } from "./agent-imports.ts";
 import { attachAgentCopy } from "./agent-copy.ts";
+import { attachAgentOrganize } from "./agent-organize.ts";
 import { transferPageTree, transferSchema } from "./tree-transfer.ts";
 import { attachAgentOperations } from "./agent-operations.ts";
 import { attachAgentDatabases } from "./agent-databases.ts";
@@ -901,6 +902,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   }, options.authRequestTtlMs);
   attachAgentOperations(app, store, actor);
   attachAgentCopy(app, { store, actor });
+  attachAgentOrganize(app, { store, actor });
   attachAgentFiles(app, store, actor);
   attachAgentImports(app, store, actor);
   attachPublicApp(app, store);
