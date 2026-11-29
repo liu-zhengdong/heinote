@@ -1,0 +1,18 @@
+# 修订记录
+
+## 2026-11-29 · 嵌入块形状与嵌入应用 HTML 约束
+
+- 原因：Agent 实际发布带嵌入交互演示的文章时踩了两个已验证的坑。其一，
+  `set-app` 流程中 `create-page --parent-id` 已在父页末尾自动生成展开嵌入
+  块，Agent 又手动 `insert_page_link` 造成一处内联提及加一处文末悬空块，
+  需要删提及、移块两次修复。其二，嵌入 iframe 里 `prefers-color-scheme`
+  媒体查询不可靠，按它写的暗色主题在宿主暗色模式下失效，实测改用宿主注入
+  的 `data-theme` 属性后正确（模拟宿主注入验证：系统浅色下仍正确渲染暗色）。
+- 修改：典型任务表「嵌 HTML 进正文」补充自动嵌入块的说明，「手动插入嵌入块」
+  正名为「插入页面链接提及」；ops 一节新增「嵌入块的形状与摆放」，写明
+  自动嵌入是标准形状、`insert_page_link` 只产生行内提及、`move_block` 用
+  相邻 order 中值摆放、提及的 UTF-16 长度为 1；新增「编写嵌入应用 HTML 的
+  约束」一节，覆盖 CSP 自包含、`data-theme` 主题、`window.notes` 桥与本地
+  验证方法。依据为 `server/index.ts` 创建子页时的自动嵌入逻辑、
+  `server/agent-operations.ts` 的 `insert_page_link` 实现与
+  `src/core/artifact.ts` 的 CSP 和主题注入注释。
