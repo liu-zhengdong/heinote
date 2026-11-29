@@ -24,12 +24,15 @@ Authorization: Bearer notes_...
 | POST | `/pages` | 创建文档或应用页面 |
 | GET | `/pages/:id` | 读取正文、块树及修订值 |
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
+| POST | `/pages/:id/move` | 移动页面（含子树）到指定父页面、数据库或个人顶层 |
+| POST | `/pages/:id/convert` | 原地转换页面类型（`database` ↔ `document`） |
 | POST | `/pages/:id/copy` | 把页面及其子树拷贝到个人空间或指定空间 |
 | PATCH | `/pages/:id` | 修改标题或替换纯文本正文；应用页面改 `app` 字段 |
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
 | POST | `/pages/:id/operations` | 幂等结构化修改或创建提案 |
 | GET | `/pages/:id/proposals` | 读取提案与处理状态 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
+| GET | `/pages/:id/events` | 读取页面活动事件时间线 |
 | POST | `/pages/:id/checkpoint` | 保存检查点 |
 | POST | `/pages/:id/restore` | 恢复检查点 |
 
@@ -112,6 +115,29 @@ Authorization: Bearer notes_...
 `title`、`text` 和 `markdown` 均可省略。提供 `text` 会替换整页块树，保存为一个纯文本块。该操作不会保留原正文的富文本、表格或嵌入结构。提供 `markdown` 同样整体替换，但按 Markdown 规则重建块树；两者互斥。只改标题时，应省略 `text` 和 `markdown`。
 
 服务器在修改前保存检查点。旧修订值返回 409。Agent 应重新读取页面，再决定如何处理冲突。
+
+### 跨空间拷贝与页面组织、转换
+
+#### 移动页面（`POST /pages/:id/move`）
+
+```json
+POST /api/v1/pages/:id/move
+{ "requestId": "uuid", "parentId": "目标父页面 ID 或 null", "sidebarOrder": 1000 }
+```
+
+把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
+
+#### 页面与数据库原地互转（`POST /pages/:id/convert`）
+
+```json
+POST /api/v1/pages/:id/convert
+{ "requestId": "uuid", "targetKind": "database" }
+```
+
+- `targetKind: "database"`：把普通 `document` 页面原地转为 `database`。若原页面保留有除“指向直接子页面的独立行链接”外的正文内容，服务端自动将其保留为新数据库的第一条行（原文档有直接子页时标题加「（原正文）」后缀，块生成新 ID，否则沿用原标题）；已有活跃直接 `document` 子页面成为后续有序行。位于数据库内的行页面、知识库首页或含直接子数据库/应用页面的页面返回 `400`。
+- `targetKind: "document"`：把 `database` 原地转回普通 `document` 页面，所有条目保留为有序直接子页并按原行序写入 `sidebar_order`，条目已有的 `properties` 与 `property_files` 保留不丢失。
+
+返回 `200`，包含 `{ ok, id, kind, rowCount, preservedBodyRowId?, page }`；相同 `requestId` 支持幂等重放。
 
 ### 跨空间拷贝
 
@@ -265,6 +291,7 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | POST | `/databases` | 创建 Database |
+| POST | `/databases/from-pages` | 新建 Database 并将已有普通页面批量聚合为有序行 |
 | GET | `/databases/:id` | 读取 Database、配置和修订 |
 | POST | `/databases/:id/properties` | 新增属性 |
 | PATCH | `/databases/:id/properties/:propertyId` | 修改属性 |
@@ -272,6 +299,7 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 | PATCH | `/databases/:id/views/:viewId` | 修改视图 |
 | POST | `/databases/:id/rows` | 创建条目及属性值 |
 | PATCH | `/databases/:id/rows/:rowId` | 修改条目标题与属性值 |
+| DELETE | `/databases/:id/rows/:rowId` | 将数据库条目移入回收站 |
 | POST | `/databases/:id/query` | 只读查询条目 |
 
 ### 创建 Database
@@ -305,6 +333,19 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 `created_time`、`last_edited_time`、`created_by`、`last_edited_by` 和 `id` 是只读元数据列。它们读取条目自身记录的创建、更新、归属和标识字段，不写入 `properties`。对它们写入 `properties` 返回 `400`。
 
 Board 缺少可分组属性时，系统按界面规则补充 Status。Calendar 缺少日期属性时，系统补充 Date。返回值包含生成的属性 ID。
+
+### 从已有页面聚合创建 Database（`POST /databases/from-pages`）
+
+```json
+{
+  "requestId": "uc-db-from-pages-001",
+  "pageIds": ["page_a", "page_b", "page_c"],
+  "title": "汇总数据库",
+  "parentId": "可选的目标父页面 ID（null 表示个人顶层；省略时沿用首个页面父位置）"
+}
+```
+
+新建一个空白 `database` 页面，并按 `pageIds` 顺序将选中普通 `document` 页面移入成为数据库条目（若同时传入了某页面的祖先和子孙，自动保留祖先与完整子树）。不能包含 `database`/`app`、已单独分享的根页面、已收纳页面或团队知识库首页（返回 400）。返回 `201` 和 `{ id, title, movedPageIds, rowCount, page }`；支持 `requestId` 幂等重放。
 
 ### 修改属性与视图
 
@@ -543,6 +584,14 @@ Content-Type: application/json
 ```
 
 恢复保留当前页面位置、归档状态和分享范围。服务器先保存恢复前的版本。提供 `baseRevision` 时，旧修订返回 409。恢复成功后建立新代次，并返回当前页面和协作元数据。旧代次的待提交更新不能写入。
+
+读取页面活动时间线：
+
+```http
+GET /api/v1/pages/:id/events
+```
+
+返回按时间顺序排列的页面活动事件数组（包含事件 `id`、操作摘要、作者署名与时间戳；`read` 令牌可调用）。
 
 ## 错误
 

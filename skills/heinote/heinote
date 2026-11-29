@@ -249,6 +249,49 @@ def cmd_copy(client, a):
     mutate(client, "POST", f"/api/v1/pages/{a.id}/copy", body, body, a.request_id, a.force)
 
 
+def cmd_move(client, a):
+    parent_id = None if a.parent == "top" else a.parent
+    base_body = {"parentId": parent_id}
+    if a.sidebar_order is not None:
+        base_body["sidebarOrder"] = a.sidebar_order
+    if len(a.ids) == 1:
+        pid = a.ids[0]
+        mutate(client, "POST", f"/api/v1/pages/{pid}/move", dict(base_body),
+               ("move", pid, a.parent, a.sidebar_order), a.request_id, a.force)
+        return
+    results = []
+    for idx, pid in enumerate(a.ids):
+        req_id = (f"{a.request_id}:{idx}" if a.request_id
+                  else request_id("POST", f"/api/v1/pages/{pid}/move",
+                                  ("move", pid, a.parent, a.sidebar_order, idx),
+                                  *(["force"] if a.force else [])))
+        body = {**base_body, "requestId": req_id}
+        status, payload = client.request("POST", f"/api/v1/pages/{pid}/move", body)
+        if status == 409 and is_duplicate_conflict(payload):
+            results.append({"id": pid, "deduplicated": True, "requestId": req_id})
+            continue
+        if status >= 400:
+            emit(status, payload)
+        results.append(payload)
+    emit(200, {"moved": results, "count": len(results)})
+
+
+def cmd_convert(client, a):
+    body = {"targetKind": a.to}
+    mutate(client, "POST", f"/api/v1/pages/{a.id}/convert", body,
+           ("convert", a.id, a.to), a.request_id, a.force)
+
+
+def cmd_db_from_pages(client, a):
+    body = {"pageIds": a.ids}
+    if a.title is not None:
+        body["title"] = a.title
+    if a.parent_id is not None:
+        body["parentId"] = None if a.parent_id == "top" else a.parent_id
+    mutate(client, "POST", "/api/v1/databases/from-pages", body,
+           ("db-from-pages", a.ids, a.title, a.parent_id), a.request_id, a.force)
+
+
 def cmd_set_title(client, a):
     page = page_state(client, a.id)
     body = {"baseRevision": page["revision"], "title": a.title}
@@ -288,6 +331,11 @@ def cmd_proposals(client, a):
 
 def cmd_versions(client, a):
     status, payload = client.request("GET", f"/api/v1/pages/{a.id}/versions")
+    emit(status, payload)
+
+
+def cmd_events(client, a):
+    status, payload = client.request("GET", f"/api/v1/pages/{a.id}/events")
     emit(status, payload)
 
 
@@ -397,6 +445,14 @@ def cmd_row_set(client, a):
             "databaseRevision": db["revision"], **data}
     mutate(client, "PATCH", f"/api/v1/databases/{a.db}/rows/{a.row}", body,
            ("row-set", a.db, a.row, data), a.request_id, a.force)
+
+
+def cmd_row_delete(client, a):
+    db = db_state(client, a.db)
+    row = page_state(client, a.row)
+    body = {"baseRevision": row["revision"], "databaseRevision": db["revision"]}
+    mutate(client, "DELETE", f"/api/v1/databases/{a.db}/rows/{a.row}", body,
+           ("row-delete", a.db, a.row), a.request_id, a.force)
 
 
 def cmd_db_prop(client, a):
@@ -623,6 +679,66 @@ def cmd_memo_add(client, a):
 
 def cmd_memo_tags(client, _a):
     status, payload = client.request("GET", "/api/v1/memos/tags")
+    emit(status, payload)
+
+
+def cmd_memo_edit(client, a):
+    if a.text is not None and a.markdown is not None:
+        die("--text 与 --markdown 只能提供一个。")
+    if a.pin and a.unpin:
+        die("--pin 与 --unpin 不能同时指定。")
+    body = {}
+    if a.markdown is not None:
+        body["markdown"] = read_value(a.markdown)
+    elif a.text is not None:
+        body["text"] = read_value(a.text)
+    if a.pin:
+        body["pinned"] = True
+    elif a.unpin:
+        body["pinned"] = False
+    if not body:
+        die("memo-edit 至少需要 --text / --markdown / --pin / --unpin 之一。")
+    status, payload = client.request("PATCH", f"/api/v1/memos/{a.id}", body)
+    emit(status, payload)
+
+
+def cmd_memo_delete(client, a):
+    qs = "?permanent=true" if a.permanent else ""
+    status, payload = client.request("DELETE", f"/api/v1/memos/{a.id}{qs}")
+    emit(status, payload)
+
+
+def cmd_memo_restore(client, a):
+    status, payload = client.request("POST", f"/api/v1/memos/{a.id}/restore", {})
+    emit(status, payload)
+
+
+def cmd_memo_promote(client, a):
+    body = {"title": a.title} if a.title is not None else {}
+    status, payload = client.request("POST", f"/api/v1/memos/{a.id}/promote", body)
+    emit(status, payload)
+
+
+def cmd_memo_tag_pin(client, a):
+    if a.clear:
+        if a.tags:
+            die("--clear 与标签参数不能同时使用。")
+        tags = []
+    else:
+        if not a.tags:
+            die("memo-tag-pin 需要至少一个标签名，或使用 --clear 清空。")
+        tags = a.tags
+    status, payload = client.request("PUT", "/api/v1/memos/tags/pinned", {"tags": tags})
+    emit(status, payload)
+
+
+def cmd_memo_tag_rename(client, a):
+    status, payload = client.request("POST", "/api/v1/memos/tags/rename", {"from": a.from_tag, "to": a.to_tag})
+    emit(status, payload)
+
+
+def cmd_memo_tag_delete(client, a):
+    status, payload = client.request("POST", "/api/v1/memos/tags/delete", {"tag": a.tag})
     emit(status, payload)
 
 
@@ -908,6 +1024,19 @@ def build_parser():
     rid(sp)
     sp.set_defaults(fn=cmd_copy)
 
+    sp = sub.add_parser("move", help="移动页面（含子树）到指定父页面、数据库或个人顶层")
+    sp.add_argument("ids", nargs="+", help="一个或多个页面 ID")
+    sp.add_argument("--parent", required=True, help="目标父页面/数据库 ID，或 top（移至个人顶层）")
+    sp.add_argument("--sidebar-order", type=float, help="可选侧栏排序权重")
+    rid(sp)
+    sp.set_defaults(fn=cmd_move)
+
+    sp = sub.add_parser("convert", help="普通页面与数据库原地互转（database <-> document）")
+    sp.add_argument("id")
+    sp.add_argument("--to", required=True, choices=["database", "document"], help="目标类型")
+    rid(sp)
+    sp.set_defaults(fn=cmd_convert)
+
     sp = sub.add_parser("set-title", help="只修改标题，不动正文")
     sp.add_argument("id")
     sp.add_argument("--title", required=True)
@@ -937,6 +1066,10 @@ def build_parser():
     sp = sub.add_parser("versions", help="读取页面检查点")
     sp.add_argument("id")
     sp.set_defaults(fn=cmd_versions)
+
+    sp = sub.add_parser("events", help="读取页面历史活动事件")
+    sp.add_argument("id")
+    sp.set_defaults(fn=cmd_events)
 
     sp = sub.add_parser("checkpoint", help="保存检查点")
     sp.add_argument("id")
@@ -981,6 +1114,13 @@ def build_parser():
     rid(sp)
     sp.set_defaults(fn=cmd_db_create)
 
+    sp = sub.add_parser("db-from-pages", help="新建数据库并将已有普通页面聚合移入为有序行")
+    sp.add_argument("ids", nargs="+", help="一个或多个普通页面 ID")
+    sp.add_argument("--title", help="新数据库标题")
+    sp.add_argument("--parent-id", help="新数据库父页面 ID，或 top（个人顶层）；省略则沿用首个页面位置")
+    rid(sp)
+    sp.set_defaults(fn=cmd_db_from_pages)
+
     sp = sub.add_parser("row-create", help="在数据库中创建条目")
     sp.add_argument("db")
     sp.add_argument("--data", required=True, help="JSON 对象（title/text/properties）")
@@ -993,6 +1133,12 @@ def build_parser():
     sp.add_argument("--data", required=True, help="JSON 对象（title/properties/propertyFiles）")
     rid(sp)
     sp.set_defaults(fn=cmd_row_set)
+
+    sp = sub.add_parser("row-delete", help="将数据库条目移入回收站")
+    sp.add_argument("db")
+    sp.add_argument("row")
+    rid(sp)
+    sp.set_defaults(fn=cmd_row_delete)
 
     sp = sub.add_parser("db-prop", help="新增或修改数据库属性")
     sp.add_argument("db")
@@ -1053,6 +1199,42 @@ def build_parser():
 
     sp = sub.add_parser("memo-tags", help="列出闪念多级标签树与置顶标签")
     sp.set_defaults(fn=cmd_memo_tags)
+
+    sp = sub.add_parser("memo-edit", help="修改闪念正文或置顶状态")
+    sp.add_argument("id")
+    sp.add_argument("--text", help="纯文本（或 `-` 读 stdin）")
+    sp.add_argument("--markdown", help="Markdown（或 `-` 读 stdin）")
+    sp.add_argument("--pin", action="store_true", help="置顶该闪念")
+    sp.add_argument("--unpin", action="store_true", help="取消置顶")
+    sp.set_defaults(fn=cmd_memo_edit)
+
+    sp = sub.add_parser("memo-delete", help="将闪念移入回收站（--permanent 彻底删除）")
+    sp.add_argument("id")
+    sp.add_argument("--permanent", action="store_true", help="从回收站彻底删除")
+    sp.set_defaults(fn=cmd_memo_delete)
+
+    sp = sub.add_parser("memo-restore", help="从回收站恢复闪念")
+    sp.add_argument("id")
+    sp.set_defaults(fn=cmd_memo_restore)
+
+    sp = sub.add_parser("memo-promote", help="将闪念升级为工作区正式文档页")
+    sp.add_argument("id")
+    sp.add_argument("--title", help="新页面标题（默认从首行提取）")
+    sp.set_defaults(fn=cmd_memo_promote)
+
+    sp = sub.add_parser("memo-tag-pin", help="设置闪念置顶标签列表（--clear 清空）")
+    sp.add_argument("tags", nargs="*", help="要置顶的标签名（不含 #）")
+    sp.add_argument("--clear", action="store_true", help="清空置顶标签")
+    sp.set_defaults(fn=cmd_memo_tag_pin)
+
+    sp = sub.add_parser("memo-tag-rename", help="全量重命名闪念标签")
+    sp.add_argument("from_tag", help="原标签名（不含 #）")
+    sp.add_argument("to_tag", help="新标签名（不含 #）")
+    sp.set_defaults(fn=cmd_memo_tag_rename)
+
+    sp = sub.add_parser("memo-tag-delete", help="删除指定闪念标签及子级标签")
+    sp.add_argument("tag", help="标签名（不含 #）")
+    sp.set_defaults(fn=cmd_memo_tag_delete)
 
     sp = sub.add_parser("import", help="分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传与指定父页）")
     sp.add_argument("source", choices=["obsidian", "notion"], help="导入来源")
