@@ -3050,6 +3050,7 @@ pre.block__editable {
 .mention[data-mention="equation"] {
   display: inline-flex;
   align-items: baseline;
+  max-width: 100%;
   vertical-align: baseline;
   padding: 1px 4px;
   border-radius: var(--r-xs);
@@ -3082,6 +3083,7 @@ pre.block__editable {
   color: inherit;
   text-align: center;
   overflow-x: auto;
+  overflow-y: hidden;
   transition: background var(--t-tap) var(--e-out);
 }
 
@@ -3171,6 +3173,7 @@ button.block__equation.is-empty:hover {
   border-radius: var(--r-sm);
   background: var(--fill);
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .equation-popover__preview.is-block {

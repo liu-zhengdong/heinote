@@ -998,6 +998,7 @@
   width: 100%;
   padding: 8px 6px;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .memo-math-block .katex-display {
