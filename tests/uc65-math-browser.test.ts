@@ -266,3 +266,72 @@ test("UC-65: inline equation still renders KaTeX (no $ wrapper) after a block eq
     hasDollar: false,
   });
 });
+
+test("UC-65: tall inline & block KaTeX formulas never trigger vertical scrollbars", async ({ page }) => {
+  await register(page, "uc65_vscroll");
+
+  await page.getByRole("button", { name: "New page", exact: true }).first().click();
+  await expect(page).toHaveURL(/page=/);
+
+  const firstEditable = page.locator('.block__editable[contenteditable="true"]').first();
+  await firstEditable.click();
+  await firstEditable.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", [
+      "记作 $\\hat{\\mathbb{C}}$ 或 $\\mathbb{C} \\cup \\{\\infty\\}$，复平面 $\\mathbb{C}$ 上的点 $z = x + iy$，分数 $\\frac{a}{b}$ 与和式 $\\sum_{i=1}^n x_i$。",
+      "",
+      "$$\\hat{\\mathbb{C}} = \\mathbb{C} \\cup \\{\\infty\\}$$",
+    ].join("\n"));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+
+  await expect(page.locator('.mention[data-mention="equation"]')).toHaveCount(6);
+  await expect(page.locator(".block__equation .katex-display")).toHaveCount(1, { timeout: 15000 });
+  await expect.poll(async () => (
+    page.evaluate(() => {
+      const tokens = [...document.querySelectorAll('.mention[data-mention="equation"]')];
+      return tokens.length === 6 && tokens.every((el) => Boolean(el.shadowRoot?.querySelector(".katex")));
+    })
+  ), { timeout: 15000 }).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+
+  const inlineMetrics = await page.evaluate(() => (
+    [...document.querySelectorAll<HTMLElement>('.mention[data-mention="equation"]')].map((token) => {
+      const tokenStyle = getComputedStyle(token);
+      const host = token.shadowRoot?.querySelector<HTMLElement>(".math-inline-host");
+      const hostStyle = host ? getComputedStyle(host) : null;
+      const scrollDescendant = [...(token.shadowRoot?.querySelectorAll("*") ?? [])].some((node) => {
+        const oy = getComputedStyle(node).overflowY;
+        return oy === "auto" || oy === "scroll";
+      });
+      return {
+        expression: token.dataset.expression,
+        tokenOx: tokenStyle.overflowX,
+        tokenOy: tokenStyle.overflowY,
+        hostOx: hostStyle?.overflowX,
+        hostOy: hostStyle?.overflowY,
+        scrollDescendant,
+      };
+    })
+  ));
+
+  for (const item of inlineMetrics) {
+    expect(item.tokenOx).toBe("visible");
+    expect(item.tokenOy).toBe("visible");
+    expect(item.hostOx).toBe("visible");
+    expect(item.hostOy).toBe("visible");
+    expect(item.scrollDescendant).toBe(false);
+  }
+
+  // Open popover on the first inline equation (\hat{\mathbb{C}}) and verify preview has overflowY: hidden.
+  await page.locator('.mention[data-mention="equation"]').first().click();
+  const popover = page.locator(".equation-popover");
+  await expect(popover).toBeVisible();
+  const previewOverflowY = await popover.locator(".equation-popover__preview").evaluate((el) => getComputedStyle(el).overflowY);
+  expect(previewOverflowY).toBe("hidden");
+  await popover.getByLabel("LaTeX 公式", { exact: true }).press("Escape");
+  await expect(popover).toBeHidden();
+
+  const blockOverflowY = await page.locator(".block__equation").first().evaluate((el) => getComputedStyle(el).overflowY);
+  expect(blockOverflowY).toBe("hidden");
+});

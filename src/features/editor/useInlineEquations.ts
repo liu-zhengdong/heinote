@@ -8,6 +8,7 @@ const HOST_STYLES = `
 :host {
   display: inline-flex;
   align-items: baseline;
+  max-width: 100%;
   vertical-align: baseline;
   line-height: 1.2;
 }
@@ -15,7 +16,6 @@ const HOST_STYLES = `
   display: inline-flex;
   align-items: baseline;
   max-width: 100%;
-  overflow-x: auto;
   vertical-align: baseline;
 }
 .math-inline-empty {
