@@ -22,7 +22,6 @@ import {
   UserPlus,
   Users,
   Waypoints,
-  X,
   Zap,
 } from "lucide-react";
 import {
@@ -42,7 +41,7 @@ import { BottomSheet } from "../../components/BottomSheet";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
-import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { rectOf, type AnchorRect, type Placement } from "../../hooks/useAnchoredPosition";
 import { useFold } from "../../hooks/useFold";
 import { SIDEBAR_SORTS, SIDEBAR_VIEWS } from "../../../schema";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_RAIL_WIDTH } from "../../core/workspace-state";
@@ -52,6 +51,7 @@ import { pagesInSpace } from "../../core/space-navigation";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { pageName } from "../../core/block-tree";
+import { imeComposing } from "../../core/keyboard";
 import { descendantPageIds, inTrash, isPurging, isShelved, normalizeMovedPageIds, pageAncestry, shelvedRoot, spaceOfPage } from "../../core/page-tree";
 import { buildShelvedTree, buildTree, countTree, flattenTree, linkedFromOutside, planSidebarBatchReorder, planSidebarReorder, sameListing, SORT_LABELS, type PageTree } from "./tree";
 import { sameItems, useWorkspaceState } from "../../app/workspace-store";
@@ -81,6 +81,20 @@ import {
   type TreeDropPosition,
   type TreeTarget,
 } from "./TreeRow";
+import {
+  BatchActionMenu,
+  BatchSelectionBar,
+  OpenManyTabsConfirm,
+  type BatchCapabilities,
+} from "./BatchSelectionBar";
+import {
+  isEditableTarget,
+  partitionBatchRoots,
+  resolveSelectedSubtrees,
+  selectRange,
+  stepTreeSelection,
+  toggleItemSelection,
+} from "./selection";
 import { useSidebarMarquee } from "./useSidebarMarquee";
 import "./sidebar.css";
 
@@ -109,7 +123,9 @@ export function Sidebar() {
     setSidebarSort,
     rosters,
     setPageShelved,
+    setPagesShelved,
     archivePage,
+    archivePages,
     createPage,
     duplicatePage,
     copyPageTo,
@@ -131,6 +147,8 @@ export function Sidebar() {
     deletePage,
     isFavorite,
     toggleFavorite,
+    setFavorites,
+    undo,
     openGraph,
     ensureAllSpaces,
     directoryLoading,
@@ -147,8 +165,10 @@ export function Sidebar() {
   const lastScrolledRef = useRef("");
 
   const [rowMenu, setRowMenu] = useState<{ pageId: string; anchor: AnchorRect } | null>(null);
-  const [copyPicker, setCopyPicker] = useState<{ pageId: string; anchor: AnchorRect } | null>(null);
+  const [batchMenu, setBatchMenu] = useState<{ anchor: AnchorRect; placement?: Placement } | null>(null);
+  const [copyPicker, setCopyPicker] = useState<{ pageIds: string[]; anchor: AnchorRect } | null>(null);
   const [movePicker, setMovePicker] = useState<AnchorRect | null>(null);
+  const [openTabsConfirmIds, setOpenTabsConfirmIds] = useState<string[] | null>(null);
   useEffect(() => {
     if (copyPicker) void ensureAllSpaces();
   }, [copyPicker, ensureAllSpaces]);
@@ -161,6 +181,8 @@ export function Sidebar() {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [rootDrop, setRootDrop] = useState(false);
   const [multiSelectedIds, setMultiSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectionRegion, setSelectionRegion] = useState<"active" | "shelved">("active");
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
   const selectionAnchorRef = useRef<string | null>(null);
   const [draggingIds, setDraggingIds] = useState<ReadonlySet<string>>(() => new Set());
   const draggingIdsRef = useRef<string[]>([]);
@@ -273,14 +295,57 @@ export function Sidebar() {
   }, [activeSpace?.knowledgeBase?.homePageId, activeSpaceId, importJobs, inLibrary, pages, spaces]);
 
   const treeMetrics = useMemo(() => measureTree(tree, expanded, extraImportCounts), [tree, expanded, extraImportCounts]);
+  const shelvedTreeMetrics = useMemo(() => measureTree(shelvedTree, expanded), [shelvedTree, expanded]);
   const activeMultiSelected = useMemo(() => {
     if (!multiSelectedIds.size) return multiSelectedIds;
     const next = new Set<string>();
     for (const id of multiSelectedIds) {
-      if (pages[id] && !inTrash(pages, id) && !isShelved(pages, id)) next.add(id);
+      if (!pages[id] || inTrash(pages, id)) continue;
+      if (selectionRegion === "shelved" ? isShelved(pages, id) : !isShelved(pages, id)) next.add(id);
     }
     return next.size === multiSelectedIds.size ? multiSelectedIds : next;
-  }, [multiSelectedIds, pages]);
+  }, [multiSelectedIds, pages, selectionRegion]);
+
+  const regionVisibleOrder = selectionRegion === "shelved" ? shelvedTreeMetrics.visibleOrder : treeMetrics.visibleOrder;
+  const orderedSelectedIds = useMemo(() => {
+    if (!activeMultiSelected.size) return [];
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of regionVisibleOrder) {
+      if (activeMultiSelected.has(id)) {
+        ordered.push(id);
+        seen.add(id);
+      }
+    }
+    for (const id of activeMultiSelected) {
+      if (!seen.has(id)) ordered.push(id);
+    }
+    return ordered;
+  }, [activeMultiSelected, regionVisibleOrder]);
+  const selectedSummary = useMemo(
+    () => resolveSelectedSubtrees(pages, regionVisibleOrder, activeMultiSelected),
+    [activeMultiSelected, pages, regionVisibleOrder],
+  );
+  const kbHomeId = activeSpace?.knowledgeBase?.homePageId;
+  const batchCapabilities = useMemo<BatchCapabilities | null>(() => {
+    if (!activeMultiSelected.size && !(mobile && mobileSelectMode)) return null;
+    const roots = selectedSummary.roots;
+    return {
+      selectedCount: activeMultiSelected.size,
+      rootCount: roots.length,
+      descendantCount: selectedSummary.descendantCount,
+      totalAffected: selectedSummary.totalAffected,
+      region: selectionRegion,
+      movable: partitionBatchRoots(pages, orderedSelectedIds, (id) => canMovePage(id, undefined)),
+      trashable: partitionBatchRoots(pages, orderedSelectedIds, (id) => canTrashPage(id)),
+      shelvable: partitionBatchRoots(pages, orderedSelectedIds, (id) => {
+        const targetId = selectionRegion === "shelved" ? (shelvedRoot(pages, id)?.id ?? id) : id;
+        return canShelvePage(targetId);
+      }),
+      duplicableCount: normalizeMovedPageIds(pages, orderedSelectedIds.filter((id) => canEdit(id) && id !== kbHomeId)).length,
+      allFavorited: roots.length > 0 && roots.every((id) => isFavorite(id)),
+    };
+  }, [activeMultiSelected.size, canEdit, canMovePage, canShelvePage, canTrashPage, isFavorite, kbHomeId, mobile, mobileSelectMode, orderedSelectedIds, pages, selectedSummary, selectionRegion]);
 
   const visibleOrderRef = useRef<readonly string[]>([]);
   visibleOrderRef.current = treeMetrics.visibleOrder;
@@ -289,9 +354,24 @@ export function Sidebar() {
   const activeMultiSelectedRef = useRef<ReadonlySet<string>>(activeMultiSelected);
   activeMultiSelectedRef.current = activeMultiSelected;
 
-  const clearMultiSelection = useCallback(() => {
+  const clearMultiSelection = useCallback((exitMobileSelect = false) => {
     setMultiSelectedIds(new Set());
     setMovePicker(null);
+    setBatchMenu(null);
+    if (exitMobileSelect) setMobileSelectMode(false);
+  }, []);
+
+  useEffect(() => {
+    if (!activeMultiSelected.size && selectedPageId) {
+      selectionAnchorRef.current = selectedPageId;
+    }
+  }, [activeMultiSelected.size, selectedPageId]);
+
+  const handleMarqueeChange = useCallback((next: ReadonlySet<string>, anchorId?: string) => {
+    setSelectionRegion("active");
+    setMultiSelectedIds(next);
+    setBatchMenu(null);
+    if (anchorId) selectionAnchorRef.current = anchorId;
   }, []);
 
   const marqueeEnabled = view === "files" && writable && !mobile && !renaming;
@@ -309,7 +389,7 @@ export function Sidebar() {
     rowHeight,
     rootImportCount: rootImports.length,
     currentSelectionRef: activeMultiSelectedRef,
-    onSelectionChange: setMultiSelectedIds,
+    onSelectionChange: handleMarqueeChange,
   });
 
   useEffect(() => {
@@ -366,30 +446,210 @@ export function Sidebar() {
     setNewMenu(null);
     setSortMenu(null);
     setRowMenu(null);
+    setBatchMenu(null);
+    setCopyPicker(null);
     setMovePicker(null);
+    setOpenTabsConfirmIds(null);
     setEmptyTrashConfirm(false);
     setRenaming(null);
     setMultiSelectedIds(new Set());
+    setMobileSelectMode(false);
     selectionAnchorRef.current = null;
   }, [activeSpaceId]);
 
   useEffect(() => {
-    if (view !== "files" || !writable || mobile || renaming) {
+    if (view !== "files" || !writable || renaming || (mobile && !mobileSelectMode)) {
       setMultiSelectedIds(new Set());
       setMovePicker(null);
+      setBatchMenu(null);
     }
-  }, [mobile, renaming, view, writable]);
+  }, [mobile, mobileSelectMode, renaming, view, writable]);
 
   useEffect(() => {
-    if (!activeMultiSelected.size || movePicker || rowMenu || copyPicker || newMenu || sortMenu || emptyTrashConfirm || renaming) return;
+    if (!mobile || !drawerOpen) {
+      setMobileSelectMode(false);
+    }
+  }, [drawerOpen, mobile]);
+
+  useEffect(() => {
+    setMobileSelectMode(false);
+  }, [view]);
+
+  const executeBatchTrash = useCallback(() => {
+    if (!orderedSelectedIds.length) return;
+    const result = archivePages(orderedSelectedIds);
+    clearMultiSelection(true);
+    if (!result.roots.length) {
+      toast("所选页面不可移入回收站", "info");
+      return;
+    }
+    const detail = result.totalAffected > result.roots.length ? `（共 ${result.totalAffected} 个页面）` : "";
+    const skipNote = result.skipped > 0 ? `，已跳过 ${result.skipped} 个不可删除项` : "";
+    toast(`已将 ${result.roots.length} 个页面${detail}移入回收站${skipNote}`, "success", {
+      action: { label: "撤销", onClick: () => { undo(); } },
+    });
+  }, [archivePages, clearMultiSelection, orderedSelectedIds, toast, undo]);
+
+  const executeBatchShelve = useCallback((shelved: boolean) => {
+    if (!orderedSelectedIds.length) return;
+    const result = setPagesShelved(orderedSelectedIds, shelved);
+    clearMultiSelection(true);
+    if (!result.roots.length) {
+      toast(shelved ? "所选页面不可归档" : "所选页面不可取消归档", "info");
+      return;
+    }
+    const detail = result.totalAffected > result.roots.length ? `（共 ${result.totalAffected} 个页面）` : "";
+    const skipNote = result.skipped > 0 ? `，已跳过 ${result.skipped} 个不可操作项` : "";
+    toast(
+      shelved
+        ? `已归档 ${result.roots.length} 个页面${detail}${skipNote}`
+        : `已取消归档 ${result.roots.length} 个页面${detail}${skipNote}`,
+      "success",
+      { action: { label: "撤销", onClick: () => { undo(); } } },
+    );
+  }, [clearMultiSelection, orderedSelectedIds, setPagesShelved, toast, undo]);
+
+  const executeBatchDuplicate = useCallback(() => {
+    const eligible = normalizeMovedPageIds(pages, orderedSelectedIds.filter((id) => canEdit(id) && id !== kbHomeId));
+    clearMultiSelection(true);
+    if (!eligible.length) {
+      toast("所选页面不可复制", "info");
+      return;
+    }
+    for (const id of eligible) duplicatePage(id);
+    const skipped = selectedSummary.roots.length - eligible.length;
+    toast(skipped > 0 ? `已复制 ${eligible.length} 个页面，跳过 ${skipped} 个` : `已复制 ${eligible.length} 个页面`, "success");
+  }, [canEdit, clearMultiSelection, duplicatePage, kbHomeId, orderedSelectedIds, pages, selectedSummary.roots.length, toast]);
+
+  const executeBatchFavorites = useCallback(() => {
+    if (!selectedSummary.roots.length || !batchCapabilities) return;
+    const adding = !batchCapabilities.allFavorited;
+    setFavorites(selectedSummary.roots, adding);
+    clearMultiSelection(true);
+    toast(adding ? `已收藏 ${selectedSummary.roots.length} 个页面` : `已将 ${selectedSummary.roots.length} 个页面移出收藏`, "success");
+  }, [batchCapabilities, clearMultiSelection, selectedSummary.roots, setFavorites, toast]);
+
+  const orderedSelectedPageIds = useCallback(() => {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of regionVisibleOrder) {
+      if (activeMultiSelected.has(id)) {
+        ordered.push(id);
+        seen.add(id);
+      }
+    }
+    for (const id of activeMultiSelected) {
+      if (!seen.has(id)) ordered.push(id);
+    }
+    return ordered;
+  }, [activeMultiSelected, regionVisibleOrder]);
+
+  const afterNavigate = useCallback(() => setDrawerOpen(false), [setDrawerOpen]);
+
+  const openPagesInTabs = useCallback((ids: readonly string[]) => {
+    if (!ids.length) return;
+    selectImport(null);
+    for (const id of ids) openInNewTab(id);
+    clearMultiSelection(true);
+    afterNavigate();
+  }, [afterNavigate, clearMultiSelection, openInNewTab, selectImport]);
+
+  const executeBatchOpenInTabs = useCallback(() => {
+    const ids = orderedSelectedPageIds();
+    if (!ids.length) return;
+    setBatchMenu(null);
+    if (ids.length > 10) {
+      setOpenTabsConfirmIds(ids);
+      return;
+    }
+    openPagesInTabs(ids);
+  }, [openPagesInTabs, orderedSelectedPageIds]);
+
+  const executeBatchCopyTo = useCallback(async (pageIds: readonly string[], targetId: string | null) => {
+    if (!pageIds.length) return;
+    let copied = 0;
+    let lastId: string | null = null;
+    let firstError = "";
+    for (const id of pageIds) {
+      try {
+        const nextId = await copyPageTo(id, targetId);
+        if (nextId) {
+          copied += 1;
+          lastId = nextId;
+        }
+      } catch (reason) {
+        if (!firstError && reason instanceof Error) firstError = reason.message;
+      }
+    }
+    if (copied === 0) {
+      toast(firstError || "无法拷贝所选页面", "error");
+      return;
+    }
+    if (pageIds.length === 1 && lastId) selectPage(lastId);
+    const failed = pageIds.length - copied;
+    if (failed > 0) {
+      toast(`已拷贝 ${copied} 个页面，${failed} 个失败`, "info");
+    } else if (pageIds.length === 1) {
+      toast(targetId ? "已拷贝" : "已拷贝到个人空间", "success");
+    } else {
+      toast(targetId ? `已拷贝 ${copied} 个页面` : `已拷贝 ${copied} 个页面到个人空间`, "success");
+    }
+  }, [copyPageTo, selectPage, toast]);
+
+  useEffect(() => {
+    const modalOrPopoverOpen = Boolean(movePicker || batchMenu || rowMenu || copyPicker || newMenu || sortMenu || emptyTrashConfirm || renaming || openTabsConfirmIds);
+    if (modalOrPopoverOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") clearMultiSelection();
+      if (imeComposing(event)) return;
+      if (event.key === "Escape" && (activeMultiSelected.size > 0 || mobileSelectMode)) {
+        clearMultiSelection(true);
+        return;
+      }
+      if (view !== "files" || !writable || mobile) return;
+      if (isEditableTarget(event.target) || isEditableTarget(globalThis.document.activeElement)) return;
+
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a") {
+        if (!asideRef.current?.contains(globalThis.document.activeElement)) return;
+        const order = selectionRegion === "shelved" && archivedOpen
+          ? shelvedTreeMetrics.visibleOrder
+          : treeMetrics.visibleOrder;
+        if (!order.length) return;
+        event.preventDefault();
+        if (selectionRegion !== "shelved") setSelectionRegion("active");
+        setMultiSelectedIds(new Set(order));
+        selectionAnchorRef.current = order[0];
+        return;
+      }
+
+      if (activeMultiSelected.size > 0 && (event.key === "Delete" || (event.key === "Backspace" && (event.metaKey || event.ctrlKey)))) {
+        event.preventDefault();
+        executeBatchTrash();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeMultiSelected.size, clearMultiSelection, copyPicker, emptyTrashConfirm, movePicker, newMenu, renaming, rowMenu, sortMenu]);
-
-  const afterNavigate = useCallback(() => setDrawerOpen(false), [setDrawerOpen]);
+  }, [
+    activeMultiSelected.size,
+    archivedOpen,
+    batchMenu,
+    clearMultiSelection,
+    copyPicker,
+    emptyTrashConfirm,
+    executeBatchTrash,
+    mobile,
+    mobileSelectMode,
+    movePicker,
+    newMenu,
+    openTabsConfirmIds,
+    renaming,
+    rowMenu,
+    selectionRegion,
+    shelvedTreeMetrics.visibleOrder,
+    sortMenu,
+    treeMetrics.visibleOrder,
+    view,
+    writable,
+  ]);
 
   const updateExpanded = useCallback((update: (current: ReadonlySet<string>) => ReadonlySet<string>) => {
     setExpanded((current) => {
@@ -576,7 +836,7 @@ export function Sidebar() {
     if (!selected.size) return [];
     const ordered: string[] = [];
     const seen = new Set<string>();
-    for (const id of treeMetrics.visibleOrder) {
+    for (const id of regionVisibleOrder) {
       if (selected.has(id)) {
         ordered.push(id);
         seen.add(id);
@@ -586,7 +846,7 @@ export function Sidebar() {
       if (!seen.has(id)) ordered.push(id);
     }
     return normalizeMovedPageIds(pages, ordered);
-  }, [pages, treeMetrics.visibleOrder]);
+  }, [pages, regionVisibleOrder]);
 
   const moveBlockedMessage = useCallback((pageId: string, targetParentId: string | null): string => {
     const dragged = pages[pageId];
@@ -610,6 +870,28 @@ export function Sidebar() {
     setRootDrop(false);
   };
 
+  const focusTreeRow = useCallback((pageId: string) => {
+    const focusNow = () => {
+      scrollRef.current?.querySelector<HTMLButtonElement>(`.tree-row[data-page-id="${CSS.escape(pageId)}"] .tree-row__main`)?.focus();
+    };
+    const idx = treeMetrics.rowIndex.get(pageId);
+    const el = scrollRef.current;
+    if (el && idx !== undefined) {
+      const h = el.clientHeight || viewportHeight;
+      const rowTop = idx * rowHeight;
+      const rowBottom = rowTop + rowHeight;
+      if (rowTop < el.scrollTop || rowBottom > el.scrollTop + h) {
+        const target = Math.max(0, rowTop < el.scrollTop ? rowTop : rowBottom - h);
+        el.scrollTop = target;
+        const nextBucket = Math.floor(target / (rowHeight * TREE_STEP)) * TREE_STEP;
+        setScrollBucket((current) => (current === nextBucket ? current : nextBucket));
+        requestAnimationFrame(focusNow);
+        return;
+      }
+    }
+    focusNow();
+  }, [rowHeight, treeMetrics.rowIndex, viewportHeight]);
+
   /* The row actions, one object for the list's whole life (see TreeActions),
      each reaching the list as it is now through a ref. */
   const handlers = useRef<TreeActions | null>(null);
@@ -617,38 +899,49 @@ export function Sidebar() {
     handlers.current = {
       select: (pageId, event) => {
         if (marqueeDraggedRef.current) return;
-        const canMultiSelect = view === "files" && writable && !mobile && treeMetrics.rowIndex.has(pageId);
+        const rowRegion: "active" | "shelved" = isShelved(pages, pageId) ? "shelved" : "active";
+        const order = rowRegion === "shelved" ? shelvedTreeMetrics.visibleOrder : treeMetrics.visibleOrder;
+        const indexMap = rowRegion === "shelved" ? shelvedTreeMetrics.rowIndex : treeMetrics.rowIndex;
+        const canMultiSelect = view === "files" && writable && (!mobile || mobileSelectMode) && indexMap.has(pageId);
+        const currentInRegion = rowRegion === selectionRegion ? activeMultiSelected : new Set<string>();
+
+        if (canMultiSelect && mobile && mobileSelectMode) {
+          event?.preventDefault();
+          const next = toggleItemSelection(currentInRegion, pageId);
+          setSelectionRegion(rowRegion);
+          setMultiSelectedIds(next.selection);
+          setMovePicker(null);
+          setBatchMenu(null);
+          selectionAnchorRef.current = next.anchor;
+          return;
+        }
         if (canMultiSelect && event?.shiftKey) {
           event.preventDefault();
-          const order = treeMetrics.visibleOrder;
-          const anchor = selectionAnchorRef.current && treeMetrics.rowIndex.has(selectionAnchorRef.current)
+          const baseAnchor = rowRegion === selectionRegion && selectionAnchorRef.current && indexMap.has(selectionAnchorRef.current)
             ? selectionAnchorRef.current
-            : selectedPageId && treeMetrics.rowIndex.has(selectedPageId)
+            : rowRegion === "active" && selectedPageId && indexMap.has(selectedPageId)
               ? selectedPageId
               : pageId;
-          const from = order.indexOf(anchor);
-          const to = order.indexOf(pageId);
-          if (from >= 0 && to >= 0) {
-            const [lo, hi] = from <= to ? [from, to] : [to, from];
-            const range = order.slice(lo, hi + 1);
-            const next = event.metaKey || event.ctrlKey ? new Set([...activeMultiSelected, ...range]) : new Set(range);
-            setMultiSelectedIds(next);
-            setMovePicker(null);
-            if (!selectionAnchorRef.current) selectionAnchorRef.current = anchor;
-            return;
-          }
+          const next = selectRange(order, baseAnchor, pageId, currentInRegion, Boolean(event.metaKey || event.ctrlKey));
+          setSelectionRegion(rowRegion);
+          setMultiSelectedIds(next.selection);
+          setMovePicker(null);
+          setBatchMenu(null);
+          selectionAnchorRef.current = next.anchor;
+          return;
         }
         if (canMultiSelect && (event?.metaKey || event?.ctrlKey)) {
           event.preventDefault();
-          const next = new Set(activeMultiSelected);
-          if (next.has(pageId)) next.delete(pageId);
-          else next.add(pageId);
-          setMultiSelectedIds(next);
+          const next = toggleItemSelection(currentInRegion, pageId);
+          setSelectionRegion(rowRegion);
+          setMultiSelectedIds(next.selection);
           setMovePicker(null);
-          selectionAnchorRef.current = pageId;
+          setBatchMenu(null);
+          selectionAnchorRef.current = next.anchor;
           return;
         }
         if (activeMultiSelected.size) clearMultiSelection();
+        setSelectionRegion(rowRegion);
         selectionAnchorRef.current = pageId;
         selectImport(null);
         selectPage(pageId);
@@ -673,7 +966,15 @@ export function Sidebar() {
         else next.add(id);
         return next;
       }),
-      openMenu: (pageId, anchor) => setRowMenu({ pageId, anchor }),
+      openMenu: (pageId, anchor) => {
+        if (view === "files" && writable && activeMultiSelected.size > 0 && activeMultiSelected.has(pageId)) {
+          setRowMenu(null);
+          setBatchMenu({ anchor, placement: "bottom-start" });
+          return;
+        }
+        if (activeMultiSelected.size) clearMultiSelection();
+        setRowMenu({ pageId, anchor });
+      },
       rename: (id) => setRenaming(id),
       finishRename: (pageId, name) => {
         const page = pages[pageId];
@@ -855,6 +1156,49 @@ export function Sidebar() {
         movePage(pageId, parentId, { sidebarOrder: plan.sidebar_order, rewriteOrders: plan.rewrite });
         switchToManualSort();
       },
+      navigateTree: (pageId, key, shiftKey) => {
+        if (view !== "files") return;
+        const rowRegion: "active" | "shelved" = isShelved(pages, pageId) ? "shelved" : "active";
+        const sourceTree = rowRegion === "shelved" ? shelvedTree : tree;
+        const order = rowRegion === "shelved" ? shelvedTreeMetrics.visibleOrder : treeMetrics.visibleOrder;
+        if (key === "ArrowUp" || key === "ArrowDown") {
+          const delta: -1 | 1 = key === "ArrowUp" ? -1 : 1;
+          const extend = shiftKey && writable && !mobile;
+          const currentInRegion = rowRegion === selectionRegion ? activeMultiSelected : new Set<string>();
+          const anchor = rowRegion === selectionRegion ? selectionAnchorRef.current : pageId;
+          const next = stepTreeSelection(order, pageId, anchor, delta, extend, currentInRegion);
+          if (!next) return;
+          if (extend) {
+            setSelectionRegion(rowRegion);
+            setMultiSelectedIds(next.selection);
+            setMovePicker(null);
+            setBatchMenu(null);
+            selectionAnchorRef.current = next.anchor;
+          }
+          focusTreeRow(next.focusId);
+          return;
+        }
+        const children = sourceTree.children.get(pageId) ?? [];
+        const isOpen = expanded.has(pageId);
+        if (key === "ArrowRight") {
+          if (children.length > 0 && !isOpen) {
+            updateExpanded((current) => new Set([...current, pageId]));
+          } else if (children.length > 0 && isOpen) {
+            focusTreeRow(children[0].id);
+          }
+        } else if (key === "ArrowLeft") {
+          if (children.length > 0 && isOpen) {
+            updateExpanded((current) => {
+              const next = new Set(current);
+              next.delete(pageId);
+              return next;
+            });
+          } else {
+            const parentId = pages[pageId]?.parent_id;
+            if (parentId && order.includes(parentId)) focusTreeRow(parentId);
+          }
+        }
+      },
     };
   });
   const actions = useMemo<TreeActions>(() => ({
@@ -872,6 +1216,7 @@ export function Sidebar() {
     dragLeave: (pageId) => handlers.current?.dragLeave(pageId),
     drop: (target, event) => handlers.current?.drop(target, event),
     stepOrder: (pageId, delta) => handlers.current?.stepOrder(pageId, delta),
+    navigateTree: (pageId, key, shiftKey) => handlers.current?.navigateTree?.(pageId, key, shiftKey),
   }), []);
 
   const winStart = Math.max(0, scrollBucket - TREE_OVERSCAN);
@@ -922,6 +1267,7 @@ export function Sidebar() {
           selected={!selectedImportId && selectedPageId === page.id}
           pinned={pinnedPageIds.has(page.id)}
           multiSelected={view === "files" && activeMultiSelected.has(page.id)}
+          selectMode={view === "files" && mobile && mobileSelectMode}
           renaming={renaming === page.id}
           menuOpen={rowMenu?.pageId === page.id}
           editable={canEdit(page.id)}
@@ -1100,6 +1446,16 @@ export function Sidebar() {
         </span>
         {view === "trash" ? (
           <span className="sidebar__section-actions">
+            {mobile && writable ? (
+              <button
+                type="button"
+                className={`sidebar__mobile-select ${mobileSelectMode ? "is-active" : ""}`}
+                disabled={!trashed.length}
+                onClick={() => setMobileSelectMode((current) => !current)}
+              >
+                {mobileSelectMode ? "完成" : "选择"}
+              </button>
+            ) : null}
             <Tooltip label="Empty trash">
               <button
                 type="button"
@@ -1114,7 +1470,22 @@ export function Sidebar() {
           </span>
         ) : null}
         {view === "files" ? (
-          <span className={`sidebar__section-actions ${sortMenu ? "is-active" : ""}`}>
+          <span className={`sidebar__section-actions ${sortMenu || mobileSelectMode ? "is-active" : ""}`}>
+            {mobile && writable ? (
+              <button
+                type="button"
+                className={`sidebar__mobile-select ${mobileSelectMode ? "is-active" : ""}`}
+                disabled={!treeMetrics.visibleOrder.length && !shelvedTreeMetrics.visibleOrder.length}
+                onClick={() => {
+                  setMobileSelectMode((current) => {
+                    if (current) clearMultiSelection();
+                    return !current;
+                  });
+                }}
+              >
+                {mobileSelectMode ? "完成" : "选择"}
+              </button>
+            ) : null}
             <Tooltip label={`排序：${SORT_LABELS[sort]}`}>
               <button
                 type="button"
@@ -1239,6 +1610,8 @@ export function Sidebar() {
           {view === "trash" ? (
             <TrashView
               pages={pages}
+              selectMode={mobile && mobileSelectMode}
+              onExitSelectMode={() => setMobileSelectMode(false)}
               onOpenPage={(pageId) => {
                 selectPage(pageId);
                 afterNavigate();
@@ -1280,28 +1653,30 @@ export function Sidebar() {
         </div>
       )}
 
-      {view === "files" && writable && !mobile && activeMultiSelected.size > 0 ? (
-        <div className="sidebar__selection-bar" role="region" aria-label="批量操作">
-          <span className="sidebar__selection-count">已选 {activeMultiSelected.size} 项</span>
-          <button
-            type="button"
-            className="sidebar__selection-action"
-            aria-haspopup="dialog"
-            aria-expanded={Boolean(movePicker)}
-            onClick={(event) => setMovePicker(rectOf(event.currentTarget))}
-          >
-            <FolderInput size={12} aria-hidden="true" />
-            <span>移动到…</span>
-          </button>
-          <button
-            type="button"
-            className="icon-btn sidebar__selection-clear"
-            aria-label="取消多选"
-            onClick={clearMultiSelection}
-          >
-            <X size={12} />
-          </button>
-        </div>
+      {view === "files" && writable && batchCapabilities && (!mobile || mobileSelectMode) ? (
+        <BatchSelectionBar
+          capabilities={batchCapabilities}
+          mobile={mobile}
+          allVisibleSelected={
+            regionVisibleOrder.length > 0 && regionVisibleOrder.every((id) => activeMultiSelected.has(id))
+          }
+          moveOpen={Boolean(movePicker)}
+          moreOpen={Boolean(batchMenu)}
+          onToggleSelectAll={() => {
+            const allSelected = regionVisibleOrder.length > 0 && regionVisibleOrder.every((id) => activeMultiSelected.has(id));
+            if (allSelected) {
+              setMultiSelectedIds(new Set());
+            } else {
+              setMultiSelectedIds(new Set(regionVisibleOrder));
+              selectionAnchorRef.current = regionVisibleOrder[0] ?? null;
+            }
+          }}
+          onOpenMove={(anchor) => { setBatchMenu(null); setMovePicker(anchor); }}
+          onTrash={executeBatchTrash}
+          onUnshelve={() => executeBatchShelve(false)}
+          onOpenMore={(anchor) => { setMovePicker(null); setBatchMenu({ anchor, placement: "top-end" }); }}
+          onClear={() => clearMultiSelection(true)}
+        />
       ) : null}
 
       {mobile ? <footer className="sidebar__foot">{accountFoot(false)}</footer> : null}
@@ -1316,18 +1691,18 @@ export function Sidebar() {
   const menuIsHome = Boolean(menuPage && activeSpace?.knowledgeBase?.homePageId === menuPage.id);
   const menuSpaceId = menuPage ? spaceOfPage(pages, menuPage.id) : undefined;
   const menuInLibrary = Boolean(menuSpaceId && spaces[menuSpaceId]?.knowledgeBase);
-  // Where a copy may land: a document page the member can write to.
-  const copyPage = copyPicker ? pages[copyPicker.pageId] : undefined;
   const copyTargets = useWorkspaceState(
-    (state) => (copyPage
-      ? Object.values(state.pages).filter((candidate) =>
-          candidate.id !== copyPage.id && candidate.kind === "document" && !inTrash(state.pages, candidate.id) && canEdit(candidate.id))
-      : null),
+    (state) => {
+      if (!copyPicker?.pageIds.length) return null;
+      const excluded = new Set(copyPicker.pageIds);
+      return Object.values(state.pages).filter((candidate) =>
+        !excluded.has(candidate.id) && candidate.kind === "document" && !inTrash(state.pages, candidate.id) && canEdit(candidate.id));
+    },
     (left, right) => (left && right ? sameItems(left, right) : left === right),
   );
   const moveSelectionIds = useMemo(
-    () => (movePicker ? orderedSelectionIds(activeMultiSelected) : []),
-    [activeMultiSelected, movePicker, orderedSelectionIds],
+    () => (movePicker ? (batchCapabilities?.movable.eligible ?? orderedSelectionIds(activeMultiSelected)) : []),
+    [activeMultiSelected, batchCapabilities, movePicker, orderedSelectionIds],
   );
   const moveTargets = useMemo(() => {
     if (!movePicker || !moveSelectionIds.length) return [];
@@ -1558,7 +1933,10 @@ export function Sidebar() {
             <MenuItem
               icon={<FolderInput size={16} />}
               label="拷贝到…"
-              onSelect={() => { setCopyPicker(rowMenu); setRowMenu(null); }}
+              onSelect={() => {
+                if (rowMenu) setCopyPicker({ pageIds: [rowMenu.pageId], anchor: rowMenu.anchor });
+                setRowMenu(null);
+              }}
             />
             {menuEditable ? (
               <>
@@ -1594,28 +1972,58 @@ export function Sidebar() {
         ) : null}
       </Popover>
 
-      {/* "拷贝到…": choosing a page lands a copy of the row's page and its
-          subtree under it — or at Files' top. */}
-      {copyPicker && copyPage ? (
+      <Popover
+        open={Boolean(batchMenu && batchCapabilities)}
+        anchor={batchMenu?.anchor ?? null}
+        placement={batchMenu?.placement ?? "bottom-start"}
+        label="批量操作"
+        mobileSheet={{ title: batchCapabilities ? `已选 ${batchCapabilities.selectedCount} 项` : "批量操作" }}
+        onDismiss={() => setBatchMenu(null)}
+      >
+        {batchCapabilities ? (
+          <BatchActionMenu
+            capabilities={batchCapabilities}
+            mobile={mobile}
+            onOpenInNewTabs={executeBatchOpenInTabs}
+            onOpenMove={() => {
+              const anchor = batchMenu?.anchor;
+              setBatchMenu(null);
+              if (anchor) setMovePicker(anchor);
+            }}
+            onOpenCopy={() => {
+              const anchor = batchMenu?.anchor;
+              setBatchMenu(null);
+              if (anchor && selectedSummary.roots.length) setCopyPicker({ pageIds: selectedSummary.roots, anchor });
+            }}
+            onDuplicate={() => { setBatchMenu(null); executeBatchDuplicate(); }}
+            onToggleFavorites={() => { setBatchMenu(null); executeBatchFavorites(); }}
+            onShelve={() => { setBatchMenu(null); executeBatchShelve(true); }}
+            onUnshelve={() => { setBatchMenu(null); executeBatchShelve(false); }}
+            onTrash={() => { setBatchMenu(null); executeBatchTrash(); }}
+          />
+        ) : null}
+      </Popover>
+
+      {/* "拷贝到…": choosing a page lands a copy of the selected page(s) and
+          their subtrees under it — or at Files' top. */}
+      {copyPicker && copyPicker.pageIds.length > 0 ? (
         <MoveToMenu
           anchor={copyPicker.anchor}
           pages={copyTargets ?? []}
-          count={1}
+          count={copyPicker.pageIds.length}
           label="拷贝到…"
-          placeholder="拷贝到…"
+          placeholder={copyPicker.pageIds.length > 1 ? `将 ${copyPicker.pageIds.length} 个页面拷贝到…` : "拷贝到…"}
           onMove={(targetId) => {
+            const ids = copyPicker.pageIds;
             setCopyPicker(null);
-            void copyPageTo(copyPage.id, targetId).then((copyId) => {
-              if (copyId) { selectPage(copyId); toast("已拷贝", "success"); }
-              else toast("无法拷贝此页面", "error");
-            }).catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "无法拷贝此页面", "error"));
+            clearMultiSelection(true);
+            void executeBatchCopyTo(ids, targetId);
           }}
           onMoveToTop={() => {
+            const ids = copyPicker.pageIds;
             setCopyPicker(null);
-            void copyPageTo(copyPage.id, null).then((copyId) => {
-              if (copyId) { selectPage(copyId); toast("已拷贝到个人空间", "success"); }
-              else toast("无法拷贝此页面", "error");
-            }).catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "无法拷贝此页面", "error"));
+            clearMultiSelection(true);
+            void executeBatchCopyTo(ids, null);
           }}
           onClose={() => setCopyPicker(null)}
         />
@@ -1631,20 +2039,35 @@ export function Sidebar() {
           label="移动到…"
           placeholder={`将 ${moveSelectionIds.length} 个页面移动到…`}
           onMove={(targetId) => {
+            const skipped = batchCapabilities?.movable.skipped.length ?? 0;
             setMovePicker(null);
             movePages(moveSelectionIds, targetId);
             revealParent(targetId);
-            clearMultiSelection();
+            clearMultiSelection(true);
+            if (skipped > 0) toast(`已移动 ${moveSelectionIds.length} 个页面，跳过 ${skipped} 个不可移动项`, "info");
           }}
           onMoveToTop={canMoveAllToTop ? () => {
+            const skipped = batchCapabilities?.movable.skipped.length ?? 0;
             setMovePicker(null);
             movePages(moveSelectionIds, topTargetId);
             revealParent(topTargetId);
-            clearMultiSelection();
+            clearMultiSelection(true);
+            if (skipped > 0) toast(`已移动 ${moveSelectionIds.length} 个页面，跳过 ${skipped} 个不可移动项`, "info");
           } : undefined}
           onClose={() => setMovePicker(null)}
         />
       ) : null}
+
+      <OpenManyTabsConfirm
+        open={Boolean(openTabsConfirmIds)}
+        count={openTabsConfirmIds?.length ?? 0}
+        onCancel={() => setOpenTabsConfirmIds(null)}
+        onConfirm={() => {
+          const ids = openTabsConfirmIds ?? [];
+          setOpenTabsConfirmIds(null);
+          openPagesInTabs(ids);
+        }}
+      />
 
       <EmptyTrashConfirm
         open={emptyTrashConfirm}

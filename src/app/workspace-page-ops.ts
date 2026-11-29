@@ -5,7 +5,7 @@ import { databaseRows, newDatabaseConfig, rowKey, rowOrderAfter } from "../featu
 import { markFresh } from "../features/database/fresh";
 import { reidentify } from "../features/editor/editor-commands";
 import type { BlockMutation, BlockTree, DatabaseConfig, NotePage, PageVersion, SpaceSummary } from "../core/types";
-import { canDeletePage as canDeletePageIn, canMovePage as canMovePageIn, canOrderPage as canOrderPageIn, canRestorePage as canRestorePageIn, canShelvePage as canShelvePageIn, canTrashPage as canTrashPageIn, descendantPageIds, inTrash, normalizeMovedPageIds, spaceOfPage } from "../core/page-tree";
+import { canDeletePage as canDeletePageIn, canMovePage as canMovePageIn, canOrderPage as canOrderPageIn, canRestorePage as canRestorePageIn, canShelvePage as canShelvePageIn, canTrashPage as canTrashPageIn, descendantPageIds, inTrash, isPurging, normalizeMovedPageIds, pageAncestry, shelvedRoot, spaceOfPage } from "../core/page-tree";
 import { comparePages, nextSidebarOrder, planSidebarReorder, SIDEBAR_ORDER_STEP } from "../features/sidebar/tree";
 import { firstPageInSpace, navigationSpaceOf } from "../core/space-navigation";
 import { renamedTitle } from "../core/title";
@@ -489,55 +489,215 @@ export function useWorkspacePageOps({
     if (leaving && leaving !== selectedPageId) checkpointPage(leaving, "Edited page");
   }, [checkpointPage, selectedPageId]);
 
-  const setPageShelved = useCallback((pageId: string, shelved: boolean) => {
-    if (!document || !platform) return;
-    if (!canShelvePageIn(document.state.pages, spacesRef.current, pageId)) return;
-    const current = document.state.pages[pageId];
-    if (!current || Boolean(current.shelved) === shelved) return;
-    commit([
+  const setPagesShelved = useCallback((pageIds: readonly string[], shelved: boolean): { roots: string[]; totalAffected: number; skipped: number } => {
+    if (!document || !platform || !pageIds.length) return { roots: [], totalAffected: 0, skipped: 0 };
+    const state = document.state;
+    const rawCandidates = shelved
+      ? [...new Set(pageIds)].filter((id) => Boolean(state.pages[id]))
+      : [...new Set(pageIds.map((id) => shelvedRoot(state.pages, id)?.id ?? id))].filter((id) => Boolean(state.pages[id]));
+    const allowedRaw: string[] = [];
+    const skippedRaw: string[] = [];
+    for (const id of rawCandidates) {
+      if (canShelvePageIn(state.pages, spacesRef.current, id)) allowedRaw.push(id);
+      else skippedRaw.push(id);
+    }
+    const normalizedAllowed = shelved ? normalizeMovedPageIds(state.pages, allowedRaw) : allowedRaw;
+    const skipped = normalizeMovedPageIds(state.pages, skippedRaw).length;
+    const eligible = normalizedAllowed.filter((id) => Boolean(state.pages[id]?.shelved) !== shelved);
+    if (!eligible.length) return { roots: [], totalAffected: 0, skipped };
+    const now = new Date().toISOString();
+    const mutations: WorkspaceMutation[] = eligible.flatMap<WorkspaceMutation>((id) => (
       shelved
-        ? { type: "set", path: ["pages", pageId, "shelved"], value: true }
-        : { type: "delete", path: ["pages", pageId, "shelved"] },
-      shelved
-        ? { type: "set", path: ["pages", pageId, "shelved_at"], value: new Date().toISOString() }
-        : { type: "delete", path: ["pages", pageId, "shelved_at"] },
-    ]);
+        ? [
+            { type: "set" as const, path: ["pages", id, "shelved"], value: true },
+            { type: "set" as const, path: ["pages", id, "shelved_at"], value: now },
+          ]
+        : [
+            { type: "delete" as const, path: ["pages", id, "shelved"] },
+            { type: "delete" as const, path: ["pages", id, "shelved_at"] },
+          ]
+    ));
+    commit(mutations);
+    const affected = new Set<string>();
+    for (const id of eligible) {
+      affected.add(id);
+      for (const descId of descendantPageIds(state.pages, id)) {
+        if (!inTrash(state.pages, descId)) affected.add(descId);
+      }
+    }
+    return { roots: eligible, totalAffected: affected.size, skipped };
   }, [commit, document, platform, spacesRef]);
 
-  const archivePage = useCallback((pageId: string) => {
-    if (!document) return;
-    const page = document.state.pages[pageId];
-    if (!page || !canTrashPageIn(document.state.pages, spacesRef.current, pageId)) return;
-    const affected = new Set([pageId, ...descendantPageIds(document.state.pages, pageId)]);
-    const spaceId = navigationSpaceOf(document.state.pages, spacesRef.current, pageId);
-    // Links stay in place and identify the page as being in the trash.
-    commit(trashWrites(pageId));
-    if (affected.has(selectedRef.current)) {
-      setEmptySpaceId(spaceId);
-      setSelectedPageId(page.parent_id ?? firstPageInSpace(document.state, spacesRef.current, spaceId));
+  const setPageShelved = useCallback((pageId: string, shelved: boolean) => {
+    setPagesShelved([pageId], shelved);
+  }, [setPagesShelved]);
+
+  const archivePages = useCallback((pageIds: readonly string[]): { roots: string[]; totalAffected: number; skipped: number } => {
+    if (!document || !pageIds.length) return { roots: [], totalAffected: 0, skipped: 0 };
+    const state = document.state;
+    const allowedRaw: string[] = [];
+    const skippedRaw: string[] = [];
+    for (const id of new Set(pageIds)) {
+      if (!state.pages[id]) continue;
+      if (canTrashPageIn(state.pages, spacesRef.current, id)) allowedRaw.push(id);
+      else skippedRaw.push(id);
     }
+    const eligible = normalizeMovedPageIds(state.pages, allowedRaw);
+    const skipped = normalizeMovedPageIds(state.pages, skippedRaw).length;
+    if (!eligible.length) return { roots: [], totalAffected: 0, skipped };
+
+    const affected = new Set<string>();
+    for (const id of eligible) {
+      affected.add(id);
+      for (const descId of descendantPageIds(state.pages, id)) {
+        if (!inTrash(state.pages, descId)) affected.add(descId);
+      }
+    }
+    const currentSelected = selectedRef.current;
+    const spaceId = affected.has(currentSelected)
+      ? navigationSpaceOf(state.pages, spacesRef.current, currentSelected)
+      : navigationSpaceOf(state.pages, spacesRef.current, eligible[0]);
+    const fallbackAncestor = affected.has(currentSelected)
+      ? pageAncestry(state.pages, currentSelected)
+          .slice(0, -1)
+          .findLast((ancestor) => !affected.has(ancestor.id) && !inTrash(state.pages, ancestor.id))
+          ?.id
+      : undefined;
+
+    // Links stay in place and identify the pages as being in the trash.
+    commit(eligible.flatMap((id) => trashWrites(id)));
+    if (affected.has(currentSelected)) {
+      setEmptySpaceId(spaceId);
+      setSelectedPageId(fallbackAncestor ?? firstPageInSpace(document.state, spacesRef.current, spaceId));
+    }
+    return { roots: eligible, totalAffected: affected.size, skipped };
   }, [commit, document, selectedRef, spacesRef, setEmptySpaceId, setSelectedPageId]);
+
+  const archivePage = useCallback((pageId: string) => {
+    archivePages([pageId]);
+  }, [archivePages]);
+
+  const restorePages = useCallback((pageIds: readonly string[], options: { select?: boolean } = {}): { restored: string[]; skipped: number } => {
+    if (!document || !pageIds.length) return { restored: [], skipped: 0 };
+    const state = document.state;
+    const unique = [...new Set(pageIds)].filter((id) => Boolean(state.pages[id]));
+    const selectedSet = new Set(unique);
+    const canRestoreIgnoringTrashedParent = (id: string): boolean => {
+      const page = state.pages[id];
+      if (!page || !page.archived || isPurging(state.pages, id)) return false;
+      const scope = spaceOfPage(state.pages, id);
+      if (!scope) return true;
+      const space = spacesRef.current[scope];
+      if (!space || space.role === "viewer" || space.knowledgeBase?.archived) return false;
+      if (!space.knowledgeBase && page.share_space_id) return space.role === "owner";
+      return true;
+    };
+    const restored: string[] = [];
+    let skipped = 0;
+    for (const id of unique) {
+      if (!canRestoreIgnoringTrashedParent(id)) {
+        skipped += 1;
+        continue;
+      }
+      const trashedAncestors = pageAncestry(state.pages, state.pages[id]?.parent_id).filter((ancestor) => inTrash(state.pages, ancestor.id));
+      const allAncestorsRestorable = trashedAncestors.every((ancestor) => selectedSet.has(ancestor.id) && canRestoreIgnoringTrashedParent(ancestor.id));
+      if (!allAncestorsRestorable) {
+        skipped += 1;
+        continue;
+      }
+      restored.push(id);
+    }
+    if (!restored.length) return { restored: [], skipped };
+
+    const mutations: WorkspaceMutation[] = [];
+    let roots = [...state.roots];
+    let rootsChanged = false;
+    for (const id of restored) {
+      const page = state.pages[id];
+      if (!page) continue;
+      const scope = spaceOfPage(state.pages, id);
+      const space = scope ? spacesRef.current[scope] : undefined;
+      mutations.push(
+        { type: "delete", path: ["pages", id, "archived"] },
+        { type: "delete", path: ["pages", id, "archived_at"] },
+      );
+      const parent = page.parent_id ? state.pages[page.parent_id] : undefined;
+      if (page.parent_id && !parent) {
+        const home = space?.knowledgeBase?.homePageId ?? null;
+        mutations.push({ type: "set", path: ["pages", id, "parent_id"], value: home });
+        if (!home) {
+          roots = [...roots.filter((rootId) => rootId !== id), id];
+          rootsChanged = true;
+        }
+      }
+    }
+    if (rootsChanged) mutations.push({ type: "set", path: ["roots"], value: roots });
+    commit(mutations);
+    if (options.select) selectPage(restored[0]);
+    return { restored, skipped };
+  }, [commit, document, selectPage, spacesRef]);
 
   const restorePage = useCallback((pageId: string, options: { select?: boolean } = {}) => {
     if (!document) return;
-    const page = document.state.pages[pageId];
-    if (!page || !canRestorePageIn(document.state.pages, spacesRef.current, pageId)) return;
-    const scope = spaceOfPage(document.state.pages, pageId);
-    const space = scope ? spacesRef.current[scope] : undefined;
-    const mutations: WorkspaceMutation[] = [
-      { type: "delete", path: ["pages", pageId, "archived"] },
-      { type: "delete", path: ["pages", pageId, "archived_at"] },
-    ];
-    const parent = page.parent_id ? document.state.pages[page.parent_id] : undefined;
-    // A restored page whose parent is gone comes back at the top level.
-    if (page.parent_id && !parent) {
-      const home = space?.knowledgeBase?.homePageId ?? null;
-      mutations.push({ type: "set", path: ["pages", pageId, "parent_id"], value: home });
-      if (!home) mutations.push({ type: "set", path: ["roots"], value: [...document.state.roots.filter((id) => id !== pageId), pageId] });
+    if (!canRestorePageIn(document.state.pages, spacesRef.current, pageId)) return;
+    const result = restorePages([pageId], { select: false });
+    if (result.restored.length && options.select !== false) selectPage(pageId);
+  }, [document, restorePages, selectPage, spacesRef]);
+
+  /** Permanent removal of one or more trashed subtrees: normalizes parent+child
+   *  selections, purges each root sequentially, and refreshes scopes once. */
+  const deletePages = useCallback(async (pageIds: readonly string[]): Promise<{ deletedRoots: string[]; totalAffected: number; failed: number; skipped: number }> => {
+    if (!document || !pageIds.length) return { deletedRoots: [], totalAffected: 0, failed: 0, skipped: 0 };
+    const state = document.state;
+    const allowedRaw: string[] = [];
+    const skippedRaw: string[] = [];
+    for (const id of new Set(pageIds)) {
+      if (!state.pages[id]) continue;
+      if (canDeletePageIn(state.pages, spacesRef.current, id)) allowedRaw.push(id);
+      else skippedRaw.push(id);
     }
-    commit(mutations);
-    if (options.select !== false) selectPage(pageId);
-  }, [commit, document, selectPage, spacesRef]);
+    const eligible = normalizeMovedPageIds(state.pages, allowedRaw);
+    const skipped = normalizeMovedPageIds(state.pages, skippedRaw).length;
+    if (!eligible.length) return { deletedRoots: [], totalAffected: 0, failed: 0, skipped };
+
+    const scopes = new Set<string>();
+    const removedIds = new Set<string>();
+    const deletedRoots: string[] = [];
+    let failed = 0;
+    const navSpace = selectedRef.current
+      ? navigationSpaceOf(state.pages, spacesRef.current, selectedRef.current)
+      : navigationSpaceOf(state.pages, spacesRef.current, eligible[0]);
+
+    await document.flush();
+    for (const id of eligible) {
+      const scopeName = spaceOfPage(state.pages, id) ?? "personal";
+      try {
+        await request(`/api/pages/${encodeURIComponent(id)}/purge`, {
+          method: "POST",
+          body: JSON.stringify({ scope: scopeName }),
+        });
+        deletedRoots.push(id);
+        scopes.add(scopeName);
+        removedIds.add(id);
+        for (const descId of descendantPageIds(state.pages, id)) {
+          if (!isPurging(state.pages, descId)) removedIds.add(descId);
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+    if (scopes.size) {
+      if (scopes.size > 0 && ![...scopes].includes("personal") && [...scopes].some((scope) => scope !== "personal")) {
+        scopes.add("personal");
+      }
+      for (const scope of scopes) {
+        await document.refreshScope(scope);
+      }
+    }
+    if (removedIds.has(selectedRef.current)) setEmptySpaceId(navSpace);
+    setSelectedPageId((current) => (removedIds.has(current) ? "" : current));
+    return { deletedRoots, totalAffected: removedIds.size, failed, skipped };
+  }, [document, selectedRef, spacesRef, setEmptySpaceId, setSelectedPageId]);
 
   /** Permanent removal from the trash: queues background bottom-up purge on
    *  the server and syncs the immediate `purging` marker back to this window. */
@@ -579,9 +739,13 @@ export function useWorkspacePageOps({
     applyBlockMutations,
     checkpointPage,
     setPageShelved,
+    setPagesShelved,
     archivePage,
+    archivePages,
     restorePage,
+    restorePages,
     deletePage,
+    deletePages,
     restoreVersion,
   };
 }

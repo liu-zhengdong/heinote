@@ -16,7 +16,7 @@ interface SidebarMarqueeOptions {
   rowHeight: number;
   rootImportCount: number;
   currentSelectionRef: RefObject<ReadonlySet<string>>;
-  onSelectionChange(next: ReadonlySet<string>): void;
+  onSelectionChange(next: ReadonlySet<string>, anchorId?: string): void;
 }
 
 interface MarqueeStartState {
@@ -158,7 +158,10 @@ export function useSidebarMarquee({
       const signature = [...next].join("\0");
       if (signature === lastSignature) return;
       lastSignature = signature;
-      onSelectionChangeRef.current(next);
+      // Keep the anchor at the marquee's origin edge so a subsequent Shift+Click
+      // extends from where the box started rather than dropping earlier rows.
+      const anchor = y >= start.y ? hits[0] : hits[hits.length - 1];
+      onSelectionChangeRef.current(next, anchor);
     };
 
     const scrollAtEdge = () => {

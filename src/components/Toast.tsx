@@ -5,13 +5,20 @@ import { useMountTransition } from "../hooks/useMountTransition";
 
 export type ToastTone = "info" | "success" | "error";
 
+export interface ToastAction {
+  label: string;
+  onClick(): void;
+}
+
 export interface ToastMessage {
   id: string;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 }
 
 const VISIBLE_MS = 3600;
+const VISIBLE_WITH_ACTION_MS = 5200;
 const EXIT_MS = 200;
 
 function ToastRow({ toast, onClose }: { toast: ToastMessage; onClose(): void }) {
@@ -19,9 +26,10 @@ function ToastRow({ toast, onClose }: { toast: ToastMessage; onClose(): void }) 
   const { mounted, shown } = useMountTransition(open, EXIT_MS);
 
   useEffect(() => {
-    const hide = window.setTimeout(() => setOpen(false), VISIBLE_MS);
+    const duration = toast.action ? VISIBLE_WITH_ACTION_MS : VISIBLE_MS;
+    const hide = window.setTimeout(() => setOpen(false), duration);
     return () => window.clearTimeout(hide);
-  }, []);
+  }, [toast.action]);
 
   useEffect(() => {
     if (mounted) return;
@@ -35,6 +43,18 @@ function ToastRow({ toast, onClose }: { toast: ToastMessage; onClose(): void }) 
         {toast.tone === "success" ? <Check size={16} /> : toast.tone === "error" ? <CircleAlert size={16} /> : <Info size={16} />}
       </span>
       <span className="toast__message">{toast.message}</span>
+      {toast.action ? (
+        <button
+          type="button"
+          className="toast__action"
+          onClick={() => {
+            toast.action?.onClick();
+            setOpen(false);
+          }}
+        >
+          {toast.action.label}
+        </button>
+      ) : null}
       <button className="icon-btn" onClick={() => setOpen(false)} aria-label="Dismiss message">
         <X size={13} />
       </button>

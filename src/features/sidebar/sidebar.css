@@ -427,6 +427,14 @@
   gap: 1px;
   padding: 4px 8px 48px 4px;
   border-radius: var(--r-sm);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sidebar__scroll input,
+.sidebar__scroll textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .sidebar__scroll.is-marquee {
@@ -451,14 +459,31 @@
   left: 6px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 3px 5px 3px 10px;
+  gap: 3px;
+  min-height: 34px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--hairline);
   border-radius: var(--r-md);
   background: var(--elevated);
   box-shadow: var(--shadow-card-hover);
   color: var(--ink);
   font-size: 12px;
+  container-type: inline-size;
+}
+
+.sidebar--sheet .sidebar__selection-bar {
+  position: static;
+  flex: none;
+  margin: 4px 10px 6px;
+}
+
+.sidebar__selection-bar--trash {
+  position: sticky;
+  bottom: 4px;
+  left: auto;
+  right: auto;
+  flex: none;
+  margin: 6px 4px 2px;
 }
 
 .sidebar__selection-count {
@@ -473,27 +498,81 @@
 
 .sidebar__selection-action {
   display: inline-flex;
-  height: 22px;
+  height: 24px;
   flex: none;
   align-items: center;
   gap: 4px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: var(--r-xs);
   color: var(--blue);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out);
 }
 
-.sidebar__selection-action:hover {
+.sidebar__selection-action:hover:not(:disabled) {
   background: var(--fill-hover);
 }
 
+.sidebar__selection-action--danger {
+  color: var(--danger);
+}
+
+.sidebar__selection-action:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.sidebar__selection-more {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  color: var(--ink-2);
+}
+
 .sidebar__selection-clear {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   flex: none;
   color: var(--ink-3);
+}
+
+@container (max-width: 245px) {
+  .sidebar__selection-label {
+    display: none;
+  }
+
+  .sidebar__selection-action {
+    width: 26px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+.batch-menu__header {
+  padding: 5px 10px 4px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar__mobile-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.sidebar__mobile-select.is-active {
+  background: var(--blue-tint);
+}
+
+.sidebar__mobile-select:disabled {
+  opacity: 0.4;
 }
 
 .sidebar__drag-ghost {
@@ -580,9 +659,45 @@
 }
 
 .tree-row.is-multi-selected,
-.tree-row.is-multi-selected:hover {
+.tree-row.is-multi-selected:hover,
+.trash__item.is-multi-selected,
+.trash__item.is-multi-selected:hover {
   background: var(--block-selected);
+  box-shadow: inset 2.5px 0 0 var(--blue);
   color: var(--ink);
+}
+
+.tree-row__check {
+  position: relative;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin-right: 4px;
+  border: 1.5px solid var(--ink-4);
+  border-radius: 50%;
+  background: transparent;
+  transition: background var(--t-tap) var(--e-out), border-color var(--t-tap) var(--e-out);
+}
+
+.tree-row__check.is-checked {
+  border-color: var(--blue);
+  background: var(--blue);
+}
+
+.tree-row__check.is-checked::after {
+  position: absolute;
+  top: 2.5px;
+  left: 5px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 1.75px 1.75px 0;
+  transform: rotate(45deg);
+  content: "";
+}
+
+.trash__check {
+  margin-top: 2px;
 }
 
 .tree-row.is-dragging {
@@ -973,7 +1088,8 @@
 .trash-view { display: flex; min-height: 0; flex: 1; flex-direction: column; }
 .trash-view__search { flex: none; padding: 2px 8px 6px; }
 .trash-view__search .move-to__search { width: 100%; }
-.trash-view__list { flex: 1; min-height: 0; max-height: none; margin-top: 0; padding: 0 2px 8px; overflow-y: auto; }
+.trash-view__list { flex: 1; min-height: 0; max-height: none; margin-top: 0; padding: 0 2px 8px; overflow-y: auto; -webkit-user-select: none; user-select: none; }
+.trash-view__list.has-selection-bar { padding-bottom: 12px; }
 .trash-view .move-to__icon { font-size: 16px; }
 .trash-view .trash__item { align-items: flex-start; min-height: 42px; padding-top: 6px; padding-bottom: 6px; }
 .trash-view .trash__item .move-to__icon { margin-top: 1px; }

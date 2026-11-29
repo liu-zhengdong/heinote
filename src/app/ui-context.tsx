@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createId } from "../core/ids";
-import { CornerStack, ToastStack, type ToastMessage, type ToastTone } from "../components/Toast";
+import { CornerStack, ToastStack, type ToastAction, type ToastMessage, type ToastTone } from "../components/Toast";
 import type { GithubResult } from "../core/github-auth";
 import { SaveRecovery } from "../features/account/SaveRecovery";
 import { SyncIndicator } from "../features/account/SyncIndicator";
@@ -26,8 +26,12 @@ export interface MemoJumpTarget {
   nonce: number;
 }
 
+export interface ToastOptions {
+  action?: ToastAction;
+}
+
 export interface UiContextValue {
-  toast(message: string, tone?: ToastTone): void;
+  toast(message: string, tone?: ToastTone, options?: ToastOptions): void;
   quickFindOpen: boolean;
   setQuickFindOpen(open: boolean): void;
   drawerOpen: boolean;
@@ -140,8 +144,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
     );
   }, [accountSettingsOpen, adminOpen, drawerOpen, historyOpen, mobile, mobileEditing, peekPageId, quickFindOpen, sharePageId]);
 
-  const toast = useCallback((message: string, tone: ToastTone = "info") => {
-    setToasts((current) => [...current.slice(-2), { id: createId("toast"), message, tone }]);
+  const toast = useCallback((message: string, tone: ToastTone = "info", options?: ToastOptions) => {
+    setToasts((current) => [...current.slice(-2), { id: createId("toast"), message, tone, ...(options?.action ? { action: options.action } : {}) }]);
   }, []);
 
   const dismiss = useCallback((id: string) => {

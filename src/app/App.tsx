@@ -299,7 +299,7 @@ export function App() {
     } else {
       closeHistory();
     }
-    setDrawerOpen(false);
+    if (selectedPageId) setDrawerOpen(false);
     closePeek();
   }, [closeHistory, closePeek, selectedPageId, setDrawerOpen]);
 

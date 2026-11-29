@@ -121,13 +121,20 @@ export interface WorkspaceActionsValue {
   checkpointPage(pageId: string, summary: string): boolean;
   /** Archive (shelve) or unarchive a completed project page tree. */
   setPageShelved(pageId: string, shelved: boolean): void;
+  /** Archive (shelve) or unarchive multiple completed project page trees atomically. */
+  setPagesShelved(pageIds: readonly string[], shelved: boolean): { roots: string[]; totalAffected: number; skipped: number };
   /** To the trash. The page's block leaves its parent's body with it and is
    *  kept for a restore. */
   archivePage(pageId: string): void;
+  /** Move multiple page trees to the trash atomically. */
+  archivePages(pageIds: readonly string[]): { roots: string[]; totalAffected: number; skipped: number };
   /** Out of the trash, its row back where it was — and open, unless
    *  `select` is false. */
   restorePage(pageId: string, options?: { select?: boolean }): void;
+  /** Restore multiple trashed pages atomically. */
+  restorePages(pageIds: readonly string[], options?: { select?: boolean }): { restored: string[]; skipped: number };
   deletePage(pageId: string): Promise<void>;
+  deletePages(pageIds: readonly string[]): Promise<{ deletedRoots: string[]; totalAffected: number; failed: number; skipped: number }>;
   restoreVersion(pageId: string, version: PageVersion): void;
   /** The space a shared page lives in — its own, or its shared parent's —
    *  created (and the page tree carried into it) the first time. */
@@ -155,6 +162,7 @@ export interface WorkspaceActionsValue {
   canDeletePage(pageId: string): boolean;
   isFavorite(pageId: string): boolean;
   toggleFavorite(pageId: string): void;
+  setFavorites(pageIds: readonly string[], favorite: boolean): void;
   setPreference<K extends keyof WorkspacePreferences>(key: K, value: WorkspacePreferences[K]): void;
   /** ⌘Z and ⌘⇧Z: take back, or put back, this window's last change, and put
    *  the caret where it was. False when there is nothing to take back. */
@@ -901,6 +909,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setPreference("favorites", current.includes(pageId) ? current.filter((id) => id !== pageId) : [...current, pageId]);
   }, [document, setPreference]);
 
+  const setFavorites = useCallback((pageIds: readonly string[], favorite: boolean) => {
+    if (!pageIds.length) return;
+    const current = document?.state.preferences.favorites ?? [];
+    if (favorite) {
+      const seen = new Set(current);
+      const added = pageIds.filter((id) => !seen.has(id) && seen.add(id));
+      if (!added.length) return;
+      setPreference("favorites", [...current, ...added]);
+      return;
+    }
+    const removing = new Set(pageIds);
+    const next = current.filter((id) => !removing.has(id));
+    if (next.length === current.length) return;
+    setPreference("favorites", next);
+  }, [document, setPreference]);
+
   const saveNow = useCallback(async (): Promise<SyncStatus> => {
     if (!document) return "saved";
     try { await document.flush(); }
@@ -945,9 +969,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     commitPageOps,
     checkpointPage: pageOps.checkpointPage,
     setPageShelved: pageOps.setPageShelved,
+    setPagesShelved: pageOps.setPagesShelved,
     archivePage: pageOps.archivePage,
+    archivePages: pageOps.archivePages,
     restorePage: pageOps.restorePage,
+    restorePages: pageOps.restorePages,
     deletePage: pageOps.deletePage,
+    deletePages: pageOps.deletePages,
     restoreVersion: pageOps.restoreVersion,
     ensureShareSpace: spaceOps.ensureShareSpace,
     stopSharing: spaceOps.stopSharing,
@@ -962,6 +990,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     canDeletePage,
     isFavorite,
     toggleFavorite,
+    setFavorites,
     setPreference,
     undo: historyOps.undo,
     redo: historyOps.redo,
@@ -1006,9 +1035,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     commitPageOps,
     pageOps.checkpointPage,
     pageOps.setPageShelved,
+    pageOps.setPagesShelved,
     pageOps.archivePage,
+    pageOps.archivePages,
     pageOps.restorePage,
+    pageOps.restorePages,
     pageOps.deletePage,
+    pageOps.deletePages,
     pageOps.restoreVersion,
     spaceOps.ensureShareSpace,
     spaceOps.stopSharing,
@@ -1023,6 +1056,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     canDeletePage,
     isFavorite,
     toggleFavorite,
+    setFavorites,
     setPreference,
     historyOps.undo,
     historyOps.redo,
