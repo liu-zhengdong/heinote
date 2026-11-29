@@ -25,7 +25,7 @@ const FUNCTIONAL_SPECS = [
   "uc65-math-browser.test.ts",
   "uc67-tabs-split-browser.test.ts",
   "uc68-width-fullscreen-browser.test.ts",
-  "uc69-multiselect-browser.test.ts",
+  "uc70-multiselect-browser.test.ts",
   "account-avatar-browser.test.ts",
   "knowledge-bases-browser.test.ts",
   "import-browser.test.ts",

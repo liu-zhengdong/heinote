@@ -94,21 +94,25 @@ const views = [
 ] as const;
 
 async function expectToolbarLayout(toolbar: Locator) {
+  const mobile = (toolbar.page().viewportSize()?.width ?? 1280) < 560;
   await expect(toolbar).toBeVisible();
   await expect(toolbar).toContainText("笔记");
   await expect(toolbar.getByRole("button", { name: "Change sort order", exact: true })).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "Collapse all", exact: true })).toBeVisible();
-  await expect(toolbar.getByRole("button")).toHaveCount(2);
+  if (mobile) await expect(toolbar.getByRole("button", { name: "选择", exact: true })).toBeVisible();
+  await expect(toolbar.getByRole("button")).toHaveCount(mobile ? 3 : 2);
   const boxes = await toolbar.getByRole("button").evaluateAll((buttons) => buttons.map((button) => {
     const rect = button.getBoundingClientRect();
     return { x: rect.x, right: rect.right, y: rect.y, height: rect.height };
   }));
   const bar = await toolbar.boundingBox();
   expect(bar).not.toBeNull();
-  expect(boxes[0].x).toBeGreaterThanOrEqual(bar!.x);
-  expect(boxes[0].right).toBeLessThanOrEqual(boxes[1].x);
-  expect(boxes[1].right).toBeLessThanOrEqual(bar!.x + bar!.width);
-  expect(Math.abs(boxes[0].y - boxes[1].y)).toBeLessThanOrEqual(1);
+  for (let index = 0; index < boxes.length; index += 1) {
+    expect(boxes[index].x).toBeGreaterThanOrEqual(bar!.x);
+    expect(boxes[index].right).toBeLessThanOrEqual(bar!.x + bar!.width);
+    expect(Math.abs(boxes[index].y - boxes[0].y)).toBeLessThanOrEqual(1);
+    if (index > 0) expect(boxes[index - 1].right).toBeLessThanOrEqual(boxes[index].x);
+  }
   expect(await toolbar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 }
 

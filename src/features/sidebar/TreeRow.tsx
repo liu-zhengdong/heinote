@@ -5,7 +5,7 @@ import { Tooltip } from "../../components/Tooltip";
 import { pageName } from "../../core/block-tree";
 import { imeComposing } from "../../core/keyboard";
 import type { NotePage, SpaceMember } from "../../core/types";
-import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { ImportJobDto } from "../account/useImports";
 import { pageGlyph } from "../editor/block-registry";
 import type { PageTree } from "./tree";
@@ -94,6 +94,7 @@ export interface TreeActions {
   dragLeave(pageId: string): void;
   drop(target: TreeTarget, event: DragEvent<HTMLElement>): void;
   stepOrder(pageId: string, delta: -1 | 1): void;
+  navigateTree?(pageId: string, key: "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight", shiftKey: boolean): void;
 }
 
 export const TreeRow = memo(function TreeRow({
@@ -104,6 +105,7 @@ export const TreeRow = memo(function TreeRow({
   selected,
   pinned = false,
   multiSelected = false,
+  selectMode = false,
   renaming,
   menuOpen,
   editable,
@@ -125,6 +127,7 @@ export const TreeRow = memo(function TreeRow({
   selected: boolean;
   pinned?: boolean;
   multiSelected?: boolean;
+  selectMode?: boolean;
   renaming: boolean;
   menuOpen: boolean;
   editable: boolean;
@@ -143,7 +146,7 @@ export const TreeRow = memo(function TreeRow({
 }) {
   const label = pageName(page);
   const canDropInside = editable && page.kind === "document";
-  const canDrag = (movable || reorderable) && !renaming;
+  const canDrag = (movable || reorderable) && !renaming && !selectMode;
   return (
     <div
       className={[
@@ -160,6 +163,20 @@ export const TreeRow = memo(function TreeRow({
       data-page-id={page.id}
       data-multi-selected={multiSelected ? "true" : undefined}
       draggable={canDrag}
+      onMouseDown={(event) => {
+        // Prevent browser text selection on Shift/Cmd/Ctrl clicks across the row.
+        if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault();
+      }}
+      onClick={(event) => {
+        if (renaming) return;
+        const target = event.target as Element | null;
+        if (target?.closest(".tree-row__actions")) return;
+        if (selectMode || event.shiftKey || event.metaKey || event.ctrlKey) {
+          if (target?.closest(".tree-row__main")) return;
+          event.stopPropagation();
+          actions.select(page.id, event);
+        }
+      }}
       onDragStart={(event) => {
         if (!canDrag) {
           event.preventDefault();
@@ -183,9 +200,18 @@ export const TreeRow = memo(function TreeRow({
       }}
       onContextMenu={(event) => {
         event.preventDefault();
-        actions.openMenu(page.id, rectOf(event.currentTarget));
+        actions.openMenu(
+          page.id,
+          event.clientX === 0 && event.clientY === 0 ? rectOf(event.currentTarget) : pointRect(event.clientX, event.clientY),
+        );
       }}
     >
+      {selectMode ? (
+        <span
+          className={`tree-row__check ${multiSelected ? "is-checked" : ""}`}
+          aria-hidden="true"
+        />
+      ) : null}
       {/* Its mark, as in the page: its icon at rest, and — when it holds
           anything — the arrow that opens it under the pointer. No column is
           spent on an arrow, so each level is one step in. */}
@@ -196,8 +222,13 @@ export const TreeRow = memo(function TreeRow({
         aria-expanded={branch ? open : undefined}
         onClick={(event) => {
           event.stopPropagation();
-          if (branch) actions.toggle(page.id);
-          else actions.select(page.id, event);
+          if (selectMode || event.shiftKey || event.metaKey || event.ctrlKey) {
+            actions.select(page.id, event);
+          } else if (branch) {
+            actions.toggle(page.id);
+          } else {
+            actions.select(page.id, event);
+          }
         }}
       >
         <span className="tree-row__glyph" aria-hidden="true">{pageGlyph(page, 14)}</span>
@@ -239,15 +270,24 @@ export const TreeRow = memo(function TreeRow({
               actions.openInNewTab(page.id);
             }
           }}
-          onDoubleClick={() => { if (editable) actions.rename(page.id); }}
+          onDoubleClick={() => { if (editable && !selectMode) actions.rename(page.id); }}
           onKeyDown={(event) => {
-            if (!reorderable || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || imeComposing(event)) return;
-            if (event.key === "ArrowUp") {
-              event.preventDefault();
-              actions.stepOrder(page.id, -1);
-            } else if (event.key === "ArrowDown") {
-              event.preventDefault();
-              actions.stepOrder(page.id, 1);
+            if (imeComposing(event)) return;
+            if (reorderable && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                actions.stepOrder(page.id, -1);
+              } else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                actions.stepOrder(page.id, 1);
+              }
+              return;
+            }
+            if (!event.altKey && !event.ctrlKey && !event.metaKey && actions.navigateTree) {
+              if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                actions.navigateTree(page.id, event.key, event.shiftKey);
+              }
             }
           }}
         >
@@ -259,23 +299,25 @@ export const TreeRow = memo(function TreeRow({
 
       {people?.length ? <People members={people} me={me} /> : null}
 
-      <span className="tree-row__actions">
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={`Actions for ${label}`}
-          onClick={(event) => actions.openMenu(page.id, rectOf(event.currentTarget))}
-        >
-          <MoreHorizontal size={14} />
-        </button>
-        {editable && page.kind !== "app" ? (
-          <Tooltip label={page.kind === "database" ? "Add a row" : "Add a page inside"}>
-            <button type="button" className="icon-btn" aria-label={`New page inside ${label}`} onClick={() => actions.createInside(page.id)}>
-              <Plus size={14} />
-            </button>
-          </Tooltip>
-        ) : null}
-      </span>
+      {!selectMode ? (
+        <span className="tree-row__actions">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`Actions for ${label}`}
+            onClick={(event) => actions.openMenu(page.id, rectOf(event.currentTarget))}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+          {editable && page.kind !== "app" ? (
+            <Tooltip label={page.kind === "database" ? "Add a row" : "Add a page inside"}>
+              <button type="button" className="icon-btn" aria-label={`New page inside ${label}`} onClick={() => actions.createInside(page.id)}>
+                <Plus size={14} />
+              </button>
+            </Tooltip>
+          ) : null}
+        </span>
+      ) : null}
     </div>
   );
 });

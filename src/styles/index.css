@@ -789,6 +789,21 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+.toast__action {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 10px;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.toast__action:hover {
+  background: var(--fill-hover);
+}
+
 .toast__icon {
   display: grid;
   flex: none;
