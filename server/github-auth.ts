@@ -29,8 +29,8 @@ interface BoundRequest {
   expires: number;
 }
 type Flow = BoundRequest & (
-  { stage: "authorize"; purpose: "login" | "bind"; verifier: string; redirectUri: string; authRequest?: string }
-  | { stage: "signup"; profile: Profile; authRequest?: string }
+  { stage: "authorize"; purpose: "login" | "bind"; verifier: string; redirectUri: string; authRequest?: string; oauthRequest?: string }
+  | { stage: "signup"; profile: Profile; authRequest?: string; oauthRequest?: string }
 );
 
 class GithubFailure extends HttpError {
@@ -119,7 +119,8 @@ export function attachGithubAuth(app: Express, ctx: Context) {
     const verifier = secret();
     const redirectUri = new URL("/api/auth/github/callback", origin(req)).href;
     const authRequest = /^[\w-]{8,40}$/.test(String(req.query.auth_request ?? "")) ? String(req.query.auth_request) : undefined;
-    const state = remember({ stage: "authorize", purpose, verifier, redirectUri, authRequest, browserHash: hash(browser), sessionKey: session.key, userId: session.user?.id, expires: now() + lifetime });
+    const oauthRequest = /^[\w-]{8,64}$/.test(String(req.query.oauth_request ?? "")) ? String(req.query.oauth_request) : undefined;
+    const state = remember({ stage: "authorize", purpose, verifier, redirectUri, authRequest, oauthRequest, browserHash: hash(browser), sessionKey: session.key, userId: session.user?.id, expires: now() + lifetime });
     res.cookie(browserCookie, browser, { httpOnly: true, sameSite: "lax", secure: ctx.secure, maxAge: lifetime, path: "/api/auth/github" });
     const url = new URL(urls.authorize);
     url.search = new URLSearchParams({ client_id: settings.clientId, redirect_uri: redirectUri, state,
@@ -208,10 +209,17 @@ export function attachGithubAuth(app: Express, ctx: Context) {
       if (flow.purpose === "bind") { link(flow.userId!, user); res.redirect("/?github=linked"); return; }
       const account = loginAccount(user, false);
       if (!account) {
-        const ticket = remember({ stage: "signup", profile: user, authRequest: flow.authRequest, browserHash: flow.browserHash, sessionKey: flow.sessionKey, userId: flow.userId, expires: now() + lifetime });
-        res.redirect(`/?github_signup=${ticket}`); return;
+        const ticket = remember({ stage: "signup", profile: user, authRequest: flow.authRequest, oauthRequest: flow.oauthRequest, browserHash: flow.browserHash, sessionKey: flow.sessionKey, userId: flow.userId, expires: now() + lifetime });
+        const suffix = flow.oauthRequest ? `&oauth_request=${encodeURIComponent(flow.oauthRequest)}` : "";
+        res.redirect(`/?github_signup=${ticket}${suffix}`); return;
       }
-      ctx.establish(req, res, account.userId); res.redirect(flow.authRequest ? `/?auth_request=${encodeURIComponent(flow.authRequest)}` : "/");
+      ctx.establish(req, res, account.userId);
+      const target = flow.authRequest
+        ? `/?auth_request=${encodeURIComponent(flow.authRequest)}`
+        : flow.oauthRequest
+          ? `/?oauth_request=${encodeURIComponent(flow.oauthRequest)}`
+          : "/";
+      res.redirect(target);
     } catch (error) {
       if (!(error instanceof GithubFailure)) console.error("GitHub authentication failed:", error instanceof Error ? error.message : "unknown");
       res.redirect(`/?github=${error instanceof GithubFailure ? error.result : "unavailable"}`);

@@ -6,6 +6,7 @@ import { api, errorMessage } from "./api";
 import "./account.css";
 import { clearPrefetchedSpaces, prefetchSpaces } from "../../platform/http";
 import { AgentAuthRequest } from "./AgentAuthRequest";
+import { OAuthAuthorize } from "./OAuthAuthorize";
 import { GithubMark, GithubSignupChoice } from "./Github";
 
 export type SessionUser = Person & { siteRole: "admin" | "user" };
@@ -55,6 +56,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [githubOutcome, setGithubOutcome] = useState<GithubResult | null>(null);
   const [signupTicket, setSignupTicket] = useState<string | null>(null);
   const [authRequest, setAuthRequest] = useState<string | null>(null);
+  const [oauthRequest, setOauthRequest] = useState<string | null>(null);
   const parsedQuery = useRef(false);
   const prefetchedShell = useRef(false);
 
@@ -72,6 +74,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const params = new URLSearchParams(window.location.search);
     const request = params.get("auth_request");
     if (/^[\w-]{8,40}$/.test(request ?? "")) setAuthRequest(request);
+    const oauthReq = params.get("oauth_request");
+    if (/^[\w-]{8,64}$/.test(oauthReq ?? "")) setOauthRequest(oauthReq);
     const code = params.get("github");
     if (code && Object.hasOwn(githubMessages, code)) setGithubOutcome(code as GithubResult);
     const ticket = params.get("github_signup");
@@ -177,9 +181,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setAuthRequest(null);
   }, []);
 
+  const leaveOAuthRequest = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("oauth_request");
+    window.history.replaceState(null, "", url);
+    setOauthRequest(null);
+  }, []);
+
   if (session?.user) return (
     <SessionContext.Provider value={value}>
-      {authRequest ? <AgentAuthRequest requestId={authRequest} leave={leaveAuthRequest} /> : children}
+      {authRequest ? <AgentAuthRequest requestId={authRequest} leave={leaveAuthRequest} />
+        : oauthRequest ? <OAuthAuthorize requestId={oauthRequest} leave={leaveOAuthRequest} />
+        : children}
     </SessionContext.Provider>
   );
 
@@ -255,7 +268,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               </button>
             </form>
             {session.githubEnabled ? (
-              <a className="btn account-gate__github" href={authRequest ? `/api/auth/github?auth_request=${encodeURIComponent(authRequest)}` : "/api/auth/github"} aria-disabled={busy} tabIndex={busy ? -1 : undefined}
+              <a className="btn account-gate__github" href={authRequest ? `/api/auth/github?auth_request=${encodeURIComponent(authRequest)}` : oauthRequest ? `/api/auth/github?oauth_request=${encodeURIComponent(oauthRequest)}` : "/api/auth/github"} aria-disabled={busy} tabIndex={busy ? -1 : undefined}
                 onClick={(event) => { if (busy) event.preventDefault(); }}><GithubMark />使用 GitHub 登录</a>
             ) : null}
             </>

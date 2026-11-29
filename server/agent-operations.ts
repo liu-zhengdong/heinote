@@ -330,6 +330,37 @@ function proposalDto(row: Row) {
   };
 }
 
+export function submitPageOperations(store: Store, who: Actor, rawPageId: string, rawInput: unknown): Reply {
+  const pageId = identifier.parse(rawPageId);
+  return store.transaction<Reply>(() => {
+    const { scope, scopeName } = authorizedPage(store, who, pageId, true);
+    const input = commandSchema.parse(rawInput);
+    const requestId = `agent-ops:${input.requestId}`;
+    const digest = hash(JSON.stringify({ pageId, ...input }));
+    const cached = store.one("SELECT digest,result FROM requests WHERE user_id=? AND request_id=?", who.user.id, requestId);
+    if (cached) {
+      if (cached.digest !== digest) fail(409, "请求 ID 已用于其他操作。", "conflict");
+      return JSON.parse(String(cached.result)) as Reply;
+    }
+    store.collaboration.markRequest(input.requestId);
+    let reply: Reply;
+    if (input.mode === "suggest") {
+      const basis = execute(store, who, pageId, scopeName, scope, input, true) as { baseRevision: string; generation: string };
+      const proposalId = id(); const createdAt = new Date().toISOString();
+      const { siteRole: _siteRole, ...author } = who.user;
+      const snapshot = { ...author, ...(who.displayName ? { displayName: who.displayName } : {}), ...(who.avatar ? { avatarUrl: who.avatar } : {}) };
+      store.db.prepare("INSERT INTO collaboration_proposals VALUES(?,?,?,?,?,?,?,?,?,?)").run(proposalId, scope, pageId, basis.generation, basis.baseRevision, JSON.stringify(input.operations), who.user.id, JSON.stringify(snapshot), "pending", createdAt);
+      const pageTitle = store.page(who, pageId).page.title ?? "";
+      recordTokenEvent(store.db, who.tokenId, { action: "propose", pageId, pageTitle, versionId: proposalId });
+      reply = { status: 201, body: proposalDto(store.one("SELECT * FROM collaboration_proposals WHERE id=?", proposalId)!) };
+    } else {
+      reply = { status: 200, body: execute(store, who, pageId, scopeName, scope, input, false) };
+    }
+    store.saveRequest(who.user.id, requestId, digest, reply);
+    return reply;
+  });
+}
+
 /** Register the Agent command and human review routes before the API catchall. */
 export function attachAgentOperations(app: Express, store: Store, actor: (req: Request) => Actor): void {
   store.db.exec(`CREATE TABLE IF NOT EXISTS collaboration_proposals(
@@ -341,34 +372,8 @@ export function attachAgentOperations(app: Express, store: Store, actor: (req: R
   CREATE INDEX IF NOT EXISTS collaboration_proposals_page ON collaboration_proposals(scope,page_id,created_at);`);
 
   app.post("/api/v1/pages/:id/operations", (req, res) => {
-    const who = actor(req); const pageId = identifier.parse(req.params.id);
-    const result = store.transaction<Reply>(() => {
-      const { scope, scopeName } = authorizedPage(store, who, pageId, true);
-      const input = commandSchema.parse(req.body);
-      const requestId = `agent-ops:${input.requestId}`;
-      const digest = hash(JSON.stringify({ pageId, ...input }));
-      const cached = store.one("SELECT digest,result FROM requests WHERE user_id=? AND request_id=?", who.user.id, requestId);
-      if (cached) {
-        if (cached.digest !== digest) fail(409, "请求 ID 已用于其他操作。", "conflict");
-        return JSON.parse(String(cached.result)) as Reply;
-      }
-      store.collaboration.markRequest(input.requestId);
-      let reply: Reply;
-      if (input.mode === "suggest") {
-        const basis = execute(store, who, pageId, scopeName, scope, input, true) as { baseRevision: string; generation: string };
-        const proposalId = id(); const createdAt = new Date().toISOString();
-        const { siteRole: _siteRole, ...author } = who.user;
-        const snapshot = { ...author, ...(who.displayName ? { displayName: who.displayName } : {}), ...(who.avatar ? { avatarUrl: who.avatar } : {}) };
-        store.db.prepare("INSERT INTO collaboration_proposals VALUES(?,?,?,?,?,?,?,?,?,?)").run(proposalId, scope, pageId, basis.generation, basis.baseRevision, JSON.stringify(input.operations), who.user.id, JSON.stringify(snapshot), "pending", createdAt);
-        const pageTitle = store.page(who, pageId).page.title ?? "";
-        recordTokenEvent(store.db, who.tokenId, { action: "propose", pageId, pageTitle, versionId: proposalId });
-        reply = { status: 201, body: proposalDto(store.one("SELECT * FROM collaboration_proposals WHERE id=?", proposalId)!) };
-      } else {
-        reply = { status: 200, body: execute(store, who, pageId, scopeName, scope, input, false) };
-      }
-      store.saveRequest(who.user.id, requestId, digest, reply);
-      return reply;
-    });
+    const who = actor(req);
+    const result = submitPageOperations(store, who, String(req.params.id), req.body);
     res.status(result.status).json(result.body);
   });
 

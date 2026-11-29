@@ -601,3 +601,36 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 - `GET /api/auth/requests`：当前用户自己的 pending 列表（已绑定且未过期）。
 
 批准后令牌立即生效。请求不过期时同一 Agent 可重复申请，不会拿到已有令牌；用户随时在设置里撤销。`verificationUrl` 即批准凭据，转发等于让渡批准权。
+
+## 远程 MCP 接口（Streamable HTTP + OAuth 2.1）
+
+小黑笔记在同源 `/mcp` 路径提供远程 MCP（Streamable HTTP，JSON-RPC 2.0）接口，支持标准的 OAuth 2.1 授权发现与无手动配置接入，也可直接携带静态 `notes_...` Bearer 令牌访问。
+
+### 发现与 OAuth 2.1 端点
+
+- **MCP 端点**：`POST /mcp`（JSON-RPC 请求与批量请求；纯通知返回 `202`），`DELETE /mcp` 返回 `204`，`GET /mcp` 返回 `405`；未带凭据时返回 `401` 与 `WWW-Authenticate` 指示元信息路径。
+- **受保护资源元数据（RFC 9728）**：`GET /.well-known/oauth-protected-resource` 与 `GET /.well-known/oauth-protected-resource/mcp`。
+- **授权服务器元数据（RFC 8414）**：`GET /.well-known/oauth-authorization-server` 与 `GET /.well-known/openid-configuration`。
+- **客户端注册**：`POST /oauth/register`（RFC 7591 动态客户端注册，允许 HTTPS 回调与 `localhost`/`127.0.0.1` 回环回调），并支持基于 HTTPS URL 的 CIMD（Client ID Metadata Documents）。
+- **授权、换票与撤销**：`GET /oauth/authorize`（强制 PKCE `S256`；在浏览器跳转 `/?oauth_request=<id>` 供已登录用户选择「只读」或「读写」后批准）→ `POST /oauth/token`（支持 `authorization_code` 与 `refresh_token` 轮换，授权码重放自动吊销关联会话）→ `POST /oauth/revoke`（RFC 7009）。
+
+### 令牌统一与资源隔离
+
+- OAuth 2.1 签发的 `access_token`（`notes_mcp_` 前缀，有效期 24 小时，`refresh_token` 有效期 90 天）写入现有 `tokens` 表，并在「设置 → Agent 令牌」中统一展示署名、写操作审计与撤销；Refresh 轮换保持同一 `token_id`。
+- 遵循 RFC 8707 资源隔离：OAuth 2.1 签发的令牌仅可调用 `/mcp`，直接调用 `/api/v1/*` 返回 `403`；账号面板签发的静态 `notes_...` 令牌同时兼容 `/api/v1/*` 与 `/mcp`。
+
+### 收敛工具列表
+
+`read` 令牌仅在 `tools/list` 暴露以下前 5 个只读工具，`write` 令牌返回全部 9 个工具：
+
+| 工具名 | 权限 | 用途 |
+| --- | --- | --- |
+| `search` | 只读 | 在个人空间与可见知识库中搜索页面、数据库与闪念 |
+| `list_pages` | 只读 | 列出可见空间及页面目录树摘要 |
+| `read_page` | 只读 | 读取文档 Markdown 与子页、数据库字段与视图、或闪念详情 |
+| `query_database` | 只读 | 按视图、筛选与排序查询数据库条目摘要 |
+| `list_memos` | 只读 | 列出或搜索个人空间闪念流与标签树 |
+| `create_page` | 读写 | 使用 Markdown 新建文档页面 |
+| `edit_page` | 读写 | 追加（支持 `mode: "suggest"` 提交可审核提案）、整页替换（自动检查点）或重命名 |
+| `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
+| `save_database_row` | 读写 | 新增或更新数据库条目与属性值 |

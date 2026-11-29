@@ -1,0 +1,791 @@
+import type { Express, Request, Response } from "express";
+import { z } from "zod";
+import { pageName } from "../src/core/block-tree.ts";
+import { inTrash, isShelved } from "../src/core/page-tree.ts";
+import type { NotePage } from "../src/core/types.ts";
+import { createDatabaseRow, getDatabaseSummary, queryDatabaseRows, updateDatabaseRow } from "./agent-databases.ts";
+import { submitPageOperations } from "./agent-operations.ts";
+import { createDocumentPage, exportPageMarkdown, patchDocumentPage } from "./agent-pages.ts";
+import { searchPages } from "./agent-search.ts";
+import { importCommitting } from "./import.ts";
+import { createPersonalMemo, getPersonalMemoTags, listPersonalMemos, readPersonalMemo, updatePersonalMemo } from "./memos.ts";
+import { activePage, externalScope } from "./mutation.ts";
+import { HttpError, fail, id, type Actor, type Store } from "./store.ts";
+
+const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
+const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
+
+type JsonRpcId = string | number | null;
+type JsonRpcRequest = {
+  jsonrpc: "2.0";
+  id?: JsonRpcId;
+  method: string;
+  params?: Record<string, unknown>;
+};
+
+const jsonRpcItemSchema = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.string(), z.number(), z.null()]).optional(),
+  method: z.string().min(1),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+const rpcError = (reqId: JsonRpcId, code: number, message: string, data?: unknown) => ({
+  jsonrpc: "2.0" as const,
+  id: reqId,
+  error: { code, message, ...(data !== undefined ? { data } : {}) },
+});
+
+const rpcResult = (reqId: JsonRpcId, result: unknown) => ({
+  jsonrpc: "2.0" as const,
+  id: reqId,
+  result,
+});
+
+const toolTextResult = (payload: unknown, isError = false) => ({
+  content: [{ type: "text" as const, text: typeof payload === "string" ? payload : JSON.stringify(payload, null, 2) }],
+  ...(isError ? { isError: true } : {}),
+});
+
+type ToolDefinition = {
+  name: string;
+  description: string;
+  readOnly: boolean;
+  annotations: {
+    readOnlyHint: boolean;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+  };
+  inputSchema: Record<string, unknown>;
+  execute: (store: Store, who: Actor, args: Record<string, unknown>) => unknown;
+};
+
+const readOnlyAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const searchArgsSchema = z.object({
+  query: z.string().trim().min(1, "请提供搜索关键词 query。").max(500),
+  space: z.string().min(1).max(256).optional(),
+  includeArchived: z.union([z.boolean(), z.enum(["true", "false", "only"])]).optional(),
+  limit: z.number().int().min(1).max(100).default(12),
+  offset: z.number().int().min(0).default(0),
+}).strict();
+
+const listPagesArgsSchema = z.object({
+  space: z.string().min(1).max(256).optional(),
+  parentId: z.string().min(1).max(256).optional(),
+  includeArchived: z.boolean().default(false),
+  limit: z.number().int().min(1).max(200).default(50),
+}).strict();
+
+const readPageArgsSchema = z.object({
+  pageId: z.string().min(1).max(256),
+}).strict();
+
+const queryDatabaseArgsSchema = z.object({
+  databaseId: z.string().min(1).max(256),
+  viewId: z.string().min(1).max(256).optional(),
+  filters: z.array(z.unknown()).optional(),
+  sorts: z.array(z.object({ property_id: z.string().min(1), direction: z.enum(["asc", "desc"]) }).strict()).optional(),
+  query: z.string().max(500).optional(),
+  limit: z.number().int().min(1).max(100).default(30),
+  offset: z.number().int().min(0).default(0),
+}).strict();
+
+const listMemosArgsSchema = z.object({
+  filter: z.enum(["all", "pinned", "commented", "untagged", "trashed"]).default("all"),
+  tag: z.string().max(100).optional(),
+  query: z.string().max(500).optional(),
+  limit: z.number().int().min(1).max(50).default(20),
+  cursor: z.string().max(256).optional(),
+  includeTags: z.boolean().default(false),
+}).strict();
+
+const createPageArgsSchema = z.object({
+  title: z.string().max(500),
+  markdown: z.string().max(100000).optional(),
+  parentId: z.string().min(1).max(256).optional(),
+  spaceId: z.string().min(1).max(256).optional(),
+}).strict();
+
+const editPageArgsSchema = z.object({
+  pageId: z.string().min(1).max(256),
+  action: z.enum(["append", "replace", "rename"]),
+  markdown: z.string().max(100000).optional(),
+  title: z.string().max(500).optional(),
+  mode: z.enum(["apply", "suggest"]).default("apply"),
+  baseRevision: z.string().min(1).max(100).optional(),
+}).strict();
+
+const saveMemoArgsSchema = z.object({
+  memoId: z.string().min(1).max(256).optional(),
+  parentId: z.string().min(1).max(256).optional(),
+  markdown: z.string().max(100000).optional(),
+  pinned: z.boolean().optional(),
+}).strict();
+
+const saveDatabaseRowArgsSchema = z.object({
+  databaseId: z.string().min(1).max(256),
+  rowId: z.string().min(1).max(256).optional(),
+  title: z.string().max(500).optional(),
+  properties: z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()])), z.null()])).optional(),
+  markdown: z.string().max(100000).optional(),
+  baseRevision: z.string().min(1).max(100).optional(),
+}).strict();
+
+function resolveScopeOf(pages: Record<string, NotePage>, page: NotePage, userId: string): string {
+  let current = page;
+  const seen = new Set<string>();
+  while (!current.share_space_id && current.parent_id && !seen.has(current.id)) {
+    seen.add(current.id);
+    const parent = pages[current.parent_id];
+    if (!parent) break;
+    current = parent;
+  }
+  return current.share_space_id ?? `user:${userId}`;
+}
+
+const TOOLS: ToolDefinition[] = [
+  {
+    name: "search",
+    description: "在个人空间与可见团队知识库中按关键词搜索页面、数据库和闪念，返回标题、空间、路径面包屑和命中摘要。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "搜索关键词（支持标题、正文与 #标签）" },
+        space: { type: "string", description: "可选：限定空间（'personal' 或团队空间 ID）" },
+        includeArchived: {
+          oneOf: [{ type: "boolean" }, { type: "string", enum: ["true", "false", "only"] }],
+          description: "是否包含已归档页面/知识库（默认 false）",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 12 },
+        offset: { type: "integer", minimum: 0, default: 0 },
+      },
+      required: ["query"],
+    },
+    execute(store, who, rawArgs) {
+      const input = searchArgsSchema.parse(rawArgs);
+      return searchPages(store, who, {
+        q: input.query,
+        space: input.space,
+        includeArchived: input.includeArchived,
+        limit: input.limit,
+        offset: input.offset,
+      });
+    },
+  },
+  {
+    name: "list_pages",
+    description: "列出可见空间列表及页面目录树摘要（支持按空间或父页面展开，默认排除回收站和已归档内容）。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        space: { type: "string", description: "可选：'personal' 或空间 ID" },
+        parentId: { type: "string", description: "可选：仅列出指定父页面的直接子页面" },
+        includeArchived: { type: "boolean", default: false },
+        limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = listPagesArgsSchema.parse(rawArgs);
+      const wanted = input.space !== undefined
+        ? store.scope(who, input.space === "personal" ? "personal" : input.space)
+        : undefined;
+      if (input.parentId) store.page(who, input.parentId);
+
+      const spaceRows = store.all(
+        "SELECT s.id, s.name FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=? ORDER BY s.name",
+        who.user.id,
+      );
+      const spaceNames = new Map<string, string>();
+      const spaces: Array<{ id: string; name: string; kind: "personal" | "shared" | "knowledge_base"; archived?: boolean }> = [
+        { id: "personal", name: "个人空间", kind: "personal" },
+      ];
+      for (const row of spaceRows) {
+        const sid = String(row.id);
+        const sname = String(row.name);
+        spaceNames.set(sid, sname);
+        const kb = store.knowledgeBases.get(sid);
+        spaces.push({
+          id: sid,
+          name: sname,
+          kind: kb ? "knowledge_base" : "shared",
+          ...(kb?.archived ? { archived: true } : {}),
+        });
+      }
+
+      const pages = store.projectScopes(who, ["pages"], wanted).pages;
+      const childCounts = new Map<string, number>();
+      for (const page of Object.values(pages)) {
+        if (page.kind === "memo" || inTrash(pages, page.id)) continue;
+        if (page.parent_id) childCounts.set(page.parent_id, (childCounts.get(page.parent_id) ?? 0) + 1);
+      }
+
+      const matched: Array<{
+        id: string;
+        title: string;
+        kind: NotePage["kind"];
+        parentId: string | null;
+        spaceId: string;
+        space: string;
+        updatedAt: string;
+        archived?: boolean;
+        childCount: number;
+      }> = [];
+
+      for (const page of Object.values(pages)) {
+        if (page.kind === "memo" || inTrash(pages, page.id)) continue;
+        const scope = resolveScopeOf(pages, page, who.user.id);
+        if (wanted && scope !== wanted) continue;
+        if (input.parentId !== undefined && page.parent_id !== input.parentId) continue;
+        const library = store.knowledgeBases.get(scope);
+        const archived = isShelved(pages, page.id) || Boolean(library?.archived);
+        if (!input.includeArchived && archived) continue;
+
+        const spaceId = scope.startsWith("user:") ? "personal" : scope;
+        matched.push({
+          id: page.id,
+          title: pageName(page),
+          kind: page.kind,
+          parentId: page.parent_id ?? null,
+          spaceId,
+          space: spaceId === "personal" ? "个人空间" : (spaceNames.get(spaceId) ?? spaceId),
+          updatedAt: page.updated_at,
+          ...(archived ? { archived: true } : {}),
+          childCount: childCounts.get(page.id) ?? 0,
+        });
+      }
+
+      matched.sort((a, b) => {
+        const rootDiff = (a.parentId === null ? 0 : 1) - (b.parentId === null ? 0 : 1);
+        return rootDiff || b.updatedAt.localeCompare(a.updatedAt);
+      });
+
+      const items = matched.slice(0, input.limit);
+      return {
+        spaces,
+        pages: items,
+        total: matched.length,
+        truncated: matched.length > items.length,
+      };
+    },
+  },
+  {
+    name: "read_page",
+    description: "读取指定页面内容：文档页返回 Markdown 正文、修订号与直接子页面；数据库页返回字段定义与视图结构；闪念返回正文与批注。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: { type: "string", description: "页面 ID" },
+      },
+      required: ["pageId"],
+    },
+    execute(store, who, rawArgs) {
+      const { pageId } = readPageArgsSchema.parse(rawArgs);
+      const { page, scope } = store.page(who, pageId);
+      if (page.kind === "database") {
+        return getDatabaseSummary(store, who, pageId);
+      }
+      if (page.kind === "memo") {
+        return { kind: "memo", ...readPersonalMemo(store, who, pageId) };
+      }
+      if (page.kind === "app") {
+        return {
+          id: page.id,
+          title: page.title,
+          kind: "app",
+          scope,
+          spaceId: externalScope(scope),
+          parentId: page.parent_id ?? null,
+          revision: store.revision(scope, pageId),
+          hasEnabled: Boolean(page.app?.enabled),
+          hasDraft: Boolean(page.app?.draft),
+          databases: page.app?.databases ?? [],
+        };
+      }
+      const md = exportPageMarkdown(store, who, pageId);
+      const childRows = store.all(
+        "SELECT id, value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?",
+        scope,
+        pageId,
+      );
+      const children: Array<{ id: string; title: string; kind: string }> = [];
+      for (const row of childRows) {
+        const val = JSON.parse(String(row.value)) as NotePage;
+        if (val.archived || val.purging || val.kind === "memo") continue;
+        children.push({ id: String(row.id), title: pageName(val), kind: val.kind });
+      }
+      return {
+        ...md,
+        kind: page.kind,
+        spaceId: externalScope(scope),
+        parentId: page.parent_id ?? null,
+        children,
+      };
+    },
+  },
+  {
+    name: "query_database",
+    description: "按视图、筛选条件、排序与标题关键词查询数据库条目，返回精简的条目标题与属性值映射。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        databaseId: { type: "string", description: "数据库页面 ID" },
+        viewId: { type: "string", description: "可选：视图 ID，默认第一个视图" },
+        filters: { type: "array", description: "可选：筛选条件列表，结构同 HTTP API" },
+        sorts: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              property_id: { type: "string" },
+              direction: { type: "string", enum: ["asc", "desc"] },
+            },
+            required: ["property_id", "direction"],
+          },
+        },
+        query: { type: "string", description: "可选：按条目标题搜索" },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 30 },
+        offset: { type: "integer", minimum: 0, default: 0 },
+      },
+      required: ["databaseId"],
+    },
+    execute(store, who, rawArgs) {
+      const input = queryDatabaseArgsSchema.parse(rawArgs);
+      const result = queryDatabaseRows(store, who, input.databaseId, {
+        ...(input.viewId !== undefined ? { viewId: input.viewId } : {}),
+        ...(input.filters !== undefined ? { filters: input.filters } : {}),
+        ...(input.sorts !== undefined ? { sorts: input.sorts } : {}),
+        ...(input.query !== undefined ? { query: input.query } : {}),
+        limit: input.limit,
+        offset: input.offset,
+      });
+      return {
+        databaseId: result.databaseId,
+        revision: result.revision,
+        rows: result.rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          revision: row.revision,
+          values: row.values,
+          updatedAt: row.page.updated_at,
+        })),
+        total: result.total,
+        hasMore: result.hasMore,
+        nextOffset: result.nextOffset,
+      };
+    },
+  },
+  {
+    name: "list_memos",
+    description: "列出或按标签/关键词查询个人空间的闪念流（Memos）及批注。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        filter: { type: "string", enum: ["all", "pinned", "commented", "untagged", "trashed"], default: "all" },
+        tag: { type: "string", description: "可选：按 #标签 过滤（含子标签）" },
+        query: { type: "string", description: "可选：按正文或标签关键词搜索" },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
+        cursor: { type: "string", description: "可选：分页游标 nextCursor" },
+        includeTags: { type: "boolean", default: false, description: "是否附带分级标签树" },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = listMemosArgsSchema.parse(rawArgs);
+      const list = listPersonalMemos(store, who, {
+        filter: input.filter,
+        tag: input.tag,
+        q: input.query,
+        limit: input.limit,
+        cursor: input.cursor,
+      });
+      return {
+        memos: list.memos.map((memo) => ({
+          id: memo.id,
+          markdown: memo.markdown,
+          summary: memo.summary,
+          tags: memo.tags,
+          pinned: memo.pinned,
+          comments: memo.comments.map((c) => ({
+            id: c.id,
+            markdown: c.markdown,
+            createdAt: c.createdAt,
+          })),
+          createdAt: memo.createdAt,
+          updatedAt: memo.updatedAt,
+        })),
+        counts: list.counts,
+        hasMore: list.hasMore,
+        nextCursor: list.nextCursor,
+        ...(input.includeTags ? { tags: getPersonalMemoTags(store, who) } : {}),
+      };
+    },
+  },
+  {
+    name: "create_page",
+    description: "在个人空间、指定父页面或团队知识库中用 Markdown 创建一篇新文档页面。",
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "页面标题" },
+        markdown: { type: "string", description: "可选：Markdown 格式正文" },
+        parentId: { type: "string", description: "可选：父文档页面 ID（新页面将挂在其下并在末尾插入链接块）" },
+        spaceId: { type: "string", description: "可选：目标团队知识库或空间 ID" },
+      },
+      required: ["title"],
+    },
+    execute(store, who, rawArgs) {
+      const input = createPageArgsSchema.parse(rawArgs);
+      const dto = createDocumentPage(store, who, {
+        title: input.title,
+        ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+        ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
+        ...(input.spaceId !== undefined ? { spaceId: input.spaceId } : {}),
+      });
+      return {
+        id: dto.id,
+        title: dto.title,
+        scope: dto.collaboration?.scope ?? "personal",
+        parentId: dto.page.parent_id ?? null,
+        revision: dto.revision,
+      };
+    },
+  },
+  {
+    name: "edit_page",
+    description: "编辑已有文档页面：向末尾追加 Markdown（支持直接写入或 mode=suggest 生成可审核提案）、整页替换（自动保存历史检查点）或重命名标题。",
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: { type: "string", description: "目标文档页面 ID" },
+        action: { type: "string", enum: ["append", "replace", "rename"], description: "编辑方式" },
+        markdown: { type: "string", description: "append 或 replace 时提供的 Markdown 正文" },
+        title: { type: "string", description: "rename 或 replace 时的新标题" },
+        mode: { type: "string", enum: ["apply", "suggest"], default: "apply", description: "append 支持 suggest（保存为待用户审核的提案）" },
+        baseRevision: { type: "string", description: "可选：若提供则用于并发冲突检查" },
+      },
+      required: ["pageId", "action"],
+    },
+    execute(store, who, rawArgs) {
+      const input = editPageArgsSchema.parse(rawArgs);
+      if (input.action === "append") {
+        if (!input.markdown || !input.markdown.trim()) {
+          fail(400, "append 操作必须提供非空 markdown。", "bad_request");
+        }
+        const found = store.page(who, input.pageId);
+        if (found.page.kind !== "document") fail(400, "只有文档页面支持正文编辑。", "bad_request");
+        const snapshot = store.collaboration.snapshot(who, externalScope(found.scope), input.pageId);
+        const reply = submitPageOperations(store, who, input.pageId, {
+          requestId: `mcp_${id()}`,
+          epoch: snapshot.epoch,
+          baseRevision: input.baseRevision ?? snapshot.revision,
+          mode: input.mode,
+          operations: [{ type: "insert_blocks", markdown: input.markdown }],
+        });
+        const body = reply.body as Record<string, unknown>;
+        if (input.mode === "suggest") {
+          return {
+            proposalId: body.id,
+            status: body.status,
+            pageId: body.pageId,
+            baseRevision: body.baseRevision,
+          };
+        }
+        const collab = body.collaboration as { revision?: string } | undefined;
+        return {
+          id: body.id,
+          title: body.title,
+          revision: collab?.revision ?? body.revision,
+        };
+      }
+
+      if (input.mode === "suggest") {
+        fail(400, `${input.action} 暂不支持提案模式（mode=suggest），请使用 action=append。`, "bad_request");
+      }
+      const found = store.page(who, input.pageId);
+      const currentRev = store.revision(found.scope, input.pageId);
+      const baseRevision = input.baseRevision ?? currentRev;
+
+      if (input.action === "replace") {
+        if (input.markdown === undefined) fail(400, "replace 操作必须提供 markdown。", "bad_request");
+        const dto = patchDocumentPage(store, who, input.pageId, {
+          baseRevision,
+          markdown: input.markdown,
+          ...(input.title !== undefined ? { title: input.title } : {}),
+        });
+        return { id: dto.id, title: dto.title, revision: dto.revision };
+      }
+
+      // rename
+      if (input.title === undefined) fail(400, "rename 操作必须提供 title。", "bad_request");
+      const dto = patchDocumentPage(store, who, input.pageId, {
+        baseRevision,
+        title: input.title,
+      });
+      return { id: dto.id, title: dto.title, revision: dto.revision };
+    },
+  },
+  {
+    name: "save_memo",
+    description: "保存个人空间闪念：创建新闪念、为已有闪念追加批注（传 parentId），或更新已有闪念（传 memoId）。支持 #标签。",
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        memoId: { type: "string", description: "可选：传入则更新已有闪念或批注" },
+        parentId: { type: "string", description: "可选：新建批注时传入父闪念 ID" },
+        markdown: { type: "string", description: "闪念 Markdown 正文（可包含 #标签）" },
+        pinned: { type: "boolean", description: "可选：是否置顶（仅顶层闪念支持）" },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = saveMemoArgsSchema.parse(rawArgs);
+      if (input.memoId) {
+        const updated = updatePersonalMemo(store, who, input.memoId, {
+          ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+          ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+        });
+        return {
+          id: updated.id,
+          parentId: updated.parentId,
+          markdown: updated.markdown,
+          tags: updated.tags,
+          ...("pinned" in updated ? { pinned: updated.pinned } : {}),
+          updatedAt: updated.updatedAt,
+        };
+      }
+      const created = createPersonalMemo(store, who, {
+        ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
+        ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+        ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+      });
+      return {
+        id: created.id,
+        parentId: created.parentId,
+        markdown: created.markdown,
+        tags: created.tags,
+        ...("pinned" in created ? { pinned: created.pinned } : {}),
+        createdAt: created.createdAt,
+      };
+    },
+  },
+  {
+    name: "save_database_row",
+    description: "在指定数据库中新增一条条目（省略 rowId）或更新已有条目的标题与属性值（传入 rowId）。",
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        databaseId: { type: "string", description: "目标数据库页面 ID" },
+        rowId: { type: "string", description: "可选：传入则更新已有条目，否则新建条目" },
+        title: { type: "string", description: "条目标题" },
+        properties: { type: "object", description: "属性值映射（按属性 ID）" },
+        markdown: { type: "string", description: "可选：仅新建条目时可附带 Markdown 正文" },
+        baseRevision: { type: "string", description: "可选：更新条目时可指定期望的行 revision" },
+      },
+      required: ["databaseId"],
+    },
+    execute(store, who, rawArgs) {
+      const input = saveDatabaseRowArgsSchema.parse(rawArgs);
+      const dbSummary = getDatabaseSummary(store, who, input.databaseId);
+      if (!input.rowId) {
+        const dto = createDatabaseRow(store, who, input.databaseId, {
+          requestId: `mcp_${id()}`,
+          baseRevision: dbSummary.revision,
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.properties !== undefined ? { properties: input.properties } : {}),
+          ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+        });
+        return { id: dto.id, title: dto.title, revision: dto.revision, values: dto.values };
+      }
+
+      if (input.markdown !== undefined) {
+        fail(400, "更新已有数据库条目的正文请使用 edit_page；save_database_row 更新条目时仅支持 title 与 properties。", "bad_request");
+      }
+      const currentRow = activePage(store, who, input.rowId, true);
+      const rowRev = input.baseRevision ?? store.revision(currentRow.scope, input.rowId);
+      const dto = updateDatabaseRow(store, who, input.databaseId, input.rowId, {
+        requestId: `mcp_${id()}`,
+        databaseRevision: dbSummary.revision,
+        baseRevision: rowRev,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.properties !== undefined ? { properties: input.properties } : {}),
+      });
+      return { id: dto.id, title: dto.title, revision: dto.revision, values: dto.values };
+    },
+  },
+];
+
+const TOOL_MAP = new Map<string, ToolDefinition>(TOOLS.map((tool) => [tool.name, tool]));
+
+export interface AttachMcpOptions {
+  store: Store;
+  authenticateMcp: (req: Request, res: Response) => Actor | null;
+  packageMeta: { name: string; version: string };
+}
+
+export function attachMcp(app: Express, options: AttachMcpOptions): void {
+  const { store, authenticateMcp, packageMeta } = options;
+
+  app.get("/mcp", (req, res) => {
+    const who = authenticateMcp(req, res);
+    if (!who) return;
+    res.status(405).setHeader("Allow", "POST, DELETE, OPTIONS").json({
+      error: "请使用 POST /mcp 发送 JSON-RPC 请求。",
+      code: "method_not_allowed",
+    });
+  });
+
+  app.delete("/mcp", (req, res) => {
+    const who = authenticateMcp(req, res);
+    if (!who) return;
+    res.status(204).end();
+  });
+
+  const handleRequest = (who: Actor, item: unknown): Record<string, unknown> | null => {
+    const parsed = jsonRpcItemSchema.safeParse(item);
+    const rawId = item && typeof item === "object" && "id" in item && (typeof item.id === "string" || typeof item.id === "number" || item.id === null)
+      ? item.id
+      : null;
+
+    if (!parsed.success) {
+      return rpcError(rawId, -32600, "Invalid Request");
+    }
+
+    const req: JsonRpcRequest = parsed.data;
+    const isNotification = req.id === undefined;
+
+    if (req.method === "notifications/initialized" || req.method === "notifications/cancelled" || isNotification) {
+      return null;
+    }
+
+    const reqId = req.id!;
+    const params = req.params ?? {};
+
+    if (req.method === "initialize") {
+      const requestedVersion = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+      const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requestedVersion)
+        ? requestedVersion
+        : DEFAULT_PROTOCOL_VERSION;
+      return rpcResult(reqId, {
+        protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: {
+          name: packageMeta.name || "heinote",
+          version: packageMeta.version || "0.0.0",
+        },
+        instructions: "小黑笔记 (HeiNote) 远程 MCP 服务。先用 search 或 list_pages 查找页面，用 read_page 读取正文或数据库结构，再按需创建或编辑。",
+      });
+    }
+
+    if (req.method === "ping") {
+      return rpcResult(reqId, {});
+    }
+
+    if (req.method === "tools/list") {
+      const canWrite = who.tokenAccess !== "read";
+      const visible = TOOLS.filter((tool) => canWrite || tool.readOnly).map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: tool.annotations,
+      }));
+      return rpcResult(reqId, { tools: visible });
+    }
+
+    if (req.method === "tools/call") {
+      const name = typeof params.name === "string" ? params.name : "";
+      const tool = TOOL_MAP.get(name);
+      if (!tool) {
+        return rpcError(reqId, -32602, `未知工具: ${name}`);
+      }
+      const args = params.arguments === undefined
+        ? {}
+        : (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments))
+          ? (params.arguments as Record<string, unknown>)
+          : null;
+      if (!args) {
+        return rpcError(reqId, -32602, "tools/call 的 arguments 必须是对象。");
+      }
+
+      if (!tool.readOnly && who.tokenAccess === "read") {
+        return rpcResult(reqId, toolTextResult("当前连接为只读权限，无法执行写入操作。", true));
+      }
+      if (!tool.readOnly && importCommitting()) {
+        return rpcResult(reqId, toolTextResult("导入提交中，请稍后重试。", true));
+      }
+
+      try {
+        const output = tool.execute(store, who, args);
+        return rpcResult(reqId, toolTextResult(output, false));
+      } catch (error) {
+        if (error instanceof z.ZodError) {
+          const [first] = error.issues;
+          const where = first?.path?.join(".") ?? "";
+          const msg = where ? `${where}: ${first?.message}` : (first?.message ?? "输入参数无效。");
+          return rpcResult(reqId, toolTextResult(msg, true));
+        }
+        if (error instanceof HttpError) {
+          return rpcResult(reqId, toolTextResult(error.message, true));
+        }
+        const message = error instanceof Error ? error.message : "工具执行失败。";
+        return rpcResult(reqId, toolTextResult(message, true));
+      }
+    }
+
+    return rpcError(reqId, -32601, `Method not found: ${req.method}`);
+  };
+
+  app.post("/mcp", (req, res) => {
+    const who = authenticateMcp(req, res);
+    if (!who) return;
+
+    const payload = req.body as unknown;
+    if (Array.isArray(payload)) {
+      if (!payload.length) {
+        res.status(400).json(rpcError(null, -32600, "Batch cannot be empty"));
+        return;
+      }
+      const replies = payload.map((item) => handleRequest(who, item)).filter((reply): reply is Record<string, unknown> => reply !== null);
+      if (!replies.length) {
+        res.status(202).end();
+        return;
+      }
+      res.json(replies);
+      return;
+    }
+
+    if (!payload || typeof payload !== "object") {
+      res.status(400).json(rpcError(null, -32600, "Invalid Request"));
+      return;
+    }
+
+    const reply = handleRequest(who, payload);
+    if (reply === null) {
+      res.status(202).end();
+      return;
+    }
+    res.json(reply);
+  });
+}

@@ -20,9 +20,9 @@ const KNOWN: Array<[RegExp, string]> = [
   [/deepseek/i, "deepseek"], [/claude|anthropic/i, "claude"],
   [/codex|openai|chatgpt|gpt/i, "gpt"], [/gemini|google/i, "gemini"], [/cursor/i, "cursor"],
 ];
-const presetFor = (name: string) => KNOWN.find(([re]) => re.test(name))?.[1] ?? "";
+export const presetFor = (name: string) => KNOWN.find(([re]) => re.test(name))?.[1] ?? "";
 
-const expiresIn = (iso: string) => {
+export const expiresIn = (iso: string) => {
   const ms = new Date(iso).getTime() - Date.now();
   if (ms <= 0) return "已到期";
   const m = Math.floor(ms / 60_000), s = Math.ceil((ms % 60_000) / 1000);
@@ -32,7 +32,7 @@ const expiresIn = (iso: string) => {
 /** This page mounts inside AuthGate, outside UiProvider — nothing else writes
  *  data-theme for it. Resolve the member's saved preference the same way
  *  useThemeAttribute does: "system" follows the desk's prefers-color-scheme. */
-function useStandaloneTheme(): void {
+export function useStandaloneTheme(): void {
   useEffect(() => {
     const root = document.documentElement;
     const query = window.matchMedia("(prefers-color-scheme: dark)");
