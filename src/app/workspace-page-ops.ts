@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, t
 import { createId, uuid } from "../core/ids";
 import { BLOCK_ORDER_STEP, isLoadedPage, linesFor, newPage, orderedBlocks, pageLine, pageName, relinkContent } from "../core/block-tree";
 import { databaseRows, newDatabaseConfig, rowKey, rowOrderAfter } from "../features/database/database-model";
+import { planDatabaseToDocument, planDocumentToDatabase, planGroupIntoDatabase } from "../features/database/page-convert";
 import { markFresh } from "../features/database/fresh";
 import { reidentify } from "../features/editor/editor-commands";
 import type { BlockMutation, BlockTree, DatabaseConfig, NotePage, PageVersion, SpaceSummary } from "../core/types";
@@ -729,6 +730,86 @@ export function useWorkspacePageOps({
     }).catch((error) => publishRecovery(platform.bootstrap.user.id, { message: error instanceof Error ? error.message : "版本未恢复。", writes: [] }));
   }, [document, platform]);
 
+  const groupPagesIntoDatabase = useCallback(async (pageIds: readonly string[]) => {
+    if (!document || !platform) return { refusal: "工作区尚未就绪" };
+    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const author = platform.bootstrap.user.displayName;
+    const plan = planGroupIntoDatabase(
+      document.state.pages,
+      spacesRef.current,
+      document.state.roots,
+      pageIds,
+      {
+        database: () => createId("database"),
+        page: () => createId("page"),
+        block: () => createId("block"),
+        view: () => createId("view"),
+        property: () => createId("property"),
+      },
+      { now, author },
+      nowMs,
+    );
+    if ("refusal" in plan) return plan;
+
+    commit(plan.mutations);
+    let transferred = 0;
+    let skipped = plan.skipped;
+    for (const id of plan.crossingIds) {
+      try {
+        await document.transferPage(id, plan.databaseId);
+        transferred += 1;
+      } catch {
+        skipped += 1;
+      }
+    }
+    selectPage(plan.databaseId);
+    return {
+      databaseId: plan.databaseId,
+      movedCount: plan.localCount + transferred,
+      skipped,
+      atomic: plan.crossingIds.length === 0,
+    };
+  }, [commit, document, platform, selectPage, spacesRef]);
+
+  const convertDocumentToDatabase = useCallback(async (pageId: string) => {
+    if (!document || !platform) return { refusal: "工作区尚未就绪" };
+    if (document.state.pages[pageId]?.block_tree === undefined) {
+      await document.loadPages([pageId]);
+    }
+    const plan = planDocumentToDatabase(
+      document.state.pages,
+      spacesRef.current,
+      pageId,
+      {
+        page: () => createId("page"),
+        block: () => createId("block"),
+        view: () => createId("view"),
+        property: () => createId("property"),
+      },
+      { now: new Date().toISOString(), author: platform.bootstrap.user.displayName },
+      Date.now(),
+    );
+    if ("refusal" in plan) return plan;
+    commit(plan.mutations);
+    return { rowCount: plan.rowCount, preservedBodyRowId: plan.preservedBodyRowId };
+  }, [commit, document, platform, spacesRef]);
+
+  const convertDatabaseToDocument = useCallback((databaseId: string) => {
+    if (!document || !platform) return { refusal: "工作区尚未就绪" };
+    const plan = planDatabaseToDocument(
+      document.state.pages,
+      spacesRef.current,
+      databaseId,
+      { block: () => createId("block") },
+      { now: new Date().toISOString(), author: platform.bootstrap.user.displayName },
+      Date.now(),
+    );
+    if ("refusal" in plan) return plan;
+    commit(plan.mutations);
+    return { rowCount: plan.rowCount };
+  }, [commit, document, platform, spacesRef]);
+
   return {
     createPage,
     updatePage,
@@ -736,6 +817,9 @@ export function useWorkspacePageOps({
     copyPageTo,
     movePage,
     movePages,
+    groupPagesIntoDatabase,
+    convertDocumentToDatabase,
+    convertDatabaseToDocument,
     applyBlockMutations,
     checkpointPage,
     setPageShelved,

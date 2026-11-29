@@ -6,6 +6,7 @@ import {
   CornerDownRight,
   CornerUpLeft,
   FileDown,
+  FileText,
   FolderInput,
   Link,
   Maximize2,
@@ -14,6 +15,7 @@ import {
   MoveHorizontal,
   Redo2,
   Star,
+  Table2,
   Trash2,
   Undo2,
   UserPlus,
@@ -27,7 +29,9 @@ import { useFold } from "../../hooks/useFold";
 import { imeComposing } from "../../core/keyboard";
 import type { NotePage } from "../../core/types";
 import { lineLink, pageName } from "../../core/block-tree";
-import { inTrash, shelvedRoot } from "../../core/page-tree";
+import { canConvertDatabaseToDocument, canConvertDocumentToDatabase, inTrash, shelvedRoot } from "../../core/page-tree";
+import { databaseRows } from "../database/database-model";
+import { ConvertDatabaseToPageModal } from "../database/ConvertDatabaseModal";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
@@ -78,6 +82,8 @@ export function PageActions({
     duplicatePage,
     copyPageTo,
     movePage,
+    convertDocumentToDatabase,
+    convertDatabaseToDocument,
     updatePage,
     undo,
     redo,
@@ -101,6 +107,7 @@ export function PageActions({
   const [moveAnchor, setMoveAnchor] = useState<AnchorRect | null>(null);
   const [copyAnchor, setCopyAnchor] = useState<AnchorRect | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [convertDbOpen, setConvertDbOpen] = useState(false);
   useEffect(() => {
     if (copyAnchor) void ensureAllSpaces();
   }, [copyAnchor, ensureAllSpaces]);
@@ -121,6 +128,16 @@ export function PageActions({
   const moreRef = useRef<HTMLButtonElement | null>(null);
 
   const editable = canEdit(page.id);
+  const pageInTrash = useWorkspaceState((state) => inTrash(state.pages, page.id));
+  const convertDocOk = useWorkspaceState((state) => (
+    editable && page.kind === "document" && canConvertDocumentToDatabase(state.pages, spaces, page.id).ok
+  ));
+  const convertDbOk = useWorkspaceState((state) => (
+    editable && page.kind === "database" && canConvertDatabaseToDocument(state.pages, spaces, page.id).ok
+  ));
+  const databaseRowCount = useWorkspaceState((state) => (
+    convertDbOpen ? databaseRows(state.pages, page.id).length : 0
+  ));
   const shelvedBy = useWorkspaceState((state) => shelvedRoot(state.pages, page.id));
   const shelveTargetId = shelvedBy?.id ?? page.id;
   const shelvable = canShelvePage(shelveTargetId);
@@ -298,6 +315,33 @@ export function PageActions({
           {editable ? (
             <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={isLibraryHome} onSelect={() => { if (!isLibraryHome) { setMoreAnchor(null); duplicatePage(page.id); } }} />
           ) : null}
+          {!pageInTrash && convertDocOk ? (
+            <MenuItem
+              icon={<Table2 size={16} />}
+              label="转为数据库"
+              onSelect={() => {
+                setMoreAnchor(null);
+                void convertDocumentToDatabase(page.id).then((res) => {
+                  if ("refusal" in res) {
+                    toast(res.refusal, "error");
+                    return;
+                  }
+                  toast(
+                    res.preservedBodyRowId ? "已转为数据库，原页面正文已保留为首条记录" : "已转为数据库",
+                    "success",
+                    { action: { label: "撤销", onClick: () => { undo(); } } },
+                  );
+                });
+              }}
+            />
+          ) : null}
+          {!pageInTrash && convertDbOk ? (
+            <MenuItem
+              icon={<FileText size={16} />}
+              label="转为普通页面"
+              onSelect={() => { setMoreAnchor(null); setConvertDbOpen(true); }}
+            />
+          ) : null}
           {/* The only way a page leaves a shared space or a knowledge base:
               a copy the server makes there (fresh ids, attachments re-stored
               under the destination). */}
@@ -377,7 +421,19 @@ export function PageActions({
           pages={moveTargets ?? []}
           count={1}
           placeholder="Move page to…"
-          onMove={(targetId) => { setMoveAnchor(null); movePage(page.id, targetId); }}
+          onMove={(targetId) => {
+            setMoveAnchor(null);
+            const target = moveTargets?.find((candidate) => candidate.id === targetId);
+            movePage(page.id, targetId);
+            if (target?.kind === "database") {
+              const sameSpaceMove = spaceOf(page.id) === spaceOf(targetId);
+              toast(
+                `已将 1 个页面移入数据库「${pageName(target) || "Untitled"}」`,
+                "success",
+                sameSpaceMove ? { action: { label: "撤销", onClick: () => { undo(); } } } : undefined,
+              );
+            }
+          }}
           onMoveToTop={canMovePage(page.id, null)
             ? () => { setMoveAnchor(null); movePage(page.id, null); }
             : undefined}
@@ -413,6 +469,24 @@ export function PageActions({
       ) : null}
 
       {exportOpen ? <Suspense fallback={null}><ExportDialog page={page} onClose={() => setExportOpen(false)} /></Suspense> : null}
+      <ConvertDatabaseToPageModal
+        database={convertDbOpen ? page : null}
+        rowCount={databaseRowCount}
+        onCancel={() => setConvertDbOpen(false)}
+        onConfirm={() => {
+          setConvertDbOpen(false);
+          const res = convertDatabaseToDocument(page.id);
+          if ("refusal" in res) {
+            toast(res.refusal, "error");
+            return;
+          }
+          toast(
+            res.rowCount > 0 ? `已转为普通页面，保留 ${res.rowCount} 个子页面` : "已转为普通页面",
+            "success",
+            { action: { label: "撤销", onClick: () => { undo(); } } },
+          );
+        }}
+      />
     </>
   );
 }

@@ -1034,6 +1034,7 @@ test("cross-space moves are restricted to spaces owned by the actor on both tran
   // Server transfer rejects trashed pages and database/app parents; POST /api/v1/pages rejects trashed and database parents.
   const aliceApp = status(await alice.request("/api/v1/pages", { method: "POST", body: { title: "Alice App", kind: "app" } }), 201);
   const aliceDb = status(await alice.request("/api/v1/databases", { method: "POST", body: { requestId: "alice-db-check", title: "Alice DB" } }), 201);
+  const aliceDb2 = status(await alice.request("/api/v1/databases", { method: "POST", body: { requestId: "alice-db-check-2", title: "Alice DB 2" } }), 201);
   const aliceTrashed = status(await alice.request("/api/v1/pages", { method: "POST", body: { title: "Alice Trashed" } }), 201);
   const aliceTrashedRow = status(await alice.request("/api/records/personal/pages"), 200).find((r: Json) => r.id === aliceTrashed.id).value;
   status(await alice.structure(`/api/records/personal/pages/${aliceTrashed.id}`, {
@@ -1041,7 +1042,13 @@ test("cross-space moves are restricted to spaces owned by the actor on both tran
     body: { action: "patch", patch: { archived: true }, base: aliceTrashedRow },
   }), 200);
   assert.equal((await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: aliceApp.id } })).status, 400);
-  assert.equal((await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: aliceDb.id } })).status, 400);
+  // Document page may transfer into a database (becoming a row with row_order), while non-documents cannot.
+  status(await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: aliceDb.id } }), 200);
+  const movedIntoDb = status(await alice.request("/api/records/personal/pages"), 200).find((r: Json) => r.id === "alice_private").value;
+  assert.equal(movedIntoDb.parent_id, aliceDb.id);
+  assert.equal(typeof movedIntoDb.row_order, "number");
+  assert.equal((await alice.request(`/api/pages/${aliceDb2.id}/transfer`, { method: "POST", body: { action: "move", targetParentId: aliceDb.id } })).status, 400);
+  status(await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: null } }), 200);
   assert.equal((await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: aliceTrashed.id } })).status, 409);
   assert.equal((await alice.request(`/api/pages/${aliceTrashed.id}/transfer`, { method: "POST", body: { action: "move", targetParentId: "alice_private" } })).status, 409);
   assert.equal((await alice.request("/api/v1/pages", { method: "POST", body: { title: "Under DB", parentId: aliceDb.id } })).status, 400);

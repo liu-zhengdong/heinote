@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { canDeletePage, canMovePage, canOrderPage, canRestorePage, canShelvePage, canTrashPage, descendantCount, inTrash, isHomed, isPurging, isShelved, normalizeMovedPageIds, pageHolders, shelvedRoot, subtreeDescendantCounts, withoutUnhomed } from "./page-tree";
+import {
+  canConvertDatabaseToDocument,
+  canConvertDocumentToDatabase,
+  canDeletePage,
+  canMovePage,
+  canOrderPage,
+  canRestorePage,
+  canShelvePage,
+  canTrashPage,
+  descendantCount,
+  inTrash,
+  isHomed,
+  isPurging,
+  isShelved,
+  normalizeMovedPageIds,
+  pageHolders,
+  shelvedRoot,
+  subtreeDescendantCounts,
+  withoutUnhomed,
+} from "./page-tree";
 import type { NotePage, WorkspaceState } from "./types";
 import { emptyWorkspace } from "./workspace-state";
 
@@ -53,6 +72,8 @@ describe("where a page may be moved", () => {
     page("note", { parent_id: "mine" }),
     page("deep", { parent_id: "note" }),
     page("table", { kind: "database" }),
+    page("secondTable", { kind: "database" }),
+    page("app", { kind: "app" }),
     page("binned", { archived: true }),
     page("underBin", { parent_id: "binned" }),
     page("shared", { share_space_id: "space_a" }),
@@ -64,12 +85,15 @@ describe("where a page may be moved", () => {
   const editor = { space_a: { role: "editor" }, space_v: { role: "viewer" } };
   const admin = { space_a: { role: "admin" }, space_v: { role: "viewer" } };
 
-  it("never into itself, its own branch, its current parent, a database or the trash", () => {
+  it("allows document pages into a database, and refuses cycles, apps, trash, and non-document into database", () => {
     expect(canMovePage(pages, editor, "note", "note")).toBe(false);
     expect(canMovePage(pages, editor, "mine", "deep")).toBe(false);
     expect(canMovePage(pages, editor, "note", "mine")).toBe(false);
     expect(canMovePage(pages, editor, "mine", null)).toBe(false);
-    expect(canMovePage(pages, editor, "note", "table")).toBe(false);
+    expect(canMovePage(pages, editor, "note", "table")).toBe(true);
+    expect(canMovePage(pages, editor, "secondTable", "table")).toBe(false);
+    expect(canMovePage(pages, editor, "app", "table")).toBe(false);
+    expect(canMovePage(pages, editor, "note", "app")).toBe(false);
     expect(canMovePage(pages, editor, "note", "binned")).toBe(false);
     expect(canMovePage(pages, editor, "note", "underBin")).toBe(false);
     expect(canMovePage(pages, editor, "note", "missing")).toBe(false);
@@ -292,5 +316,38 @@ describe("UC-57: multi-level trash, purging state, and descendant counts", () =>
     ]);
     // Selecting child + grandchild without their root keeps child and drops grandchild.
     expect(normalizeMovedPageIds(pages, ["grandA1", "childA1"])).toEqual(["childA1"]);
+  });
+
+  it("UC-71: enforces conversion guards for document <-> database", () => {
+    const pages = workspace(
+      page("doc"),
+      page("docChild", { parent_id: "doc" }),
+      page("parentWithSubDb", { kind: "document" }),
+      page("subDb", { kind: "database", parent_id: "parentWithSubDb" }),
+      page("parentWithTrashedSubDb", { kind: "document" }),
+      page("trashedSubDb", { kind: "database", parent_id: "parentWithTrashedSubDb", archived: true }),
+      page("db", { kind: "database" }),
+      page("dbRow", { parent_id: "db" }),
+      page("kbHome", { share_space_id: "space_kb" }),
+      page("kbDoc", { parent_id: "kbHome" }),
+      page("viewerRoot", { share_space_id: "space_v" }),
+      page("viewerDb", { kind: "database", parent_id: "viewerRoot" }),
+    ).pages;
+    const spaces = {
+      space_kb: { role: "owner", knowledgeBase: { homePageId: "kbHome", archived: false } },
+      space_v: { role: "viewer" },
+    };
+
+    expect(canConvertDocumentToDatabase(pages, spaces, "doc")).toEqual({ ok: true });
+    expect(canConvertDocumentToDatabase(pages, spaces, "kbDoc")).toEqual({ ok: true });
+    expect(canConvertDocumentToDatabase(pages, spaces, "parentWithTrashedSubDb")).toEqual({ ok: true });
+    expect(canConvertDocumentToDatabase(pages, spaces, "kbHome")).toEqual({ ok: false, reason: "团队知识库首页不能直接转为数据库" });
+    expect(canConvertDocumentToDatabase(pages, spaces, "dbRow")).toEqual({ ok: false, reason: "数据库中的行不能直接转为子数据库" });
+    expect(canConvertDocumentToDatabase(pages, spaces, "parentWithSubDb")).toEqual({ ok: false, reason: "该页面下包含子数据库或小应用，无法直接转为数据库" });
+    expect(canConvertDocumentToDatabase(pages, spaces, "viewerRoot")).toEqual({ ok: false, reason: "当前空间没有编辑权限" });
+
+    expect(canConvertDatabaseToDocument(pages, spaces, "db")).toEqual({ ok: true });
+    expect(canConvertDatabaseToDocument(pages, spaces, "doc")).toEqual({ ok: false, reason: "仅支持将数据库转为普通页面" });
+    expect(canConvertDatabaseToDocument(pages, spaces, "viewerDb")).toEqual({ ok: false, reason: "当前空间没有编辑权限" });
   });
 });

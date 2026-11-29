@@ -145,7 +145,7 @@ export const TreeRow = memo(function TreeRow({
   actions: TreeActions;
 }) {
   const label = pageName(page);
-  const canDropInside = editable && page.kind === "document";
+  const canDropInside = editable && (page.kind === "document" || page.kind === "database");
   const canDrag = (movable || reorderable) && !renaming && !selectMode;
   return (
     <div
