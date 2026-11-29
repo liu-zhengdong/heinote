@@ -277,16 +277,6 @@
   margin-right: calc(-1 * max(var(--gutter-end), 256px));
 }
 
-.public-reader__document:has(.page-outline--pinned) {
-  --public-outline-pad: clamp(0px, calc(248px - max(0px, (100vw - 1120px) / 2)), 248px);
-  padding-right: var(--public-outline-pad);
-}
-
-.public-reader__document:has(.page-outline--pinned) .public-reader__cover {
-  width: calc(100% + var(--public-outline-pad));
-  max-width: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .page-outline__card,
   .outline-flash {

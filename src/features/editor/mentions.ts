@@ -17,6 +17,7 @@ export function mentionDescriber(
   pages: () => Record<string, NotePage>,
   now: () => Date = () => new Date(),
   here: readonly string[] = [],
+  missingLabel = "No access",
 ): DescribeMention {
   const describe: DescribeMention = (mention) => {
     if (mention.kind === "date") return { label: dateLabel(mention.date, now()) };
@@ -24,7 +25,7 @@ export function mentionDescriber(
     if (mention.kind === "equation") return { label: mention.expression || "New equation" };
     const all = pages();
     const page = all[mention.page_id];
-    if (!page || isPurging(all, page.id)) return { label: "No access", state: "missing" };
+    if (!page || isPurging(all, page.id)) return { label: missingLabel, state: "missing" };
     const state = inTrash(all, page.id) ? "trashed" as const : here.includes(page.id) ? "here" as const : undefined;
     // Links inside an unnamed page's first line read as the titles they
     // link to — but never by a first line again, which could go round

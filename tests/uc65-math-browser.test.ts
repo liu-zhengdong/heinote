@@ -113,9 +113,9 @@ test("UC-65: inline & block KaTeX equations, popover editing, currency safety, r
   const guest = await browser.newContext();
   const reader = await guest.newPage();
   await reader.goto(`${server.url}${url}`);
-  await expect(reader.locator(".public-reader__math-inline .katex").first()).toBeVisible({ timeout: 15000 });
-  await expect(reader.locator(".public-reader__equation .katex-display").first()).toBeVisible({ timeout: 15000 });
-  await expect(reader.locator(".public-reader__content")).toContainText("价格 $50 到 $100");
+  await expect(reader.locator('.doc .mention[data-mention="equation"] .katex').first()).toBeVisible({ timeout: 15000 });
+  await expect(reader.locator(".doc .block--equation .katex-display").first()).toBeVisible({ timeout: 15000 });
+  await expect(reader.locator(".doc")).toContainText("价格 $50 到 $100");
   await guest.close();
 });
 

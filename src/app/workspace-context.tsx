@@ -196,19 +196,21 @@ export interface WorkspaceContextValue extends WorkspaceActionsValue {
   /** Who is in each space and who has been asked in, by space — each kept
    *  current by its own live roster. */
   rosters: Record<string, SpaceRoster>;
+  /** Set when rendering inside an unauthenticated public share host (`/s/:token`). */
+  shareToken?: string;
 }
 
-const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
-const WorkspaceActionsContext = createContext<WorkspaceActionsValue | null>(null);
+export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+export const WorkspaceActionsContext = createContext<WorkspaceActionsValue | null>(null);
 
 /** What this window is doing now: where its writes are — stored, on their
  *  way, or refused — and who else is on the page. Apart from the rest, as it
  *  changes with every save. */
-interface ActivityValue {
+export interface ActivityValue {
   saveStatus: SyncStatus;
   presence: CollaboratorPresence[];
 }
-const ActivityContext = createContext<ActivityValue>({ saveStatus: "saved", presence: [] });
+export const ActivityContext = createContext<ActivityValue>({ saveStatus: "saved", presence: [] });
 
 /** How often a window says where its caret is, at most: ten times a second,
  *  so a caret drawn elsewhere follows typing without a message a key. */

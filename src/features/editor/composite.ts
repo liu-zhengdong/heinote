@@ -2,6 +2,7 @@ import { bodyPath, trashWrites } from "../../app/page-rows";
 import { createBlock, descendantsOf, lineLink, pageLine } from "../../core/block-tree";
 import { isPurging } from "../../core/page-tree";
 import { storedRuns } from "../../core/stored-runs";
+import { updateMentionAt } from "../../core/inline-content";
 import type { Block, BlockTree, NotePage, SimpleTable } from "../../core/types";
 import { blockFieldKey } from "../../collaboration/ot/page";
 import type { SemanticLocalOpInput } from "../../collaboration/client";
@@ -62,6 +63,59 @@ function liftedInto(block: Block, pageId: string): Block {
   const moved = { ...block, parent_id: pageId };
   lifted.set(block, moved);
   return moved;
+}
+
+export function localExpandKey(pageId: string, blockId: string, offset: number): string {
+  return `${pageId}:${blockId}:${offset}`;
+}
+
+/** Applies reader-local expand/collapse overrides without mutating stored pages. */
+export function applyLocalExpanded(
+  pages: Record<string, NotePage>,
+  overrides: ReadonlyMap<string, boolean>,
+): Record<string, NotePage> {
+  if (!overrides.size) return pages;
+  const byPage = new Map<string, Array<{ blockId: string; offset: number; expanded: boolean }>>();
+  for (const [key, expanded] of overrides) {
+    const second = key.lastIndexOf(":");
+    const first = second > 0 ? key.lastIndexOf(":", second - 1) : -1;
+    if (first <= 0 || second <= first) continue;
+    const pageId = key.slice(0, first);
+    const blockId = key.slice(first + 1, second);
+    const offset = Number(key.slice(second + 1));
+    if (!pageId || !blockId || !Number.isInteger(offset) || offset < 0) continue;
+    const list = byPage.get(pageId);
+    if (list) list.push({ blockId, offset, expanded });
+    else byPage.set(pageId, [{ blockId, offset, expanded }]);
+  }
+  if (!byPage.size) return pages;
+
+  let nextPages: Record<string, NotePage> | null = null;
+  for (const [pageId, entries] of byPage) {
+    const page = pages[pageId];
+    if (!page?.block_tree) continue;
+    let nextById: Record<string, Block> | null = null;
+    for (const { blockId, offset, expanded } of entries) {
+      const currentBlock = (nextById ?? page.block_tree.by_id)[blockId];
+      if (!currentBlock) continue;
+      let changed = false;
+      const content = updateMentionAt(currentBlock.content, offset, (mention) => {
+        if (mention.kind !== "page") return mention;
+        if (Boolean(mention.expanded) === expanded) return mention;
+        changed = true;
+        if (expanded) return { ...mention, expanded: true };
+        const { expanded: _drop, ...rest } = mention;
+        return rest;
+      });
+      if (!changed) continue;
+      if (!nextById) nextById = { ...page.block_tree.by_id };
+      nextById[blockId] = { ...currentBlock, content };
+    }
+    if (!nextById) continue;
+    if (!nextPages) nextPages = { ...pages };
+    nextPages[pageId] = { ...page, block_tree: { ...page.block_tree, by_id: nextById } };
+  }
+  return nextPages ?? pages;
 }
 
 /** The tree the editor draws for `top` — a page, or an old version of one:

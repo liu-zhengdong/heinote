@@ -152,7 +152,7 @@ import {
   type BlockReference,
 } from "./mentions";
 import { BlockBacklinks } from "./BlockBacklinks";
-import { composeTree, duplicateSelection, extractSinglePageOps, routeTransaction, storedFragment } from "./composite";
+import { applyLocalExpanded, composeTree, duplicateSelection, extractSinglePageOps, localExpandKey, routeTransaction, storedFragment } from "./composite";
 import { coverId, pageCover, pageFont, pageIcon, randomCoverId, randomEmoji } from "./page-decoration";
 import { loadPageFonts } from "../../platform/fonts";
 import {
@@ -336,6 +336,7 @@ export function DocumentEditor({
     redo,
     canUndo,
     canRedo,
+    shareToken,
   } = useWorkspace();
   const { sharePageId, toast, openPeek, requestShare } = useUi();
   const mobile = useFold();
@@ -344,13 +345,19 @@ export function DocumentEditor({
      title changed anywhere is redrawn in every mention of that page. What
      happens on a press reads it as it is then (`store.getState()`). */
   const store = useWorkspaceStore();
-  const pages = usePages();
+  const rawPages = usePages();
+  const [localExpanded, setLocalExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const pages = useMemo(
+    () => (readOnly && !historical && localExpanded.size ? applyLocalExpanded(rawPages, localExpanded) : rawPages),
+    [historical, localExpanded, rawPages, readOnly],
+  );
+  const activePage = pages[page.id] ?? page;
   /* The tree drawn and edited here: this page's own paragraphs, with each of
      its blocks — a page of its own — shown in place among them as itself,
      holding its own (see composite.ts). A block this reader may not write in
      keeps the read-only frame it is shown in. */
   const showInPlace = useCallback((_row: Block, target: NotePage) => readOnly || canEdit(target.id), [canEdit, readOnly]);
-  const composite = useMemo(() => composeTree(pages, page, showInPlace), [page, pages, showInPlace]);
+  const composite = useMemo(() => composeTree(pages, activePage, showInPlace), [activePage, pages, showInPlace]);
   const tree = composite.tree;
   const latestTree = useRef(tree);
   latestTree.current = tree;
@@ -520,7 +527,10 @@ export function DocumentEditor({
      second time inside this editor. */
   const shownKey = [...(embed?.shownPages ?? []), ...composite.sources.keys()].join(" ");
   const shownPages = useMemo(() => shownKey.split(" ").filter(Boolean), [shownKey]);
-  const describeMention = useMemo(() => mentionDescriber(() => pagesRef.current, undefined, shownPages), [shownPages]);
+  const describeMention = useMemo(
+    () => mentionDescriber(() => pagesRef.current, undefined, shownPages, shareToken ? "未公开页面" : "No access"),
+    [shareToken, shownPages],
+  );
   const mentionOptions = useMemo(
     () => (mention ? mentionItems(mention.query, mention.trigger, pages, page.id) : []),
     [mention, page.id, pages],
@@ -573,6 +583,7 @@ export function DocumentEditor({
   }, [describeMention, pages]);
 
   useEffect(() => {
+    setLocalExpanded(new Map());
     setBlockSelection(null);
     setSlash(null);
     setMention(null);
@@ -1593,8 +1604,39 @@ export function DocumentEditor({
    *  only read the page is told so instead. The one way anything is shown or
    *  folded: row marks, frame marks, link triangles, menus. */
   const setShown = useCallback((ref: ShownRef, shown: boolean) => {
-    if (readOnly) {
+    if (historical) {
       toast(VIEW_ONLY, "info");
+      return;
+    }
+    if (readOnly) {
+      let holder: string | undefined;
+      let blockId: string | undefined;
+      let at = -1;
+      if ("line" in ref) {
+        holder = ownerOf(ref.line);
+        blockId = ref.line;
+        at = ref.at;
+      } else {
+        const drawn = tree.by_id[ref.row];
+        if (drawn && lineLink(drawn)) {
+          holder = ownerOf(ref.row);
+          blockId = ref.row;
+          at = soleLinkOffset(drawn.content);
+        } else {
+          holder = composite.owner.get(ref.row);
+          blockId = composite.rows.get(ref.row);
+          const row = holder && blockId ? pages[holder]?.block_tree?.by_id[blockId] : undefined;
+          if (row) at = soleLinkOffset(row.content);
+        }
+      }
+      if (holder && blockId && at >= 0) {
+        const key = localExpandKey(holder, blockId, at);
+        setLocalExpanded((prev) => {
+          const next = new Map(prev);
+          next.set(key, shown);
+          return next;
+        });
+      }
       return;
     }
     if ("line" in ref) {
@@ -1624,7 +1666,7 @@ export function DocumentEditor({
       { type: "set", path: ["pages", holder, "updated_at"], value: new Date().toISOString() },
       { type: "set", path: ["pages", holder, "updated_by"], value: platform.bootstrap.user.displayName },
     ]);
-  }, [commitWrites, composite, execute, pages, platform, readOnly, toast, tree, workspace]);
+  }, [commitWrites, composite, execute, historical, ownerOf, pages, platform, readOnly, toast, tree, workspace]);
 
   /** Read only here, or not, for a page shown here: on its row, or through
    *  a link. Everyone reads it so, so only someone who may change the page
@@ -1946,7 +1988,7 @@ export function DocumentEditor({
       const triangle = parseFloat(getComputedStyle(token).fontSize) * 1.15;
       // A line that is nothing but the link has its row's mark before it;
       // its name, all of it, opens what it names.
-      if (!readOnly && !token.dataset.state && !token.closest(".is-link-line") && event.clientX - bounds.left <= triangle) {
+      if (!historical && !token.dataset.state && !token.closest(".is-link-line") && event.clientX - bounds.left <= triangle) {
         event.preventDefault();
         if (toggleShownAt(token)) return;
       }
@@ -1954,7 +1996,7 @@ export function DocumentEditor({
     if (!pageId || !pagesRef.current[pageId]) return;
     event.preventDefault();
     followLink(pageId, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey));
-  }, [followLink, linkAt, readOnly, retries, toggleShownAt]);
+  }, [followLink, historical, linkAt, retries, toggleShownAt]);
 
   /* Right-clicking an inline picture opens its dedicated context menu (copy,
      view, download, replace, reset size, align, delete) because inline images
@@ -2587,6 +2629,7 @@ export function DocumentEditor({
   }): MountHandle => ({
     locked: options.locked,
     canChange: !readOnly,
+    canToggle: !historical,
     movable: !readOnly && options.whole,
     removable: options.removable,
     toggleLock: options.toggleLock,
@@ -2706,7 +2749,7 @@ export function DocumentEditor({
         headKind="app"
         onToggle={handle.showAsLink}
       >
-        <AppSurface page={target} embedded onOpen={() => selectPage(target.id)} />
+        <AppSurface page={target} embedded shareToken={shareToken} onOpen={() => selectPage(target.id)} />
       </PageFrame>
     </div>
   );
@@ -2774,7 +2817,7 @@ export function DocumentEditor({
     if (block.kind !== "text") return undefined;
     const link = soleLink(block.content);
     if (!link || link.expanded) return undefined;
-    const view = mentionDescriber(() => pages, undefined, shownPages)(link);
+    const view = mentionDescriber(() => pages, undefined, shownPages, shareToken ? "未公开页面" : "No access")(link);
     const target = link.page_id;
     return {
       target,
@@ -2796,6 +2839,8 @@ export function DocumentEditor({
       lineMarks={lineMarks}
       frames={frames}
       readOnly={readOnly}
+      canToggle={!historical}
+      disableCollaboration={Boolean(shareToken)}
       selected={selectedSet.has(row.block.id)}
       lonely={lonely}
       references={lineLink(row.block) ? linksOf(lineLink(row.block)!.page_id).length : undefined}
@@ -2958,18 +3003,20 @@ export function DocumentEditor({
     >
       {/* Shown in another page untitled, its first line is its frame's. */}
       {renderDocumentItems()}
-      {historical ? null : <RemoteCarets root={blocksRef} />}
+      {historical || shareToken ? null : <RemoteCarets root={blocksRef} />}
     </div>
   );
 
   /** How a page shown here is shown — locked, folded, taken off this page —
    *  for whoever may change the page around it. */
-  const shownActions = (mount: MountHandle): Partial<PageMenuProps> => (mount.canChange ? {
-    locked: mount.locked,
-    onLock: mount.toggleLock,
-    onFold: mount.showAsLink,
-    ...(mount.removable ? { onRemoveHere: mount.removeHere } : {}),
-  } : {});
+  const shownActions = (mount: MountHandle): Partial<PageMenuProps> => ({
+    ...(mount.canToggle ? { onFold: mount.showAsLink } : {}),
+    ...(mount.canChange ? {
+      locked: mount.locked,
+      onLock: mount.toggleLock,
+      ...(mount.removable ? { onRemoveHere: mount.removeHere } : {}),
+    } : {}),
+  });
 
   /** What may be done with a page drawn here by its block (`blockId`: the
    *  page itself, or its row): share, name and mark the page; move, copy or
@@ -2995,9 +3042,9 @@ export function DocumentEditor({
         return {
           pageId: id,
           name: nameOf(id),
+          ...(historical ? {} : { onFold: () => setShown({ row: id }, false) }),
           ...(readOnly ? {} : {
             ...blockActions(id, id, anchor),
-            onFold: () => setShown({ row: id }, false),
             onUngroup: () => execute(unwrapPage(tree, id)),
             // Shown elsewhere too, it can leave this page and live there.
             ...(mountsOf(id).length ? { onRemoveHere: () => rehomeBlock(id) } : {}),
@@ -3034,12 +3081,12 @@ export function DocumentEditor({
         const link = line ? soleLink(line.content) : null;
         if (!line || link?.kind !== "page") return null;
         const at = soleLinkOffset(line.content);
-        const view = mentionDescriber(() => pages, undefined, shownPages)(link);
+        const view = mentionDescriber(() => pages, undefined, shownPages, shareToken ? "未公开页面" : "No access")(link);
         return {
           pageId: link.page_id,
           name: view.label,
           ...(view.state === "missing" ? { references: 0, onOpen: undefined } : {}),
-          onShow: readOnly || view.state ? undefined : () => setShown({ line: line.id, at }, true),
+          onShow: historical || view.state ? undefined : () => setShown({ line: line.id, at }, true),
           onRemoveHere: readOnly ? undefined : () => removeMount(line, at),
           // A page that lives here, on its own line, is a block folded into
           // its line: its menu is the block's too.
@@ -3602,7 +3649,7 @@ export function DocumentEditor({
       {/* The others' caret in the title — the page's own fields, outside
           `.blocks`, are drawn by this layer; the blocks' own layer is inside
           the `.blocks` row. */}
-      {historical ? null : <RemoteCarets root={articleRef} />}
+      {historical || shareToken ? null : <RemoteCarets root={articleRef} />}
       {cover ? (
         <div
           className={`doc__cover ${cover.kind === "image" ? "doc__cover--image" : ""}`}
@@ -3669,7 +3716,7 @@ export function DocumentEditor({
             label="Page title"
             historyField="title"
             blockId={page.id}
-            collaboration={historical ? undefined : { pageId: page.id, key: titleField(page.id) }}
+            collaboration={historical || shareToken ? undefined : { pageId: page.id, key: titleField(page.id) }}
             content={titleContent}
             readOnly={readOnly}
             placeholder={pageFirstLine(page, describeMention) || "Untitled"}

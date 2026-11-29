@@ -101,7 +101,7 @@ export function PageOutline({
   const scrollContainer = useMemo(() => {
     if (scrollContainerProp) return scrollContainerProp;
     if (!contentRoot) return null;
-    return contentRoot.closest<HTMLElement>(".page-surface, .public-reader") ?? contentRoot.parentElement;
+    return contentRoot.closest<HTMLElement>(".page-surface, .public-reader__surface, .public-reader") ?? contentRoot.parentElement;
   }, [contentRoot, scrollContainerProp]);
 
   const itemIdsKey = useMemo(() => items.map((item) => item.id).join("\0"), [items]);

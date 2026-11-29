@@ -37,6 +37,8 @@ export interface MountHandle {
   locked: boolean;
   /** Whoever is reading may change that page: lock it, put it away, move it. */
   canChange: boolean;
+  /** Reader can toggle local/persisted fold state (disabled only in historical snapshots). */
+  canToggle?: boolean;
   /** The block is the whole line there, so the line moves with it. */
   movable: boolean;
   /** It can be taken off that page alone (a sub-page's own row cannot: the
