@@ -594,20 +594,34 @@ function pump(): void {
   children.set(job.id, child);
 
   let settled = false;
+  let terminalJob: Partial<ImportJob> | undefined;
   const finish = (error?: unknown) => {
     if (settled) return;
     settled = true;
     children.delete(job.id);
     if (currentJobId === job.id) currentJobId = undefined;
     if (committingJobId === job.id) committingJobId = undefined;
+    delete job.archivePath;
+    // Remove temp staging dir and persist before exposing terminal status
+    // so status pollers never observe "done" while the staging dir remains.
+    removeJobDir(store.dataDir, job.id);
+    if (terminalJob && !["done", "failed"].includes(job.status)) {
+      Object.assign(job, terminalJob, {
+        id: job.id,
+        userId: job.userId,
+        created: job.created,
+        targetScope: job.targetScope,
+        parentId: job.parentId,
+        initiator: job.initiator,
+      });
+    }
     if (!["done", "failed"].includes(job.status)) {
       job.status = "failed";
       job.error = error instanceof Error ? error.message : error ? String(error) : "导入异常终止。";
       job.phase = "失败";
     }
     job.updatedAt = Date.now();
-    delete job.archivePath;
-    removeJobDir(store.dataDir, job.id);
+    delete job.queuePosition;
     persist(job, actor);
     if (job.status === "done") store.collaboration.notifyScopeDelta(job.targetScope);
     notifyImportChange(job, true);
@@ -625,6 +639,10 @@ function pump(): void {
       return;
     }
     if (message.kind !== "job" || !message.job) return;
+    if (message.job.status === "done" || message.job.status === "failed") {
+      terminalJob = message.job;
+      return;
+    }
     const prevStatus = job.status;
     Object.assign(job, message.job, {
       id: job.id,
@@ -641,7 +659,8 @@ function pump(): void {
 
   child.on("error", (error) => finish(error));
   child.on("exit", (code, signal) => {
-    if (!["done", "failed"].includes(job.status) && (code !== 0 || signal)) {
+    const effectiveStatus = terminalJob?.status ?? job.status;
+    if (!["done", "failed"].includes(effectiveStatus) && (code !== 0 || signal)) {
       finish(new Error(signal ? `导入进程被终止（${signal}）。` : `导入进程异常退出（${code}）。`));
     } else {
       finish();
