@@ -6,6 +6,7 @@ import {
   MoreHorizontal,
   Plus,
   Star,
+  Table2,
   Trash2,
   X,
 } from "lucide-react";
@@ -22,6 +23,7 @@ export interface BatchCapabilities {
   totalAffected: number;
   region: "active" | "shelved";
   movable: PartitionedBatchRoots;
+  convertibleToDb: PartitionedBatchRoots;
   trashable: PartitionedBatchRoots;
   shelvable: PartitionedBatchRoots;
   duplicableCount: number;
@@ -148,6 +150,7 @@ export function BatchActionMenu({
   mobile = false,
   onOpenInNewTabs,
   onOpenMove,
+  onConvertToDatabase,
   onOpenCopy,
   onDuplicate,
   onToggleFavorites,
@@ -159,6 +162,7 @@ export function BatchActionMenu({
   mobile?: boolean;
   onOpenInNewTabs(): void;
   onOpenMove(): void;
+  onConvertToDatabase(): void;
   onOpenCopy(): void;
   onDuplicate(): void;
   onToggleFavorites(): void;
@@ -166,7 +170,7 @@ export function BatchActionMenu({
   onUnshelve(): void;
   onTrash(): void;
 }) {
-  const { selectedCount, rootCount, descendantCount, region, movable, trashable, shelvable, duplicableCount, allFavorited } = capabilities;
+  const { selectedCount, rootCount, descendantCount, region, movable, convertibleToDb, trashable, shelvable, duplicableCount, allFavorited } = capabilities;
   return (
     <MenuList label="批量操作" autoFocus>
       <div className="batch-menu__header">
@@ -190,6 +194,13 @@ export function BatchActionMenu({
             disabled={movable.eligible.length === 0}
             description={movable.eligible.length === 0 ? "所选页面不可移动" : undefined}
             onSelect={onOpenMove}
+          />
+          <MenuItem
+            icon={<Table2 size={16} />}
+            label={countLabel("转为数据库", convertibleToDb.eligible.length, rootCount)}
+            disabled={convertibleToDb.eligible.length === 0}
+            description={convertibleToDb.eligible.length === 0 ? "仅支持将普通页面转为数据库" : undefined}
+            onSelect={onConvertToDatabase}
           />
           <MenuItem
             icon={<FolderInput size={16} />}

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Copy,
   Eye,
+  FileText,
   Filter,
   Layers,
   List,
@@ -129,7 +130,8 @@ import { useHomedImages } from "./ImageProperty";
 import { databaseConvertible, databaseToBlocks } from "./convert";
 import { ordersBetween } from "../editor/editor-commands";
 import { RemoteCarets } from "../editor/RemoteCarets";
-import { inTrash, isBareRow, isPurging, spaceOfPage } from "../../core/page-tree";
+import { canConvertDatabaseToDocument, inTrash, isBareRow, isPurging, spaceOfPage } from "../../core/page-tree";
+import { ConvertDatabaseToPageModal } from "./ConvertDatabaseModal";
 import { relationPeerMutations } from "./relation";
 import { pagePatchMutations } from "../../app/page-mutations";
 import { useHomedCovers } from "../editor/CoverImage";
@@ -204,7 +206,7 @@ export function DatabaseView({
    *  no tabs to switch with, and nothing here is changed. */
   pinnedViewId?: string;
 }) {
-  const { document, preferences, setPreference, updatePage: writePage, createPage, selectPage, archivePage, canEdit, commitWrites, platform, loadPages } = useWorkspace();
+  const { document, preferences, spaces, setPreference, updatePage: writePage, createPage, selectPage, archivePage, canEdit, commitWrites, convertDatabaseToDocument, undo, platform, loadPages } = useWorkspace();
   const { peekPageId, openPeek, closePeek, toast } = useUi();
   /* Someone who can only view a shared database reads it, switches between
      its views (which view is open is theirs), filters nothing and changes
@@ -217,6 +219,7 @@ export function DatabaseView({
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [convertDocOpen, setConvertDocOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   // The row whose name is being typed — a table's or a list's row, or a card.
   const [renaming, setRenaming] = useState<{ id: string; caret: RenameCaret } | null>(null);
@@ -1168,6 +1171,7 @@ export function DatabaseView({
               ) : null}
               {document ? (() => {
                 const convertible = databaseConvertible(document.state.pages, databaseId);
+                const docCheck = canConvertDatabaseToDocument(document.state.pages, spaces, databaseId);
                 const turn = (as: "table" | "list") => {
                   setMenu(null);
                   if (!platform) return;
@@ -1182,12 +1186,22 @@ export function DatabaseView({
                   if ("refusal" in done) toast(done.refusal, "error");
                   else commitWrites(done.mutations);
                 };
-                if (convertible.table && convertible.list) return null;
+                if (convertible.table && convertible.list && (readOnly || !docCheck.ok)) return null;
                 return (
                   <>
                     <div className="menu__section-title">Turn into</div>
                     {convertible.table ? null : <MenuItem icon={<Table size={16} />} label="Table" onSelect={() => turn("table")} />}
                     {convertible.list ? null : <MenuItem icon={<List size={16} />} label="List" onSelect={() => turn("list")} />}
+                    {!readOnly && docCheck.ok ? (
+                      <MenuItem
+                        icon={<FileText size={16} />}
+                        label="普通页面"
+                        onSelect={() => {
+                          setMenu(null);
+                          setConvertDocOpen(true);
+                        }}
+                      />
+                    ) : null}
                   </>
                 );
               })() : null}
@@ -1382,6 +1396,25 @@ export function DatabaseView({
           )) : <div className="menu__section-title">No database to link to</div>}
         </MenuList>
       </Popover>
+
+      <ConvertDatabaseToPageModal
+        database={convertDocOpen && database ? database : null}
+        rowCount={allRows.length}
+        onCancel={() => setConvertDocOpen(false)}
+        onConfirm={() => {
+          setConvertDocOpen(false);
+          const res = convertDatabaseToDocument(databaseId);
+          if ("refusal" in res) {
+            toast(res.refusal, "error");
+            return;
+          }
+          toast(
+            res.rowCount > 0 ? `已转为普通页面，保留 ${res.rowCount} 个子页面` : "已转为普通页面",
+            "success",
+            { action: { label: "撤销", onClick: () => { undo(); } } },
+          );
+        }}
+      />
 
     </div>
   );

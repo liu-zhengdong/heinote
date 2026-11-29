@@ -205,8 +205,11 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       if (targetTrash.archived) fail(409, "目标父页面在回收站中。", "archived");
       targetParent = store.record(targetScope, "pages", input.targetParentId);
       if (!targetParent) fail(404, "目标父页面不存在。", "not_found");
-      if (targetParent.kind === "database" || targetParent.kind === "app") {
-        fail(400, "不能将页面移入数据库或应用页面。", "bad_request");
+      if (targetParent.kind === "app") {
+        fail(400, "不能将页面移入应用页面。", "bad_request");
+      }
+      if (targetParent.kind === "database" && sourceRoot.kind !== "document") {
+        fail(400, "只有普通页面可以移入数据库。", "bad_request");
       }
     }
 

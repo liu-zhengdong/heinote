@@ -109,6 +109,12 @@ export interface WorkspaceActionsValue {
   movePage(pageId: string, parentId: string | null, options?: MovePageOptions): void;
   /** Moves multiple pages atomically to another folder and/or updates their manual sidebar order. */
   movePages(pageIds: readonly string[], parentId: string | null, options?: MovePagesOptions): void;
+  /** Creates a new database and groups eligible ordinary pages under it as rows. */
+  groupPagesIntoDatabase(pageIds: readonly string[]): Promise<{ databaseId: string; movedCount: number; skipped: number; atomic: boolean } | { refusal: string }>;
+  /** Converts an ordinary document page in place into a database. */
+  convertDocumentToDatabase(pageId: string): Promise<{ rowCount: number; preservedBodyRowId?: string } | { refusal: string }>;
+  /** Converts a database back into an ordinary document page while keeping its rows as child pages. */
+  convertDatabaseToDocument(databaseId: string): { rowCount: number } | { refusal: string };
   applyBlockMutations(pageId: string, mutations: BlockMutation[]): void;
   /** Writes a change already worked out as writes — the editor's, sent to
    *  the pages holding what it touched. `record: false` keeps it out of undo. */
@@ -964,6 +970,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     copyPageTo: pageOps.copyPageTo,
     movePage: pageOps.movePage,
     movePages: pageOps.movePages,
+    groupPagesIntoDatabase: pageOps.groupPagesIntoDatabase,
+    convertDocumentToDatabase: pageOps.convertDocumentToDatabase,
+    convertDatabaseToDocument: pageOps.convertDatabaseToDocument,
     applyBlockMutations: pageOps.applyBlockMutations,
     commitWrites: commit,
     commitPageOps,
@@ -1030,6 +1039,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     pageOps.copyPageTo,
     pageOps.movePage,
     pageOps.movePages,
+    pageOps.groupPagesIntoDatabase,
+    pageOps.convertDocumentToDatabase,
+    pageOps.convertDatabaseToDocument,
     pageOps.applyBlockMutations,
     commit,
     commitPageOps,

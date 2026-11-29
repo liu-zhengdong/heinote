@@ -132,12 +132,14 @@ export function withoutUnhomed(state: WorkspaceState): WorkspaceState {
 
 /** Whether a member may move `pageId` under `targetId` (null: to the top
  *  level; left out: anywhere at all). One rule for dragging a page in the
- *  list and for "Move to", so the two cannot disagree. Never into itself,
- *  its own branch, a database or the trash; never a shared page itself,
- *  which stays where it is shared; nothing a viewer can only read; and across
- *  spaces only when the member owns both sides (personal or a shared space
- *  they own) — never into or out of someone else's shared space or a team
- *  knowledge base (use "Copy to" to transfer content across ownership). */
+ *  list and for "Move to", so the two cannot disagree. Ordinary `document`
+ *  pages may move into a database (becoming rows), while non-document pages
+ *  (databases, apps) cannot. Never into itself, its own branch, an app or the
+ *  trash; never a shared page itself, which stays where it is shared; nothing a
+ *  viewer can only read; and across spaces only when the member owns both sides
+ *  (personal or a shared space they own) — never into or out of someone else's
+ *  shared space or a team knowledge base (use "Copy to" to transfer content
+ *  across ownership). */
 export function canMovePage(
   pages: Record<string, NotePage>,
   spaces: Record<string, PermissionSpace>,
@@ -154,7 +156,8 @@ export function canMovePage(
   if ((page.parent_id ?? null) === targetId) return false;
   if (targetId) {
     const target = pages[targetId];
-    if (!target || target.kind === "database" || target.kind === "app" || !editable(targetId)) return false;
+    if (!target || target.kind === "app" || !editable(targetId)) return false;
+    if (target.kind === "database" && page.kind !== "document") return false;
     // Never under its own descendant, which would cut the whole branch off.
     if (pageAncestry(pages, targetId).some((page) => page.id === pageId) || inTrash(pages, targetId)) return false;
   }
@@ -250,6 +253,56 @@ export function canDeletePage(pages: Record<string, NotePage>, spaces: Record<st
   if (!space || space.role === "viewer" || space.knowledgeBase?.archived) return false;
   if (!space.knowledgeBase) return !page.share_space_id || space.role === "owner";
   return space.knowledgeBase.homePageId !== pageId && ["owner", "admin"].includes(space.role ?? "");
+}
+
+/** Whether an ordinary `document` page may be converted in-place into a `database`. */
+export function canConvertDocumentToDatabase(
+  pages: Record<string, NotePage>,
+  spaces: Record<string, PermissionSpace>,
+  pageId: string,
+): { ok: true } | { ok: false; reason: string } {
+  const page = pages[pageId];
+  if (!page || page.kind !== "document") return { ok: false, reason: "仅支持将普通页面转为数据库" };
+  if (inTrash(pages, pageId) || isPurging(pages, pageId)) return { ok: false, reason: "回收站中的页面无法转换" };
+  const spaceId = spaceOfPage(pages, pageId);
+  const space = spaceId ? spaces[spaceId] : undefined;
+  if (spaceId && (!space || space.role === "viewer" || space.knowledgeBase?.archived)) {
+    return { ok: false, reason: "当前空间没有编辑权限" };
+  }
+  if (space?.knowledgeBase?.homePageId === pageId) {
+    return { ok: false, reason: "团队知识库首页不能直接转为数据库" };
+  }
+  if (isRow(pages, page)) {
+    return { ok: false, reason: "数据库中的行不能直接转为子数据库" };
+  }
+  const hasNonDocumentChild = Object.values(pages).some((child) => (
+    child?.id
+    && child.parent_id === pageId
+    && !inTrash(pages, child.id)
+    && !isPurging(pages, child.id)
+    && child.kind !== "document"
+  ));
+  if (hasNonDocumentChild) {
+    return { ok: false, reason: "该页面下包含子数据库或小应用，无法直接转为数据库" };
+  }
+  return { ok: true };
+}
+
+/** Whether a `database` page may be converted in-place back into an ordinary `document` page. */
+export function canConvertDatabaseToDocument(
+  pages: Record<string, NotePage>,
+  spaces: Record<string, PermissionSpace>,
+  pageId: string,
+): { ok: true } | { ok: false; reason: string } {
+  const page = pages[pageId];
+  if (!page || page.kind !== "database") return { ok: false, reason: "仅支持将数据库转为普通页面" };
+  if (inTrash(pages, pageId) || isPurging(pages, pageId)) return { ok: false, reason: "回收站中的数据库无法转换" };
+  const spaceId = spaceOfPage(pages, pageId);
+  const space = spaceId ? spaces[spaceId] : undefined;
+  if (spaceId && (!space || space.role === "viewer" || space.knowledgeBase?.archived)) {
+    return { ok: false, reason: "当前空间没有编辑权限" };
+  }
+  return { ok: true };
 }
 
 export type PageCollection = Record<string, NotePage> | ReadonlyMap<string, NotePage>;

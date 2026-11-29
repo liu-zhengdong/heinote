@@ -52,7 +52,21 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { pageName } from "../../core/block-tree";
 import { imeComposing } from "../../core/keyboard";
-import { descendantPageIds, inTrash, isPurging, isShelved, normalizeMovedPageIds, pageAncestry, shelvedRoot, spaceOfPage } from "../../core/page-tree";
+import {
+  canConvertDatabaseToDocument,
+  canConvertDocumentToDatabase,
+  descendantPageIds,
+  inTrash,
+  isPurging,
+  isShelved,
+  normalizeMovedPageIds,
+  pageAncestry,
+  shelvedRoot,
+  spaceOfPage,
+} from "../../core/page-tree";
+import { databaseRows } from "../database/database-model";
+import { ConvertDatabaseToPageModal } from "../database/ConvertDatabaseModal";
+import { partitionGroupIntoDatabase } from "../database/page-convert";
 import { buildShelvedTree, buildTree, countTree, flattenTree, linkedFromOutside, planSidebarBatchReorder, planSidebarReorder, sameListing, SORT_LABELS, type PageTree } from "./tree";
 import { sameItems, useWorkspaceState } from "../../app/workspace-store";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
@@ -132,6 +146,9 @@ export function Sidebar() {
     ensureShareSpace,
     movePage,
     movePages,
+    groupPagesIntoDatabase,
+    convertDocumentToDatabase,
+    convertDatabaseToDocument,
     selectPage,
     tabLayout,
     openInNewTab,
@@ -175,6 +192,7 @@ export function Sidebar() {
   const [newMenu, setNewMenu] = useState<AnchorRect | null>(null);
   const [sortMenu, setSortMenu] = useState<AnchorRect | null>(null);
   const [emptyTrashConfirm, setEmptyTrashConfirm] = useState(false);
+  const [convertDbTargetId, setConvertDbTargetId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [resizing, setResizing] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(readExpanded);
@@ -337,6 +355,10 @@ export function Sidebar() {
       totalAffected: selectedSummary.totalAffected,
       region: selectionRegion,
       movable: partitionBatchRoots(pages, orderedSelectedIds, (id) => canMovePage(id, undefined)),
+      convertibleToDb: (() => {
+        const part = partitionGroupIntoDatabase(pages, spaces, orderedSelectedIds);
+        return { eligible: part.eligible, skipped: part.skipped, eligibleAffected: part.eligibleAffected };
+      })(),
       trashable: partitionBatchRoots(pages, orderedSelectedIds, (id) => canTrashPage(id)),
       shelvable: partitionBatchRoots(pages, orderedSelectedIds, (id) => {
         const targetId = selectionRegion === "shelved" ? (shelvedRoot(pages, id)?.id ?? id) : id;
@@ -345,7 +367,7 @@ export function Sidebar() {
       duplicableCount: normalizeMovedPageIds(pages, orderedSelectedIds.filter((id) => canEdit(id) && id !== kbHomeId)).length,
       allFavorited: roots.length > 0 && roots.every((id) => isFavorite(id)),
     };
-  }, [activeMultiSelected.size, canEdit, canMovePage, canShelvePage, canTrashPage, isFavorite, kbHomeId, mobile, mobileSelectMode, orderedSelectedIds, pages, selectedSummary, selectionRegion]);
+  }, [activeMultiSelected.size, canEdit, canMovePage, canShelvePage, canTrashPage, isFavorite, kbHomeId, mobile, mobileSelectMode, orderedSelectedIds, pages, selectedSummary, selectionRegion, spaces]);
 
   const visibleOrderRef = useRef<readonly string[]>([]);
   visibleOrderRef.current = treeMetrics.visibleOrder;
@@ -451,6 +473,7 @@ export function Sidebar() {
     setMovePicker(null);
     setOpenTabsConfirmIds(null);
     setEmptyTrashConfirm(false);
+    setConvertDbTargetId(null);
     setRenaming(null);
     setMultiSelectedIds(new Set());
     setMobileSelectMode(false);
@@ -529,6 +552,30 @@ export function Sidebar() {
     toast(adding ? `已收藏 ${selectedSummary.roots.length} 个页面` : `已将 ${selectedSummary.roots.length} 个页面移出收藏`, "success");
   }, [batchCapabilities, clearMultiSelection, selectedSummary.roots, setFavorites, toast]);
 
+  const afterNavigate = useCallback(() => setDrawerOpen(false), [setDrawerOpen]);
+
+  const executeBatchConvertToDatabase = useCallback(async () => {
+    const eligible = batchCapabilities?.convertibleToDb.eligible ?? [];
+    if (!eligible.length) {
+      toast("仅支持将普通页面转为数据库", "info");
+      return;
+    }
+    const result = await groupPagesIntoDatabase(eligible);
+    clearMultiSelection(true);
+    afterNavigate();
+    if ("refusal" in result) {
+      toast(result.refusal, "error");
+      return;
+    }
+    const totalSkipped = (batchCapabilities?.convertibleToDb.skipped.length ?? 0) + result.skipped;
+    const skipNote = totalSkipped > 0 ? `，已跳过 ${totalSkipped} 个不可转换项` : "";
+    toast(
+      `已将 ${result.movedCount} 个页面转为数据库${skipNote}`,
+      "success",
+      result.atomic ? { action: { label: "撤销", onClick: () => { undo(); } } } : undefined,
+    );
+  }, [afterNavigate, batchCapabilities, clearMultiSelection, groupPagesIntoDatabase, toast, undo]);
+
   const orderedSelectedPageIds = useCallback(() => {
     const ordered: string[] = [];
     const seen = new Set<string>();
@@ -543,8 +590,6 @@ export function Sidebar() {
     }
     return ordered;
   }, [activeMultiSelected, regionVisibleOrder]);
-
-  const afterNavigate = useCallback(() => setDrawerOpen(false), [setDrawerOpen]);
 
   const openPagesInTabs = useCallback((ids: readonly string[]) => {
     if (!ids.length) return;
@@ -597,7 +642,7 @@ export function Sidebar() {
   }, [copyPageTo, selectPage, toast]);
 
   useEffect(() => {
-    const modalOrPopoverOpen = Boolean(movePicker || batchMenu || rowMenu || copyPicker || newMenu || sortMenu || emptyTrashConfirm || renaming || openTabsConfirmIds);
+    const modalOrPopoverOpen = Boolean(movePicker || batchMenu || rowMenu || copyPicker || newMenu || sortMenu || emptyTrashConfirm || convertDbTargetId || renaming || openTabsConfirmIds);
     if (modalOrPopoverOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (imeComposing(event)) return;
@@ -634,6 +679,7 @@ export function Sidebar() {
     batchMenu,
     clearMultiSelection,
     copyPicker,
+    convertDbTargetId,
     emptyTrashConfirm,
     executeBatchTrash,
     mobile,
@@ -851,6 +897,9 @@ export function Sidebar() {
   const moveBlockedMessage = useCallback((pageId: string, targetParentId: string | null): string => {
     const dragged = pages[pageId];
     if (!dragged) return "无法将页面移动到此处";
+    if (targetParentId && pages[targetParentId]?.kind === "database" && dragged.kind !== "document") {
+      return "只有普通页面可以移入数据库";
+    }
     const fromSpace = spaceOfPage(pages, pageId);
     const toSpace = targetParentId ? spaceOfPage(pages, targetParentId) : undefined;
     if (dragged.share_space_id) return "已共享的根页面不能直接移动位置";
@@ -1055,7 +1104,7 @@ export function Sidebar() {
           return sameParent ? canOrderPage(id) : canMovePage(id, placement.targetParentId);
         });
         if (target.position === "inside") {
-          if (targetPage.kind === "database" || targetPage.kind === "app" || !canEdit(targetPage.id)) {
+          if (targetPage.kind === "app" || !canEdit(targetPage.id)) {
             setDropIndicator(null);
             return;
           }
@@ -1136,6 +1185,19 @@ export function Sidebar() {
         if (placement.explicitOrder) switchToManualSort();
         revealParent(placement.revealId);
         clearMultiSelection();
+        if (
+          placement.targetParentId
+          && pages[placement.targetParentId]?.kind === "database"
+          && draggedPages.some((item) => (item.parent_id ?? null) !== placement.targetParentId)
+        ) {
+          const targetDb = pages[placement.targetParentId];
+          const sameSpaceDrop = draggedPages.every((item) => spaceOfPage(pages, item.id) === spaceOfPage(pages, targetDb.id));
+          toast(
+            `已将 ${movingIds.length} 个页面移入数据库「${pageName(targetDb) || "Untitled"}」`,
+            "success",
+            sameSpaceDrop ? { action: { label: "撤销", onClick: () => { undo(); } } } : undefined,
+          );
+        }
       },
       stepOrder: (pageId, delta) => {
         if (!writable || view !== "files" || !canOrderPage(pageId)) return;
@@ -1708,7 +1770,7 @@ export function Sidebar() {
     if (!movePicker || !moveSelectionIds.length) return [];
     return Object.values(pages).filter(
       (candidate) =>
-        candidate.kind === "document"
+        (candidate.kind === "document" || candidate.kind === "database")
         && !inTrash(pages, candidate.id)
         && !isShelved(pages, candidate.id)
         && moveSelectionIds.every((id) => canMovePage(id, candidate.id)),
@@ -1942,6 +2004,39 @@ export function Sidebar() {
               <>
                 <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={menuIsHome} onSelect={() => { if (!menuIsHome) { duplicatePage(menuPage.id); setRowMenu(null); } }} />
                 <MenuItem icon={<FileText size={16} />} label="Rename" onSelect={() => { setRenaming(menuPage.id); setRowMenu(null); }} />
+                {menuPage.kind === "document" && canConvertDocumentToDatabase(pages, spaces, menuPage.id).ok ? (
+                  <MenuItem
+                    icon={<Table2 size={16} />}
+                    label="转为数据库"
+                    onSelect={() => {
+                      const targetId = menuPage.id;
+                      setRowMenu(null);
+                      void convertDocumentToDatabase(targetId).then((res) => {
+                        if ("refusal" in res) {
+                          toast(res.refusal, "error");
+                          return;
+                        }
+                        if (selectedPageId !== targetId) selectPage(targetId);
+                        toast(
+                          res.preservedBodyRowId ? "已转为数据库，原页面正文已保留为首条记录" : "已转为数据库",
+                          "success",
+                          { action: { label: "撤销", onClick: () => { undo(); } } },
+                        );
+                      });
+                    }}
+                  />
+                ) : null}
+                {menuPage.kind === "database" && canConvertDatabaseToDocument(pages, spaces, menuPage.id).ok ? (
+                  <MenuItem
+                    icon={<FileText size={16} />}
+                    label="转为普通页面"
+                    onSelect={() => {
+                      const targetId = menuPage.id;
+                      setRowMenu(null);
+                      setConvertDbTargetId(targetId);
+                    }}
+                  />
+                ) : null}
               </>
             ) : null}
             {menuShelvable || menuTrashable ? (
@@ -1989,6 +2084,10 @@ export function Sidebar() {
               const anchor = batchMenu?.anchor;
               setBatchMenu(null);
               if (anchor) setMovePicker(anchor);
+            }}
+            onConvertToDatabase={() => {
+              setBatchMenu(null);
+              void executeBatchConvertToDatabase();
             }}
             onOpenCopy={() => {
               const anchor = batchMenu?.anchor;
@@ -2040,11 +2139,22 @@ export function Sidebar() {
           placeholder={`将 ${moveSelectionIds.length} 个页面移动到…`}
           onMove={(targetId) => {
             const skipped = batchCapabilities?.movable.skipped.length ?? 0;
+            const targetDb = pages[targetId]?.kind === "database" ? pages[targetId] : null;
+            const sameSpaceMove = moveSelectionIds.every((id) => spaceOfPage(pages, id) === spaceOfPage(pages, targetId));
             setMovePicker(null);
             movePages(moveSelectionIds, targetId);
             revealParent(targetId);
             clearMultiSelection(true);
-            if (skipped > 0) toast(`已移动 ${moveSelectionIds.length} 个页面，跳过 ${skipped} 个不可移动项`, "info");
+            if (targetDb) {
+              const skipText = skipped > 0 ? `，跳过 ${skipped} 个不可移动项` : "";
+              toast(
+                `已将 ${moveSelectionIds.length} 个页面移入数据库「${pageName(targetDb) || "Untitled"}」${skipText}`,
+                "success",
+                sameSpaceMove ? { action: { label: "撤销", onClick: () => { undo(); } } } : undefined,
+              );
+            } else if (skipped > 0) {
+              toast(`已移动 ${moveSelectionIds.length} 个页面，跳过 ${skipped} 个不可移动项`, "info");
+            }
           }}
           onMoveToTop={canMoveAllToTop ? () => {
             const skipped = batchCapabilities?.movable.skipped.length ?? 0;
@@ -2075,6 +2185,28 @@ export function Sidebar() {
         totalCount={deletableTrash.totalCount}
         onCancel={() => setEmptyTrashConfirm(false)}
         onConfirm={() => void emptyTrash()}
+      />
+
+      <ConvertDatabaseToPageModal
+        database={convertDbTargetId ? (pages[convertDbTargetId] ?? null) : null}
+        rowCount={convertDbTargetId ? databaseRows(pages, convertDbTargetId).length : 0}
+        onCancel={() => setConvertDbTargetId(null)}
+        onConfirm={() => {
+          const targetId = convertDbTargetId;
+          setConvertDbTargetId(null);
+          if (!targetId) return;
+          const res = convertDatabaseToDocument(targetId);
+          if ("refusal" in res) {
+            toast(res.refusal, "error");
+            return;
+          }
+          if (res.rowCount > 0) revealParent(targetId);
+          toast(
+            res.rowCount > 0 ? `已转为普通页面，保留 ${res.rowCount} 个子页面` : "已转为普通页面",
+            "success",
+            { action: { label: "撤销", onClick: () => { undo(); } } },
+          );
+        }}
       />
 
     </>
