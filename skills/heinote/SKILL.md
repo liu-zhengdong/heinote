@@ -149,9 +149,9 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查询条目 | `heinote db-query <db> --query '{"filters":[...]}'` |
 | 存检查点 | `heinote checkpoint <id> --summary S` |
 | 恢复版本 | `heinote restore <id> --version-id V` |
-| 嵌 HTML 进正文 | `create-page --kind app --parent-id <宿主>` → `set-app <app> --file f.html`（父页自动出现展开嵌入块） |
+| 嵌 HTML 进正文 | `create-page --kind app --parent-id <宿主>` → `set-app <app> --file f.html`。创建子页时父页末尾已自动生成展开嵌入块，不要再手动插（见下方「嵌入块的形状与摆放」） |
 | 改已嵌 HTML | `get-app <app> --out f.html` → 改文件 → `set-app <app> --file f.html` |
-| 手动插入嵌入块 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
+| 插入页面链接提及 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
 | 上传附件 | `heinote upload pic.png --name "截图"`（返回 `StoredFile`） |
 | 整库迁入指定父页 | `heinote import obsidian ./MyVault --parent-id <父页ID>`（支持断点续传） |
 | 插图进段落 | `upload` 后 `ops`：`{"type":"insert_image","blockId":...,"index":"end","file":<StoredFile>}` |
@@ -184,6 +184,18 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 `insert_block` 只接受 `text`、`afterId`、`kind`、`format`、`file` 五个字段。
 它不接受 `index`；写成 `index` 会被拒（400 `Unrecognized key: "index"`）。
 
+### 嵌入块的形状与摆放
+
+- 创建任何 document/app 子页时，服务端自动在父页**末尾**追加一个展开嵌入块
+  （含 `expanded: true` 的页面提及的独立块）。这是嵌入的标准形状，不需要
+  也不应该再手动插一遍——重复插入会出现两处嵌入，一处在段落内、一处悬空
+  在文末。
+- `insert_page_link` 只是往**段落内**插一个行内提及，不产生独立块。需要
+  独立嵌入块时，用自动生成的那个；它不在想要的位置就用 `move_block` 移动。
+- `move_block` 的 `order` 决定排序：取目标前一块与后一块 `order` 的中值即可
+  插入其间（如 46080 与 47104 之间用 46592）。顶层移动用 `parentId: null`。
+- 已插入的提及想移除：`delete_text`，提及在 UTF-16 长度里占 1 个单位。
+
 数值 `index`/`length` 使用 UTF-16。结构操作（`insert_block`、`delete_block`、
 `move_block`）和数值范围需要 `baseRevision`，脚本已自动注入当前值。直接
 HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页面基础修订」。
@@ -203,6 +215,23 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
 
 `query` 字段搜索条目标题。`sorts` 用 `{"property_id":"status","direction":"asc"}`。
 完整运算符表见 `docs/agent-api.md` 的「视图」一节。
+
+## 编写嵌入应用 HTML 的约束
+
+嵌入的应用运行在 `sandbox="allow-scripts"` 的 srcdoc iframe 里，CSP 为
+`default-src 'none'` 加内联脚本/样式白名单。写 HTML 时遵守：
+
+- **完全自包含**：一切外链资源（CDN 脚本、网络字体、外链图片）都会被 CSP
+  拦截。脚本样式全部内联，图标和 favicon 用内联 SVG 或 data URI。
+- **明暗主题读 `data-theme`，不要靠媒体查询**：sandbox srcdoc iframe 不映射
+  `prefers-color-scheme`，`window.matchMedia` 在里面不可靠。宿主会在
+  `<html>` 上注入 `data-theme="light|dark"` 并随主题切换重建文档——脚本启动
+  时先读该属性，`matchMedia` 只作无宿主时的兜底。CSS 用
+  `html[data-theme="dark"]` 选择器即可。
+- 需要读写绑定数据源时用宿主预置的 `window.notes` 桥（postMessage 通信，
+  不受 CSP 限制），形状见 `docs/agent-api.md`。
+- 本地浏览器验证时模拟宿主环境：给 `<html>` 手动加 `data-theme` 检查暗色，
+  再查交互、窄屏和键盘焦点，不能只看默认浅色。
 
 ## 写入规则（curl 兜底时适用）
 
@@ -232,3 +261,5 @@ Image 经 `propertyFiles` 引用已存在的 StoredFile。
 - 可执行请求示例：`tests/agent-databases.test.ts`、`tests/collaboration.test.ts`、`tests/knowledge-bases.test.ts`。
 - 字段定义、视图配置、运算符表和错误码：`docs/agent-api.md`。
 - 脚本本身：`skills/heinote/heinote`（`heinote --help` 列全部子命令）。
+
+修订记录见 [CHANGELOG.md](CHANGELOG.md)。
