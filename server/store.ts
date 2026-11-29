@@ -20,6 +20,7 @@ import { PURGE_QUEUE_DDL, PurgeManager } from "./purge.ts";
 import { MaintenanceManager } from "./maintenance.ts";
 import { LATEST_VERSION } from "./migrations/index.ts";
 import { SEMANTIC_COLLAB_DDL } from "./migrations/009-semantic-collaboration.ts";
+import { MCP_OAUTH_DDL } from "./migrations/010-mcp-oauth.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -112,6 +113,7 @@ export class Store {
       throw new Error(`数据库版本 ${version} 与本应用版本 ${LATEST_VERSION} 不一致：请先通过 migrateDatabase 完成迁移。`);
     this.db.exec(`
       ${SEMANTIC_COLLAB_DDL}
+      ${MCP_OAUTH_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);

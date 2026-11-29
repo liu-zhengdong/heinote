@@ -360,6 +360,7 @@ export class MaintenanceManager {
     importTtlMs?: number;
   } = {}): MaintenanceSummary {
     sweepExpiredImports(this.store, options.importTtlMs);
+    this.pruneOAuthExpired();
     const files = this.sweepFiles({ graceMs: options.fileGraceMs });
     const prunedRequests = this.pruneRequests({ ttlMs: options.requestTtlMs });
     const compactedTombstones = this.compactTombstones({ maxTombstones: options.maxTombstones });
@@ -369,5 +370,12 @@ export class MaintenanceManager {
       hardMaxOpsPerPage: options.hardMaxOpsPerPage,
     });
     return { files, prunedRequests, compactedTombstones, prunedCollaborationOps };
+  }
+
+  private pruneOAuthExpired(): void {
+    if (this.stopped || !this.store.db.isOpen || this.store.inTransaction) return;
+    const cutoff = Date.now() - 60 * 60_000;
+    this.store.db.prepare("DELETE FROM oauth_auth_requests WHERE expires <= ?").run(cutoff);
+    this.store.db.prepare("DELETE FROM oauth_codes WHERE expires <= ?").run(cutoff);
   }
 }

@@ -306,3 +306,17 @@
 .agent-auth__state { text-align: center; padding: 4px 0 2px; }
 .agent-auth__state h3 { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
 .agent-auth__state p { margin: 0 0 14px; color: var(--ink-2); font-size: 13px; line-height: 1.65; }
+
+/* UC-69: OAuth 2.1 read/write scope selector inside the consent card. */
+.oauth-scope { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; }
+.oauth-scope__opt {
+  position: relative; display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px 10px 34px; border-radius: var(--r-md, 8px);
+  border: 1px solid var(--hairline); background: var(--surface, var(--paper));
+  cursor: pointer; transition: border-color .15s ease, background .15s ease;
+}
+.oauth-scope__opt:hover { border-color: var(--ink-4); }
+.oauth-scope__opt.is-selected { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 6%, transparent); }
+.oauth-scope__opt input { position: absolute; left: 11px; top: 13px; margin: 0; accent-color: var(--blue); }
+.oauth-scope__title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.oauth-scope__desc { font-size: 12px; color: var(--ink-3); line-height: 1.45; }

@@ -476,16 +476,287 @@ const updateMemoSchema = z.object({
   mentionPageIds: z.array(z.string().min(1).max(256)).max(50).optional(),
 }).strict();
 
+export interface ListPersonalMemosOptions {
+  space?: string;
+  limit?: number;
+  cursor?: string;
+  filter?: string;
+  tag?: string;
+  q?: string;
+  around?: string;
+}
+
+export function getPersonalMemoTags(store: Store, who: Actor, spaceParam?: string) {
+  const scope = requirePersonalScope(store, who, false, spaceParam);
+  const { topRows } = loadAllPersonalMemoRows(store, scope);
+  return {
+    tags: tagTreeFromRows(topRows),
+    pinnedTags: readPinnedMemoTags(store, scope),
+  };
+}
+
+export function listPersonalMemos(store: Store, who: Actor, options: ListPersonalMemosOptions = {}) {
+  const scope = requirePersonalScope(store, who, false, options.space);
+  const limit = Math.min(Math.max(Number(options.limit) || 30, 1), 100);
+  const cursor = options.cursor || undefined;
+  const filter = options.filter || "all";
+  const tagFilter = options.tag && options.tag.trim() ? normalizeMemoTag(options.tag) : "";
+  const q = options.q ? options.q.trim().normalize("NFKC").toLowerCase() : "";
+  const around = options.around || undefined;
+
+  const { topRows, commentsByParent } = loadAllPersonalMemoRows(store, scope);
+  const activeRows = topRows.filter((row) => !row.archived);
+  const trashedRows = topRows.filter((row) => Boolean(row.archived));
+
+  const counts = {
+    all: activeRows.length,
+    pinned: activeRows.filter((row) => Boolean(row.pinned)).length,
+    commented: activeRows.filter((row) => (commentsByParent.get(String(row.id))?.length ?? 0) > 0).length,
+    untagged: activeRows.filter((row) => !Array.isArray(row.tags) || row.tags.length === 0).length,
+    trashed: trashedRows.length,
+  };
+
+  let pool = filter === "trashed" ? [...trashedRows] : [...activeRows];
+  if (filter === "pinned") pool = pool.filter((row) => Boolean(row.pinned));
+  else if (filter === "commented") pool = pool.filter((row) => (commentsByParent.get(String(row.id))?.length ?? 0) > 0);
+  else if (filter === "untagged") pool = pool.filter((row) => !Array.isArray(row.tags) || row.tags.length === 0);
+
+  if (tagFilter) {
+    pool = pool.filter((row) => {
+      const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
+      return memoMatchesTag(tags, tagFilter);
+    });
+  }
+
+  if (filter === "trashed") {
+    pool.sort((left, right) =>
+      String(right.archived_at ?? right.created_at).localeCompare(String(left.archived_at ?? left.created_at))
+      || String(right.id).localeCompare(String(left.id)));
+  } else {
+    pool.sort(compareMemoDesc);
+  }
+
+  const titleOf = pageTitleResolver(store, who);
+  let preloadedTrees: Map<string, BlockTree> | null = null;
+  if (q) {
+    const searchIds: string[] = [];
+    for (const row of pool) {
+      const rowId = String(row.id);
+      searchIds.push(rowId);
+      for (const comment of commentsByParent.get(rowId) ?? []) searchIds.push(String(comment.id));
+    }
+    preloadedTrees = loadBlockTrees(store, scope, searchIds);
+    pool = pool.filter((row) => {
+      const rowId = String(row.id);
+      const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
+      if (tags.some((t) => t.normalize("NFKC").toLowerCase().includes(q.startsWith("#") ? q.slice(1) : q))) return true;
+      const tree = preloadedTrees!.get(rowId);
+      if (tree && plainTextOfTree(tree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
+      for (const comment of commentsByParent.get(rowId) ?? []) {
+        const cTree = preloadedTrees!.get(String(comment.id));
+        if (cTree && plainTextOfTree(cTree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
+      }
+      return false;
+    });
+  }
+
+  let startIndex = 0;
+  if (cursor) {
+    if (filter === "trashed") {
+      const idx = pool.findIndex((row) => `${String(row.archived_at ?? row.created_at)}|${String(row.id)}` === cursor);
+      if (idx >= 0) startIndex = idx + 1;
+    } else {
+      const idx = pool.findIndex((row) => memoCursorKey(row) === cursor);
+      if (idx >= 0) startIndex = idx + 1;
+      else {
+        // Fallback to lexicographical cursor comparison when the cursor item changed/moved.
+        const [cPin, cTime, cId] = cursor.split("|", 3);
+        const found = pool.findIndex((row) => {
+          const rPin = row.pinned ? "1" : "0";
+          if (rPin !== cPin) return Number(rPin) < Number(cPin);
+          const rTime = String(row.created_at);
+          if (rTime !== cTime) return rTime < cTime;
+          return String(row.id) < (cId ?? "");
+        });
+        startIndex = found >= 0 ? found : pool.length;
+      }
+    }
+  }
+
+  let pageSlice = pool.slice(startIndex, startIndex + limit);
+  const hasMore = startIndex + pageSlice.length < pool.length;
+  const lastRow = pageSlice.at(-1);
+  const nextCursor = hasMore && lastRow
+    ? (filter === "trashed" ? `${String(lastRow.archived_at ?? lastRow.created_at)}|${String(lastRow.id)}` : memoCursorKey(lastRow))
+    : null;
+
+  if (around && !pageSlice.some((row) => String(row.id) === around)) {
+    const target = pool.find((row) => String(row.id) === around);
+    if (target) pageSlice = [...pageSlice, target];
+  }
+
+  const neededIds: string[] = [];
+  for (const row of pageSlice) {
+    const rowId = String(row.id);
+    neededIds.push(rowId);
+    for (const comment of commentsByParent.get(rowId) ?? []) neededIds.push(String(comment.id));
+  }
+  const trees = preloadedTrees ?? loadBlockTrees(store, scope, neededIds);
+  const memos = pageSlice.map((row) => {
+    const rowId = String(row.id);
+    const commentEntries = (commentsByParent.get(rowId) ?? []).map((cRow) => ({
+      row: cRow,
+      tree: trees.get(String(cRow.id)) ?? parseBlockTreeFromRows(String(cRow.id), []),
+    }));
+    return serializeMemo(row, trees.get(rowId) ?? parseBlockTreeFromRows(rowId, []), commentEntries, titleOf);
+  });
+
+  return { memos, nextCursor, hasMore, counts };
+}
+
+export function readPersonalMemo(store: Store, who: Actor, memoId: string): MemoDto | MemoCommentDto {
+  const scope = requirePersonalScope(store, who, false);
+  const existing = store.record(scope, "pages", memoId);
+  if (!existing || existing.kind !== "memo" || existing.purging) fail(404, "闪念不存在。", "not_found");
+  const titleOf = pageTitleResolver(store, who);
+  const isComment = typeof existing.parent_id === "string" && Boolean(existing.parent_id);
+  if (isComment) {
+    const trees = loadBlockTrees(store, scope, [memoId]);
+    return serializeComment(existing, trees.get(memoId) ?? parseBlockTreeFromRows(memoId, []), titleOf);
+  }
+  const { commentsByParent } = loadAllPersonalMemoRows(store, scope);
+  const commentRows = commentsByParent.get(memoId) ?? [];
+  const trees = loadBlockTrees(store, scope, [memoId, ...commentRows.map((c) => String(c.id))]);
+  return serializeMemo(
+    existing,
+    trees.get(memoId) ?? parseBlockTreeFromRows(memoId, []),
+    commentRows.map((c) => ({ row: c, tree: trees.get(String(c.id)) ?? parseBlockTreeFromRows(String(c.id), []) })),
+    titleOf,
+  );
+}
+
+export function createPersonalMemo(store: Store, who: Actor, rawInput: unknown): MemoDto | MemoCommentDto {
+  const input = createMemoSchema.parse(rawInput ?? {});
+  const bodyFormats = [input.text, input.markdown, input.blockTree].filter((v) => v !== undefined).length;
+  if (bodyFormats > 1) {
+    fail(400, "text、markdown 与 blockTree 只能提供一个。", "bad_request");
+  }
+  if (input.scope && input.spaceId && input.scope !== input.spaceId) {
+    fail(400, "指定空间不一致。", "bad_request");
+  }
+  const scope = requirePersonalScope(store, who, true, input.scope ?? input.spaceId);
+  const rawBody = (input.markdown ?? input.text ?? "").trimEnd();
+  if (!input.blockTree && !rawBody.trim() && !(input.attachments?.length)) {
+    fail(400, "请输入闪念内容或附加图片。", "bad_request");
+  }
+
+  const titleOf = pageTitleResolver(store, who);
+  return store.transaction(() => {
+    if (input.parentId) {
+      const parent = store.record(scope, "pages", input.parentId);
+      if (!parent || parent.kind !== "memo" || parent.purging) fail(404, "闪念不存在。", "not_found");
+      if (parent.archived) fail(409, "回收站中的闪念不能添加批注。", "archived");
+      if (parent.parent_id) fail(400, "批注仅支持一层嵌套。", "bad_request");
+      if (input.pinned) fail(400, "批注不支持置顶。", "bad_request");
+    }
+
+    const nowIso = currentTime();
+    const memoId = id();
+    const tree = input.blockTree
+      ? validateMemoBlockTree(store, who, scope, input.blockTree)
+      : buildMemoBlockTree(store, who, scope, rawBody, input.attachments, input.mentionPageIds);
+    const page = newPage(memoId, "memo", input.parentId ?? null, { author: who.user.id, now: nowIso }, id());
+    page.block_tree = tree;
+    page.tags = extractTagsFromBlockTree(tree);
+    if (input.pinned && !input.parentId) page.pinned = true;
+
+    store.savePage(scope, page, who, input.parentId ? "添加了闪念批注" : "创建了闪念");
+    const savedRow = store.record(scope, "pages", memoId)!;
+    recordTokenEvent(store.db, who.tokenId, {
+      action: "create",
+      pageId: memoId,
+      pageTitle: memoSummaryTitle(plainTextOfTree(tree, titleOf) || "闪念"),
+    });
+    return input.parentId
+      ? serializeComment(savedRow, tree, titleOf)
+      : serializeMemo(savedRow, tree, [], titleOf);
+  });
+}
+
+export function updatePersonalMemo(store: Store, who: Actor, memoId: string, rawInput: unknown): MemoDto | MemoCommentDto {
+  const scope = requirePersonalScope(store, who, true);
+  const input = updateMemoSchema.parse(rawInput ?? {});
+  const bodyFormats = [input.text, input.markdown, input.blockTree].filter((v) => v !== undefined).length;
+  if (bodyFormats > 1) {
+    fail(400, "text、markdown 与 blockTree 只能提供一个。", "bad_request");
+  }
+  if (input.text === undefined && input.markdown === undefined && input.blockTree === undefined && input.pinned === undefined && input.attachments === undefined) {
+    fail(400, "没有要修改的内容。", "bad_request");
+  }
+
+  const titleOf = pageTitleResolver(store, who);
+  return store.transaction(() => {
+    const existing = store.record(scope, "pages", memoId);
+    if (!existing || existing.kind !== "memo" || existing.purging) fail(404, "闪念不存在。", "not_found");
+    if (existing.archived) fail(409, "回收站中的闪念不能修改，请先恢复。", "archived");
+    const isComment = typeof existing.parent_id === "string" && Boolean(existing.parent_id);
+    if (isComment && input.pinned !== undefined) fail(400, "批注不支持置顶。", "bad_request");
+
+    const currentTrees = loadBlockTrees(store, scope, [memoId]);
+    let nextTree = currentTrees.get(memoId)!;
+    if (input.blockTree !== undefined) {
+      nextTree = validateMemoBlockTree(store, who, scope, input.blockTree);
+    } else if (input.markdown !== undefined || input.text !== undefined || input.attachments !== undefined) {
+      const nextText = input.markdown !== undefined
+        ? input.markdown.trimEnd()
+        : input.text !== undefined
+          ? input.text.trimEnd()
+          : blockTreeToMarkdown(nextTree, titleOf);
+      const nextFiles = input.attachments !== undefined ? input.attachments : attachmentsFromTree(nextTree);
+      if (!nextText.trim() && !nextFiles.length) fail(400, "闪念内容不能为空。", "bad_request");
+      nextTree = buildMemoBlockTree(store, who, scope, nextText, nextFiles, input.mentionPageIds);
+    }
+
+    const page = normalizePage({
+      ...existing,
+      id: memoId,
+      parent_id: isComment ? String(existing.parent_id) : null,
+      block_tree: nextTree,
+    }) as LoadedNotePage;
+    page.tags = extractTagsFromBlockTree(nextTree);
+    if (input.pinned !== undefined) {
+      if (input.pinned) page.pinned = true;
+      else delete page.pinned;
+    }
+    page.updated_at = currentTime();
+    page.updated_by = asAuthor(who);
+
+    store.savePage(scope, page, who, isComment ? "修改了闪念批注" : "修改了闪念");
+    const savedRow = store.record(scope, "pages", memoId)!;
+    recordTokenEvent(store.db, who.tokenId, {
+      action: "edit",
+      pageId: memoId,
+      pageTitle: memoSummaryTitle(plainTextOfTree(nextTree, titleOf)),
+    });
+
+    if (isComment) return serializeComment(savedRow, nextTree, titleOf);
+    const { commentsByParent } = loadAllPersonalMemoRows(store, scope);
+    const commentRows = commentsByParent.get(memoId) ?? [];
+    const commentTrees = loadBlockTrees(store, scope, commentRows.map((c) => String(c.id)));
+    return serializeMemo(
+      savedRow,
+      nextTree,
+      commentRows.map((c) => ({ row: c, tree: commentTrees.get(String(c.id))! })),
+      titleOf,
+    );
+  });
+}
+
 export function attachMemos(app: Express, store: Store, actor: (req: Request) => Actor): void {
   app.get("/api/v1/memos/tags", (req, res) => {
     const who = actor(req);
     const spaceParam = typeof req.query.space === "string" ? req.query.space : typeof req.query.scope === "string" ? req.query.scope : undefined;
-    const scope = requirePersonalScope(store, who, false, spaceParam);
-    const { topRows } = loadAllPersonalMemoRows(store, scope);
-    res.json({
-      tags: tagTreeFromRows(topRows),
-      pinnedTags: readPinnedMemoTags(store, scope),
-    });
+    res.json(getPersonalMemoTags(store, who, spaceParam));
   });
 
   app.put("/api/v1/memos/tags/pinned", (req, res) => {
@@ -597,247 +868,22 @@ export function attachMemos(app: Express, store: Store, actor: (req: Request) =>
 
   app.get("/api/v1/memos", (req, res) => {
     const who = actor(req);
-    const spaceParam = typeof req.query.space === "string" ? req.query.space : typeof req.query.scope === "string" ? req.query.scope : undefined;
-    const scope = requirePersonalScope(store, who, false, spaceParam);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100);
+    const space = typeof req.query.space === "string" ? req.query.space : typeof req.query.scope === "string" ? req.query.scope : undefined;
+    const limit = Number(req.query.limit) || undefined;
     const cursor = typeof req.query.cursor === "string" && req.query.cursor ? req.query.cursor : undefined;
-    const filter = typeof req.query.filter === "string" ? req.query.filter : "all";
-    const tagFilter = typeof req.query.tag === "string" && req.query.tag.trim() ? normalizeMemoTag(req.query.tag) : "";
-    const q = typeof req.query.q === "string" ? req.query.q.trim().normalize("NFKC").toLowerCase() : "";
+    const filter = typeof req.query.filter === "string" ? req.query.filter : undefined;
+    const tag = typeof req.query.tag === "string" ? req.query.tag : undefined;
+    const q = typeof req.query.q === "string" ? req.query.q : undefined;
     const around = typeof req.query.around === "string" && req.query.around ? req.query.around : undefined;
-
-    const { topRows, commentsByParent } = loadAllPersonalMemoRows(store, scope);
-    const activeRows = topRows.filter((row) => !row.archived);
-    const trashedRows = topRows.filter((row) => Boolean(row.archived));
-
-    const counts = {
-      all: activeRows.length,
-      pinned: activeRows.filter((row) => Boolean(row.pinned)).length,
-      commented: activeRows.filter((row) => (commentsByParent.get(String(row.id))?.length ?? 0) > 0).length,
-      untagged: activeRows.filter((row) => !Array.isArray(row.tags) || row.tags.length === 0).length,
-      trashed: trashedRows.length,
-    };
-
-    let pool = filter === "trashed" ? [...trashedRows] : [...activeRows];
-    if (filter === "pinned") pool = pool.filter((row) => Boolean(row.pinned));
-    else if (filter === "commented") pool = pool.filter((row) => (commentsByParent.get(String(row.id))?.length ?? 0) > 0);
-    else if (filter === "untagged") pool = pool.filter((row) => !Array.isArray(row.tags) || row.tags.length === 0);
-
-    if (tagFilter) {
-      pool = pool.filter((row) => {
-        const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
-        return memoMatchesTag(tags, tagFilter);
-      });
-    }
-
-    if (filter === "trashed") {
-      pool.sort((left, right) =>
-        String(right.archived_at ?? right.created_at).localeCompare(String(left.archived_at ?? left.created_at))
-        || String(right.id).localeCompare(String(left.id)));
-    } else {
-      pool.sort(compareMemoDesc);
-    }
-
-    const titleOf = pageTitleResolver(store, who);
-    let preloadedTrees: Map<string, BlockTree> | null = null;
-    if (q) {
-      const searchIds: string[] = [];
-      for (const row of pool) {
-        const rowId = String(row.id);
-        searchIds.push(rowId);
-        for (const comment of commentsByParent.get(rowId) ?? []) searchIds.push(String(comment.id));
-      }
-      preloadedTrees = loadBlockTrees(store, scope, searchIds);
-      pool = pool.filter((row) => {
-        const rowId = String(row.id);
-        const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
-        if (tags.some((t) => t.normalize("NFKC").toLowerCase().includes(q.startsWith("#") ? q.slice(1) : q))) return true;
-        const tree = preloadedTrees!.get(rowId);
-        if (tree && plainTextOfTree(tree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
-        for (const comment of commentsByParent.get(rowId) ?? []) {
-          const cTree = preloadedTrees!.get(String(comment.id));
-          if (cTree && plainTextOfTree(cTree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
-        }
-        return false;
-      });
-    }
-
-    let startIndex = 0;
-    if (cursor) {
-      if (filter === "trashed") {
-        const idx = pool.findIndex((row) => `${String(row.archived_at ?? row.created_at)}|${String(row.id)}` === cursor);
-        if (idx >= 0) startIndex = idx + 1;
-      } else {
-        const idx = pool.findIndex((row) => memoCursorKey(row) === cursor);
-        if (idx >= 0) startIndex = idx + 1;
-        else {
-          // Fallback to lexicographical cursor comparison when the cursor item changed/moved.
-          const [cPin, cTime, cId] = cursor.split("|", 3);
-          const found = pool.findIndex((row) => {
-            const rPin = row.pinned ? "1" : "0";
-            if (rPin !== cPin) return Number(rPin) < Number(cPin);
-            const rTime = String(row.created_at);
-            if (rTime !== cTime) return rTime < cTime;
-            return String(row.id) < (cId ?? "");
-          });
-          startIndex = found >= 0 ? found : pool.length;
-        }
-      }
-    }
-
-    let pageSlice = pool.slice(startIndex, startIndex + limit);
-    const hasMore = startIndex + pageSlice.length < pool.length;
-    const lastRow = pageSlice.at(-1);
-    const nextCursor = hasMore && lastRow
-      ? (filter === "trashed" ? `${String(lastRow.archived_at ?? lastRow.created_at)}|${String(lastRow.id)}` : memoCursorKey(lastRow))
-      : null;
-
-    if (around && !pageSlice.some((row) => String(row.id) === around)) {
-      const target = pool.find((row) => String(row.id) === around);
-      if (target) pageSlice = [...pageSlice, target];
-    }
-
-    const neededIds: string[] = [];
-    for (const row of pageSlice) {
-      const rowId = String(row.id);
-      neededIds.push(rowId);
-      for (const comment of commentsByParent.get(rowId) ?? []) neededIds.push(String(comment.id));
-    }
-    const trees = preloadedTrees ?? loadBlockTrees(store, scope, neededIds);
-    const memos = pageSlice.map((row) => {
-      const rowId = String(row.id);
-      const commentEntries = (commentsByParent.get(rowId) ?? []).map((cRow) => ({
-        row: cRow,
-        tree: trees.get(String(cRow.id)) ?? parseBlockTreeFromRows(String(cRow.id), []),
-      }));
-      return serializeMemo(row, trees.get(rowId) ?? parseBlockTreeFromRows(rowId, []), commentEntries, titleOf);
-    });
-
-    res.json({ memos, nextCursor, hasMore, counts });
+    res.json(listPersonalMemos(store, who, { space, limit, cursor, filter, tag, q, around }));
   });
 
   app.post("/api/v1/memos", (req, res) => {
-    const who = actor(req);
-    const input = createMemoSchema.parse(req.body ?? {});
-    const bodyFormats = [input.text, input.markdown, input.blockTree].filter((v) => v !== undefined).length;
-    if (bodyFormats > 1) {
-      fail(400, "text、markdown 与 blockTree 只能提供一个。", "bad_request");
-    }
-    if (input.scope && input.spaceId && input.scope !== input.spaceId) {
-      fail(400, "指定空间不一致。", "bad_request");
-    }
-    const scope = requirePersonalScope(store, who, true, input.scope ?? input.spaceId);
-    const rawBody = (input.markdown ?? input.text ?? "").trimEnd();
-    if (!input.blockTree && !rawBody.trim() && !(input.attachments?.length)) {
-      fail(400, "请输入闪念内容或附加图片。", "bad_request");
-    }
-
-    const titleOf = pageTitleResolver(store, who);
-    const created = store.transaction(() => {
-      if (input.parentId) {
-        const parent = store.record(scope, "pages", input.parentId);
-        if (!parent || parent.kind !== "memo" || parent.purging) fail(404, "闪念不存在。", "not_found");
-        if (parent.archived) fail(409, "回收站中的闪念不能添加批注。", "archived");
-        if (parent.parent_id) fail(400, "批注仅支持一层嵌套。", "bad_request");
-        if (input.pinned) fail(400, "批注不支持置顶。", "bad_request");
-      }
-
-      const nowIso = currentTime();
-      const memoId = id();
-      const tree = input.blockTree
-        ? validateMemoBlockTree(store, who, scope, input.blockTree)
-        : buildMemoBlockTree(store, who, scope, rawBody, input.attachments, input.mentionPageIds);
-      const page = newPage(memoId, "memo", input.parentId ?? null, { author: who.user.id, now: nowIso }, id());
-      page.block_tree = tree;
-      page.tags = extractTagsFromBlockTree(tree);
-      if (input.pinned && !input.parentId) page.pinned = true;
-
-      store.savePage(scope, page, who, input.parentId ? "添加了闪念批注" : "创建了闪念");
-      const savedRow = store.record(scope, "pages", memoId)!;
-      recordTokenEvent(store.db, who.tokenId, {
-        action: "create",
-        pageId: memoId,
-        pageTitle: memoSummaryTitle(plainTextOfTree(tree, titleOf) || "闪念"),
-      });
-      return input.parentId
-        ? serializeComment(savedRow, tree, titleOf)
-        : serializeMemo(savedRow, tree, [], titleOf);
-    });
-
-    res.status(201).json(created);
+    res.status(201).json(createPersonalMemo(store, actor(req), req.body));
   });
 
   app.patch("/api/v1/memos/:id", (req, res) => {
-    const who = actor(req);
-    const scope = requirePersonalScope(store, who, true);
-    const memoId = String(req.params.id);
-    const input = updateMemoSchema.parse(req.body ?? {});
-    const bodyFormats = [input.text, input.markdown, input.blockTree].filter((v) => v !== undefined).length;
-    if (bodyFormats > 1) {
-      fail(400, "text、markdown 与 blockTree 只能提供一个。", "bad_request");
-    }
-    if (input.text === undefined && input.markdown === undefined && input.blockTree === undefined && input.pinned === undefined && input.attachments === undefined) {
-      fail(400, "没有要修改的内容。", "bad_request");
-    }
-
-    const titleOf = pageTitleResolver(store, who);
-    const updated = store.transaction(() => {
-      const existing = store.record(scope, "pages", memoId);
-      if (!existing || existing.kind !== "memo" || existing.purging) fail(404, "闪念不存在。", "not_found");
-      if (existing.archived) fail(409, "回收站中的闪念不能修改，请先恢复。", "archived");
-      const isComment = typeof existing.parent_id === "string" && Boolean(existing.parent_id);
-      if (isComment && input.pinned !== undefined) fail(400, "批注不支持置顶。", "bad_request");
-
-      const currentTrees = loadBlockTrees(store, scope, [memoId]);
-      let nextTree = currentTrees.get(memoId)!;
-      if (input.blockTree !== undefined) {
-        nextTree = validateMemoBlockTree(store, who, scope, input.blockTree);
-      } else if (input.markdown !== undefined || input.text !== undefined || input.attachments !== undefined) {
-        const nextText = input.markdown !== undefined
-          ? input.markdown.trimEnd()
-          : input.text !== undefined
-            ? input.text.trimEnd()
-            : blockTreeToMarkdown(nextTree, titleOf);
-        const nextFiles = input.attachments !== undefined ? input.attachments : attachmentsFromTree(nextTree);
-        if (!nextText.trim() && !nextFiles.length) fail(400, "闪念内容不能为空。", "bad_request");
-        nextTree = buildMemoBlockTree(store, who, scope, nextText, nextFiles, input.mentionPageIds);
-      }
-
-      const page = normalizePage({
-        ...existing,
-        id: memoId,
-        parent_id: isComment ? String(existing.parent_id) : null,
-        block_tree: nextTree,
-      }) as LoadedNotePage;
-      page.tags = extractTagsFromBlockTree(nextTree);
-      if (input.pinned !== undefined) {
-        if (input.pinned) page.pinned = true;
-        else delete page.pinned;
-      }
-      page.updated_at = currentTime();
-      page.updated_by = asAuthor(who);
-
-      store.savePage(scope, page, who, isComment ? "修改了闪念批注" : "修改了闪念");
-      const savedRow = store.record(scope, "pages", memoId)!;
-      recordTokenEvent(store.db, who.tokenId, {
-        action: "edit",
-        pageId: memoId,
-        pageTitle: memoSummaryTitle(plainTextOfTree(nextTree, titleOf)),
-      });
-
-      if (isComment) return serializeComment(savedRow, nextTree, titleOf);
-      const { commentsByParent } = loadAllPersonalMemoRows(store, scope);
-      const commentRows = commentsByParent.get(memoId) ?? [];
-      const commentTrees = loadBlockTrees(store, scope, commentRows.map((c) => String(c.id)));
-      return serializeMemo(
-        savedRow,
-        nextTree,
-        commentRows.map((c) => ({ row: c, tree: commentTrees.get(String(c.id))! })),
-        titleOf,
-      );
-    });
-
-    res.json(updated);
+    res.json(updatePersonalMemo(store, actor(req), String(req.params.id), req.body));
   });
 
   app.delete("/api/v1/memos/:id", (req, res) => {

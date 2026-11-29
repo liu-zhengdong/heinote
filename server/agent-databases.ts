@@ -397,6 +397,109 @@ export function rowPatch(
   return patch;
 }
 
+export function getDatabaseSummary(store: Store, who: Actor, databaseId: string) {
+  const db = database(store, who, safeKey.parse(databaseId));
+  return {
+    id: db.page.id,
+    title: db.page.title,
+    kind: db.page.kind,
+    scope: db.scope,
+    spaceId: db.scopeName,
+    parentId: db.page.parent_id ?? null,
+    revision: store.revision(db.scope, db.page.id),
+    database: db.config,
+    rowCount: db.rows.length,
+  };
+}
+
+export function queryDatabaseRows(store: Store, who: Actor, databaseId: string, rawInput: unknown = {}) {
+  const db = database(store, who, safeKey.parse(databaseId));
+  const input = querySchema.parse(rawInput ?? {});
+  const view = input.viewId ? db.config.views.find((item) => item.id === input.viewId) : db.config.views[0];
+  if (!view) fail(404, "视图不存在。", "not_found");
+  if (input.filter) checkFilter(input.filter, db.config);
+  if (input.filters) checkFilters(input.filters, db.config);
+  if (input.sorts) checkSorts(input.sorts, db.config);
+  const actual: DatabaseView = {
+    ...view,
+    // filters 给了就用它，并压住视图自带的旧字段；单写 filter 仍是旧语义。
+    ...(input.filters !== undefined ? { filter: undefined, filters: input.filters } : input.filter !== undefined ? { filter: input.filter ?? undefined } : {}),
+    ...(input.sorts !== undefined ? { sorts: input.sorts } : {}),
+  };
+  const rows = viewRows(db.rows, actual, db.config.properties, input.query, (pageId) => db.pages[pageId]?.title);
+  const selected = rows.slice(input.offset, input.offset + input.limit);
+  const hasMore = input.offset + selected.length < rows.length;
+  return {
+    databaseId: db.page.id,
+    revision: store.revision(db.scope, db.page.id),
+    rows: selected.map((row) => rowDto(store, who, row.id, db.config)),
+    total: rows.length,
+    hasMore,
+    nextOffset: hasMore ? input.offset + selected.length : null,
+  };
+}
+
+function createDatabaseRowCore(store: Store, who: Actor, db: Database, input: z.infer<typeof createRowSchema>) {
+  checkRevision(store, db.scope, db.page.id, input.baseRevision);
+  if (input.text !== undefined && input.markdown !== undefined) bad("text 与 markdown 只能提供一个。");
+  const patch = rowPatch(store, who, db, input);
+  const kept: Record<string, string> | undefined = patch.properties
+    ? Object.fromEntries(Object.entries(patch.properties as Record<string, string | null>).filter(([, value]) => value !== null)) as Record<string, string>
+    : undefined;
+  if (kept) patch.properties = kept;
+  const pageId = createPage(store, who, db.scope, "document", db.page.id, input.title ?? "", input.text, { ...patch, row_order: Date.now() }, input.markdown);
+  const peers = kept ? relationPeers(store, who, db, pageId, undefined, kept) : [];
+  if (peers.length) commit(store, who, peers);
+  recordTokenEvent(store.db, who.tokenId, { action: "create", pageId, pageTitle: input.title ?? "" });
+  return {
+    dto: rowDto(store, who, pageId, db.config),
+    scope: db.scope,
+    pageIds: [db.page.id, pageId, ...peers.map((write) => write.id)],
+  };
+}
+
+export function createDatabaseRow(store: Store, who: Actor, databaseId: string, rawInput: unknown) {
+  const input = createRowSchema.parse(rawInput);
+  return store.transaction(() => {
+    const db = database(store, who, safeKey.parse(databaseId), true);
+    return createDatabaseRowCore(store, who, db, input).dto;
+  });
+}
+
+function updateDatabaseRowCore(
+  store: Store,
+  who: Actor,
+  db: Database,
+  row: { page: NotePage; scope: string },
+  rowId: string,
+  input: z.infer<typeof updateRowSchema>,
+) {
+  checkRevision(store, db.scope, db.page.id, input.databaseRevision);
+  checkRevision(store, db.scope, rowId, input.baseRevision);
+  const patch = rowPatch(store, who, db, input);
+  const normalized = patch.properties as Record<string, string | null> | undefined;
+  const peers = normalized ? relationPeers(store, who, db, rowId, row.page.properties, normalized) : [];
+  commit(store, who, [pagePatch(store, who, db.scope, rowId, patch), ...peers], [rowId]);
+  const dto = rowDto(store, who, rowId, db.config);
+  recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId: rowId, pageTitle: dto.title ?? "" });
+  return {
+    dto,
+    scope: db.scope,
+    pageIds: [db.page.id, rowId, ...peers.map((write) => write.id)],
+  };
+}
+
+export function updateDatabaseRow(store: Store, who: Actor, databaseId: string, rawRowId: string, rawInput: unknown) {
+  const input = updateRowSchema.parse(rawInput);
+  const rowId = safeKey.parse(rawRowId);
+  return store.transaction(() => {
+    const db = database(store, who, safeKey.parse(databaseId), true);
+    const row = activePage(store, who, rowId, true);
+    if (row.scope !== db.scope || row.page.parent_id !== db.page.id || row.page.kind !== "document") bad("条目不属于此数据库。");
+    return updateDatabaseRowCore(store, who, db, row, rowId, input).dto;
+  });
+}
+
 /** Own the Agent database boundary; all writes use the existing record transaction. */
 export function attachAgentDatabases(app: Express, store: Store, actor: (req: Request) => Actor): void {
   const mutation = <T extends { requestId: string }, Target>(req: Request, res: Response, input: T, authorize: (who: Actor) => Target, execute: (who: Actor, target: Target) => Reply) =>
@@ -585,18 +688,8 @@ export function attachAgentDatabases(app: Express, store: Store, actor: (req: Re
   app.post("/api/v1/databases/:id/rows", (req, res) => {
     const input = createRowSchema.parse(req.body);
     mutation(req, res, input, load(req), (who, db) => {
-      checkRevision(store, db.scope, db.page.id, input.baseRevision);
-      if (input.text !== undefined && input.markdown !== undefined) bad("text 与 markdown 只能提供一个。");
-      const patch = rowPatch(store, who, db, input);
-      const kept: Record<string, string> | undefined = patch.properties
-        ? Object.fromEntries(Object.entries(patch.properties as Record<string, string | null>).filter(([, value]) => value !== null)) as Record<string, string>
-        : undefined;
-      if (kept) patch.properties = kept;
-      const pageId = createPage(store, who, db.scope, "document", db.page.id, input.title ?? "", input.text, { ...patch, row_order: Date.now() }, input.markdown);
-      const peers = kept ? relationPeers(store, who, db, pageId, undefined, kept) : [];
-      if (peers.length) commit(store, who, peers);
-      recordTokenEvent(store.db, who.tokenId, { action: "create", pageId, pageTitle: input.title ?? "" });
-      return { status: 201, body: rowDto(store, who, pageId, db.config), scope: db.scope, pageIds: [db.page.id, pageId, ...peers.map((write) => write.id)] };
+      const result = createDatabaseRowCore(store, who, db, input);
+      return { status: 201, body: result.dto, scope: result.scope, pageIds: result.pageIds };
     });
   });
   app.patch("/api/v1/databases/:id/rows/:rowId", (req, res) => {
@@ -607,15 +700,8 @@ export function attachAgentDatabases(app: Express, store: Store, actor: (req: Re
       if (row.scope !== db.scope || row.page.parent_id !== db.page.id || row.page.kind !== "document") bad("条目不属于此数据库。");
       return { db, row };
     }, (who, { db, row }) => {
-      checkRevision(store, db.scope, db.page.id, input.databaseRevision);
-      checkRevision(store, db.scope, rowId, input.baseRevision);
-      const patch = rowPatch(store, who, db, input);
-      const normalized = patch.properties as Record<string, string | null> | undefined;
-      const peers = normalized ? relationPeers(store, who, db, rowId, row.page.properties, normalized) : [];
-      commit(store, who, [pagePatch(store, who, db.scope, rowId, patch), ...peers], [rowId]);
-      const dto = rowDto(store, who, rowId, db.config);
-      recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId: rowId, pageTitle: dto.title ?? "" });
-      return { status: 200, body: dto, scope: db.scope, pageIds: [db.page.id, rowId, ...peers.map((write) => write.id)] };
+      const result = updateDatabaseRowCore(store, who, db, row, rowId, input);
+      return { status: 200, body: result.dto, scope: result.scope, pageIds: result.pageIds };
     });
   });
   app.delete("/api/v1/databases/:id/rows/:rowId", (req, res) => {
@@ -635,20 +721,7 @@ export function attachAgentDatabases(app: Express, store: Store, actor: (req: Re
     });
   });
   app.post("/api/v1/databases/:id/query", (req, res) => {
-    const who = actor(req); const db = database(store, who, safeKey.parse(req.params.id));
-    const input = querySchema.parse(req.body ?? {});
-    const view = input.viewId ? db.config.views.find((item) => item.id === input.viewId) : db.config.views[0];
-    if (!view) fail(404, "视图不存在。", "not_found");
-    if (input.filter) checkFilter(input.filter, db.config);
-    if (input.filters) checkFilters(input.filters, db.config);
-    if (input.sorts) checkSorts(input.sorts, db.config);
-    const actual: DatabaseView = { ...view,
-      // filters 给了就用它，并压住视图自带的旧字段；单写 filter 仍是旧语义。
-      ...(input.filters !== undefined ? { filter: undefined, filters: input.filters } : input.filter !== undefined ? { filter: input.filter ?? undefined } : {}),
-      ...(input.sorts !== undefined ? { sorts: input.sorts } : {}) };
-    const rows = viewRows(db.rows, actual, db.config.properties, input.query, (pageId) => db.pages[pageId]?.title);
-    const selected = rows.slice(input.offset, input.offset + input.limit);
-    const hasMore = input.offset + selected.length < rows.length;
-    res.json({ databaseId: db.page.id, revision: store.revision(db.scope, db.page.id), rows: selected.map((row) => rowDto(store, who, row.id, db.config)), total: rows.length, hasMore, nextOffset: hasMore ? input.offset + selected.length : null });
+    const who = actor(req);
+    res.json(queryDatabaseRows(store, who, String(req.params.id), req.body ?? {}));
   });
 }
