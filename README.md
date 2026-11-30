@@ -48,16 +48,6 @@
 
 <br>
 
-<h3 align="center">Agent 提案，人来确认</h3>
-
-<p align="center">Agent 令牌通过 HTTP API 读写页面与数据库；写操作默认走「提案」，在界面里逐条接受或拒绝。多人实时共编时文字自动合并，中文输入结束才提交。</p>
-
-<p align="center">
-  <img src="docs/assets/readme/agent-proposals.jpg" alt="Agent 提案" width="880" />
-</p>
-
-<br>
-
 <h3 align="center">个人笔记与团队知识库分区</h3>
 
 <p align="center">个人空间只有自己可见；团队知识库按空间邀请成员，页面级权限区分所有者、编辑者和查看者。页面也可以生成公开链接分享。</p>
@@ -73,7 +63,7 @@
 - 个人 Wiki：页面树 + 块编辑器 + 全文搜索 + 关系图谱。
 - 项目跟踪：数据库 + 多视图 + 负责人与状态。
 - 团队知识库：成员邀请、页面权限、公共维护。
-- Agent 工作流：令牌 API、页面操作、提案审核，接入任何 HTTP 客户端。
+- Agent 工作流：令牌 API、页面操作、MCP 接入，接入任何 HTTP 客户端。
 
 ## 安装
 
@@ -143,7 +133,7 @@ HEINOTE_TOKEN=你的令牌
 # 读页面
 curl -H "Authorization: Bearer $HEINOTE_TOKEN" $HEINOTE_URL/api/v1/pages
 
-# 写页面：send operations；写令牌默认生成「提案」
+# 写页面：通过 operations 直接修改正文
 curl -X POST -H "Authorization: Bearer $HEINOTE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"requestId":"demo-1","generation":"…","operations":[{"type":"insert_text","blockId":"…","index":"end","text":"Hello"}]}' \

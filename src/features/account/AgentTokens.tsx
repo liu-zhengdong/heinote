@@ -30,7 +30,7 @@ interface TokenEvent {
 const ACTIONS: Record<string, string> = {
   create: "创建",
   edit: "修改",
-  propose: "提案",
+  propose: "提案", // 历史提案事件兼容
   checkpoint: "检查点",
   restore: "恢复",
   database: "数据库",

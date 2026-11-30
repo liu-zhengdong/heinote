@@ -245,27 +245,17 @@ try {
   } }), 200);
   const insertedSnapshot = await snapshot(alice, space.spaceId, shared.id);
   assert.equal(Object.values(inserted.page.block_tree.by_id).filter((block) => block.content.map((run) => run.text ?? "").join("") === "Agent新增段落").length, 1);
-  const suggestion = { requestId: randomUUID(), epoch: insertedSnapshot.epoch, baseRevision: insertedSnapshot.revision, mode: "suggest", operations: [{ type: "insert_text", blockId: body.value.id, index: "end", text: "审核通过" }] };
-  const proposal = expectStatus(await alice(`/api/v1/pages/${shared.id}/operations`, { method: "POST", token: writer.token, body: suggestion }), 201);
-  assert.equal(proposal.status, "pending"); assert.equal(proposal.author.id, a.id);
-  assert.equal(text(await snapshot(bob, space.spaceId, shared.id), key), text(insertedSnapshot, key), "An unapproved suggestion must not modify the live document");
-  const proposals = expectStatus(await bob(`/api/proposals?scope=${encodeURIComponent(space.spaceId)}&pageId=${encodeURIComponent(shared.id)}`), 200);
-  assert.equal(proposals.find((item) => item.id === proposal.id)?.status, "pending");
-  expectStatus(await bob(`/api/proposals/${proposal.id}/apply`, { method: "POST", body: { baseRevision: proposal.baseRevision } }), 200);
-  const approved = await snapshot(alice, space.spaceId, shared.id);
-  assert.equal(text(approved, key), text(merged, key) + "Agent结构化追加审核通过");
-  assert.equal(expectStatus(await bob(`/api/proposals?scope=${encodeURIComponent(space.spaceId)}&pageId=${encodeURIComponent(shared.id)}`), 200).find((item) => item.id === proposal.id).status, "applied");
   await feed.close();
 
   const privateBeforeRestart = await snapshot(alice, "personal", page.id);
   const privateKey = bodyKey(privateBeforeRestart.records.blocks[0].id);
   run("restart", container); await waitForServer();
   const restarted = await snapshot(alice, space.spaceId, shared.id);
-  assertIdentity(approved, restarted, key);
+  assertIdentity(insertedSnapshot, restarted, key);
   assertIdentity(privateBeforeRestart, await snapshot(alice, "personal", page.id), privateKey);
-  expectStatus(await submitOps(alice, approved, [{ type: "text", field: key, ops: [{ retain: text(approved, key).length }, { insert: "重启前草稿" }] }]), 200);
+  expectStatus(await submitOps(alice, insertedSnapshot, [{ type: "text", field: key, ops: [{ retain: text(insertedSnapshot, key).length }, { insert: "重启前草稿" }] }]), 200);
   const beforeRecreate = await snapshot(alice, space.spaceId, shared.id);
-  assert.equal(text(beforeRecreate, key), text(approved, key) + "重启前草稿");
+  assert.equal(text(beforeRecreate, key), text(insertedSnapshot, key) + "重启前草稿");
   const sharedText = expectStatus(await alice(`/api/v1/pages/${shared.id}`, { token: writer.token }), 200).text;
   assertOwnContainer();
   run("rm", "-f", container); createdContainer = false;
@@ -288,7 +278,7 @@ try {
   const html = await shell.text(); const asset = /src="([^"]+\.js)"/.exec(html)?.[1];
   assert.ok(asset); assert.equal((await fetch(new URL(asset, url))).status, 200);
   run("healthcheck", "run", container);
-  console.log("Container acceptance passed: register, two admins, isolation, Agent, versions, publish/revoke, invite/edit, files, semantic OT merge, durable WebSocket commits, Agent operations/proposal review, epoch barriers, persistence through restart/recreation, offline continuation, backup, assets, healthcheck.");
+  console.log("Container acceptance passed: register, two admins, isolation, Agent, versions, publish/revoke, invite/edit, files, semantic OT merge, durable WebSocket commits, Agent operations, epoch barriers, persistence through restart/recreation, offline continuation, backup, assets, healthcheck.");
 } finally {
   await Promise.all([...feeds].map((feed) => feed.close()));
   // Remove only the exact temporary resources created by this test run.

@@ -498,22 +498,13 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
   assert.ok(created.id);
   const pageId = created.id as string;
 
-  // 2. edit_page (append + suggest + replace + rename)
+  // 2. edit_page (append + replace + rename)
   const appended = await callTool("edit_page", {
     pageId,
     action: "append",
     markdown: "- 追加条目 A",
   });
   assert.ok(appended.revision);
-
-  const proposal = await callTool("edit_page", {
-    pageId,
-    action: "append",
-    markdown: "- 提案条目 B",
-    mode: "suggest",
-  });
-  assert.equal(proposal.status, "pending");
-  assert.ok(proposal.proposalId);
 
   const replaced = await callTool("edit_page", {
     pageId,

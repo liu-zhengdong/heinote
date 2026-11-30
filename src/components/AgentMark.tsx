@@ -59,7 +59,7 @@ export function TokenAvatar({ tokenId, avatar, name, size = 28 }: {
   return <Avatar name={name} size={size} />;
 }
 
-/** 历史与提案里的作者头像：可能是预设引用、上传 URL 或空。 */
+/** 历史记录里的作者头像：可能是预设引用、上传 URL 或空。 */
 export function AuthorAvatar({ src, name, size = 16 }: { src?: string | null; name: string; size?: number }) {
   const preset = presetId(src);
   if (preset) return <AgentMark id={preset} name={name} size={size} />;

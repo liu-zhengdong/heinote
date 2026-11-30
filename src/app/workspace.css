@@ -334,14 +334,9 @@
   font-weight: 600;
 }
 
-.topbar__actions .icon-btn > svg,
-.topbar__actions .proposal-entry > svg {
+.topbar__actions .icon-btn > svg {
   width: 20px;
   height: 20px;
-}
-
-.topbar__actions .proposal-entry {
-  font-size: 14px;
 }
 
 .topbar__share.is-on {

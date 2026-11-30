@@ -4,7 +4,6 @@ import { sha256Hex } from "./sha256";
 import {
   applyTextOps,
   composeTextOps,
-  diffPlainChars,
   diffRichText,
   extractInsertedRuns,
   invertTextOps,
@@ -160,13 +159,9 @@ describe("rich-text OT core", () => {
     }
   });
 
-  it("extractInsertedRuns captures inserted content for orphan preservation and diffPlainChars works", () => {
+  it("extractInsertedRuns captures inserted content for orphan preservation", () => {
     const inserted = extractInsertedRuns([{ retain: 2 }, { delete: 3 }, { insert: "保存我", marks: { bold: true } }]);
     expect(richTextPlain(inserted)).toBe("保存我");
     expect(richTextLength(inserted)).toBe(3);
-
-    const diff = diffPlainChars("你好世界🎉", "你好小黑世界🎉!");
-    expect(diff.filter((p) => !p.removed).map((p) => p.value).join("")).toBe("你好小黑世界🎉!");
-    expect(diff.filter((p) => !p.added).map((p) => p.value).join("")).toBe("你好世界🎉");
   });
 });

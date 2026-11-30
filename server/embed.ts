@@ -95,7 +95,7 @@ export function createEmbed(store: Store, options: { now?: () => number } = {}) 
   /** Embed sessions act with token identity — the same boundary the token
    *  contract states for /api/v1, expressed for the browser API: content
    *  reads stay open, writes whitelist the browser content surface only
-   *  (records, attachments, proposal handling, presence, logout). Anything
+   *  (records, attachments, presence, logout). Anything
    *  else — minting tokens, sharing pages publicly, auth, account, member,
    *  space and admin management — is closed, because tokenAccess gating
    *  only lives in store.scope and would not stop a read token's session
@@ -120,7 +120,6 @@ export function createEmbed(store: Store, options: { now?: () => number } = {}) 
       path === "/api/records/batch" ||
       path.startsWith("/api/records/") ||
       path.startsWith("/api/files/") ||
-      /^\/api\/proposals\/[^/]+\/(apply|reject)$/.test(path) ||
       /^\/api\/spaces\/[^/]+\/presence$/.test(path)
     );
   };

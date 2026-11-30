@@ -10,7 +10,7 @@ export interface DocumentAddress {
 }
 
 export interface DocumentSnapshot extends DocumentAddress {
-  /** Authoritative reset epoch (also exposed as `generation` for Agent API & proposal compatibility). */
+  /** Authoritative reset epoch (also exposed as `generation` for Agent API compatibility). */
   generation: string;
   epoch: string;
   /** Latest committed collaboration sequence for this page (0 when no ops yet). */
