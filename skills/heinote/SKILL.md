@@ -2,8 +2,8 @@
 name: heinote
 tags: notes, heinote, 小黑笔记, http-api, rest, agent-api
 description: >
-  通过预置脚本读写 小黑笔记：页面、数据库条目、结构化修改
-  与版本恢复。当 Agent 需要在 小黑笔记 中创建、查询或修改笔记内容，
+  通过预置脚本读写 小黑笔记：页面、数据库条目、结构化修改与版本恢复。
+  当 Agent 需要在 小黑笔记 中创建、查询或修改笔记内容，
   或遇到 HEINOTE_URL / HEINOTE_TOKEN / /api/v1 时使用。
   触发词：笔记、notes、小黑笔记、知识库写入、数据库条目。
 ---
@@ -66,22 +66,26 @@ heinote auth-request --name "<你的 Agent 名>" --access read
   退出码 0，未重复写入。直接 curl 时没有这层改写，看到的是 409。
 - `--force` 生成新标识，允许有意重复相同业务输入（如重复追加同一段落）。
 - `--request-id` 显式指定幂等标识，覆盖默认值。
-- `--text`、`--markdown` 收的是字面文本，不读文件路径：`--text "内容"`。
+- `--text`、`--markdown` 收的是字面文本，不读文件路径：`--text "内容"`。读取本地
+  Markdown 文件（并自动上传其中的本机图片与附件）请用 `--markdown-file <路径>`，
+  可配合 `--assets-dir <目录>` 指定资源查找根目录。
 - `-` 表示从标准输入读：`--text -`、`--data -`、`--ops -`、`--query -`。
   长文本走管道，不做命令行转义：`printf '%s' "$body" | heinote append <id> --text -`。
 - `--data` 另外接受 JSON 字符串和文件路径（`--data row.json`）；`--markdown`
-  没有这个用法，需要整块富文本时用 `--ops` 的 `insert_blocks`。
+  没有这个用法，本地文件请直接用 `--markdown-file`。
 
 ### 子命令
 
 ```sh
-heinote pages [--full]                        # 列出页面（默认 id/title/kind 摘要）
+heinote spaces                                # 列出可见空间（个人空间、共享空间、团队知识库）
+heinote pages [--full] [--space S] [--parent-id (P|top)] [--include-trashed]
+                                              # 列出页面（默认轻量摘要）
 heinote memos [--filter F] [--tag T] [--q Q] [--limit N]
                                               # 列出个人空间闪念流（all/pinned/commented/untagged/trashed）
-heinote memo-add (--text STR | --markdown STR) [--parent-id P] [--pinned]
-                                              # 新建闪念或为卡片追加批注（#标签自动识别）
-heinote memo-edit <id> [--text STR | --markdown STR] [--pin | --unpin]
-                                              # 修改闪念正文或置顶状态
+heinote memo-add (--text STR | --markdown STR | --markdown-file F) [--attach F...] [--parent-id P] [--pinned]
+                                              # 新建闪念或追加批注（支持本地附件与自动传图）
+heinote memo-edit <id> [--text STR | --markdown STR | --markdown-file F] [--attach F...] [--pin | --unpin]
+                                              # 修改闪念正文、附件或置顶状态
 heinote memo-delete <id> [--permanent]        # 将闪念移入回收站（--permanent 彻底删除）
 heinote memo-restore <id>                     # 从回收站恢复闪念
 heinote memo-promote <id> [--title T]         # 将闪念升级为工作区正式文档页
@@ -93,31 +97,40 @@ heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
 heinote markdown <id> [--out F]               # 读正文 Markdown（块树的可读投影，默认 stdout）
-heinote create-page --title T [--text STR | --markdown STR] [--parent-id P] [--space-id S]
+heinote create-page [--title T] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D] [--parent-id P] [--space-id S]
+                                              # 创建页面（--markdown-file 自动上传本地图片/附件）
+heinote update-page <id> [--title T] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
+                                              # 修改标题或整页替换正文（支持本地带图文件直传）
+heinote trash <id...>                         # 将页面（含子树）移入回收站（可撤销）
+heinote untrash <id...>                       # 从回收站恢复页面
+heinote archive <id...> [--undo]              # 收纳（归档）或取消收纳页面树
+heinote duplicate <id>                        # 在原位置复制页面（含子树）
 heinote copy <id> [--space-id S] [--parent-id P]
                                               # 把页面含子树拷到个人空间或某空间（知识库落到其首页下）
 heinote move <id...> --parent (<id>|top) [--sidebar-order N]
                                               # 移动页面（含子树）到指定父页面、数据库或个人顶层
 heinote convert <id> --to (database|document) # 普通页面与数据库原地互转
 heinote set-title <id> --title T              # 只改标题
-heinote append <id> --text STR [--format markdown] | --markdown STR
+heinote append <id> (--text STR [--format markdown] | --markdown STR | --markdown-file F) [--assets-dir D]
 heinote ops <id> --ops ops.json               # 结构化修改，JSON 数组
 heinote versions <id> / events <id> / checkpoint <id> --summary S / restore <id> --version-id V
 heinote enable <id>                           # 启用应用页面草稿
-heinote set-app <id> --file F [--draft-only]  # 本地 HTML 上传/替换应用源码并启用（--file - 读 stdin）
+heinote set-app <id> [--file F] [--db DB[:r|w|rw]] [--databases JSON] [--draft-only]
+                                              # 上传应用源码或绑定数据源并启用（--file - 读 stdin）
 heinote get-app <id> [--out F]                # 读出应用源码（draft 优先于 enabled）
 heinote db <id>                               # 读数据库配置与修订
 heinote db-query <id> [--query F]             # 只读查询条目
 heinote db-create --data F
 heinote db-from-pages <id...> [--title T] [--parent-id (<id>|top)]
                                               # 新建数据库并将已有普通页面批量聚合为有序行
-heinote row-create <db> --data F              # data 含 title/text/properties
+heinote row-create <db> [--data F] [--markdown-file F] [--assets-dir D]
+                                              # 创建条目（data 含 title/text/properties）
 heinote row-set <db> <row> --data F           # data 含 title/properties
 heinote row-delete <db> <row>                 # 将数据库条目移入回收站
 heinote db-prop <db> --data F [--property-id P]
 heinote db-view <db> --data F [--view-id V]
-heinote upload <file> [--scope S] [--path P] [--name N] [--type T]
-                                              # 上传附件，返回 StoredFile JSON
+heinote upload <file> [--scope S | --page P] [--path P] [--name N] [--type T]
+                                              # 上传附件，返回 StoredFile JSON（--page 自动推空间）
 heinote download --path P [--scope S] [--out F]
                                               # 下载附件（默认写 stdout）
 heinote import (obsidian|notion) <dir-or-zip> [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
@@ -144,7 +157,8 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 
 | 任务 | 命令 |
 | --- | --- |
-| 列出可见页面 | `heinote pages` |
+| 列出可见空间 | `heinote spaces` |
+| 列出可见页面 | `heinote pages`（支持 `--space`、`--parent-id`） |
 | 列出或筛选闪念 | `heinote memos --tag 工作/设计` |
 | 快速记一条闪念 | `heinote memo-add --markdown "今天想到 #灵感/产品"` |
 | 为闪念加一条批注 | `heinote memo-add --parent-id <memoId> --text "补充一条"` |
@@ -152,10 +166,14 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 读页面与块树 | `heinote page <id>`（要块 ID、修订时） |
 | 读正文为 Markdown | `heinote markdown <id>`（人类可读；页面提及为标题、附件为下载链接） |
 | 追加文字 | `heinote append <id> --text "内容"` 或 `--text -` |
-| 追加富文本 | `heinote append <id> --markdown -`（标题、列表、表格、代码块整块树插入） |
+| 追加富文本 | `heinote append <id> --markdown -`（或 `--markdown-file note.md` 自动传图） |
 | 追加行内标记 | `heinote append <id> --text "`code` **粗**" --format markdown` |
 | 局部修改 | `heinote ops <id> --ops ops.json`（操作见下） |
-| 创建文档页 | `heinote create-page --title T --text "正文"`（或 `--markdown "# 标题"` 写富文本） |
+| 创建文档页 | `heinote create-page --title T --text "正文"`（或 `--markdown-file note.md` 一步传图导入） |
+| 整页替换正文 | `heinote update-page <id> --markdown-file note.md`（或 `--markdown`） |
+| 移入回收站/恢复 | `heinote trash <id...>` / `heinote untrash <id...>` |
+| 收纳/取消收纳 | `heinote archive <id...>` / `heinote archive <id...> --undo` |
+| 原位置复制页面 | `heinote duplicate <id>` |
 | 拷贝页面到其他空间 | `heinote copy <id> --space-id <S>`（默认个人空间；附件随拷贝迁移） |
 | 移动页面或移入数据库 | `heinote move <id...> --parent <目标页或数据库ID|top>` |
 | 页面与数据库原地互转 | `heinote convert <id> --to database`（或 `--to document`） |
@@ -201,9 +219,12 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 的 `markdown` 展开为多个块。两者与纯文本路径并存，省略时原样写入字面
 文字。
 
-**`insert_blocks` 的 markdown 不支持图片语法**：`![alt](...)` 会原样落成
-纯文字，不渲染。插图必须先 `upload` 得到 `StoredFile`，再用 `insert_block`
-携带 `file` 字段插入附件块（或 `insert_image` 插进段落）。
+**Markdown 图片与附件语法**：使用 `--markdown-file` 时，`heinote` 会自动上传其中
+引用的本地图片（`![alt](path)` 与 `![[path]]`）和本地附件并改写为 `/api/v1/files/...`
+链接；直接传 `--markdown` 或调 `insert_blocks` 时，服务端只解析已上传到目标空间的
+`/api/v1/files/<scope>?path=...`（或 `files/...`）链接为图片提及/附件块，纯本机路径
+无法直接被服务端读取。需要手动指定位置插图时，也可先 `heinote upload pic.png --page <页ID>`
+再用 `insert_image` / `insert_block` 携带 `StoredFile`。
 
 `insert_block` 只接受 `text`、`afterId`、`kind`、`format`、`file` 五个字段。
 它不接受 `index`；写成 `index` 会被拒（400 `Unrecognized key: "index"`）。
@@ -259,9 +280,9 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
 
 ## 写入规则（curl 兜底时适用）
 
-- **页面与数据库没有删除端点**。agent API 不能删除误建的页面/Database，
-  只能请用户在界面手动删除。写型操作（尤其批量建页、建库）前先小步验证
-  形态正确再放大——建错的产物删不掉。
+- **永久清除仍限网页端**：Agent 可用 `heinote trash` / `untrash` 软删与恢复，但
+  永久删除页面与数据库仍仅限网页端操作。写型操作（尤其批量建页、建库）前先
+  小步验证形态正确再放大，避免产生大量需人工彻底清理的垃圾页。
 - 写入前先 GET，取 `revision` 与 `collaboration.generation`。
 - 数据库写接口同样要 `baseRevision`（数据库修订）：脚本自动取，直连 HTTP
   要先 `GET /databases/:id`。
@@ -271,8 +292,6 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
 - PATCH `text` 替换整页块树为一个纯文本块，富文本结构丢失；只改标题省略 `text`。
 - 收到 409：重新 GET，基于新修订构造新操作，不得只换代次重发旧范围。
 - 接口严格拒绝未知字段，多余字段导致 400。
-- 提案：`"mode":"suggest"`，正文不变，等用户在页头「Agent 提案」审核。
-  `GET /api/v1/pages/:id/proposals` 查状态。被拒后须生成新提案。
 
 ## 条目属性值规则（properties 字段，属性 ID 为键）
 

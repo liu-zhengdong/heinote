@@ -1,5 +1,21 @@
 # 修订记录
 
+## 2026-11-30 · Markdown 带图一步直传、页面生命周期与目录/空间接口补全
+
+- 原因：迁移本地含图笔记需分步上传与插块；Agent 缺空间列表、轻量目录筛选、
+  整页更新 CLI、可逆软删/归档与 `POST /pages` 幂等，导致建错页无法清理且
+  操作链路冗长。
+- 修改：
+  - 服务端 `POST /pages`、`PATCH /pages/:id`、`insert_blocks`、数据库条目创建与
+    闪念接入 `agentMarkdownToBlockTree`，支持双向解析本空间 `/api/v1/files/...`
+    图片与附件块；修复 `obsidian.ts` 相对路径 `./` 与 `../` 解析。
+  - 新增 `GET /api/v1/spaces`、增强 `GET /api/v1/pages` 查询参数、支持
+    `POST /api/v1/pages` 可选 `requestId` 幂等、新增 `POST /api/v1/pages/trash`、
+    `untrash`、`archive`。
+  - `heinote` CLI 新增 `--markdown-file`（自动扫描并去重上传本机图片/附件）、
+    `spaces`、`update-page`、`trash`、`untrash`、`archive`、`duplicate`、
+    `memo-add/edit --attach`、`upload --page` 与 `set-app --db/--databases`。
+
 ## 2026-11-29 · markdown 图片限制与删除端点缺失
 
 - 原因：教训库 168/169。markdown 里写 `![alt]` 导入后变纯文字（markdown-blocks

@@ -20,19 +20,24 @@ Authorization: Bearer notes_...
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/pages` | 列出账号可见的未归档页面 |
-| POST | `/pages` | 创建文档或应用页面 |
+| GET | `/spaces` | 列出账号可见的个人空间、共享空间与团队知识库 |
+| GET | `/pages` | 列出账号可见页面（支持 `summary`、`space`、`parentId`、`includeTrashed`、`includeArchived`） |
+| POST | `/pages` | 创建文档或应用页面（支持可选 `requestId` 幂等） |
 | GET | `/pages/:id` | 读取正文、块树及修订值 |
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
+| POST | `/pages/trash` | 批量将页面及其子树移入回收站 |
+| POST | `/pages/untrash` | 批量从回收站恢复页面 |
+| POST | `/pages/archive` | 批量收纳（归档）或取消收纳页面树 |
 | POST | `/pages/:id/move` | 移动页面（含子树）到指定父页面、数据库或个人顶层 |
 | POST | `/pages/:id/convert` | 原地转换页面类型（`database` ↔ `document`） |
 | POST | `/pages/:id/copy` | 把页面及其子树拷贝到个人空间或指定空间 |
-| PATCH | `/pages/:id` | 修改标题或替换纯文本正文；应用页面改 `app` 字段 |
+| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown）；应用页面改 `app` 字段 |
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
 | POST | `/pages/:id/operations` | 幂等结构化修改 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
 | GET | `/pages/:id/events` | 读取页面活动事件时间线 |
 | POST | `/pages/:id/checkpoint` | 保存检查点 |
+| DELETE | `/pages/:id/versions/:versionId` | 删除手动保存的固定版本 |
 | POST | `/pages/:id/restore` | 恢复检查点 |
 
 ## 附件接口
@@ -54,12 +59,25 @@ Authorization: Bearer notes_...
 
 同一路径重复上传相同字节幂等返回成功；不同字节返回 409。上传计入配额。`GET` 仅要求读取权限，`read` 令牌可用；`PUT` 要求写权限。上传记入令牌活动（`action: "upload"`）。
 
+### 空间与页面列表
+
+`GET /api/v1/spaces` 返回账号可见空间的列表，包含个人空间（`id: "personal"`）、共享空间与团队知识库（附带 `role`、知识库的 `homePageId` 与 `archived` 状态）。
+
+`GET /api/v1/pages` 不带参数时返回所有活跃页面的完整对象数组。传入以下可选查询参数可按需裁剪负载：
+
+- `summary=1`：仅返回轻量摘要字段 `{ id, title, kind, parent_id, scope, spaceId, updated_at, shelved, trashed, childCount }`，不加载正文块树。
+- `space=personal|<spaceId>`：仅返回指定空间内的页面。
+- `parentId=<pageId>|top`：仅返回指定父页面的直接子页面（`top` 表示无父页面的顶层页面）。
+- `includeTrashed=1`：包含回收站中的页面（默认不包含）。
+- `includeArchived=0`：排除已收纳页面与已归档团队知识库中的页面。
+
 ### 页面创建
 
 创建输入：
 
 ```json
 {
+  "requestId": "可选的幂等键",
   "title": "项目记录",
   "text": "第一段正文",
   "parentId": "可选的父页面 ID",
@@ -68,6 +86,14 @@ Authorization: Bearer notes_...
 ```
 
 也可以用 `markdown` 代替 `text` 提供正文：服务端按与粘贴、导入相同的规则把 Markdown 解析为块树（标题、列表、todo、引用、代码块、数学公式块 `$$...$$`、分割线、表格及行内标记和行内公式 `$...$`）。`text` 与 `markdown` 互斥，同时提供返回 400。
+
+传入 `requestId` 时按账号内幂等去重：相同输入重放返回首次结果，同 ID 不同输入返回 409。
+
+`markdown` 字段（以及 `PATCH /pages/:id`、`insert_blocks`、`POST /databases/:id/rows` 和闪念接口的 `markdown`）同时识别已上传至当前目标空间的附件引用：
+
+- 行内图片：`![说明](/api/v1/files/<scope>?path=...)` 或 `![说明](files/...)` 解析为行内图片提及。
+- 独立附件块：独占一行的 `[名称](/api/v1/files/<scope>?path=...) 附言` 或非图片 `![名称](...)` 解析为附件块（`kind: "file"`）。
+- `GET /pages/:id/markdown` 导出的附件链接可直接按此格式写回。引用跨空间或未索引的附件返回 400；反引号代码与代码块内的语法按原样保留；外部 `http(s)` 图片地址保持原文。
 
 `parentId` 存在时，页面继承父页面的空间。没有父页面和空间时，页面属于令牌账号的私有空间。标题最多 500 个字符。正文最多 100000 个字符。父页面是文档时，新页面同时以展开链接块（`expanded` 页面提及）出现在父页面正文末尾，与窗口「新建页面」一致；父页面是应用或数据库时无正文可承载，不插入链接。
 
@@ -116,6 +142,25 @@ Authorization: Bearer notes_...
 服务器在修改前保存检查点。旧修订值返回 409。Agent 应重新读取页面，再决定如何处理冲突。
 
 ### 跨空间拷贝与页面组织、转换
+
+#### 回收站与收纳归档（`POST /pages/trash`、`POST /pages/untrash`、`POST /pages/archive`）
+
+```json
+POST /api/v1/pages/trash
+{ "requestId": "uuid", "pageIds": ["page_a", "page_b"] }
+
+POST /api/v1/pages/untrash
+{ "requestId": "uuid", "pageIds": ["page_a"] }
+
+POST /api/v1/pages/archive
+{ "requestId": "uuid", "pageIds": ["page_a"], "shelved": true }
+```
+
+- `POST /pages/trash`：将指定页面及其子树移入回收站（可撤销；永久清除仍限网页端）。知识库首页返回 400；他人共享根页面返回 403；已在回收站的条目自动跳过并计入 `skipped`。返回 `{ ok, trashedIds, totalAffected, skipped }`。
+- `POST /pages/untrash`：将页面从回收站恢复。若页面未在回收站或父页面仍在回收站中（且未一并传入 `pageIds`），返回 409；原父页面已被永久清除时，个人页面回到个人顶层，知识库页面回到其首页下。返回 `{ ok, restoredIds, totalAffected }`。
+- `POST /pages/archive`：`shelved: true`（默认）收纳页面树，`shelved: false` 取消收纳（传入子树内任一页面时自动定位到最外层收纳根取消）。回收站中的页面返回 409；知识库首页返回 400；他人共享根返回 403。返回 `{ ok, shelved, pageIds, totalAffected, skipped }`。
+
+三者均要求写权限，并支持 `requestId` 幂等重放。
 
 #### 移动页面（`POST /pages/:id/move`）
 
@@ -485,7 +530,6 @@ Content-Type: application/json
 {
   "requestId": "release-note-insert-001",
   "generation": "GET 返回的 generation",
-  "mode": "apply",
   "operations": [
     {"type":"insert_text","blockId":"目标块 ID","index":"end","text":"\n补充发布说明。"}
   ]
@@ -501,7 +545,6 @@ Content-Type: application/json
   "requestId": "release-format-002",
   "generation": "GET 返回的 generation",
   "baseRevision": "GET 返回的 revision",
-  "mode": "apply",
   "operations": [
     {"type":"format_text","blockId":"目标块 ID","index":0,"length":4,"marks":{"bold":true}}
   ]
@@ -578,7 +621,7 @@ GET /api/v1/pages/:id/events
 | 413 | 请求过大 |
 | 429 | 登录或注册尝试过多 |
 
-内容写入在 SQLite 事务提交后返回成功。结构化 `operations` 与数据库写接口提供请求 ID 去重。普通文档的 `POST /pages` 仍没有客户端幂等键。若其创建响应丢失，Agent 应先查询页面，避免重复创建。
+内容写入在 SQLite 事务提交后返回成功。结构化 `operations`、页面组织与生命周期写接口、数据库写接口以及携带 `requestId` 的 `POST /pages` 均提供请求 ID 去重。普通文档的 `POST /pages` 未传 `requestId` 时不做去重；若响应丢失，Agent 应先查询页面，避免重复创建。
 
 ## 令牌身份与会话管理
 
@@ -649,6 +692,6 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | `query_database` | 只读 | 按视图、筛选与排序查询数据库条目摘要 |
 | `list_memos` | 只读 | 列出或搜索个人空间闪念流与标签树 |
 | `create_page` | 读写 | 使用 Markdown 新建文档页面 |
-| `edit_page` | 读写 | 追加、整页替换（自动检查点）或重命名 |
+| `edit_page` | 读写 | 追加 Markdown、整页替换（自动检查点）或重命名 |
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
 | `save_database_row` | 读写 | 新增或更新数据库条目与属性值 |

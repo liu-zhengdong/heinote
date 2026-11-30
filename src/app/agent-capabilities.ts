@@ -93,7 +93,7 @@ export const WORKSPACE_CAPABILITIES = {
       "PATCH /api/v1/databases/:id/properties/:propertyId",
       "PATCH /api/v1/databases/:id/views/:viewId",
     ],
-    cli: ["set-title", "set-app", "row-set", "db-prop", "db-view"],
+    cli: ["set-title", "update-page", "set-app", "row-set", "db-prop", "db-view"],
     mcp: ["edit_page", "save_database_row"],
   },
   copyPageTo: {
@@ -159,55 +159,40 @@ export const WORKSPACE_CAPABILITIES = {
     cli: ["convert"],
   },
 
-  // ── Known Agent Parity Gaps (ratcheted: no new gaps allowed) ─────────────
   setPageShelved: {
-    status: "gap",
-    uc: "UC-63",
-    reason: "Shelving/archiving completed project trees is not exposed on /api/v1",
-    suggestedApi: "PATCH /api/v1/pages/:id (or POST /api/v1/pages/:id/archive)",
-    suggestedCli: "heinote archive <page-id> [--undo]",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/archive"],
+    cli: ["archive"],
   },
   setPagesShelved: {
-    status: "gap",
-    uc: "UC-63 / UC-70",
-    reason: "Batch shelving is browser-only",
-    suggestedApi: "POST /api/v1/pages/archive",
-    suggestedCli: "heinote archive <page-id...>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/archive"],
+    cli: ["archive"],
   },
   archivePage: {
-    status: "gap",
-    uc: "UC-08 / UC-70",
-    reason: "Soft-delete (move to trash) is browser-only; safe undoable trash endpoint missing from /api/v1",
-    suggestedApi: "POST /api/v1/pages/:id/trash",
-    suggestedCli: "heinote trash <page-id>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/trash"],
+    cli: ["trash"],
   },
   archivePages: {
-    status: "gap",
-    uc: "UC-70",
-    reason: "Batch soft-delete is browser-only",
-    suggestedApi: "POST /api/v1/pages/trash",
-    suggestedCli: "heinote trash <page-id...>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/trash"],
+    cli: ["trash"],
   },
   restorePage: {
-    status: "gap",
-    uc: "UC-08 / UC-70",
-    reason: "Restore from trash is browser-only",
-    suggestedApi: "POST /api/v1/pages/:id/untrash",
-    suggestedCli: "heinote untrash <page-id>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/untrash"],
+    cli: ["untrash"],
   },
   restorePages: {
-    status: "gap",
-    uc: "UC-70",
-    reason: "Batch restore from trash is browser-only",
-    suggestedApi: "POST /api/v1/pages/untrash",
-    suggestedCli: "heinote untrash <page-id...>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/untrash"],
+    cli: ["untrash"],
   },
   duplicatePage: {
-    status: "gap",
-    uc: "UC-08 / UC-70",
-    reason: "Agent has POST /api/v1/pages/:id/copy across parents/spaces, no same-parent duplicate shorthand",
-    suggestedApi: "POST /api/v1/pages/:id/copy",
-    suggestedCli: "heinote duplicate <page-id>",
+    status: "exposed",
+    apis: ["POST /api/v1/pages/:id/copy"],
+    cli: ["duplicate", "copy"],
   },
 } satisfies Record<keyof WorkspaceActionsValue, WorkspaceCapabilitySpec>;
 
@@ -220,11 +205,15 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
 
   // ── Search & Pages ──
   "GET /api/v1/search": { cli: "search", mcp: "search" },
+  "GET /api/v1/spaces": { cli: "spaces", mcp: "list_pages", docPath: "/spaces" },
   "GET /api/v1/pages": { cli: "pages", mcp: "list_pages", docPath: "/pages" },
   "POST /api/v1/pages": { cli: "create-page", mcp: "create_page", docPath: "/pages" },
   "GET /api/v1/pages/:id": { cli: "page", mcp: "read_page", docPath: "/pages/:id" },
   "GET /api/v1/pages/:id/markdown": { cli: "markdown", mcp: "read_page", docPath: "/pages/:id/markdown" },
-  "PATCH /api/v1/pages/:id": { cli: "set-title", mcp: "edit_page", docPath: "/pages/:id" },
+  "PATCH /api/v1/pages/:id": { cli: "update-page", mcp: "edit_page", docPath: "/pages/:id" },
+  "POST /api/v1/pages/trash": { cli: "trash", docPath: "/pages/trash" },
+  "POST /api/v1/pages/untrash": { cli: "untrash", docPath: "/pages/untrash" },
+  "POST /api/v1/pages/archive": { cli: "archive", docPath: "/pages/archive" },
   "POST /api/v1/pages/:id/copy": { cli: "copy", docPath: "/pages/:id/copy" },
   "POST /api/v1/pages/:id/move": { cli: "move", docPath: "/pages/:id/move" },
   "POST /api/v1/pages/:id/convert": { cli: "convert", docPath: "/pages/:id/convert" },
@@ -343,15 +332,7 @@ export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
 
 /** Frozen zero-growth ratchet: tests fail if any NEW gap is added or removed
  *  without consciously updating the baseline (shrinking is encouraged!). */
-export const TRACKED_CAPABILITY_GAPS: readonly (keyof WorkspaceActionsValue)[] = [
-  "archivePage",
-  "archivePages",
-  "duplicatePage",
-  "restorePage",
-  "restorePages",
-  "setPageShelved",
-  "setPagesShelved",
-];
+export const TRACKED_CAPABILITY_GAPS: readonly (keyof WorkspaceActionsValue)[] = [];
 
 export const TRACKED_ROUTE_GAPS: readonly string[] = [];
 

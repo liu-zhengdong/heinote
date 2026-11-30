@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { promisify } from "node:util";
 import { startServer } from "../server/index.ts";
+
+const execFileAsync = promisify(execFile);
 
 // UC-42 acceptance: the Agent submits Markdown and the server stores the same
 // blocks and inline marks a paste or import would produce. HTTP only.
@@ -95,7 +99,16 @@ async function fixture(t: TestContext) {
   const agent = new Browser(() => server!.url);
   const request = (path: string, options: Options = {}) => agent.request(`/api/v1${path}`, { ...options, token: writer.token });
   const readOnly = (path: string, options: Options = {}) => agent.request(`/api/v1${path}`, { ...options, token: reader.token });
-  return { request, readOnly };
+  return { url: server.url, token: writer.token as string, owner, request, readOnly };
+}
+
+async function runCli(baseUrl: string, token: string, args: string[]): Promise<{ json: Json; stderr: string }> {
+  const { stdout, stderr } = await execFileAsync("python3", ["-B", "skills/heinote/heinote", ...args], {
+    cwd: process.cwd(),
+    env: { ...process.env, HEINOTE_URL: baseUrl, HEINOTE_TOKEN: token },
+    encoding: "utf8",
+  });
+  return { json: stdout.trim() ? JSON.parse(stdout) : null, stderr };
 }
 
 const MD = [
@@ -240,20 +253,19 @@ test("UC-42: insert_text and insert_block honour format markdown inline", async 
   assert.equal(rawRun?.marks, undefined, "Without format, backticks stay plain text");
 });
 
-test("UC-42: insert_blocks requires baseRevision and suggest mode writes nothing", async (t) => {
+test("UC-42: insert_blocks requires baseRevision and rejects suggest mode", async (t) => {
   const { request } = await fixture(t);
   const created = dto(ok(await request("/pages", { method: "POST", body: { title: "guard", text: "base" } }), 201));
   invalid(await request(`/pages/${created.id}/operations`, {
     method: "POST",
     body: { requestId: randomUUID(), generation: created.collaboration.generation, mode: "apply", operations: [{ type: "insert_blocks", markdown: "- x" }] },
   }));
-  const suggested = ok(await request(`/pages/${created.id}/operations`, {
+  invalid(await request(`/pages/${created.id}/operations`, {
     method: "POST",
     body: { requestId: randomUUID(), generation: created.collaboration.generation, baseRevision: created.revision, mode: "suggest", operations: [{ type: "insert_blocks", markdown: "- x" }] },
-  }), 201);
-  assert.equal(suggested.status, "pending");
+  }));
   const reread = dto(ok(await request(`/pages/${created.id}`)));
-  assert.equal(blocksOf(reread).length, 1, "Suggest must not apply the writes");
+  assert.equal(blocksOf(reread).length, 1, "Rejected suggest must not modify the page");
   assert.equal(reread.revision, created.revision);
 });
 
@@ -326,4 +338,172 @@ test("UC-42: non-document pages reject the markdown projection", async (t) => {
   invalid(await request(`/pages/${app.id}/markdown`));
   const db = dto(ok(await request("/databases", { method: "POST", body: { requestId: randomUUID(), title: "db" } }), 201));
   invalid(await request(`/pages/${db.id}/markdown`));
+});
+
+test("Markdown attachment round-trip across pages, operations, database rows, memos, and POST /pages idempotency", async (t) => {
+  const { url, token, owner, request } = await fixture(t);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  const pdf = Buffer.from("%PDF-1.4\n%test\n");
+
+  const imgFile = ok(await request("/files/personal?name=arch.png", { method: "PUT", raw: png }), 201);
+  const pdfRes = await fetch(`${url}/api/v1/files/personal?name=guide.pdf`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/pdf" },
+    body: pdf,
+  });
+  assert.equal(pdfRes.status, 201);
+  const pdfFile = await pdfRes.json();
+
+  const imgHref = `/api/v1/files/personal?path=${encodeURIComponent(imgFile.path)}`;
+  const pdfHref = `/api/v1/files/personal?path=${encodeURIComponent(pdfFile.path)}`;
+  const reqId = randomUUID();
+  const bodyMd = [
+    "# 图文笔记",
+    "",
+    `看这里 ![架构图](${imgHref}) 以及外链 ![外链](https://example.com/a.png) 和 \`![示例](${imgHref})\`。`,
+    "",
+    `[${pdfFile.name}](${pdfHref}) 附件说明`,
+    "",
+    `![设计稿](${pdfHref})`,
+  ].join("\n");
+
+  const created = dto(ok(await request("/pages", {
+    method: "POST",
+    body: { requestId: reqId, title: "带图笔记", markdown: bodyMd },
+  }), 201));
+
+  // Idempotent replay on POST /pages with same requestId returns same page; different body returns 409.
+  const replayed = dto(ok(await request("/pages", {
+    method: "POST",
+    body: { requestId: reqId, title: "带图笔记", markdown: bodyMd },
+  }), 201));
+  assert.equal(replayed.id, created.id);
+  const conflict = await request("/pages", {
+    method: "POST",
+    body: { requestId: reqId, title: "改标题", markdown: bodyMd },
+  });
+  assert.equal(conflict.status, 409);
+
+  const blocks = blocksOf(created);
+  const pBlock = blocks[1];
+  const imgMention = pBlock.content.find((r: Json) => r.mention?.kind === "image");
+  assert.equal(imgMention?.mention?.file?.path, imgFile.path);
+  assert.equal(imgMention?.mention?.file?.name, "架构图");
+  assert.ok(pBlock.content.some((r: Json) => r.marks?.code && r.text === `![示例](${imgHref})`));
+  assert.ok(pBlock.content.some((r: Json) => r.text.includes("![外链]")));
+  assert.equal(blocks[2].kind, "file");
+  assert.equal(blocks[2].file.path, pdfFile.path);
+  assert.equal(plain(blocks[2].content), "附件说明");
+  assert.equal(blocks[3].kind, "file");
+  assert.equal(blocks[3].file.path, pdfFile.path);
+
+  // Round-trip: exported markdown written back via PATCH keeps image & file blocks.
+  const exported = ok(await request(`/pages/${created.id}/markdown`));
+  const patched = dto(ok(await request(`/pages/${created.id}`, {
+    method: "PATCH",
+    body: { baseRevision: created.revision, markdown: exported.markdown },
+  })));
+  const patchedBlocks = blocksOf(patched);
+  assert.equal(patchedBlocks[1].content.find((r: Json) => r.mention?.kind === "image")?.mention?.file?.path, imgFile.path);
+  assert.equal(patchedBlocks[2].kind, "file");
+  assert.equal(patchedBlocks[2].file.path, pdfFile.path);
+
+  // insert_blocks + database row + memo all resolve /api/v1/files/... images.
+  const appended = dto(ok(await request(`/pages/${patched.id}/operations`, {
+    method: "POST",
+    body: {
+      requestId: randomUUID(),
+      generation: patched.collaboration.generation,
+      baseRevision: patched.revision,
+      mode: "apply",
+      operations: [{ type: "insert_blocks", markdown: `追加图 ![追加](${imgHref})` }],
+    },
+  })));
+  assert.equal(blocksOf(appended).at(-1).content.find((r: Json) => r.mention?.kind === "image")?.mention?.file?.path, imgFile.path);
+
+  const db = dto(ok(await request("/databases", { method: "POST", body: { requestId: randomUUID(), title: "DB" } }), 201));
+  const row = dto(ok(await request(`/databases/${db.id}/rows`, {
+    method: "POST",
+    body: { requestId: randomUUID(), baseRevision: db.revision, title: "Row1", markdown: `行图 ![行内图](${imgHref})` },
+  }), 201));
+  assert.equal(blocksOf(row)[0].content.find((r: Json) => r.mention?.kind === "image")?.mention?.file?.path, imgFile.path);
+
+  const memo = ok(await request("/memos", { method: "POST", body: { markdown: `闪念 ![m](${imgHref}) #图` } }), 201);
+  assert.equal(memo.attachments.length, 1);
+  assert.equal(memo.attachments[0].path, imgFile.path);
+  assert.ok(memo.markdown.includes(imgHref));
+
+  // Error boundaries: missing file, non-image inline, and cross-space reference.
+  invalid(await request("/pages", { method: "POST", body: { title: "missing", markdown: "![x](/api/v1/files/personal?path=files/missing.png)" } }));
+  invalid(await request("/pages", { method: "POST", body: { title: "nonimg", markdown: `句子中间 ![x](${pdfHref}) 不可` } }));
+  const kb = ok(await owner.request("/api/knowledge-bases", { method: "POST", body: { requestId: randomUUID(), name: "KB" } }), 201);
+  invalid(await request("/pages", { method: "POST", body: { title: "cross", spaceId: kb.spaceId, markdown: `![x](${imgHref})` } }));
+});
+
+test("CLI --markdown-file uploads local images/files in one step and deduplicates", async (t) => {
+  const { url, token, owner, request } = await fixture(t);
+  const workDir = await mkdtemp(join(tmpdir(), "notes-cli-md-"));
+  t.after(async () => rm(workDir, { recursive: true, force: true }));
+
+  const subDir = join(workDir, "sub");
+  const subFilesDir = join(subDir, "files");
+  const assetsDir = join(workDir, "assets");
+  await mkdir(subFilesDir, { recursive: true });
+  await mkdir(assetsDir, { recursive: true });
+
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  await writeFile(join(subDir, "local.png"), png);
+  await writeFile(join(assetsDir, "diagram (1).png"), png);
+  await writeFile(join(subFilesDir, "spec.pdf"), Buffer.from("%PDF-1.4\n"));
+
+  const mdFile = join(subDir, "迁移笔记.md");
+  await writeFile(mdFile, [
+    "# 迁移标题",
+    "",
+    "第一张 ![本地图](./local.png) 和重复 ![再贴一次](./local.png)。",
+    "",
+    "第二张 ![架构](../assets/diagram%20(1).png)。",
+    "",
+    "![[spec.pdf]]",
+    "",
+    "代码块跳过：",
+    "```md",
+    "![忽略](./not-found-in-code.png)",
+    "```",
+    "",
+    "行内代码跳过 `![忽略2](./not-found-inline.png)`。",
+  ].join("\n"), "utf8");
+
+  const created = await runCli(url, token, ["create-page", "--markdown-file", mdFile]);
+  assert.equal(created.json.title, "迁移笔记");
+  assert.match(created.stderr, /已自动上传 3 个本地附件/);
+  const blocks = blocksOf(created.json);
+  const imgPaths = blocks.flatMap((b) => b.content ?? []).filter((r: Json) => r.mention?.kind === "image").map((r: Json) => r.mention.file.path);
+  assert.equal(imgPaths.length, 3);
+  assert.equal(imgPaths[0], imgPaths[1], "Duplicate local image should be uploaded once and reused");
+  const fileBlock = blocks.find((b) => b.kind === "file");
+  assert.equal(fileBlock?.file?.name, "spec.pdf");
+
+  // update-page and append with --markdown-file and --assets-dir
+  const mdUpdate = join(workDir, "update.md");
+  await writeFile(mdUpdate, "更新图 ![图](diagram%20(1).png)", "utf8");
+  const updated = await runCli(url, token, ["update-page", created.json.id, "--markdown-file", mdUpdate, "--assets-dir", assetsDir]);
+  assert.equal(blocksOf(updated.json)[0].content.find((r: Json) => r.mention?.kind === "image")?.mention?.file?.name, "图");
+
+  const appended = await runCli(url, token, ["append", created.json.id, "--markdown-file", mdUpdate, "--assets-dir", assetsDir]);
+  assert.equal(blocksOf(appended.json).length, 2);
+
+  // upload --page automatically picks KB space
+  const kb = ok(await owner.request("/api/knowledge-bases", { method: "POST", body: { requestId: randomUUID(), name: "Team KB" } }), 201);
+  const uploadedKb = await runCli(url, token, ["upload", join(subDir, "local.png"), "--page", kb.knowledgeBase.homePageId]);
+  assert.equal(uploadedKb.json.space, kb.spaceId);
+
+  // memo-add --attach
+  const memoAdded = await runCli(url, token, ["memo-add", "--markdown", "带图闪念 #cli", "--attach", join(subDir, "local.png")]);
+  assert.equal(memoAdded.json.attachments.length, 1);
+
+  // Missing local asset fails cleanly before creating page
+  const badMd = join(subDir, "bad.md");
+  await writeFile(badMd, "![缺失](./no-such-file.png)", "utf8");
+  await assert.rejects(() => runCli(url, token, ["create-page", "--markdown-file", badMd]));
 });

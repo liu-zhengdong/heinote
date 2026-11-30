@@ -10,7 +10,6 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { Store, fail, hash, id, secret, HttpError, writeSchema, asAuthor, type Actor, type Row, type User } from "./store.ts";
 import { restoredPage } from "../src/core/versions.ts";
-import { inTrash } from "../src/core/page-tree.ts";
 import type { LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { pageOpSubmissionSchema } from "./collaboration.ts";
 import { attachCollaborationSocket, PresenceHub, type SocketCredentials } from "./collaboration-socket.ts";
@@ -22,7 +21,16 @@ import { transferPageTree, transferSchema } from "./tree-transfer.ts";
 import { attachAgentOperations } from "./agent-operations.ts";
 import { attachAgentDatabases } from "./agent-databases.ts";
 import { attachAgentSearch } from "./agent-search.ts";
-import { createDocumentPage, exportPageMarkdown, patchDocumentPage } from "./agent-pages.ts";
+import {
+  createDocumentPage,
+  createDocumentPageWithScope,
+  createPageInputSchema,
+  exportPageMarkdown,
+  listAgentPages,
+  listAgentSpaces,
+  patchDocumentPage,
+  resolveTargetScopeForCreate,
+} from "./agent-pages.ts";
 import { attachMemos } from "./memos.ts";
 import { attachAgentAuthRequests, pendingAuthRequests } from "./agent-auth-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
@@ -832,13 +840,30 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (fileScope !== publishedScope) fail(403, "附件必须先移入发布页面所在的空间。");
     sendFile(res, fileScope, path);
   });
+  app.get("/api/v1/spaces", (req, res) => {
+    res.json(listAgentSpaces(store, actor(req)));
+  });
   app.get("/api/v1/pages", (req, res) => {
-    const who = actor(req);
-    const pages = store.pagesState(who);
-    res.json(Object.values(pages).filter((page) => page.kind !== "memo" && !inTrash(pages, page.id)).map((page) => store.pageDto(who, page.id)));
+    res.json(listAgentPages(store, actor(req), req.query));
   });
   app.post("/api/v1/pages", (req, res) => {
-    res.status(201).json(createDocumentPage(store, actor(req), req.body));
+    const input = createPageInputSchema.parse(req.body);
+    if (!input.requestId) {
+      res.status(201).json(createDocumentPage(store, actor(req), input));
+      return;
+    }
+    mutation(
+      store,
+      actor,
+      req,
+      res,
+      input as typeof input & { requestId: string },
+      (who) => resolveTargetScopeForCreate(store, who, input),
+      (who) => {
+        const created = createDocumentPageWithScope(store, who, input);
+        return { status: 201, body: created.dto, scope: created.scope, pageIds: [created.pageId] };
+      },
+    );
   });
   app.get("/api/v1/pages/:id", (req, res) => { const who = actor(req); res.json(store.pageDto(who, text(req.params.id))); });
   /* The body re-serialized as the Markdown the copy/export path writes —

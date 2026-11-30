@@ -1493,7 +1493,7 @@ async function importObsidian(
     job.phase = `导入 ${note.path}…`;
     job.done += 1;
     const dir = note.path.includes("/") ? note.path.split("/").slice(0, -1).join("/") : "";
-    const { blocks } = noteToBlocks(entry.read().toString("utf8"), index, hooks, () => createId("block"));
+    const { blocks } = noteToBlocks(entry.read().toString("utf8"), index, hooks, () => createId("block"), note.path);
     links += blocks.filter((b) => b.content.some((r) => r.mention?.kind === "page")).length;
     const claim = claims.get(note.path);
     const parentId = claim ? claim.dbId : (dir ? folderOf(dir) : (directMountId ?? rootId));

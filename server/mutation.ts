@@ -31,6 +31,7 @@ export function mutation<T extends { requestId: string }, Target>(
   req: Request, res: Response, input: T,
   authorize: (who: Actor) => Target,
   execute: (who: Actor, target: Target) => Reply,
+  options?: { verifyReplay?: (who: Actor, cached: Reply) => void },
 ): void {
   const who = actor(req);
   const reply = store.transaction(() => {
@@ -41,9 +42,13 @@ export function mutation<T extends { requestId: string }, Target>(
     if (cached) {
       if (cached.digest !== digest) fail(409, "请求 ID 已用于其他操作。", "conflict");
       const result = JSON.parse(String(cached.result)) as Reply;
-      for (const pageId of result.pageIds) {
-        const current = activePage(store, who, pageId, true);
-        if (current.scope !== result.scope) fail(409, "内容位置已变化。请重新读取。", "conflict");
+      if (options?.verifyReplay) {
+        options.verifyReplay(who, result);
+      } else {
+        for (const pageId of result.pageIds) {
+          const current = activePage(store, who, pageId, true);
+          if (current.scope !== result.scope) fail(409, "内容位置已变化。请重新读取。", "conflict");
+        }
       }
       return result;
     }

@@ -2,8 +2,9 @@ import { z } from "zod";
 import { APP_SOURCE_BUDGET_BYTES, normalizeBindings } from "../src/core/artifact.ts";
 import { newPage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
-import { markdownToBlockTree } from "../src/core/markdown-blocks.ts";
-import type { StoredFile } from "../src/core/types.ts";
+import { inTrash, isPurging, isShelved } from "../src/core/page-tree.ts";
+import type { NotePage, StoredFile } from "../src/core/types.ts";
+import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { externalScope } from "./mutation.ts";
 import { asAuthor, fail, id, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -11,6 +12,7 @@ import { recordTokenEvent } from "./token-identity.ts";
 const currentTime = () => new Date().toISOString();
 
 export const createPageInputSchema = z.object({
+  requestId: z.string().min(1).max(256).optional(),
   title: z.string().max(500).default(""),
   text: z.string().max(100000).optional(),
   markdown: z.string().max(100000).optional(),
@@ -18,6 +20,14 @@ export const createPageInputSchema = z.object({
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
   scope: z.string().min(1).max(256).optional(),
+}).strict();
+
+const listPagesQuerySchema = z.object({
+  summary: z.enum(["1", "true", "0", "false"]).optional(),
+  space: z.string().min(1).max(256).optional(),
+  parentId: z.string().min(1).max(256).optional(),
+  includeTrashed: z.enum(["1", "true", "0", "false"]).optional(),
+  includeArchived: z.enum(["1", "true", "0", "false"]).optional(),
 }).strict();
 
 export const patchPageInputSchema = z.object({
@@ -31,24 +41,42 @@ export const patchPageInputSchema = z.object({
   }).strict().optional(),
 }).strict();
 
-export function createDocumentPage(store: Store, who: Actor, rawInput: unknown) {
+export function resolveTargetScopeForCreate(
+  store: Store,
+  who: Actor,
+  input: Pick<z.infer<typeof createPageInputSchema>, "parentId" | "spaceId" | "scope">,
+): string {
+  const parent = input.parentId ? store.page(who, input.parentId) : undefined;
+  const requested = input.scope ?? input.spaceId;
+  const explicitScope = requested ? store.scope(who, requested, true) : undefined;
+  if (input.scope && input.spaceId && store.scope(who, input.spaceId, true) !== explicitScope) {
+    fail(400, "指定空间不一致。", "bad_request");
+  }
+  if (parent && explicitScope && parent.scope !== explicitScope) {
+    fail(400, "父页面与指定空间不一致。", "bad_request");
+  }
+  const scope = parent?.scope ?? explicitScope ?? store.scope(who, "personal", true);
+  store.scope(who, scope.startsWith("user:") ? "personal" : scope, true);
+  return scope;
+}
+
+export function createDocumentPageWithScope(
+  store: Store,
+  who: Actor,
+  rawInput: unknown,
+): { dto: ReturnType<Store["pageDto"]>; scope: string; pageId: string } {
   const input = createPageInputSchema.parse(rawInput);
   if (input.kind === "app" && (input.text || input.markdown)) fail(400, "应用页面没有正文。", "bad_request");
   if (input.text !== undefined && input.markdown !== undefined) fail(400, "text 与 markdown 只能提供一个。", "bad_request");
-  const pageId = store.transaction(() => {
+  const created = store.transaction(() => {
     const parent = input.parentId ? store.page(who, input.parentId) : undefined;
-    const requested = input.scope ?? input.spaceId;
-    const explicitScope = requested ? store.scope(who, requested, true) : undefined;
-    if (input.scope && input.spaceId && store.scope(who, input.spaceId, true) !== explicitScope) fail(400, "指定空间不一致。", "bad_request");
-    if (parent && explicitScope && parent.scope !== explicitScope) fail(400, "父页面与指定空间不一致。", "bad_request");
+    const scope = resolveTargetScopeForCreate(store, who, input);
     if (parent) {
       const parentTrash = store.pageTrashState(parent.scope, parent.page.id);
       if (parentTrash.purging) fail(404, "父页面不存在。", "not_found");
       if (parentTrash.archived) fail(409, "父页面在回收站中。", "archived");
       if (parent.page.kind === "database") fail(400, "数据库行请通过数据库接口创建。", "bad_request");
     }
-    const scope = parent?.scope ?? explicitScope ?? store.scope(who, "personal", true);
-    store.scope(who, scope.startsWith("user:") ? "personal" : scope, true);
     const knowledgeBase = store.knowledgeBases.get(scope);
     if (!parent && !scope.startsWith("user:") && !knowledgeBase && !store.ownsScope(who, scope)) {
       fail(403, "只有所有者可以在共享空间顶层创建页面。", "owner_required");
@@ -56,7 +84,7 @@ export function createDocumentPage(store: Store, who: Actor, rawInput: unknown) 
     const page = newPage(id(), input.kind, input.parentId ?? knowledgeBase?.homePageId ?? null, { author: who.user.id, now: currentTime() }, id());
     page.title = input.title;
     if (input.markdown !== undefined) {
-      page.block_tree = markdownToBlockTree(input.markdown, id);
+      page.block_tree = agentMarkdownToBlockTree(store, who, scope, input.markdown, id);
       if (!Object.keys(page.block_tree.by_id).length) {
         const blockId = id(); page.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [] } } };
       }
@@ -82,9 +110,117 @@ export function createDocumentPage(store: Store, who: Actor, rawInput: unknown) 
       }]);
     }
     recordTokenEvent(store.db, who.tokenId, { action: "create", pageId: page.id, pageTitle: page.title });
-    return page.id;
+    return { scope, pageId: page.id };
   });
-  return store.pageDto(who, pageId);
+  return { dto: store.pageDto(who, created.pageId), scope: created.scope, pageId: created.pageId };
+}
+
+export function createDocumentPage(store: Store, who: Actor, rawInput: unknown) {
+  return createDocumentPageWithScope(store, who, rawInput).dto;
+}
+
+function resolveScopeOf(pages: Record<string, NotePage>, page: NotePage, userId: string): string {
+  let current = page;
+  const seen = new Set<string>();
+  while (!current.share_space_id && current.parent_id && !seen.has(current.id)) {
+    seen.add(current.id);
+    const parent = pages[current.parent_id];
+    if (!parent) break;
+    current = parent;
+  }
+  return current.share_space_id ?? `user:${userId}`;
+}
+
+export function listAgentSpaces(store: Store, who: Actor) {
+  const spaces: Array<{
+    id: string;
+    name: string;
+    kind: "personal" | "shared" | "knowledge_base";
+    role: string;
+    homePageId?: string;
+    archived?: boolean;
+  }> = [{ id: "personal", name: "个人空间", kind: "personal", role: "owner" }];
+  const rows = store.all(
+    "SELECT s.id, s.name, m.role FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=? ORDER BY s.name",
+    who.user.id,
+  );
+  for (const row of rows) {
+    const sid = String(row.id);
+    const kb = store.knowledgeBases.get(sid);
+    spaces.push({
+      id: sid,
+      name: String(row.name),
+      kind: kb ? "knowledge_base" : "shared",
+      role: String(row.role),
+      ...(kb ? { homePageId: kb.homePageId, archived: Boolean(kb.archived) } : {}),
+    });
+  }
+  return spaces;
+}
+
+export function listAgentPages(store: Store, who: Actor, rawQuery: unknown) {
+  const input = listPagesQuerySchema.parse(rawQuery ?? {});
+  const summary = input.summary === "1" || input.summary === "true";
+  const includeTrashed = input.includeTrashed === "1" || input.includeTrashed === "true";
+  const excludeArchived = input.includeArchived === "0" || input.includeArchived === "false";
+  const hasFilter = summary || input.space !== undefined || input.parentId !== undefined || includeTrashed || excludeArchived;
+  if (!hasFilter) {
+    const pages = store.pagesState(who);
+    return Object.values(pages)
+      .filter((page) => page.kind !== "memo" && !inTrash(pages, page.id))
+      .map((page) => store.pageDto(who, page.id));
+  }
+
+  const wantedScope = input.space !== undefined
+    ? store.scope(who, input.space === "personal" ? "personal" : input.space)
+    : undefined;
+  if (input.parentId !== undefined && input.parentId !== "top") {
+    store.page(who, input.parentId);
+  }
+  const pages = store.projectScopes(who, ["pages"], wantedScope).pages;
+  const childCounts = new Map<string, number>();
+  for (const page of Object.values(pages)) {
+    if (page.kind === "memo" || isPurging(pages, page.id)) continue;
+    if (!includeTrashed && inTrash(pages, page.id)) continue;
+    if (page.parent_id) childCounts.set(page.parent_id, (childCounts.get(page.parent_id) ?? 0) + 1);
+  }
+
+  const matched: NotePage[] = [];
+  for (const page of Object.values(pages)) {
+    if (page.kind === "memo" || isPurging(pages, page.id)) continue;
+    if (!includeTrashed && inTrash(pages, page.id)) continue;
+    const pageScope = resolveScopeOf(pages, page, who.user.id);
+    if (wantedScope && pageScope !== wantedScope) continue;
+    if (excludeArchived) {
+      const kb = store.knowledgeBases.get(pageScope);
+      if (isShelved(pages, page.id) || Boolean(kb?.archived)) continue;
+    }
+    if (input.parentId === "top") {
+      if ((page.parent_id ?? null) !== null) continue;
+    } else if (input.parentId !== undefined && page.parent_id !== input.parentId) {
+      continue;
+    }
+    matched.push(page);
+  }
+
+  if (!summary) {
+    return matched.map((page) => store.pageDto(who, page.id));
+  }
+  return matched.map((page) => {
+    const pageScope = resolveScopeOf(pages, page, who.user.id);
+    return {
+      id: page.id,
+      title: page.title,
+      kind: page.kind,
+      parent_id: page.parent_id ?? null,
+      scope: pageScope,
+      spaceId: externalScope(pageScope),
+      updated_at: page.updated_at,
+      shelved: isShelved(pages, page.id),
+      trashed: inTrash(pages, page.id),
+      childCount: childCounts.get(page.id) ?? 0,
+    };
+  });
 }
 
 export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
@@ -136,7 +272,7 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
       const blockId = id(); next.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [{ text: input.text }] } } };
     }
     if (input.markdown !== undefined) {
-      next.block_tree = markdownToBlockTree(input.markdown, id);
+      next.block_tree = agentMarkdownToBlockTree(store, who, scope, input.markdown, id);
       if (!Object.keys(next.block_tree.by_id).length) {
         const blockId = id(); next.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [] } } };
       }

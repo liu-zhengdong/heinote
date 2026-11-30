@@ -92,16 +92,38 @@ const READERS: readonly Reader[] = [
   { pattern: /<br\s*\/?>/gi, read: (_match, marks) => [{ text: "\n", marks }] },
 ];
 
+export interface MarkdownInlineOptions {
+  /** Optional resolver for `![alt](href)` image syntax. Return `null` to keep literal text. */
+  resolveImage?: (alt: string, href: string, raw: string) => InlineContent | null;
+}
+
 /** `text` as runs, read left to right: at each step, the reader whose
  *  pattern starts first — the earlier in the list on a tie. Plain words are
  *  decoded as a renderer shows them (`&emsp;` is a space); code's own rule
  *  returns its text without this walk, so `&amp;` inside backticks stays
  *  literal, as Markdown keeps it. */
-function markdownRuns(text: string, marks: InlineMarks): InlineContent {
+function markdownRuns(text: string, marks: InlineMarks, options?: MarkdownInlineOptions): InlineContent {
+  const imageReader: Reader | null = options?.resolveImage
+    ? {
+        pattern: /!\[([^\]\n]*)\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g,
+        read: (match, currentMarks) => {
+          const resolved = options.resolveImage!(decodeHtmlEntities(match[1]), decodeHtmlEntities(match[2]), match[0]);
+          if (resolved) {
+            return Object.keys(currentMarks).length
+              ? resolved.map((run) => ({ ...run, marks: { ...currentMarks, ...run.marks } }))
+              : resolved;
+          }
+          return [{ text: decodeHtmlEntities(match[0]), marks: currentMarks }];
+        },
+      }
+    : null;
+  const activeReaders: readonly Reader[] = imageReader
+    ? [...READERS.slice(0, 4), imageReader, ...READERS.slice(4)]
+    : READERS;
   const runs: InlineContent = [];
   for (let at = 0; ;) {
     let next: { match: RegExpExecArray; reader: Reader } | undefined;
-    for (const reader of READERS) {
+    for (const reader of activeReaders) {
       reader.pattern.lastIndex = at;
       const match = reader.pattern.exec(text);
       if (match && (!next || match.index < next.match.index)) next = { match, reader };
@@ -117,8 +139,8 @@ function markdownRuns(text: string, marks: InlineMarks): InlineContent {
 
 /** A line of Markdown as words: its marks, its [links](…), its `<br>`s and
  *  the bare web addresses in it linked, as Markdown renderers link them. */
-export function markdownInlineToContent(text: string): InlineContent {
-  return linkifyContent(normalizeInlineContent(markdownRuns(text, {})));
+export function markdownInlineToContent(text: string, options?: MarkdownInlineOptions): InlineContent {
+  return linkifyContent(normalizeInlineContent(markdownRuns(text, {}, options)));
 }
 
 /** Where typing picks up after a collapse. The caret is left at the end of the

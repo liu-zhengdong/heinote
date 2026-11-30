@@ -3,7 +3,6 @@ import { z } from "zod";
 import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
 import { MENTION_CHAR } from "../src/core/inline-content.ts";
-import { markdownToBlockTree } from "../src/core/markdown-blocks.ts";
 import {
   buildMemoTagTree,
   extractTagsFromBlockTree,
@@ -16,6 +15,7 @@ import {
 import { contentOfRuns } from "../src/core/stored-runs.ts";
 import type { Block, BlockTree, LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
+import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 
@@ -157,8 +157,10 @@ function plainTextOfTree(tree: BlockTree, titleOf: (pageId: string) => string): 
     : "";
 }
 
+const memoFileHref = (file: StoredFile) => `/api/v1/files/personal?path=${encodeURIComponent(file.path)}`;
+
 function serializeComment(row: Row, tree: BlockTree, titleOf: (pageId: string) => string): MemoCommentDto {
-  const markdown = blockTreeToMarkdown(tree, titleOf);
+  const markdown = blockTreeToMarkdown(tree, titleOf, memoFileHref);
   const text = plainTextOfTree(tree, titleOf);
   const tags = Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === "string") : [];
   return {
@@ -180,7 +182,7 @@ function serializeMemo(
   comments: Array<{ row: Row; tree: BlockTree }>,
   titleOf: (pageId: string) => string,
 ): MemoDto {
-  const markdown = blockTreeToMarkdown(tree, titleOf);
+  const markdown = blockTreeToMarkdown(tree, titleOf, memoFileHref);
   const text = plainTextOfTree(tree, titleOf);
   const tags = Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === "string") : [];
   const commentDtos = comments.map((entry) => serializeComment(entry.row, entry.tree, titleOf));
@@ -220,7 +222,7 @@ function buildMemoBlockTree(
   attachments: unknown[] | undefined,
   mentionPageIds: string[] | undefined,
 ): BlockTree {
-  const tree = bodyText ? markdownToBlockTree(bodyText, id) : { by_id: {} as Record<string, Block> };
+  const tree = bodyText ? agentMarkdownToBlockTree(store, who, scope, bodyText, id) : { by_id: {} as Record<string, Block> };
   // Resolve `@[[pageId]]` tokens or explicit mentionPageIds safely into page mentions.
   if (mentionPageIds?.length) {
     const validTitles = new Map<string, string>();

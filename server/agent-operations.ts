@@ -13,11 +13,11 @@ import {
 import { isValidTextBoundary, normalizeRichText, richTextLength } from "../src/collaboration/ot/text.ts";
 import type { PageOp, TextStep } from "../src/collaboration/protocol.ts";
 import { markdownInlineToContent } from "../src/core/inline-markdown.ts";
-import { markdownToBlockTree } from "../src/core/markdown-blocks.ts";
 import { isKeptLink } from "../src/core/inline-content.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
 import type { RichText } from "../src/platform/schema.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
+import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { fail, hash, id, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 
@@ -149,7 +149,7 @@ function translateOperations(
     if (operation.type === "insert_blocks") {
       const after = operation.afterId ? requireBlock(operation.afterId) : undefined;
       const rootParent = after ? parentOf(after) : null;
-      const tree = markdownToBlockTree(operation.markdown, id);
+      const tree = agentMarkdownToBlockTree(store, who, actualScope, operation.markdown, id);
       const ordered = Object.values(tree.by_id).sort((a, b) => {
         const depth = (block: typeof a): number => block.parent_id ? depth(tree.by_id[block.parent_id]) + 1 : 0;
         return depth(a) - depth(b) || a.order - b.order;

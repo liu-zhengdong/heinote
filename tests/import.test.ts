@@ -249,6 +249,38 @@ test("Obsidian：deflate 压缩条目按压缩大小读取", async (t) => {
   assert.ok(imageRun, "图片 mention 应指向已存储附件");
 });
 
+test("Obsidian：子目录相对路径 ./ 与 ../ 解析", async (t) => {
+  const { browser } = await fixture(t);
+  const b = browser();
+  await register(b, "relpathuser");
+
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  const zip = await zipOf({
+    "vault/.obsidian/app.json": "{}",
+    "vault/总览.md": "# 总览\n\n根笔记",
+    "vault/sub/笔记.md": "# 子笔记\n\n同级图 ![[./同级图.png]]，上级图 ![架构](../assets/架构图.png)，链接 [回总览](../总览.md)。",
+    "vault/sub/同级图.png": png,
+    "vault/assets/架构图.png": png,
+  });
+  const job = await runImport(b, "obsidian", zip);
+  assert.equal(job.status, "done", JSON.stringify(job));
+  assert.deepEqual(job.result.unresolved, []);
+  assert.equal(job.result.attachments, 2);
+
+  const all = await pages(b);
+  const byTitle = new Map(all.map((p) => [titleOf(p), p]));
+  const overview = byTitle.get("总览");
+  const subNote = byTitle.get("笔记");
+  assert.ok(overview && subNote);
+
+  const subBlocks = (await blocks(b)).filter((x) => x.page === subNote.id);
+  const runs = subBlocks.flatMap((x) => x.content ?? []);
+  const images = runs.filter((r: Json) => r.embed?.mention?.kind === "image").map((r: Json) => r.embed.mention.file.name);
+  assert.deepEqual(images.sort(), ["同级图.png", "架构图.png"]);
+  const pageLink = runs.find((r: Json) => r.embed?.mention?.kind === "page");
+  assert.equal(pageLink?.embed?.mention?.page_id, overview.id);
+});
+
 test("无效 zip 与未知来源被拒绝", async (t) => {
   const { browser } = await fixture(t);
   const b = browser();
