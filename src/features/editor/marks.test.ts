@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { delimiterMark, markForKey, mentionOpener, wordsCanQueryMention } from "./marks";
+import { delimiterMark, markForKey, mentionOpener, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 
 describe("markForKey", () => {
   it("maps the usual keys, shift only where the mark asks for it", () => {
@@ -34,6 +34,22 @@ describe("mentionOpener", () => {
     expect(mentionOpener("【")).toBe(true);
     expect(mentionOpener("]")).toBe(false);
     expect(mentionOpener("`")).toBe(false);
+  });
+});
+
+describe("selectionMentionOpener", () => {
+  it("recognizes single brackets, auto-paired pairs, and IME-wrapped selections", () => {
+    expect(selectionMentionOpener("[")).toBe(true);
+    expect(selectionMentionOpener("【")).toBe(true);
+    expect(selectionMentionOpener("[]")).toBe(true);
+    expect(selectionMentionOpener("【】")).toBe(true);
+    expect(selectionMentionOpener("【Softmax】", "Softmax")).toBe(true);
+    expect(selectionMentionOpener("[Softmax]", "Softmax")).toBe(true);
+    expect(selectionMentionOpener("【Other】", "Softmax")).toBe(false);
+    expect(selectionMentionOpener("【Softmax]", "Softmax")).toBe(false);
+    expect(selectionMentionOpener("Softmax", "Softmax")).toBe(false);
+    expect(selectionMentionOpener("[]", "")).toBe(true);
+    expect(selectionMentionOpener("【】", "")).toBe(true);
   });
 });
 

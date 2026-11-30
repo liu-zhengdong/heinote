@@ -326,3 +326,96 @@ test("[ over a selection spanning blocks just replaces it", async ({ page }) => 
   await expect(first).toHaveText("first [ part");
   await expect(page.locator(".mention-menu")).toHaveCount(0);
 });
+
+test("selecting a word and typing 【 twice with auto-paired 】 links or creates a page cleanly", async ({ page }) => {
+  await openPage(page, "fw-double-sel", "Double Bracket Selection");
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("use Softmax here");
+
+  await selectIn(paragraph, 4, 11);
+  // First 【 + auto-paired 】, then habitual second 【 + auto-paired 】.
+  await page.keyboard.insertText("【");
+  await page.keyboard.insertText("】");
+  await page.keyboard.insertText("【");
+  await page.keyboard.insertText("】");
+
+  const menu = page.locator(".mention-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("New page “Softmax”");
+  await page.keyboard.press("Enter");
+
+  const mention = paragraph.locator(".mention");
+  await expect(mention).toHaveAttribute("data-label", "Softmax");
+  await expect(paragraph).toHaveText("use ⁣ here");
+});
+
+test("IME wrapped insertText 【Softmax】 over a selection opens the menu and swallows a second 【", async ({ page }) => {
+  await openPage(page, "fw-wrap-insert", "Wrap Insert");
+  const created = await page.request.post(`${server.url}/api/v1/pages`, { data: { title: "Softmax" } });
+  expect(created.status()).toBe(201);
+
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("use Softmax here");
+
+  await selectIn(paragraph, 4, 11);
+  await page.keyboard.insertText("【Softmax】");
+  await page.keyboard.insertText("【");
+
+  const menu = page.locator(".mention-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator(".menu__label").first()).toHaveText("Softmax");
+  await page.keyboard.press("Enter");
+
+  const mention = paragraph.locator(".mention");
+  await expect(mention).toHaveAttribute("data-label", "Softmax");
+  await expect(paragraph).toHaveText("use ⁣ here");
+});
+
+test("real IME composition wrapping a selection into 【Softmax】 opens the menu and creates/links cleanly", async ({ page }) => {
+  await openPage(page, "fw-ime-comp", "IME Composition Wrap");
+  const cdp = await page.context().newCDPSession(page);
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("use Softmax here");
+
+  await selectIn(paragraph, 4, 11);
+  await cdp.send("Input.imeSetComposition", { text: "【Softmax】", selectionStart: 1, selectionEnd: 8 });
+  await cdp.send("Input.insertText", { text: "【Softmax】" });
+
+  const menu = page.locator(".mention-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("New page “Softmax”");
+  await page.keyboard.press("Enter");
+
+  const mention = paragraph.locator(".mention");
+  await expect(mention).toHaveAttribute("data-label", "Softmax");
+  await expect(paragraph).toHaveText("use ⁣ here");
+});
+
+test("caret inside 【【|Softmax】 recovers Softmax as query and replaces the whole pair", async ({ page }) => {
+  await openPage(page, "fw-enclosed-caret", "Enclosed Caret");
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("use Softmax here");
+
+  // Simulate ending up with literal 【【Softmax】 and caret right after 【【.
+  await selectIn(paragraph, 4, 4);
+  await page.keyboard.insertText("【");
+  await page.keyboard.insertText("【");
+  await selectIn(paragraph, 13, 13);
+  await page.keyboard.insertText("】");
+  await selectIn(paragraph, 6, 6);
+  await page.keyboard.insertText("a");
+  await page.keyboard.press("Backspace");
+
+  const menu = page.locator(".mention-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("New page “Softmax”");
+  await page.keyboard.press("Enter");
+
+  const mention = paragraph.locator(".mention");
+  await expect(mention).toHaveAttribute("data-label", "Softmax");
+  await expect(paragraph).toHaveText("use ⁣ here");
+});

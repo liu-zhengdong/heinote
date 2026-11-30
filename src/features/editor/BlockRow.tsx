@@ -133,6 +133,7 @@ export interface BlockActions extends MediaActions, TableActions, EmbedActions {
   /** A character about to be typed, before the browser types it. Answers
    *  whether the editor took it (the event is then prevented). */
   beforeInput(block: Block, element: HTMLElement, data: string | null): boolean;
+  compositionCommit?(block: Block, element: HTMLElement, prevContent: InlineContent, start: number, end: number, inserted: string): boolean;
   paste(block: Block, event: ClipboardEvent<HTMLElement>): void;
 }
 
@@ -214,6 +215,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
       onChange={(content, text, element, composing) => actions.change(block, content, text, element, composing)}
       onKeyDown={(event) => actions.keyDown(block, event)}
       onBeforeInput={(element, data) => actions.beforeInput(block, element, data)}
+      onCompositionCommit={(element, prevContent, start, end, inserted) => actions.compositionCommit?.(block, element, prevContent, start, end, inserted) ?? false}
       onPaste={(event) => actions.paste(block, event)}
     />
   );

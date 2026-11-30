@@ -72,4 +72,13 @@ describe("mentionQueryAt", () => {
     expect(mentionQueryAt("see 【note】", 11)).toBeNull();
     expect(mentionQueryAt("see [link]", 10)).toBeNull();
   });
+
+  it("recovers enclosed words when the caret sits after [[ / 【【 or mid-word", () => {
+    expect(mentionQueryAt("【【Softmax】", 2)).toEqual({ from: 0, query: "Softmax", trigger: "[[" });
+    expect(mentionQueryAt("【【Softmax】", 6)).toEqual({ from: 0, query: "Softmax", trigger: "[[" });
+    expect(mentionQueryAt("see 【【Softmax】", 6)).toEqual({ from: 4, query: "Softmax", trigger: "[[" });
+    expect(mentionQueryAt("[[Softmax]]", 2)).toEqual({ from: 0, query: "Softmax", trigger: "[[" });
+    expect(mentionQueryAt("see 【【 Softmax】", 6)).toEqual({ from: 4, query: "", trigger: "[[" });
+    expect(mentionQueryAt("see 【【hello [tag]", 6)).toEqual({ from: 4, query: "", trigger: "[[" });
+  });
 });

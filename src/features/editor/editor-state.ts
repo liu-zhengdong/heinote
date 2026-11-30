@@ -66,7 +66,7 @@ export interface EmbedOptions {
 /** "/" typed in the words: where, and what follows it. */
 export type SlashState = { blockId: string; from: number; query: string; anchor: AnchorRect };
 /** "@" or "[[" typed in the words. */
-export type MentionState = SlashState & { trigger: MentionTrigger };
+export type MentionState = SlashState & { trigger: MentionTrigger; absorbSecondOpener?: boolean };
 /** Where something dragged over the page would land. */
 export type DropState = { id: string; edge: "above" | "below" | "inside" };
 /** Floating equation editor open on an inline `$...$` token or a block equation. */
@@ -96,6 +96,7 @@ export interface Editor {
   slashDismissed: RefObject<{ blockId: string; from: number } | null>;
   commands: readonly Command[];
   mention: MentionState | null;
+  mentionRef: RefObject<MentionState | null>;
   setMention: Dispatch<SetStateAction<MentionState | null>>;
   mentionIndex: number;
   setMentionIndex: Dispatch<SetStateAction<number>>;

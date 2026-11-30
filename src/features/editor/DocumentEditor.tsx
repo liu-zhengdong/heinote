@@ -14,12 +14,14 @@ import {
   type ClipboardEvent,
   type ComponentProps,
   type CSSProperties,
+  type Dispatch,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
 import { Popover } from "../../components/Popover";
@@ -247,7 +249,7 @@ type PageMenuProps = ComponentProps<typeof PageMenu>;
 const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showFile" | "writeTable">, true> = {
   add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
-  openLinkedPage: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, paste: true, pickIcon: true,
+  openLinkedPage: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
   pickFile: true, downloadFile: true, resizeCard: true,
   retryUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
 };
@@ -374,7 +376,13 @@ export function DocumentEditor({
   const [blockSelection, setBlockSelection] = useState<{ anchor: string; focus: string } | null>(null);
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
-  const [mention, setMention] = useState<MentionState | null>(null);
+  const [mention, setMentionState] = useState<MentionState | null>(null);
+  const mentionRef = useRef<MentionState | null>(null);
+  const setMention = useCallback<Dispatch<SetStateAction<MentionState | null>>>((next) => {
+    const resolved = typeof next === "function" ? next(mentionRef.current) : next;
+    mentionRef.current = resolved;
+    setMentionState(resolved);
+  }, []);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   /* Uploads this session is making, by block — for the veil over a picture
@@ -1563,7 +1571,7 @@ export function DocumentEditor({
   const editor: Editor = {
     page, pages, pagesRef, tree, rows, embed, readOnly, platform, workspace, blocksRef, caretX,
     slash, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
-    mention, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions,
+    mention, mentionRef, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions,
     setFormat, resume, pendingTextSelection, latestTree, undo: effectiveUndo, redo: effectiveRedo, canUndo: effectiveCanUndo, canRedo: effectiveCanRedo, blockSelection, setBlockSelection, selectedIds, setBlockMenu,
     showInPlace, ownerOf, titleOf, anchorFor, createPage, checkpointHistory, annotateHistory,
     write, execute, executeOnBlocks, runReplace, replaceSelection, selectBlocks, deleteSelected, duplicateSelected,
@@ -1579,7 +1587,7 @@ export function DocumentEditor({
   const { uploads, pictureUploads, retries, fileInput, placeFiles, pickMedia, pickFile, pickPictureReplacement, onFileInputChange } = useMedia(editor);
   const typing = blockTyping({ ...editor, placeFiles, pickMedia });
   const { onBlockChange, chooseMention, onBlockPaste, nextEditable, runCommand } = typing;
-  const { onBlockKeyDown, onBlockBeforeInput } = blockKeys({ ...editor, ...typing, latestTree });
+  const { onBlockKeyDown, onBlockBeforeInput, onBlockCompositionCommit } = blockKeys({ ...editor, ...typing, latestTree });
   useSelectedBlockKeys({ ...editor, placeFiles });
 
   /** Follows a link — to a page, or to a block where it is now (found by its
@@ -2447,6 +2455,7 @@ export function DocumentEditor({
       change: onBlockChange,
       keyDown: onBlockKeyDown,
       beforeInput: onBlockBeforeInput,
+      compositionCommit: onBlockCompositionCommit,
       paste: onBlockPaste,
       pickIcon: (block, anchor) => setPicker({ kind: "callout", blockId: block.id, anchor }),
       showFile: (file, which) => (platform ? showFile(platform.files, file, which) : notShown()),
