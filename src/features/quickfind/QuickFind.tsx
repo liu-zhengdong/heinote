@@ -14,12 +14,14 @@ import "./quickfind.css";
 import { useUi } from "../../app/ui-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { pageGlyph } from "../editor/block-registry";
+import { clearLanding, foldSearchText, LAND_EVENT, requestLanding } from "../editor/landing";
 import { request } from "../../platform/http";
 
 export interface Hit {
   page: NotePage;
   crumb: string;
   excerpt?: string;
+  blockId?: string;
   spaceId?: string;
   archived?: boolean;
   memoParentId?: string;
@@ -40,6 +42,7 @@ type RemoteHit = {
   kind?: NotePage["kind"];
   crumb: string;
   excerpt?: string;
+  blockId?: string;
   space: string;
   archived?: boolean;
   memoParentId?: string;
@@ -79,7 +82,7 @@ export function quickFindBuckets(
   query: string,
   options: { isArchived?: (page: NotePage) => boolean } = {},
 ): QuickFindBuckets {
-  const normalized = query.trim().toLowerCase();
+  const normalized = foldSearchText(query.trim());
   const pages = Object.values(allPages).filter((page) => !inTrash(allPages, page.id));
   const checkArchived = options.isArchived ?? ((page: NotePage) => isShelved(allPages, page.id));
   const describe = (page: NotePage): string => pageAncestry(allPages, page.id)
@@ -105,9 +108,10 @@ export function quickFindBuckets(
   });
   for (const page of pages) {
     // A block is a page, found by its name — or, unnamed, its first line.
-    const title = pageName(page).toLowerCase();
+    const title = foldSearchText(pageName(page));
     let rank: number | null = null;
     let excerpt: string | undefined;
+    let blockId: string | undefined;
     if (title.startsWith(normalized)) {
       rank = 0;
     } else if (title.includes(normalized)) {
@@ -115,13 +119,17 @@ export function quickFindBuckets(
     } else if (isLoadedPage(page)) {
       const match = orderedBlocks(page.block_tree)
         // A table's words are its cells'.
-        .map((block) => (block.kind === "table"
-          ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
-          : inlineReadableText(block.content, readable)))
-        .find((text) => text.toLowerCase().includes(normalized));
+        .map((block) => ({
+          blockId: block.id,
+          text: block.kind === "table"
+            ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
+            : inlineReadableText(block.content, readable),
+        }))
+        .find((entry) => foldSearchText(entry.text).includes(normalized));
       if (match) {
         rank = 2;
-        excerpt = match.slice(0, 90);
+        excerpt = match.text.slice(0, 90);
+        blockId = match.blockId;
       }
     }
     if (rank === null) continue;
@@ -130,6 +138,7 @@ export function quickFindBuckets(
       page,
       crumb: describe(page),
       ...(excerpt !== undefined ? { excerpt } : {}),
+      ...(blockId !== undefined ? { blockId } : {}),
       ...(archived ? { archived: true } : {}),
     };
     if (archived) archivedScored.push({ hit, rank });
@@ -231,6 +240,7 @@ export function QuickFind() {
     if (!allPages) return (_remoteHits: RemoteHit[], local: Hit[], _expectArchived: boolean) => local;
     const loadedSpaces = new Set(Object.values(allPages).map((entry) => navigationSpaceOf(allPages, spaces, entry.id)));
     return (remoteHits: RemoteHit[], local: Hit[], expectArchived: boolean): Hit[] => {
+      const localBlockIdByPage = new Map(local.filter((entry) => entry.blockId).map((entry) => [entry.page.id, entry.blockId!]));
       // Results in already-loaded spaces resolve through allPages so deleted,
       // trashed, or freshly archived items stay consistent; unactivated authorized KBs synthesize rows.
       const found = remoteHits.flatMap((hit): Hit[] => {
@@ -265,7 +275,17 @@ export function QuickFind() {
           if (inTrash(allPages, hit.id)) return [];
           const currentlyArchived = isShelved(allPages, hit.id) || Boolean(spaces[targetSpace]?.knowledgeBase?.archived);
           if (currentlyArchived !== expectArchived) return [];
-          return [{ page, excerpt: hit.excerpt, crumb, spaceId: targetSpace, ...(expectArchived ? { archived: true } : {}) }];
+          const resolvedBlockId = hit.blockId && (!isLoadedPage(page) || Boolean(page.block_tree.by_id[hit.blockId]))
+            ? hit.blockId
+            : localBlockIdByPage.get(hit.id);
+          return [{
+            page,
+            excerpt: hit.excerpt,
+            ...(resolvedBlockId ? { blockId: resolvedBlockId } : {}),
+            crumb,
+            spaceId: targetSpace,
+            ...(expectArchived ? { archived: true } : {}),
+          }];
         }
         const spaceLoaded = loadedSpaces.has(targetSpace) || targetSpace === activeSpaceId;
         const authorized = targetSpace === "personal" || Boolean(spaces[targetSpace]);
@@ -282,7 +302,14 @@ export function QuickFind() {
           created_by: "",
           updated_by: "",
         };
-        return [{ page: placeholder, excerpt: hit.excerpt, crumb, spaceId: targetSpace, ...(expectArchived ? { archived: true } : {}) }];
+        return [{
+          page: placeholder,
+          excerpt: hit.excerpt,
+          ...(hit.blockId ? { blockId: hit.blockId } : {}),
+          crumb,
+          spaceId: targetSpace,
+          ...(expectArchived ? { archived: true } : {}),
+        }];
       });
       const included = new Set(found.map((hit) => hit.page.id));
       return [...found, ...local.filter((hit) => !included.has(hit.page.id))].slice(0, 12);
@@ -350,15 +377,21 @@ export function QuickFind() {
       }
       return;
     }
+    const trimmed = query.trim();
+    if (hit.blockId) requestLanding(hit.page.id, hit.blockId, trimmed || undefined);
+    else clearLanding();
     const finish = () => {
       if (preferences.sidebar_view === "memos") setPreference("sidebar_view", "files");
       if (mode === "new-tab") openInNewTab(hit.page.id);
       else if (mode === "split-right") openInRightSplit(hit.page.id);
       else selectPage(hit.page.id);
       setQuickFindOpen(false);
+      if (hit.blockId) {
+        window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+      }
     };
     if (allPages?.[hit.page.id] || !hit.spaceId) { finish(); return; }
-    void activateSpace(hit.spaceId, { seedPageId: hit.page.id }).then(finish).catch(() => undefined);
+    void activateSpace(hit.spaceId, { seedPageId: hit.page.id }).then(finish).catch(() => { clearLanding(); });
   };
 
   const expandArchived = () => {

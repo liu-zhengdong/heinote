@@ -4,6 +4,7 @@ const FUNCTIONAL_SPECS = [
   "browser.test.ts",
   "collaboration-browser.test.ts",
   "sidebar-browser.test.ts",
+  "quickfind-landing-browser.test.ts",
   "mobile-ui-browser.test.ts",
   "media-insert-browser.test.ts",
   "select-browser.test.ts",

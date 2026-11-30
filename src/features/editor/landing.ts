@@ -1,23 +1,238 @@
-/* Where a click asked to land: a page, and a block or paragraph on it. The
-   editor of that page takes it as soon as it is open — the one on screen, or
-   the one opening — so anything can send the reader to a block: a link, a
-   backlink, the page list. */
+/* Where a click or search hit asked to land: a page, a block or paragraph on
+   it, and optionally the search query to highlight and scroll directly to.
+   The editor of that page takes it as soon as it is open — the one on screen,
+   or the one opening — so anything can send the reader to a block: a link, a
+   backlink, the page list, or ⌘K QuickFind. */
 
-let pending: { pageId: string; blockId: string } | null = null;
+export interface LandingTarget {
+  pageId: string;
+  blockId: string;
+  query?: string;
+}
+
+export interface SegmentMatchSpan {
+  startSegment: number;
+  startOffset: number;
+  endSegment: number;
+  endOffset: number;
+}
+
+const SEARCH_HIGHLIGHT_NAME = "search-landing";
+const CLUSTER_RE = /\P{M}\p{M}*|./gu;
+
+let pending: LandingTarget | null = null;
+let highlightTimer: number | null = null;
 
 /** Dispatched on the window when a landing is asked for on the page already
  *  open, so its editor takes it at once. */
 export const LAND_EVENT = "notes:land-on-block";
 
-export function requestLanding(pageId: string, blockId: string): void {
-  pending = { pageId, blockId };
+export function requestLanding(pageId: string, blockId: string, query?: string): void {
+  const trimmed = query?.trim();
+  pending = trimmed ? { pageId, blockId, query: trimmed } : { pageId, blockId };
+}
+
+export function clearLanding(): void {
+  pending = null;
 }
 
 /** The block to land on in `pageId`, if a landing there was asked for — once,
  *  by an editor that `shows` it. */
-export function takeLanding(pageId: string, shows: (blockId: string) => boolean = () => true): string | null {
+export function takeLanding(pageId: string, shows: (blockId: string) => boolean = () => true): LandingTarget | null {
   if (!pending || pending.pageId !== pageId || !shows(pending.blockId)) return null;
-  const { blockId } = pending;
+  const target = pending;
   pending = null;
-  return blockId;
+  return target;
+}
+
+export function foldSearchText(text: string): string {
+  return text.normalize("NFKC").toLowerCase();
+}
+
+/** Finds all non-overlapping matches of `query` across ordered text `segments`,
+ *  mapping NFKC-folded and case-folded matches back to exact UTF-16 offsets in
+ *  each original segment (including combining marks and ligature expansions). */
+export function findFoldedMatchSpans(segments: readonly string[], query: string): SegmentMatchSpan[] {
+  const needle = foldSearchText(query.trim());
+  if (!needle) return [];
+
+  const foldedParts: string[] = [];
+  const map: Array<{ segment: number; start: number; end: number }> = [];
+
+  for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+    const seg = segments[segIdx];
+    if (!seg) continue;
+    CLUSTER_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = CLUSTER_RE.exec(seg)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const folded = foldSearchText(match[0]);
+      for (let i = 0; i < folded.length; i += 1) {
+        foldedParts.push(folded[i]);
+        map.push({ segment: segIdx, start, end });
+      }
+    }
+  }
+
+  const combined = foldedParts.join("");
+  if (!combined) return [];
+
+  const spans: SegmentMatchSpan[] = [];
+  let cursor = 0;
+  let index = combined.indexOf(needle, cursor);
+  while (index !== -1) {
+    const first = map[index];
+    const last = map[index + needle.length - 1];
+    if (first && last) {
+      spans.push({
+        startSegment: first.segment,
+        startOffset: first.start,
+        endSegment: last.segment,
+        endOffset: last.end,
+      });
+    }
+    cursor = index + needle.length;
+    index = combined.indexOf(needle, cursor);
+  }
+  return spans;
+}
+
+function textRootsOf(root: HTMLElement): HTMLElement[] {
+  let found: NodeListOf<HTMLElement> | null = null;
+  if (root.matches(".block")) {
+    found = root.querySelectorAll<HTMLElement>(":scope > .block__content .block__editable, :scope > .block__content .stbl__text");
+  } else if (root.matches(".page-frame")) {
+    found = root.querySelectorAll<HTMLElement>(
+      ":scope > .page-frame__head .page-frame__title, :scope > .page-frame__body .block__editable, :scope > .page-frame__body .stbl__text",
+    );
+  }
+  return found && found.length > 0 ? [...found] : [root];
+}
+
+function isIgnoredTextNode(node: Text): boolean {
+  if (!node.data) return true;
+  const parent = node.parentElement;
+  if (!parent) return true;
+  if (parent.closest('[aria-hidden="true"]')) return true;
+  const button = parent.closest("button");
+  if (button && !parent.closest(".mention")) return true;
+  return false;
+}
+
+/** Collects DOM `Range`s for `query` inside `root` without mutating any DOM. */
+export function findMatchRanges(root: HTMLElement, query: string): Range[] {
+  if (!query.trim() || typeof document === "undefined") return [];
+  const roots = textRootsOf(root);
+  const nodes: Text[] = [];
+  for (const el of roots) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let current = walker.nextNode();
+    while (current) {
+      const textNode = current as Text;
+      if (!isIgnoredTextNode(textNode)) nodes.push(textNode);
+      current = walker.nextNode();
+    }
+  }
+  if (!nodes.length) return [];
+
+  const spans = findFoldedMatchSpans(nodes.map((node) => node.data), query);
+  const ranges: Range[] = [];
+  for (const span of spans) {
+    const startNode = nodes[span.startSegment];
+    const endNode = nodes[span.endSegment];
+    if (!startNode || !endNode) continue;
+    const range = document.createRange();
+    range.setStart(startNode, span.startOffset);
+    range.setEnd(endNode, span.endOffset);
+    ranges.push(range);
+  }
+  return ranges;
+}
+
+function isScrollableOverflow(value: string): boolean {
+  return value === "auto" || value === "scroll" || value === "overlay";
+}
+
+function findScrollAncestor(element: HTMLElement, axis: "y" | "x"): HTMLElement | null {
+  let current = element.parentElement;
+  while (current && current !== document.body && current !== document.documentElement) {
+    const style = window.getComputedStyle(current);
+    if (axis === "y") {
+      if (isScrollableOverflow(style.overflowY) && current.scrollHeight > current.clientHeight + 1) {
+        return current;
+      }
+    } else if (isScrollableOverflow(style.overflowX) && current.scrollWidth > current.clientWidth + 1) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
+/** Scrolls directly to the first matched text range when available (including
+ *  tall blocks and horizontally scrollable containers), falling back to the
+ *  containing block row. */
+export function scrollToLandingTarget(row: HTMLElement, ranges: readonly Range[]): void {
+  if (ranges.length > 0) {
+    const rect = ranges[0].getClientRects()[0] ?? ranges[0].getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) {
+      const vScroller = findScrollAncestor(row, "y");
+      if (vScroller) {
+        const vRect = vScroller.getBoundingClientRect();
+        const nextTop = vScroller.scrollTop + (rect.top - vRect.top) - (vScroller.clientHeight - rect.height) / 2;
+        vScroller.scrollTop = Math.max(0, nextTop);
+      } else {
+        const nextY = window.scrollY + rect.top - (window.innerHeight - rect.height) / 2;
+        window.scrollTo(window.scrollX, Math.max(0, nextY));
+      }
+
+      const hScroller = findScrollAncestor(row, "x");
+      if (hScroller) {
+        const hRect = hScroller.getBoundingClientRect();
+        if (rect.left < hRect.left || rect.right > hRect.right) {
+          const nextLeft = hScroller.scrollLeft + (rect.left - hRect.left) - (hScroller.clientWidth - rect.width) / 2;
+          hScroller.scrollLeft = Math.max(0, nextLeft);
+        }
+      }
+      return;
+    }
+  }
+
+  row.scrollIntoView({ block: row.offsetHeight > window.innerHeight / 2 ? "start" : "center" });
+}
+
+interface HighlightRegistryLike {
+  delete(key: string): boolean;
+  set(key: string, highlight: unknown): unknown;
+}
+
+function getHighlightRegistry(): HighlightRegistryLike | null {
+  if (typeof Highlight === "undefined" || typeof CSS === "undefined") return null;
+  const registry = (CSS as unknown as { highlights?: HighlightRegistryLike }).highlights;
+  return registry ?? null;
+}
+
+export function clearSearchHighlight(): void {
+  if (highlightTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+  getHighlightRegistry()?.delete(SEARCH_HIGHLIGHT_NAME);
+}
+
+/** Briefly highlights matched ranges using the CSS Custom Highlight API without
+ *  mutating `contentEditable` DOM. */
+export function flashSearchHighlight(ranges: readonly Range[], durationMs = 2600): void {
+  clearSearchHighlight();
+  if (!ranges.length) return;
+  const registry = getHighlightRegistry();
+  if (!registry) return;
+  registry.set(SEARCH_HIGHLIGHT_NAME, new Highlight(...ranges));
+  if (typeof window !== "undefined") {
+    highlightTimer = window.setTimeout(() => {
+      highlightTimer = null;
+      getHighlightRegistry()?.delete(SEARCH_HIGHLIGHT_NAME);
+    }, durationMs);
+  }
 }

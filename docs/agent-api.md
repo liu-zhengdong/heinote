@@ -254,6 +254,7 @@ POST /api/v1/pages/:id/copy
       "space": "个人空间 或知识库名称",
       "crumb": "祖先页面标题，以 / 分隔",
       "excerpt": "正文命中行截取（仅正文命中时出现）",
+      "blockId": "正文命中段落 ID（仅正文命中时出现）",
       "archived": true
     }
   ],

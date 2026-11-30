@@ -103,8 +103,14 @@ test("UC-35: ranks prefix, contains and body hits like quick-find", async (t) =>
   assert.equal(result.total, 3);
   assert.equal(result.hasMore, false);
   assert.equal(result.nextOffset, null);
+  assert.equal(result.hits[0].blockId, undefined);
+  assert.equal(result.hits[1].blockId, undefined);
   const body = result.hits[2];
   assert.equal(body.excerpt.includes("笔记检索词"), true);
+  assert.equal(typeof body.blockId, "string");
+  assert.ok(body.blockId.length > 0);
+  const bodyPage = ok(await agent.request(`/pages/${bodyHit.id}`));
+  assert.ok(bodyPage.page.block_tree.by_id[body.blockId]);
   assert.equal(body.scope.startsWith("user:"), true);
   assert.equal(body.space, "个人空间");
 });

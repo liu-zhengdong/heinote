@@ -38,6 +38,9 @@
      through a whole selected page. The box that selects them is paler still. */
   --block-selected: rgba(35, 131, 226, 0.14);
   --block-flash: rgba(35, 131, 226, 0.2);
+  --search-match-bg: #fdecc8;
+  --search-match-ink: #402c1b;
+  --search-match-underline: #cb912f;
   --marquee-fill: rgba(35, 131, 226, 0.08);
   --marquee-edge: rgba(35, 131, 226, 0.35);
 
@@ -199,6 +202,9 @@
   --selection: rgba(35, 131, 226, 0.35);
   --block-selected: rgba(35, 131, 226, 0.22);
   --block-flash: rgba(35, 131, 226, 0.3);
+  --search-match-bg: #6b4f1d;
+  --search-match-ink: #fff7e6;
+  --search-match-underline: #ffdc49;
   --marquee-fill: rgba(35, 131, 226, 0.12);
   --marquee-edge: rgba(35, 131, 226, 0.45);
 
