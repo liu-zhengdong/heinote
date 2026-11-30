@@ -28,6 +28,7 @@ const FUNCTIONAL_SPECS = [
   "uc68-width-fullscreen-browser.test.ts",
   "uc70-multiselect-browser.test.ts",
   "uc71-page-database-convert-browser.test.ts",
+  "uc72-pwa-browser.test.ts",
   "account-avatar-browser.test.ts",
   "knowledge-bases-browser.test.ts",
   "import-browser.test.ts",

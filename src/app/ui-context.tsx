@@ -12,8 +12,10 @@ import { CornerStack, ToastStack, type ToastAction, type ToastMessage, type Toas
 import type { GithubResult } from "../core/github-auth";
 import { SaveRecovery } from "../features/account/SaveRecovery";
 import { SyncIndicator } from "../features/account/SyncIndicator";
+import { PwaStatusBar } from "../features/account/PwaStatusBar";
 import { useSession } from "../features/account/AuthGate";
 import { useImportJobs, type ImportJobDto } from "../features/account/useImports";
+import { syncThemeColor, type SharedPayload } from "../platform/pwa";
 import { useFold } from "../hooks/useFold";
 import { useIsMobileEditing } from "./edit-surface";
 import { useWorkspace } from "./workspace-context";
@@ -46,6 +48,8 @@ export interface UiContextValue {
   bumpMemoRefresh(): void;
   memoFocusNonce: number;
   focusMemoComposer(): void;
+  pendingMemoShare: SharedPayload | null;
+  setPendingMemoShare(payload: SharedPayload | null): void;
   /** The page whose sharing is open, or null. Keyed by page rather than a
    *  boolean so that opening Share *as part of* a navigation — creating a page
    *  and immediately sharing it — cannot be undone by the navigation. */
@@ -90,10 +94,15 @@ export function useThemeAttribute(theme: string): void {
     const root = document.documentElement;
     if (theme === "light" || theme === "dark") {
       root.dataset.theme = theme;
+      syncThemeColor(theme);
       return;
     }
     const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => { root.dataset.theme = query.matches ? "dark" : "light"; };
+    const apply = () => {
+      const resolved = query.matches ? "dark" : "light";
+      root.dataset.theme = resolved;
+      syncThemeColor(resolved);
+    };
     apply();
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
@@ -118,6 +127,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [memoTarget, setMemoTarget] = useState<MemoJumpTarget | null>(null);
   const [memoRefreshNonce, setMemoRefreshNonce] = useState(0);
   const [memoFocusNonce, setMemoFocusNonce] = useState(0);
+  const [pendingMemoShare, setPendingMemoShare] = useState<SharedPayload | null>(null);
   // `/admin` is a real URL: deep links and reloads land back on the console.
   const [adminOpen, setAdminOpen] = useState(() => window.location.pathname === "/admin");
   const mobile = useFold();
@@ -223,6 +233,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
       bumpMemoRefresh,
       memoFocusNonce,
       focusMemoComposer,
+      pendingMemoShare,
+      setPendingMemoShare,
       sharePageId,
       requestShare,
       closeShare,
@@ -246,13 +258,13 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, dismissImportJob, drawerOpen, focusMemoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, peekPageId, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, sharePageId, toast],
+    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, dismissImportJob, drawerOpen, focusMemoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, sharePageId, toast],
   );
 
   return (
     <UiContext.Provider value={value}>
       {children}
-      <CornerStack activity={<><SyncIndicator /><SaveRecovery /></>}>
+      <CornerStack activity={<><PwaStatusBar /><SyncIndicator /><SaveRecovery /></>}>
         <ToastStack toasts={toasts} onDismiss={dismiss} />
       </CornerStack>
     </UiContext.Provider>

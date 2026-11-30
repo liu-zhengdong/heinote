@@ -1,5 +1,6 @@
 import { uuid } from "../core/ids";
 import { ApiError, request } from "./http";
+import { isNetworkError } from "./pwa";
 import type { RecordPatch, RichText } from "./schema";
 import { pageOfRecordId, parseBlockRecordId } from "./record-ids";
 import { MAX_CACHED_BLOCK_PAGES, MIRRORED_COLLECTIONS, readMirror, scheduleWriteMirror } from "./mirror";
@@ -96,6 +97,12 @@ const TEXT_DEBOUNCE_MS = 400;
 const TEXT_MAX_WAIT_MS = 2000;
 const POLL_CONNECTED_MS = 15_000;
 const POLL_DISCONNECTED_MS = 1200;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    LiveCollection.refreshOpenCollections();
+  });
+}
 
 let syncing = 0;
 function syncState(delta: number): void {
@@ -871,9 +878,10 @@ export class LiveCollection<R extends object> {
       const pageWatermarks: Array<[string, number]> = [];
       for (const pageId of keep) {
         const watermark = this.pageWatermarks.get(pageId) ?? this.mirrorBlocks.get(pageId)?.watermark;
-        if (watermark === undefined || watermark <= 0) continue;
+        const rows = grouped.get(pageId) ?? [];
+        if (watermark === undefined || (watermark <= 0 && (!this.settledPages.has(pageId) || rows.length === 0))) continue;
         pageWatermarks.push([pageId, watermark]);
-        pages[pageId] = grouped.get(pageId) ?? [];
+        pages[pageId] = rows;
       }
       if (!pageWatermarks.length) return;
       scheduleWriteMirror(this.scope, "blocks", { kind: "blocks", epoch: this.serverEpoch, pageWatermarks, pages, lru: [...keep] });
@@ -915,7 +923,10 @@ export class LiveCollection<R extends object> {
           live.remote = new Map(cached.rows as Array<[string, R]>);
           live.latest = cached.latest;
           live.serverEpoch = cached.epoch;
-          if (name === "pages" && cached.rows.length === 0) {
+          if (
+            (name === "pages" && cached.rows.length === 0)
+            || (name === "workspace_settings" && !cached.rows.some(([id]) => id === "preferences"))
+          ) {
             await live.refresh();
             live.schedule();
             return live;
@@ -976,8 +987,26 @@ export class LiveCollection<R extends object> {
       }
       return live;
     } catch (error) {
+      if (MIRRORED_COLLECTIONS.has(name) && isNetworkError(error)) {
+        if (name === "pages") {
+          live._directoryLoading = false;
+          live._directorySynced = false;
+        }
+        live.schedule();
+        return live;
+      }
       await live.close();
       throw error;
+    }
+  }
+
+  static refreshOpenCollections(): void {
+    for (const group of collections.values()) {
+      for (const live of group) {
+        if (!live.paused && !live.closed) {
+          void live.refresh().catch(() => undefined);
+        }
+      }
     }
   }
 

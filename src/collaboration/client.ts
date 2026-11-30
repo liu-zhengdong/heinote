@@ -570,6 +570,7 @@ function ingestCommittedSeq(
     const diverged = bumpDivergedFields(session, oldOptimistic, nextOptimistic);
     session.optimistic = nextOptimistic;
     session.localVersion += 1;
+    consumeSnapshot(snapshotFromSession(session));
     if (commit.orphaned?.length) publishOrphans(session.scope, session.pageId, session.epoch, commit.orphaned);
     if (diverged) notify(session.scope, session.pageId);
     else {
@@ -602,6 +603,7 @@ function ingestCommittedSeq(
 
   session.optimistic = rebuildOptimistic(session);
   session.localVersion += 1;
+  consumeSnapshot(snapshotFromSession(session));
 
   // Keep personal selective undo/redo aligned across remote edits.
   transformHistoryStack(session.undoStack, remoteForSelection);

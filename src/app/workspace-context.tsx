@@ -52,6 +52,7 @@ import {
 import { hasMetadataChange, isStructureChange } from "../collaboration/protocol";
 import { pageOfRef, recordValue, recordsOfPath, refKey } from "../platform/records";
 import { consumePrefetchedSpaces, request } from "../platform/http";
+import { isNetworkError, readCachedSpaces, writeCachedSpaces } from "../platform/pwa";
 import { useSession } from "../features/account/AuthGate";
 import { firstPageInSpace, navigationSpaceOf } from "../core/space-navigation";
 import { readSpaceNavigation, rememberSpacePage } from "./space-navigation-state";
@@ -265,6 +266,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const next = Object.fromEntries(list.map((space) => [space.spaceId, space]));
     spacesRef.current = next;
     setSpaces(next);
+    if (platformRef.current) {
+      writeCachedSpaces(platformRef.current.bootstrap.user.id, list);
+    }
   }, []);
   const [emptySpaceId, setEmptySpaceId] = useState("personal");
   const fallbackSpaceId = spaces[emptySpaceId]?.knowledgeBase ? emptySpaceId : "personal";
@@ -341,7 +345,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void createPlatformClient(sessionUser)
       .then(async (client) => {
         const remembered = readSpaceNavigation(client.bootstrap.user.id);
-        const spacesPromise = consumePrefetchedSpaces<SpaceSummary[]>(client.bootstrap.user.id) ?? client.spaces.installations();
+        const spacesPromise = (consumePrefetchedSpaces<SpaceSummary[]>(client.bootstrap.user.id) ?? client.spaces.installations())
+          .then((list) => {
+            writeCachedSpaces(client.bootstrap.user.id, list);
+            return list;
+          })
+          .catch((reason: unknown) => {
+            if (isNetworkError(reason)) {
+              return readCachedSpaces(client.bootstrap.user.id) ?? ([] as SpaceSummary[]);
+            }
+            throw reason;
+          });
         const locatePromise = initialUrlPage && remembered.pages[remembered.spaceId] !== initialUrlPage
           ? request<{ scope: string; spaceId: string }>(`/api/records/locate?page=${encodeURIComponent(initialUrlPage)}`).catch(() => null)
           : Promise.resolve(null);

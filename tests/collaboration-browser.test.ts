@@ -750,7 +750,7 @@ test("a row's side peek offers Page history, which opens the row as a page with 
   // the panel shows what happened to the row itself.
   const panel = pair.owner.getByRole("complementary", { name: "Page history" });
   await expect(panel).toBeVisible();
-  await expect(pair.owner.locator(`article[data-page-id="${rowId}"]`)).toBeVisible();
+  await expect(pair.owner.locator(`.app-main article[data-page-id="${rowId}"]`)).toBeVisible();
   await expect(panel.locator(".history-item", { hasText: "新增了段落" })).toBeVisible();
 });
 
