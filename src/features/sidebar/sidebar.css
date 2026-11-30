@@ -663,7 +663,6 @@
 .trash__item.is-multi-selected,
 .trash__item.is-multi-selected:hover {
   background: var(--block-selected);
-  box-shadow: inset 2.5px 0 0 var(--blue);
   color: var(--ink);
 }
 
@@ -787,6 +786,21 @@
 
 .tree-row.is-selected .tree-row__main {
   font-weight: 500;
+}
+
+.tree-row__main:focus-visible {
+  outline: none;
+}
+
+.tree-row:has(> .tree-row__main:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--blue) 57%, transparent);
+  outline-offset: -2px;
+}
+
+.sidebar[data-pointer-focus="true"] .tree-row:has(> .tree-row__main:focus-visible),
+.sidebar[data-pointer-focus="true"] .tree-row__mark:focus-visible,
+.sidebar[data-pointer-focus="true"] .trash__item:focus-visible {
+  outline: none;
 }
 
 .tree-row__glyph {
@@ -1224,7 +1238,8 @@
     border-color: Highlight;
   }
 
-  .tree-row.is-multi-selected {
+  .tree-row.is-multi-selected,
+  .trash__item.is-multi-selected {
     outline: 1px solid Highlight;
   }
 

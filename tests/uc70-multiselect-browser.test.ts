@@ -99,6 +99,12 @@ test("UC-70 desktop files tree: anchor sync, keyboard selection, batch trash/und
   for (const name of ["Alpha", "Beta", "Gamma"]) {
     await expect(rowByTitle(page, name)).toHaveClass(/is-multi-selected/);
   }
+  const alphaStyle = await rowByTitle(page, "Alpha").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { boxShadow: cs.boxShadow, backgroundColor: cs.backgroundColor };
+  });
+  expect(alphaStyle.boxShadow).toBe("none");
+  expect(alphaStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? "");
   expect(selectedText).toBe("");
 
@@ -116,10 +122,36 @@ test("UC-70 desktop files tree: anchor sync, keyboard selection, batch trash/und
   await expect(selectionBar).toContainText("已选 4 项");
 
   // 3. Keyboard Shift+ArrowDown / Shift+ArrowUp & Cmd/Ctrl+A & editor safety.
+  //    Also verify pressing Shift after clicking a row does not flash a title focus ring,
+  //    while real keyboard navigation moves the ring onto the whole row.
   await rowByTitle(page, "Alpha").locator(".tree-row__main").click();
   await expect(selectionBar).toBeHidden();
-  await rowByTitle(page, "Alpha").locator(".tree-row__main").focus();
+  await page.keyboard.down("Shift");
+  await page.keyboard.up("Shift");
+  const afterShiftStyle = await rowByTitle(page, "Alpha").evaluate((el) => {
+    const rowCs = getComputedStyle(el);
+    const main = el.querySelector(".tree-row__main")!;
+    const mainCs = getComputedStyle(main);
+    return { rowOutline: rowCs.outlineStyle, mainOutline: mainCs.outlineStyle };
+  });
+  expect(afterShiftStyle.mainOutline).toBe("none");
+  expect(afterShiftStyle.rowOutline).toBe("none");
+
   await page.keyboard.press("Shift+ArrowDown");
+  const afterArrowStyle = await rowByTitle(page, "Beta").evaluate((el) => {
+    const rowCs = getComputedStyle(el);
+    const main = el.querySelector(".tree-row__main")!;
+    const mainCs = getComputedStyle(main);
+    return {
+      activeIsMain: document.activeElement === main,
+      rowOutline: rowCs.outlineStyle,
+      mainOutline: mainCs.outlineStyle,
+    };
+  });
+  expect(afterArrowStyle.activeIsMain).toBe(true);
+  expect(afterArrowStyle.rowOutline).not.toBe("none");
+  expect(afterArrowStyle.mainOutline).toBe("none");
+
   await page.keyboard.press("Shift+ArrowDown");
   await expect(selectionBar).toContainText("已选 3 项");
   await page.keyboard.press("Shift+ArrowUp");
