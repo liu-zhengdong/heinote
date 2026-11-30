@@ -35,10 +35,10 @@
 .memo-head__title {
   margin: 0;
   color: var(--ink);
-  font-size: 36px;
+  font-size: 32px;
   font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  line-height: 1.25;
+  letter-spacing: normal;
 }
 
 .memo-head__count {
@@ -64,6 +64,9 @@
 .memo-composer .memo-doc {
   --read: 15px;
   --lead: 1.65;
+  line-break: strict;
+  text-autospace: normal;
+  text-spacing-trim: normal;
 }
 
 .memo-composer .memo-doc .blocks {
@@ -135,6 +138,7 @@
   line-height: 1.65;
   resize: none;
   overflow-y: auto;
+  text-wrap: stable;
 }
 
 .memo-composer__textarea::placeholder {
@@ -494,7 +498,12 @@
   color: var(--ink);
   font-size: 15px;
   line-height: 1.65;
+  line-break: strict;
   overflow-wrap: anywhere;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  hanging-punctuation: allow-end last;
+  text-wrap: pretty;
   cursor: text;
 }
 
@@ -503,6 +512,9 @@
   --lead: 1.65;
   padding: 0;
   margin: 0;
+  line-break: strict;
+  text-autospace: normal;
+  text-spacing-trim: normal;
 }
 
 .memo-blocks-view--compact {
@@ -524,6 +536,19 @@
   padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--fill);
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+}
+
+.memo-body code,
+.memo-blocks-view pre,
+.memo-blocks-view code {
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
 }
 
 .memo-code-lang {
@@ -711,6 +736,7 @@
   line-height: 1.65;
   resize: none;
   overflow: hidden;
+  text-wrap: stable;
 }
 
 .memo-inline-edit--comment textarea,
