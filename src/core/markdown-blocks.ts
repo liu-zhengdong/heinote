@@ -1,7 +1,7 @@
 import { BLOCK_ORDER_STEP, createBlock } from "./block-tree";
 import { markdownInlineToContent } from "./inline-markdown";
 import { isMarkdownTableStart, markdownTableLines, tableFromCells } from "./simple-table";
-import type { Block, BlockKind, BlockTree, InlineContent, SimpleTable } from "./types";
+import type { Block, BlockKind, BlockTree, InlineContent, SimpleTable, StoredFile } from "./types";
 
 /* Markdown in → a page's paragraphs. The same reading a pasted line gets
    (paste → markdown → blocks), so what a body of Markdown becomes is what
@@ -14,8 +14,11 @@ interface MarkdownDraft {
   checked?: boolean;
   language?: string;
   table?: SimpleTable;
+  file?: StoredFile;
   depth: number;
 }
+
+export type ResolveFileLine = (line: string) => { file: StoredFile; caption: string } | null;
 
 function indentationDepth(value: string): number {
   const whitespace = value.match(/^\s*/)?.[0] ?? "";
@@ -59,6 +62,7 @@ export function parseMarkdown(
   value: string,
   idFactory: () => string,
   inline: (text: string) => InlineContent = markdownInlineToContent,
+  resolveFileLine?: ResolveFileLine,
 ): MarkdownDraft[] {
   const lines = value.replace(/\r\n?/g, "\n").split("\n");
   const drafts: MarkdownDraft[] = [];
@@ -138,16 +142,33 @@ export function parseMarkdown(
       drafts.push({ kind: "divider", content: [], depth: 0 });
       continue;
     }
+    if (resolveFileLine) {
+      const resolvedFile = resolveFileLine(line.trim());
+      if (resolvedFile) {
+        drafts.push({
+          kind: "file",
+          file: resolvedFile.file,
+          content: resolvedFile.caption ? inline(resolvedFile.caption) : [],
+          depth: 0,
+        });
+        continue;
+      }
+    }
     drafts.push({ kind: "text", content: inline(line.trimStart()), depth: 0 });
   }
   return drafts;
 }
 
-export function markdownToBlockTree(value: string, idFactory: () => string, inline?: (text: string) => InlineContent): BlockTree {
+export function markdownToBlockTree(
+  value: string,
+  idFactory: () => string,
+  inline?: (text: string) => InlineContent,
+  resolveFileLine?: ResolveFileLine,
+): BlockTree {
   const byId: Record<string, Block> = {};
   const lastListAtDepth = new Map<number, string>();
   const siblingCounts = new Map<string, number>();
-  for (const draft of parseMarkdown(value, idFactory, inline)) {
+  for (const draft of parseMarkdown(value, idFactory, inline, resolveFileLine)) {
     const listKind = draft.kind === "bullet" || draft.kind === "numbered" || draft.kind === "todo";
     const parentId = listKind && draft.depth > 0 ? lastListAtDepth.get(draft.depth - 1) ?? null : null;
     const parentKey = parentId ?? "root";
@@ -160,6 +181,7 @@ export function markdownToBlockTree(value: string, idFactory: () => string, inli
       ...(draft.checked === undefined ? {} : { checked: draft.checked }),
       ...(draft.language === undefined ? {} : { language: draft.language }),
       ...(draft.table ? { table: draft.table } : {}),
+      ...(draft.file ? { file: draft.file } : {}),
     });
     byId[block.id] = block;
     if (listKind) {

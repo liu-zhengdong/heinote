@@ -113,11 +113,38 @@ const decode = (value: string) => {
   try { return decodeURIComponent(value); } catch { return value; }
 };
 
+function normalizeVaultTarget(target: string, fromNotePath?: string): { exact?: string; fallback: string } | null {
+  const cleaned = decode(target.replace(/#.*$/, "").trim()).replace(/\\/g, "/");
+  if (!cleaned) return null;
+  let exact: string | undefined;
+  if ((cleaned.startsWith("./") || cleaned.startsWith("../")) && fromNotePath !== undefined) {
+    const parts = fromNotePath.replace(/\\/g, "/").split("/").slice(0, -1);
+    let escaped = false;
+    for (const seg of cleaned.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (parts.length) parts.pop();
+        else { escaped = true; break; }
+      } else {
+        parts.push(seg);
+      }
+    }
+    if (!escaped && parts.length) exact = parts.join("/").toLowerCase();
+  }
+  const fallback = cleaned.replace(/^(?:\.\.?\/)+/, "").replace(/^\/+/, "").toLowerCase();
+  return fallback ? { ...(exact ? { exact } : {}), fallback } : null;
+}
+
 /** Obsidian's lookup for `[[target]]`: an exact path wins; a path ending
  *  names the note at its tail; a bare name picks the shortest-path holder. */
-function resolve(index: VaultIndex, target: string): VaultEntry | undefined {
-  const key = decode(target.replace(/#.*$/, "").trim()).toLowerCase();
-  if (!key) return undefined;
+function resolve(index: VaultIndex, target: string, notePath?: string): VaultEntry | undefined {
+  const norm = normalizeVaultTarget(target, notePath);
+  if (!norm) return undefined;
+  if (norm.exact) {
+    const exactMatch = index.byPath.get(norm.exact) ?? index.byPath.get(`${norm.exact}.md`);
+    if (exactMatch) return exactMatch;
+  }
+  const key = norm.fallback;
   const direct = index.byPath.get(key) ?? index.byPath.get(`${key}.md`);
   if (direct) return direct;
   if (key.includes("/")) {
@@ -127,9 +154,14 @@ function resolve(index: VaultIndex, target: string): VaultEntry | undefined {
   return index.notes.get(key)?.[0];
 }
 
-function resolveFile(index: VaultIndex, target: string): VaultEntry | undefined {
-  const key = decode(target.replace(/#.*$/, "").trim()).toLowerCase();
-  if (!key) return undefined;
+function resolveFile(index: VaultIndex, target: string, notePath?: string): VaultEntry | undefined {
+  const norm = normalizeVaultTarget(target, notePath);
+  if (!norm) return undefined;
+  if (norm.exact) {
+    const exactMatch = index.byPath.get(norm.exact);
+    if (exactMatch) return exactMatch;
+  }
+  const key = norm.fallback;
   const direct = index.byPath.get(key);
   if (direct) return direct;
   if (key.includes("/")) {
@@ -157,7 +189,7 @@ const MENTION = "￼";
  *  files follow, and the rest reads as ordinary Markdown. A `![[file]]` on
  *  a line of its own that is not a picture becomes a file paragraph —
  *  `noteToBlocks` lifts those before the line is read. */
-export function obsidianInline(index: VaultIndex, hooks: ResolveHooks): (text: string) => InlineContent {
+export function obsidianInline(index: VaultIndex, hooks: ResolveHooks, notePath?: string): (text: string) => InlineContent {
   const pattern = /!?\[\[([^\]\n]+)\]\]|!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]\n]+)\]\(([^)\s]+\.md)(?:#[^)\s]*)?(?:\s+"[^"]*")?\)/g;
   return (text) => {
     const runs: InlineContent = [];
@@ -172,18 +204,18 @@ export function obsidianInline(index: VaultIndex, hooks: ResolveHooks): (text: s
         const target = wiki.split("|")[0].trim();
         const alias = wiki.includes("|") ? wiki.split("|").slice(1).join("|").trim() : "";
         if (!embed) {
-          const note = resolve(index, target);
+          const note = resolve(index, target, notePath);
           if (note) runs.push({ text: MENTION, mention: { kind: "page", page_id: hooks.pageIdOf(note) } });
           else { hooks.unresolved(target); runs.push({ text: alias || target }); }
         } else {
-          const file = resolveFile(index, target);
+          const file = resolveFile(index, target, notePath);
           const stored = file ? hooks.storedOf(file) : undefined;
           if (stored && isImageType(stored.type)) runs.push({ text: MENTION, mention: { kind: "image", file: stored } });
           else if (stored) runs.push({ text: stored.name });
           else { hooks.unresolved(target); runs.push({ text: alias || target }); }
         }
       } else if (mdImg !== undefined) {
-        const file = resolveFile(index, mdImg);
+        const file = resolveFile(index, mdImg, notePath);
         const stored = file ? hooks.storedOf(file) : undefined;
         if (stored && isImageType(stored.type)) {
           runs.push({ text: MENTION, mention: { kind: "image", file: stored } });
@@ -191,7 +223,7 @@ export function obsidianInline(index: VaultIndex, hooks: ResolveHooks): (text: s
           runs.push(...markdownInlineToContent(`![${alt}](${mdImg})`));
         }
       } else {
-        const note = resolve(index, decode(mdPage));
+        const note = resolve(index, decode(mdPage), notePath);
         if (note) runs.push({ text: MENTION, mention: { kind: "page", page_id: hooks.pageIdOf(note) } });
         else runs.push(...markdownInlineToContent(`[${label}](${mdPage})`));
       }
@@ -211,6 +243,7 @@ export function noteToBlocks(
   index: VaultIndex,
   hooks: ResolveHooks,
   idFactory: () => string,
+  notePath?: string,
 ): { blocks: Block[]; frontmatter?: string } {
   let body = markdown.replace(/\r\n?/g, "\n");
   let frontmatter: string | undefined;
@@ -226,7 +259,7 @@ export function noteToBlocks(
   const rest = body.split("\n").map((line) => {
     const embed = FILE_LINE.exec(line.trim());
     if (embed) {
-      const file = resolveFile(index, embed[1].split("|")[0].trim());
+      const file = resolveFile(index, embed[1].split("|")[0].trim(), notePath);
       const stored = file ? hooks.storedOf(file) : undefined;
       if (stored && !isImageType(stored.type)) {
         fileLines.push(file!);
@@ -236,7 +269,7 @@ export function noteToBlocks(
     return line;
   }).join("\n");
 
-  const tree = markdownToBlockTree(rest, idFactory, obsidianInline(index, hooks));
+  const tree = markdownToBlockTree(rest, idFactory, obsidianInline(index, hooks, notePath));
   const blocks = Object.values(tree.by_id).sort((a, b) => a.order - b.order);
 
   // File paragraphs get their own trailing rows: Obsidian draws an embed

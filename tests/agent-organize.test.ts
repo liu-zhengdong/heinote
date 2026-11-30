@@ -98,7 +98,7 @@ async function fixture(t: TestContext) {
 }
 
 async function runCli(baseUrl: string, token: string, args: string[]): Promise<Json> {
-  const { stdout } = await execFileAsync("python3", ["skills/heinote/heinote", ...args], {
+  const { stdout } = await execFileAsync("python3", ["-B", "skills/heinote/heinote", ...args], {
     cwd: process.cwd(),
     env: { ...process.env, HEINOTE_URL: baseUrl, HEINOTE_TOKEN: token },
     encoding: "utf8",
@@ -410,4 +410,118 @@ test("Agent CLI parity: all 12 new heinote CLI subcommands work end-to-end", asy
   const permDel = await runCli(url, tok, ["memo-delete", tempMemo.id, "--permanent"]);
   assert.equal(permDel.deleted, true);
   assert.equal((await fx.agent.request("/memos?filter=trashed")).body.memos.some((m: Json) => m.id === tempMemo.id), false);
+});
+
+test("GET /spaces, lightweight GET /pages summary/filters, and lifecycle trash/untrash/archive/duplicate", async (t) => {
+  const fx = await fixture(t);
+  const kb = await makeKb(fx.browser, "Team KB");
+
+  // 1. GET /api/v1/spaces lists personal + KB
+  const spaces = ok(await fx.readAgent.request("/spaces"));
+  assert.equal(spaces[0].id, "personal");
+  const kbEntry = spaces.find((s: Json) => s.id === kb.spaceId);
+  assert.equal(kbEntry?.kind, "knowledge_base");
+  assert.equal(kbEntry?.homePageId, kb.knowledgeBase.homePageId);
+
+  // 2. Create tree & check summary/filters
+  const root = ok(await fx.agent.request("/pages", { method: "POST", body: { title: "Root", text: "r" } }), 201);
+  const child = ok(await fx.agent.request("/pages", { method: "POST", body: { title: "Child", parentId: root.id, text: "c" } }), 201);
+  const kbChild = ok(await fx.agent.request("/pages", { method: "POST", body: { title: "KB Child", spaceId: kb.spaceId, text: "k" } }), 201);
+
+  const summary = ok(await fx.readAgent.request(`/pages?summary=1&space=personal&parentId=${root.id}`));
+  assert.equal(summary.length, 1);
+  assert.equal(summary[0].id, child.id);
+  assert.equal(summary[0].page, undefined, "Summary must omit heavy block_tree");
+  assert.equal(summary[0].spaceId, "personal");
+
+  // 3. Archive (shelve) & unarchive via child
+  const archReq = crypto.randomUUID();
+  const archived = ok(await fx.agent.request("/pages/archive", {
+    method: "POST",
+    body: { requestId: archReq, pageIds: [root.id, child.id] },
+  }));
+  assert.deepEqual(archived.pageIds, [root.id]);
+  assert.equal(archived.totalAffected, 2);
+
+  // Replay archive
+  const archReplay = ok(await fx.agent.request("/pages/archive", {
+    method: "POST",
+    body: { requestId: archReq, pageIds: [root.id, child.id] },
+  }));
+  assert.deepEqual(archReplay, archived);
+
+  const visibleWithoutArchived = ok(await fx.readAgent.request("/pages?summary=1&includeArchived=0"));
+  assert.equal(visibleWithoutArchived.some((p: Json) => p.id === root.id || p.id === child.id), false);
+
+  const unarchived = ok(await fx.agent.request("/pages/archive", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [child.id], shelved: false },
+  }));
+  assert.deepEqual(unarchived.pageIds, [root.id]);
+
+  // 4. Trash & untrash with idempotent replay, guards, and ancestor check
+  assert.equal((await fx.readAgent.request("/pages/trash", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [root.id] },
+  })).status, 403);
+  assert.equal((await fx.agent.request("/pages/trash", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [kb.knowledgeBase.homePageId] },
+  })).status, 400);
+
+  const trashReq = crypto.randomUUID();
+  const trashed = ok(await fx.agent.request("/pages/trash", {
+    method: "POST",
+    body: { requestId: trashReq, pageIds: [root.id, child.id] },
+  }));
+  assert.deepEqual(trashed.trashedIds, [root.id]);
+  assert.equal(trashed.totalAffected, 2);
+  // Replay on trashed page must return 200, not 409
+  const trashReplay = ok(await fx.agent.request("/pages/trash", {
+    method: "POST",
+    body: { requestId: trashReq, pageIds: [root.id, child.id] },
+  }));
+  assert.deepEqual(trashReplay, trashed);
+  assert.equal((await fx.agent.request("/pages/trash", {
+    method: "POST",
+    body: { requestId: trashReq, pageIds: [kbChild.id] },
+  })).status, 409);
+
+  // Child cannot be untrashed while parent is still trashed
+  assert.equal((await fx.agent.request("/pages/untrash", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [child.id] },
+  })).status, 409);
+
+  const untrashed = ok(await fx.agent.request("/pages/untrash", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [root.id, child.id] },
+  }));
+  assert.deepEqual(untrashed.restoredIds, [root.id]);
+
+  // 5. CLI subcommands: spaces, pages, trash, untrash, archive, duplicate, set-app --db
+  const cliSpaces = await runCli(fx.server.url, fx.agent.token, ["spaces"]);
+  assert.ok(cliSpaces.some((s: Json) => s.id === kb.spaceId));
+
+  const cliPages = await runCli(fx.server.url, fx.agent.token, ["pages", "--space", kb.spaceId]);
+  assert.ok(cliPages.some((p: Json) => p.id === kbChild.id));
+
+  const dup = await runCli(fx.server.url, fx.agent.token, ["duplicate", kbChild.id]);
+  assert.notEqual(dup.id, kbChild.id);
+  assert.equal(dup.page.parent_id, kb.knowledgeBase.homePageId);
+
+  const cliTrash = await runCli(fx.server.url, fx.agent.token, ["trash", dup.id]);
+  assert.deepEqual(cliTrash.trashedIds, [dup.id]);
+  const cliUntrash = await runCli(fx.server.url, fx.agent.token, ["untrash", dup.id]);
+  assert.deepEqual(cliUntrash.restoredIds, [dup.id]);
+
+  const cliArch = await runCli(fx.server.url, fx.agent.token, ["archive", dup.id]);
+  assert.equal(cliArch.shelved, true);
+  const cliUnarch = await runCli(fx.server.url, fx.agent.token, ["archive", dup.id, "--undo"]);
+  assert.equal(cliUnarch.shelved, false);
+
+  const db = ok(await fx.agent.request("/databases", { method: "POST", body: { requestId: crypto.randomUUID(), title: "AppDB" } }), 201);
+  const app = ok(await fx.agent.request("/pages", { method: "POST", body: { title: "App1", kind: "app" } }), 201);
+  const boundApp = await runCli(fx.server.url, fx.agent.token, ["set-app", app.id, "--db", `${db.id}:rw`]);
+  assert.deepEqual(boundApp.page.app.databases, [{ id: db.id, read: true, write: true }]);
 });

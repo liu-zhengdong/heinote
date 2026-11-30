@@ -17,9 +17,12 @@
 import argparse
 import hashlib
 import json
+import mimetypes
 import os
+import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # A Windows console and a pipe both default to GBK. Text that file cannot
@@ -140,6 +143,231 @@ def page_state(client, page_id):
     return payload
 
 
+def _scope_of_page(client, page_id):
+    raw_scope = page_state(client, page_id).get("scope") or "personal"
+    return "personal" if raw_scope.startswith("user:") else raw_scope
+
+
+_EXTRA_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".svg": "image/svg+xml",
+    ".pdf": "application/pdf",
+}
+_IMAGE_MIME_TYPES = {
+    "image/png", "image/jpeg", "image/gif", "image/webp",
+    "image/avif", "image/bmp", "image/svg+xml",
+}
+
+
+def _guess_mime(path, explicit=None):
+    if explicit:
+        return explicit.lower()
+    ext = os.path.splitext(path)[1].lower()
+    guessed = mimetypes.guess_type(path)[0]
+    return (guessed or _EXTRA_MIME_TYPES.get(ext) or "application/octet-stream").lower()
+
+
+def _upload_file(client, scope, file_path, remote_path=None, name=None, content_type=None):
+    path = os.path.expanduser(file_path)
+    if not os.path.isfile(path):
+        die(f"文件不存在: {file_path}")
+    with open(path, "rb") as f:
+        data = f.read()
+    query = {}
+    if remote_path:
+        query["path"] = remote_path
+    if name:
+        query["name"] = name
+    else:
+        query["name"] = os.path.basename(path)
+    media = _guess_mime(path, content_type)
+    url = f"{client.url}/api/v1/files/{urllib.parse.quote(scope, safe='')}"
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    req = urllib.request.Request(
+        url, data=data, method="PUT",
+        headers={"Authorization": f"Bearer {client.token}", "Content-Type": media},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as res:
+            status, text = res.status, res.read().decode()
+    except urllib.error.HTTPError as e:
+        status, text = e.code, e.read().decode()
+    except urllib.error.URLError as e:
+        die(f"无法连接 {client.url}: {e.reason}")
+    print(f"# PUT /api/v1/files/{scope} -> {status}", file=sys.stderr)
+    try:
+        return status, json.loads(text) if text else None
+    except json.JSONDecodeError:
+        return status, text
+
+
+def _find_by_basename(root_dir, basename_lower):
+    matches = []
+    for cur, dirs, files in os.walk(root_dir):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for fn in sorted(files):
+            if fn.lower() == basename_lower:
+                full = os.path.join(cur, fn)
+                matches.append((os.path.relpath(full, root_dir), full))
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (len(item[0]), item[0]))
+    return matches[0][1]
+
+
+def _resolve_local_asset(target, base_dir, assets_dir, md_path):
+    raw = target.strip()
+    if not raw:
+        die(f"Markdown 存在空的本地附件引用（来源: {md_path}）")
+    cleaned = raw.split("#", 1)[0].strip() if "#" in raw and not os.path.isfile(os.path.join(base_dir, raw)) else raw
+    candidates = [cleaned]
+    unquoted = urllib.parse.unquote(cleaned)
+    if unquoted != cleaned:
+        candidates.append(unquoted)
+
+    for cand in candidates:
+        expanded = os.path.expanduser(cand)
+        if os.path.isabs(expanded):
+            if os.path.isfile(expanded):
+                return expanded
+            continue
+        rel_path = os.path.normpath(os.path.join(base_dir, cand))
+        if os.path.isfile(rel_path):
+            return rel_path
+        if assets_dir:
+            asset_rel = os.path.normpath(os.path.join(assets_dir, cand.lstrip("./")))
+            if os.path.isfile(asset_rel):
+                return asset_rel
+
+    for cand in candidates:
+        base_name = os.path.basename(cand.replace("\\", "/")).lower()
+        if not base_name:
+            continue
+        if assets_dir:
+            found = _find_by_basename(assets_dir, base_name)
+            if found:
+                return found
+        if "/" not in cand and "\\" not in cand:
+            found = _find_by_basename(base_dir, base_name)
+            if found:
+                return found
+
+    die(f"找不到 Markdown 引用的本地附件: {target}（来源: {md_path}）")
+
+
+def _parse_md_link_inner(inner):
+    s = inner.strip()
+    if s.startswith("<"):
+        end = s.find(">")
+        if end > 0:
+            return s[1:end].strip()
+    m = re.match(r'^(.*?)\s+(?:"[^"]*"|\'[^\']*\')$', s)
+    if m:
+        return m.group(1).strip()
+    return s
+
+
+_INLINE_ASSET_RE = re.compile(
+    r'(`+)([^`\n]*?)\1'
+    r'|!\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)'
+    r'|!\[\[([^\]\n]+)\]\]'
+)
+_FENCE_RE = re.compile(r'^\s*(`{3,}|~{3,})')
+
+
+def _prepare_markdown_file(client, md_path, scope, assets_dir=None):
+    md_abs = os.path.abspath(os.path.expanduser(md_path))
+    if not os.path.isfile(md_abs):
+        die(f"Markdown 文件不存在: {md_path}")
+    with open(md_abs, encoding="utf-8") as f:
+        source = f.read()
+    base_dir = os.path.dirname(md_abs)
+    assets_abs = None
+    if assets_dir:
+        assets_abs = os.path.abspath(os.path.expanduser(assets_dir))
+        if not os.path.isdir(assets_abs):
+            die(f"资源目录不存在: {assets_dir}")
+
+    uploaded_by_real = {}
+
+    def ensure_uploaded(target):
+        local_path = _resolve_local_asset(target, base_dir, assets_abs, md_path)
+        real = os.path.realpath(local_path)
+        if real not in uploaded_by_real:
+            st, stored = _upload_file(client, scope, real, name=os.path.basename(real))
+            if st >= 400 or not isinstance(stored, dict):
+                emit(st, stored)
+            uploaded_by_real[real] = stored
+        return uploaded_by_real[real]
+
+    def is_remote_or_stored(target):
+        low = target.lower()
+        return (
+            low.startswith("http://")
+            or low.startswith("https://")
+            or low.startswith("data:")
+            or target.startswith("/api/v1/files/")
+            or target.startswith("files/")
+            or target.startswith("#")
+        )
+
+    def replace_inline(match):
+        if match.group(1) is not None:
+            return match.group(0)
+        if match.group(3) is not None:
+            alt = match.group(3)
+            target = _parse_md_link_inner(match.group(4))
+            if is_remote_or_stored(target):
+                return match.group(0)
+            stored = ensure_uploaded(target)
+            href = f"/api/v1/files/{urllib.parse.quote(scope, safe='')}?path={urllib.parse.quote(stored['path'], safe='')}"
+            if stored.get("type", "").lower() in _IMAGE_MIME_TYPES:
+                return f"![{alt}]({href})"
+            label = alt.strip() or stored.get("name") or "file"
+            return f"[{label}]({href})"
+        wiki = match.group(5)
+        target_part, _, alias = wiki.partition("|")
+        target = target_part.strip()
+        alias = alias.strip()
+        if is_remote_or_stored(target):
+            return match.group(0)
+        stored = ensure_uploaded(target)
+        href = f"/api/v1/files/{urllib.parse.quote(scope, safe='')}?path={urllib.parse.quote(stored['path'], safe='')}"
+        if stored.get("type", "").lower() in _IMAGE_MIME_TYPES:
+            size_only = bool(re.fullmatch(r'\d+(?:x\d+)?', alias))
+            alt = stored.get("name") or "" if (not alias or size_only) else alias
+            return f"![{alt}]({href})"
+        label = alias or stored.get("name") or "file"
+        return f"[{label}]({href})"
+
+    out_lines = []
+    active_fence = None
+    for line in source.splitlines(keepends=True):
+        fence_match = _FENCE_RE.match(line)
+        if active_fence is None:
+            if fence_match:
+                active_fence = fence_match.group(1)
+                out_lines.append(line)
+                continue
+            out_lines.append(_INLINE_ASSET_RE.sub(replace_inline, line))
+        else:
+            out_lines.append(line)
+            stripped = line.strip()
+            if stripped.startswith(active_fence[0] * len(active_fence)) and stripped == active_fence[0] * len(stripped):
+                active_fence = None
+
+    if uploaded_by_real:
+        print(f"# 已自动上传 {len(uploaded_by_real)} 个本地附件", file=sys.stderr)
+    return "".join(out_lines)
+
+
 def mutate(client, method, path, body, seed, request_id_arg, force=False):
     """写请求：确定性 requestId（只含业务参数，不含服务端修订）+ 输出。
 
@@ -161,16 +389,16 @@ def mutate(client, method, path, body, seed, request_id_arg, force=False):
     emit(status, payload)
 
 
-def ops_body(client, page_id, operations, mode, request_id_arg, force=False):
+def ops_body(client, page_id, operations, request_id_arg, force=False):
     page = page_state(client, page_id)
     collab = page.get("collaboration") or {}
     body = {"generation": collab.get("generation"),
             "baseRevision": page.get("revision"),
-            "mode": mode, "operations": operations}
+            "operations": operations}
     if not body["generation"]:
         die("页面响应缺少 collaboration.generation，无法提交结构化修改。")
     mutate(client, "POST", f"/api/v1/pages/{page_id}/operations", body,
-           ("ops", page_id, mode, operations), request_id_arg, force)
+           ("ops", page_id, operations), request_id_arg, force)
 
 
 def cmd_search(client, a):
@@ -188,15 +416,24 @@ def cmd_search(client, a):
     emit(status, payload)
 
 
+def cmd_spaces(client, _a):
+    status, payload = client.request("GET", "/api/v1/spaces")
+    emit(status, payload)
+
+
 def cmd_pages(client, a):
-    status, payload = client.request("GET", "/api/v1/pages")
-    if a.full or not isinstance(payload, list):
-        emit(status, payload)
-    summary = [{"id": p.get("id"), "title": p.get("title"),
-                "kind": (p.get("page") or {}).get("kind"),
-                "parent_id": (p.get("page") or {}).get("parent_id"),
-                "scope": p.get("scope")} for p in payload]
-    emit(status, summary)
+    params = {}
+    if not a.full:
+        params["summary"] = "1"
+    if getattr(a, "space", None):
+        params["space"] = a.space
+    if getattr(a, "parent_id", None):
+        params["parentId"] = a.parent_id
+    if getattr(a, "include_trashed", False):
+        params["includeTrashed"] = "1"
+    qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+    status, payload = client.request("GET", f"/api/v1/pages{qs}")
+    emit(status, payload)
 
 
 def cmd_page(client, a):
@@ -222,22 +459,84 @@ def cmd_markdown(client, a):
 
 
 def cmd_create_page(client, a):
-    if a.text is not None and a.markdown is not None:
-        die("--text 与 --markdown 只能提供一个。")
-    body = {"title": a.title or ""}
-    if a.markdown is not None:
+    if sum(x is not None for x in (a.text, a.markdown, a.markdown_file)) > 1:
+        die("--text、--markdown 与 --markdown-file 只能提供一个。")
+    if a.kind == "app" and (a.text is not None or a.markdown is not None or a.markdown_file is not None):
+        die("应用页面没有正文。")
+    title = a.title
+    if title is None and a.markdown_file is not None:
+        title = os.path.splitext(os.path.basename(os.path.expanduser(a.markdown_file)))[0]
+    body = {"title": title or ""}
+    if a.markdown_file is not None:
+        if a.parent_id:
+            target_scope = _scope_of_page(client, a.parent_id)
+        else:
+            target_scope = a.space_id or a.scope or "personal"
+        body["markdown"] = _prepare_markdown_file(client, a.markdown_file, target_scope, a.assets_dir)
+    elif a.markdown is not None:
         body["markdown"] = read_value(a.markdown)
-    else:
+    elif a.kind != "app":
         body["text"] = read_value(a.text) if a.text else ""
     for flag, key in (("parent_id", "parentId"), ("space_id", "spaceId"), ("scope", "scope")):
         if getattr(a, flag):
             body[key] = getattr(a, flag)
     if a.kind:
         body["kind"] = a.kind
-        body.pop("text", None)
-        body.pop("markdown", None)
-    status, payload = client.request("POST", "/api/v1/pages", body)
+    mutate(client, "POST", "/api/v1/pages", body,
+           ("create-page", body), a.request_id, a.force)
+
+
+def cmd_update_page(client, a):
+    if sum(x is not None for x in (a.text, a.markdown, a.markdown_file)) > 1:
+        die("--text、--markdown 与 --markdown-file 只能提供一个。")
+    if a.title is None and a.text is None and a.markdown is None and a.markdown_file is None:
+        die("update-page 至少需要 --title / --text / --markdown / --markdown-file 之一。")
+    page = page_state(client, a.id)
+    body = {"baseRevision": page["revision"]}
+    if a.title is not None:
+        body["title"] = a.title
+    if a.markdown_file is not None:
+        raw_scope = page.get("scope") or "personal"
+        target_scope = "personal" if raw_scope.startswith("user:") else raw_scope
+        body["markdown"] = _prepare_markdown_file(client, a.markdown_file, target_scope, a.assets_dir)
+    elif a.markdown is not None:
+        body["markdown"] = read_value(a.markdown)
+    elif a.text is not None:
+        body["text"] = read_value(a.text)
+    status, payload = client.request("PATCH", f"/api/v1/pages/{a.id}", body)
     emit(status, payload)
+
+
+def cmd_trash(client, a):
+    body = {"pageIds": a.ids}
+    mutate(client, "POST", "/api/v1/pages/trash", body,
+           ("trash", a.ids), a.request_id, a.force)
+
+
+def cmd_untrash(client, a):
+    body = {"pageIds": a.ids}
+    mutate(client, "POST", "/api/v1/pages/untrash", body,
+           ("untrash", a.ids), a.request_id, a.force)
+
+
+def cmd_archive(client, a):
+    shelved = not a.undo
+    body = {"pageIds": a.ids, "shelved": shelved}
+    mutate(client, "POST", "/api/v1/pages/archive", body,
+           ("archive", a.ids, shelved), a.request_id, a.force)
+
+
+def cmd_duplicate(client, a):
+    page = page_state(client, a.id)
+    inner = page.get("page") or {}
+    raw_scope = page.get("scope") or "personal"
+    body = {}
+    if not raw_scope.startswith("user:") and not inner.get("share_space_id"):
+        body["spaceId"] = raw_scope
+    if inner.get("parent_id"):
+        body["parentId"] = inner["parent_id"]
+    mutate(client, "POST", f"/api/v1/pages/{a.id}/copy", body,
+           ("duplicate", a.id, body), a.request_id, a.force)
 
 
 def cmd_copy(client, a):
@@ -300,28 +599,33 @@ def cmd_set_title(client, a):
 
 
 def cmd_append(client, a):
-    if a.text is not None and a.markdown is not None:
-        die("--text 与 --markdown 只能提供一个。")
-    if a.markdown is not None:
+    if sum(x is not None for x in (a.text, a.markdown, a.markdown_file)) > 1:
+        die("--text、--markdown 与 --markdown-file 只能提供一个。")
+    if a.markdown_file is not None:
+        if a.kind:
+            die("--kind 只作用于 --text 的单块插入。")
+        target_scope = _scope_of_page(client, a.id)
+        op = {"type": "insert_blocks", "markdown": _prepare_markdown_file(client, a.markdown_file, target_scope, a.assets_dir)}
+    elif a.markdown is not None:
         if a.kind:
             die("--kind 只作用于 --text 的单块插入。")
         op = {"type": "insert_blocks", "markdown": read_value(a.markdown)}
     else:
         if a.text is None:
-            die("append 需要 --text 或 --markdown。")
+            die("append 需要 --text、--markdown 或 --markdown-file。")
         op = {"type": "insert_block", "text": read_value(a.text)}
         if a.format:
             op["format"] = a.format
     if a.kind and op["type"] == "insert_block":
         op["kind"] = a.kind
-    ops_body(client, a.id, [op], "apply", a.request_id, a.force)
+    ops_body(client, a.id, [op], a.request_id, a.force)
 
 
 def cmd_ops(client, a):
     operations = read_json(a.ops)
     if not isinstance(operations, list):
         die("--ops 需要 JSON 操作数组。")
-    ops_body(client, a.id, operations, "apply", a.request_id, a.force)
+    ops_body(client, a.id, operations, a.request_id, a.force)
 
 
 def cmd_versions(client, a):
@@ -372,21 +676,50 @@ def cmd_get_app(client, a):
         sys.stdout.write(source)
 
 
+def _parse_db_bindings(databases_arg, db_specs):
+    if databases_arg and db_specs:
+        die("--databases 与 --db 不能同时指定。")
+    if databases_arg:
+        parsed = read_json(databases_arg)
+        if not isinstance(parsed, list):
+            die("--databases 需要 JSON 数组。")
+        return parsed
+    bindings = []
+    for raw in db_specs or []:
+        db_id, sep, mode = raw.partition(":")
+        db_id = db_id.strip()
+        if not db_id:
+            die(f"无效的 --db 参数: {raw}")
+        mode = (mode.strip().lower() if sep else "rw") or "rw"
+        if mode not in ("r", "w", "rw", "wr"):
+            die(f"无效的数据源权限模式 {mode}（支持 r / w / rw）: {raw}")
+        bindings.append({"id": db_id, "read": "r" in mode, "write": "w" in mode})
+    return bindings
+
+
 def cmd_set_app(client, a):
+    if a.file is None and not a.databases and not a.db:
+        die("set-app 至少需要 --file、--databases 或 --db 之一。")
     page = page_state(client, a.id)
     if page.get("page", {}).get("kind") != "app":
         die("目标页面不是应用页面（create-page --kind app 创建）。")
-    if a.file == "-":
-        source = sys.stdin.read()
-    elif os.path.isfile(os.path.expanduser(a.file)):
-        with open(os.path.expanduser(a.file), encoding="utf-8") as f:
-            source = f.read()
-    else:
-        die(f"文件不存在: {a.file}")
-    body = {"baseRevision": page["revision"], "app": {"draft": source}}
+    app_patch = {}
+    source = None
+    if a.file is not None:
+        if a.file == "-":
+            source = sys.stdin.read()
+        elif os.path.isfile(os.path.expanduser(a.file)):
+            with open(os.path.expanduser(a.file), encoding="utf-8") as f:
+                source = f.read()
+        else:
+            die(f"文件不存在: {a.file}")
+        app_patch["draft"] = source
+    if a.databases or a.db:
+        app_patch["databases"] = _parse_db_bindings(a.databases, a.db)
+    body = {"baseRevision": page["revision"], "app": app_patch}
     status, payload = client.request("PATCH", f"/api/v1/pages/{a.id}", body)
     emit(status, payload)
-    if a.draft_only:
+    if source is None or a.draft_only:
         return
     # PATCH 不接受 requestId；enable 的幂等仍走 mutate 的确定性标识。
     current = page_state(client, a.id)
@@ -421,10 +754,18 @@ def cmd_db_create(client, a):
 
 
 def cmd_row_create(client, a):
+    if not a.data and not a.markdown_file:
+        die("row-create 需要 --data 或 --markdown-file。")
     db = db_state(client, a.db)
-    data = read_json(a.data)
+    data = read_json(a.data) if a.data else {}
     if not isinstance(data, dict):
         die("--data 需要 JSON 对象（title / text / properties）。")
+    if a.markdown_file is not None:
+        if "text" in data or "markdown" in data:
+            die("--markdown-file 不能与 --data 中的 text / markdown 同时使用。")
+        scope = db.get("spaceId") or "personal"
+        data["markdown"] = _prepare_markdown_file(client, a.markdown_file, scope, a.assets_dir)
+        data.setdefault("title", os.path.splitext(os.path.basename(os.path.expanduser(a.markdown_file)))[0])
     body = {"baseRevision": db["revision"], **data}
     mutate(client, "POST", f"/api/v1/databases/{a.db}/rows", body,
            ("row-create", a.db, data), a.request_id, a.force)
@@ -576,37 +917,11 @@ def cmd_config(client, a):
 
 
 def cmd_upload(client, a):
-    import mimetypes
-    import urllib.parse
-    path = os.path.expanduser(a.file)
-    if not os.path.isfile(path):
-        die(f"文件不存在: {path}")
-    with open(path, "rb") as f:
-        data = f.read()
-    query = {}
-    if a.path:
-        query["path"] = a.path
-    if a.name:
-        query["name"] = a.name
-    media = (a.type or mimetypes.guess_type(path)[0] or "application/octet-stream").lower()
-    url = f"{client.url}/api/v1/files/{a.scope}"
-    if query:
-        url += "?" + urllib.parse.urlencode(query)
-    req = urllib.request.Request(url, data=data, method="PUT",
-                                 headers={"Authorization": f"Bearer {client.token}",
-                                          "Content-Type": media})
-    try:
-        with urllib.request.urlopen(req, timeout=120) as res:
-            status, text = res.status, res.read().decode()
-    except urllib.error.HTTPError as e:
-        status, text = e.code, e.read().decode()
-    except urllib.error.URLError as e:
-        die(f"无法连接 {client.url}: {e.reason}")
-    print(f"# PUT /api/v1/files/{a.scope} -> {status}", file=sys.stderr)
-    try:
-        emit(status, json.loads(text) if text else None)
-    except json.JSONDecodeError:
-        emit(status, text)
+    if a.page and a.scope:
+        die("--scope 与 --page 不能同时指定。")
+    scope = _scope_of_page(client, a.page) if a.page else (a.scope or "personal")
+    status, payload = _upload_file(client, scope, a.file, remote_path=a.path, name=a.name, content_type=a.type)
+    emit(status, payload)
 
 
 def cmd_download(client, a):
@@ -654,16 +969,30 @@ def cmd_memos(client, a):
     emit(status, payload)
 
 
+def _upload_memo_attachments(client, files):
+    uploaded = []
+    for path in files or []:
+        st, stored = _upload_file(client, "personal", path, name=os.path.basename(os.path.expanduser(path)))
+        if st >= 400 or not isinstance(stored, dict):
+            emit(st, stored)
+        uploaded.append(stored)
+    return uploaded
+
+
 def cmd_memo_add(client, a):
-    if a.text is not None and a.markdown is not None:
-        die("--text 与 --markdown 只能提供一个。")
+    if sum(x is not None for x in (a.text, a.markdown, a.markdown_file)) > 1:
+        die("--text、--markdown 与 --markdown-file 只能提供一个。")
     body = {}
-    if a.markdown is not None:
+    if a.markdown_file is not None:
+        body["markdown"] = _prepare_markdown_file(client, a.markdown_file, "personal", a.assets_dir)
+    elif a.markdown is not None:
         body["markdown"] = read_value(a.markdown)
     elif a.text is not None:
         body["text"] = read_value(a.text)
-    else:
-        die("memo-add 需要 --text 或 --markdown。")
+    elif not a.attach:
+        die("memo-add 需要 --text、--markdown、--markdown-file 或 --attach。")
+    if a.attach:
+        body["attachments"] = _upload_memo_attachments(client, a.attach)
     if a.parent_id:
         body["parentId"] = a.parent_id
     if a.pinned:
@@ -678,21 +1007,25 @@ def cmd_memo_tags(client, _a):
 
 
 def cmd_memo_edit(client, a):
-    if a.text is not None and a.markdown is not None:
-        die("--text 与 --markdown 只能提供一个。")
+    if sum(x is not None for x in (a.text, a.markdown, a.markdown_file)) > 1:
+        die("--text、--markdown 与 --markdown-file 只能提供一个。")
     if a.pin and a.unpin:
         die("--pin 与 --unpin 不能同时指定。")
     body = {}
-    if a.markdown is not None:
+    if a.markdown_file is not None:
+        body["markdown"] = _prepare_markdown_file(client, a.markdown_file, "personal", a.assets_dir)
+    elif a.markdown is not None:
         body["markdown"] = read_value(a.markdown)
     elif a.text is not None:
         body["text"] = read_value(a.text)
+    if a.attach:
+        body["attachments"] = _upload_memo_attachments(client, a.attach)
     if a.pin:
         body["pinned"] = True
     elif a.unpin:
         body["pinned"] = False
     if not body:
-        die("memo-edit 至少需要 --text / --markdown / --pin / --unpin 之一。")
+        die("memo-edit 至少需要 --text / --markdown / --markdown-file / --attach / --pin / --unpin 之一。")
     status, payload = client.request("PATCH", f"/api/v1/memos/{a.id}", body)
     emit(status, payload)
 
@@ -989,8 +1322,14 @@ def build_parser():
     sp.add_argument("--offset", type=int, default=0)
     sp.set_defaults(fn=cmd_search)
 
-    sp = sub.add_parser("pages", help="列出可见页面（默认摘要，--full 完整对象）")
+    sp = sub.add_parser("spaces", help="列出可见空间（个人空间、共享空间与团队知识库）")
+    sp.set_defaults(fn=cmd_spaces)
+
+    sp = sub.add_parser("pages", help="列出可见页面（默认轻量摘要，--full 完整对象）")
     sp.add_argument("--full", action="store_true")
+    sp.add_argument("--space", help="限定空间：personal 或空间 ID")
+    sp.add_argument("--parent-id", help="限定父页面 ID，或 top（顶层页面）")
+    sp.add_argument("--include-trashed", action="store_true", help="包含回收站中的页面")
     sp.set_defaults(fn=cmd_pages)
 
     sp = sub.add_parser("page", help="读取页面与块树")
@@ -1002,15 +1341,48 @@ def build_parser():
     sp.add_argument("--out", help="写入文件；省略时输出到 stdout")
     sp.set_defaults(fn=cmd_markdown)
 
-    sp = sub.add_parser("create-page", help="创建文档页或应用页")
+    sp = sub.add_parser("create-page", help="创建文档页或应用页（支持 --markdown-file 自动传图）")
     sp.add_argument("--title")
     sp.add_argument("--text", help="正文文字；`-` 从标准输入读取")
-    sp.add_argument("--markdown", help="Markdown 正文（标题、列表、表格、代码块等）；`-` 从标准输入读取。与 --text 互斥")
+    sp.add_argument("--markdown", help="Markdown 正文（标题、列表、表格、代码块等）；`-` 从标准输入读取。与 --text / --markdown-file 互斥")
+    sp.add_argument("--markdown-file", help="本地 Markdown 文件路径，自动上传其中引用的本地图片/附件；省略 --title 时默认用文件名")
+    sp.add_argument("--assets-dir", help="本地附件查找补充目录（配合 --markdown-file 使用）")
     sp.add_argument("--kind", choices=["document", "app"])
     sp.add_argument("--parent-id")
     sp.add_argument("--space-id")
     sp.add_argument("--scope")
+    rid(sp)
     sp.set_defaults(fn=cmd_create_page)
+
+    sp = sub.add_parser("update-page", help="修改标题或整页替换正文（支持 --markdown-file 自动传图）")
+    sp.add_argument("id")
+    sp.add_argument("--title", help="新标题")
+    sp.add_argument("--text", help="替换整页为纯文本；`-` 从标准输入读取")
+    sp.add_argument("--markdown", help="按 Markdown 整页替换正文；`-` 从标准输入读取")
+    sp.add_argument("--markdown-file", help="用本地 Markdown 文件整页替换正文，自动上传其中引用的本地图片/附件")
+    sp.add_argument("--assets-dir", help="本地附件查找补充目录（配合 --markdown-file 使用）")
+    sp.set_defaults(fn=cmd_update_page)
+
+    sp = sub.add_parser("trash", help="将页面（含子树）移入回收站")
+    sp.add_argument("ids", nargs="+", help="一个或多个页面 ID")
+    rid(sp)
+    sp.set_defaults(fn=cmd_trash)
+
+    sp = sub.add_parser("untrash", help="从回收站恢复页面")
+    sp.add_argument("ids", nargs="+", help="一个或多个页面 ID")
+    rid(sp)
+    sp.set_defaults(fn=cmd_untrash)
+
+    sp = sub.add_parser("archive", help="收纳（归档）或取消收纳页面树")
+    sp.add_argument("ids", nargs="+", help="一个或多个页面 ID")
+    sp.add_argument("--undo", action="store_true", help="取消收纳")
+    rid(sp)
+    sp.set_defaults(fn=cmd_archive)
+
+    sp = sub.add_parser("duplicate", help="在原位置复制页面（含子树）")
+    sp.add_argument("id")
+    rid(sp)
+    sp.set_defaults(fn=cmd_duplicate)
 
     sp = sub.add_parser("copy", help="把页面（含子树）拷贝到个人空间或某个空间")
     sp.add_argument("id")
@@ -1037,10 +1409,12 @@ def build_parser():
     sp.add_argument("--title", required=True)
     sp.set_defaults(fn=cmd_set_title)
 
-    sp = sub.add_parser("append", help="在页面末尾追加内容")
+    sp = sub.add_parser("append", help="在页面末尾追加内容（支持 --markdown-file 自动传图）")
     sp.add_argument("id")
     sp.add_argument("--text", help="块文字；`-` 从标准输入读取")
-    sp.add_argument("--markdown", help="Markdown 展开为多个块插入（表格、列表、标题等）；`-` 从标准输入读取。与 --text 互斥")
+    sp.add_argument("--markdown", help="Markdown 展开为多个块插入（表格、列表、标题等）；`-` 从标准输入读取。与 --text / --markdown-file 互斥")
+    sp.add_argument("--markdown-file", help="追加本地 Markdown 文件内容，自动上传其中引用的本地图片/附件")
+    sp.add_argument("--assets-dir", help="本地附件查找补充目录（配合 --markdown-file 使用）")
     sp.add_argument("--format", choices=["markdown"], help="把 --text 按行内 Markdown 解析（code、粗斜体、链接）")
     sp.add_argument("--kind", help="块类型，默认 text")
     rid(sp)
@@ -1076,9 +1450,11 @@ def build_parser():
     sp.add_argument("--out", help="写入文件；省略时输出到 stdout")
     sp.set_defaults(fn=cmd_get_app)
 
-    sp = sub.add_parser("set-app", help="用本地文件整体替换应用源码并启用（--draft-only 只写草稿）")
+    sp = sub.add_parser("set-app", help="用本地文件更新应用源码或绑定数据源，并启用（--draft-only 只写草稿）")
     sp.add_argument("id")
-    sp.add_argument("--file", required=True, help="HTML 文件路径；`-` 读标准输入")
+    sp.add_argument("--file", help="HTML 文件路径；`-` 读标准输入")
+    sp.add_argument("--databases", help="数据源绑定 JSON 数组、文件路径或 `-`")
+    sp.add_argument("--db", action="append", help="绑定数据库（可重复），格式 `<dbId>` 或 `<dbId>:r|w|rw`，默认 rw")
     sp.add_argument("--draft-only", action="store_true", help="只写 app.draft，不启用")
     sp.add_argument("--request-id", help="enable 步骤的显式幂等标识")
     sp.add_argument("--force", action="store_true", help="为 enable 步骤生成新幂等标识")
@@ -1110,9 +1486,11 @@ def build_parser():
     rid(sp)
     sp.set_defaults(fn=cmd_db_from_pages)
 
-    sp = sub.add_parser("row-create", help="在数据库中创建条目")
+    sp = sub.add_parser("row-create", help="在数据库中创建条目（支持 --markdown-file 自动传图）")
     sp.add_argument("db")
-    sp.add_argument("--data", required=True, help="JSON 对象（title/text/properties）")
+    sp.add_argument("--data", help="JSON 对象（title/text/properties）")
+    sp.add_argument("--markdown-file", help="本地 Markdown 文件路径，自动上传图片后写入条目正文")
+    sp.add_argument("--assets-dir", help="本地附件查找补充目录（配合 --markdown-file 使用）")
     rid(sp)
     sp.set_defaults(fn=cmd_row_create)
 
@@ -1160,7 +1538,8 @@ def build_parser():
 
     sp = sub.add_parser("upload", help="上传附件字节，返回可引用的 StoredFile JSON")
     sp.add_argument("file", help="本地文件路径")
-    sp.add_argument("--scope", default="personal", help="目标空间：personal 或空间 ID，默认 personal")
+    sp.add_argument("--scope", help="目标空间：personal 或空间 ID，默认 personal")
+    sp.add_argument("--page", help="按目标页面 ID 自动推导所属空间（与 --scope 互斥）")
     sp.add_argument("--path", help="附件路径（files/ 前缀）；省略时服务端生成")
     sp.add_argument("--name", help="显示名；默认取本地文件名")
     sp.add_argument("--type", help="Content-Type；默认按扩展名猜测")
@@ -1182,6 +1561,9 @@ def build_parser():
     sp = sub.add_parser("memo-add", help="记录一条闪念或给卡片追加批注")
     sp.add_argument("--text", help="纯文本（或 `-` 读 stdin）")
     sp.add_argument("--markdown", help="Markdown（或 `-` 读 stdin）")
+    sp.add_argument("--markdown-file", help="本地 Markdown 文件路径，自动上传其中引用的本地图片/附件")
+    sp.add_argument("--assets-dir", help="本地附件查找补充目录（配合 --markdown-file 使用）")
+    sp.add_argument("--attach", action="append", help="上传并附加本地图片文件（可重复指定）")
     sp.add_argument("--parent-id", help="父闪念 ID（传入即作为 1 层批注）")
     sp.add_argument("--pinned", action="store_true", help="创建时置顶")
     sp.set_defaults(fn=cmd_memo_add)
@@ -1189,10 +1571,13 @@ def build_parser():
     sp = sub.add_parser("memo-tags", help="列出闪念多级标签树与置顶标签")
     sp.set_defaults(fn=cmd_memo_tags)
 
-    sp = sub.add_parser("memo-edit", help="修改闪念正文或置顶状态")
+    sp = sub.add_parser("memo-edit", help="修改闪念正文、附件或置顶状态")
     sp.add_argument("id")
     sp.add_argument("--text", help="纯文本（或 `-` 读 stdin）")
     sp.add_argument("--markdown", help="Markdown（或 `-` 读 stdin）")
+    sp.add_argument("--markdown-file", help="本地 Markdown 文件路径，自动上传其中引用的本地图片/附件")
+    sp.add_argument("--assets-dir", help="本地附件查找补充目录（配合 --markdown-file 使用）")
+    sp.add_argument("--attach", action="append", help="上传并附加本地图片文件（可重复指定）")
     sp.add_argument("--pin", action="store_true", help="置顶该闪念")
     sp.add_argument("--unpin", action="store_true", help="取消置顶")
     sp.set_defaults(fn=cmd_memo_edit)

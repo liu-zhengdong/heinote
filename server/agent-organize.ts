@@ -2,11 +2,18 @@ import type { Express, Request } from "express";
 import { z } from "zod";
 import { BLOCK_ORDER_STEP, lineLink, newPage } from "../src/core/block-tree.ts";
 import { inlinePlainText } from "../src/core/inline-content.ts";
-import { inTrash, isPurging, normalizeMovedPageIds } from "../src/core/page-tree.ts";
+import {
+  descendantPageIds,
+  inTrash,
+  isPurging,
+  normalizeMovedPageIds,
+  pageAncestry,
+  shelvedRoot,
+} from "../src/core/page-tree.ts";
 import type { Block, BlockTree, LoadedNotePage, NotePage } from "../src/core/types.ts";
 import { databaseRows, newDatabaseConfig } from "../src/features/database/database-model.ts";
-import { activePage, externalScope, mutation } from "./mutation.ts";
-import { fail, id, type Actor, type Row, type Store } from "./store.ts";
+import { activePage, externalScope, mutation, type Reply } from "./mutation.ts";
+import { asAuthor, fail, id, type Actor, type Row, type Store, type Write } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 import { transferPageTree } from "./tree-transfer.ts";
 
@@ -29,6 +36,17 @@ const fromPagesSchema = z.object({
   pageIds: z.array(z.string().min(1).max(256)).min(1).max(200),
   title: z.string().max(500).optional(),
   parentId: z.string().min(1).max(256).nullable().optional(),
+}).strict();
+
+const lifecycleSchema = z.object({
+  requestId: z.string().min(1).max(256),
+  pageIds: z.array(z.string().min(1).max(256)).min(1).max(200),
+}).strict();
+
+const archiveSchema = z.object({
+  requestId: z.string().min(1).max(256),
+  pageIds: z.array(z.string().min(1).max(256)).min(1).max(200),
+  shelved: z.boolean().default(true),
 }).strict();
 
 function bad(message: string): never {
@@ -106,7 +124,54 @@ function setPageOrderField(store: Store, scope: string, pageId: string, field: "
   store.put(scope, "pages", pageId, { ...record, [field]: value });
 }
 
-/** Agent-facing endpoints for UC-71 page organization & type conversion:
+function resolveLifecycleTargets(store: Store, who: Actor, pageIds: readonly string[]) {
+  const uniqueIds = [...new Set(pageIds)];
+  const loaded = new Map<string, { page: LoadedNotePage; scope: string }>();
+  for (const pid of uniqueIds) {
+    const entry = store.page(who, pid);
+    if (entry.page.kind === "memo" || store.pageTrashState(entry.scope, pid).purging) {
+      fail(404, "页面不存在。", "not_found");
+    }
+    store.scope(who, externalScope(entry.scope), true);
+    loaded.set(pid, entry);
+  }
+  return { uniqueIds, loaded, allPages: store.pagesState(who) };
+}
+
+function verifyLifecycleReplay(store: Store, who: Actor, cached: Reply): void {
+  for (const pid of cached.pageIds) {
+    const current = store.page(who, pid);
+    store.scope(who, externalScope(current.scope), true);
+    if (store.pageTrashState(current.scope, pid).purging) {
+      fail(404, "页面不存在。", "not_found");
+    }
+  }
+}
+
+function assertLifecycleWritable(
+  store: Store,
+  who: Actor,
+  entry: { page: LoadedNotePage; scope: string },
+  options: { allowKbHome: boolean; forbidSharedRootError?: string },
+): void {
+  const kb = store.knowledgeBases.get(entry.scope);
+  if (!options.allowKbHome && kb?.homePageId === entry.page.id) {
+    bad("团队知识库首页不能移入回收站或单独归档。");
+  }
+  if (
+    !entry.scope.startsWith("user:")
+    && !kb
+    && entry.page.share_space_id === entry.scope
+    && !store.ownsScope(who, entry.scope)
+  ) {
+    fail(403, options.forbidSharedRootError ?? "只有所有者可以移入、归档或恢复共享根页面。", "owner_required");
+  }
+}
+
+/** Agent-facing endpoints for page lifecycle, organization & type conversion:
+ *  - `POST /api/v1/pages/trash`
+ *  - `POST /api/v1/pages/untrash`
+ *  - `POST /api/v1/pages/archive`
  *  - `POST /api/v1/pages/:id/move`
  *  - `POST /api/v1/pages/:id/convert`
  *  - `POST /api/v1/databases/from-pages` */
@@ -115,6 +180,223 @@ export function attachAgentOrganize(
   deps: { store: Store; actor: (req: Request) => Actor },
 ): void {
   const { store, actor } = deps;
+
+  app.post("/api/v1/pages/trash", (req, res) => {
+    const input = lifecycleSchema.parse(req.body);
+    mutation(
+      store,
+      actor,
+      req,
+      res,
+      input,
+      (who) => resolveLifecycleTargets(store, who, input.pageIds),
+      (who, { uniqueIds, loaded, allPages }) => {
+        const allowedRaw: string[] = [];
+        const skippedRaw: string[] = [];
+        for (const pid of uniqueIds) {
+          const entry = loaded.get(pid)!;
+          assertLifecycleWritable(store, who, entry, { allowKbHome: false });
+          if (inTrash(allPages, pid)) skippedRaw.push(pid);
+          else allowedRaw.push(pid);
+        }
+        const eligible = normalizeMovedPageIds(allPages, allowedRaw);
+        const skipped = normalizeMovedPageIds(allPages, skippedRaw).length;
+        const now = new Date().toISOString();
+        const author = asAuthor(who);
+        const writes: Write[] = [];
+        const affected = new Set<string>();
+        for (const pid of eligible) {
+          const entry = loaded.get(pid)!;
+          const base = store.record(entry.scope, "pages", pid);
+          if (!base) fail(404, "页面不存在。", "not_found");
+          writes.push({
+            scope: externalScope(entry.scope),
+            collection: "pages",
+            id: pid,
+            action: "patch",
+            base,
+            patch: { archived: true, archived_at: now, updated_at: now, updated_by: author },
+          });
+          affected.add(pid);
+          for (const descId of descendantPageIds(allPages, pid)) {
+            if (!inTrash(allPages, descId)) affected.add(descId);
+          }
+        }
+        if (writes.length) store.apply(who, writes);
+        for (const pid of eligible) {
+          recordTokenEvent(store.db, who.tokenId, {
+            action: "trash",
+            pageId: pid,
+            pageTitle: loaded.get(pid)!.page.title ?? "",
+          });
+        }
+        const firstScope = loaded.get(eligible[0] ?? uniqueIds[0])!.scope;
+        return {
+          status: 200,
+          body: { ok: true, trashedIds: eligible, totalAffected: affected.size, skipped },
+          scope: firstScope,
+          pageIds: eligible,
+        };
+      },
+      { verifyReplay: (who, cached) => verifyLifecycleReplay(store, who, cached) },
+    );
+  });
+
+  app.post("/api/v1/pages/untrash", (req, res) => {
+    const input = lifecycleSchema.parse(req.body);
+    mutation(
+      store,
+      actor,
+      req,
+      res,
+      input,
+      (who) => resolveLifecycleTargets(store, who, input.pageIds),
+      (who, { uniqueIds, loaded, allPages }) => {
+        const selectedSet = new Set(uniqueIds);
+        const personalScope = `user:${who.user.id}`;
+        const restoredIds: string[] = [];
+        const affected = new Set<string>();
+        const writes: Write[] = [];
+        const rootAdds: string[] = [];
+        const now = new Date().toISOString();
+        const author = asAuthor(who);
+
+        for (const pid of uniqueIds) {
+          const entry = loaded.get(pid)!;
+          assertLifecycleWritable(store, who, entry, { allowKbHome: true });
+          if (!entry.page.archived) {
+            if (!inTrash(allPages, pid)) fail(409, "页面不在回收站中。", "conflict");
+            const trashedAncestors = pageAncestry(allPages, entry.page.parent_id).filter((anc) => inTrash(allPages, anc.id));
+            if (trashedAncestors.some((anc) => !selectedSet.has(anc.id))) {
+              fail(409, "父页面仍在回收站中，请先恢复父页面或一并恢复。", "conflict");
+            }
+            continue;
+          }
+          const trashedAncestors = pageAncestry(allPages, entry.page.parent_id).filter((anc) => inTrash(allPages, anc.id));
+          if (trashedAncestors.some((anc) => !selectedSet.has(anc.id))) {
+            fail(409, "父页面仍在回收站中，请先恢复父页面或一并恢复。", "conflict");
+          }
+          const base = store.record(entry.scope, "pages", pid);
+          if (!base) fail(404, "页面不存在。", "not_found");
+          const patch: Row = { archived: null, archived_at: null, updated_at: now, updated_by: author };
+          if (entry.page.parent_id && !store.record(entry.scope, "pages", entry.page.parent_id)) {
+            const kb = store.knowledgeBases.get(entry.scope);
+            const home = kb?.homePageId ?? null;
+            patch.parent_id = home;
+            if (!home && entry.scope === personalScope) rootAdds.push(pid);
+          }
+          writes.push({
+            scope: externalScope(entry.scope),
+            collection: "pages",
+            id: pid,
+            action: "patch",
+            base,
+            patch,
+          });
+          restoredIds.push(pid);
+        }
+
+        if (writes.length) store.apply(who, writes);
+        if (rootAdds.length) updatePersonalRoots(store, personalScope, rootAdds, []);
+
+        for (const pid of restoredIds) {
+          affected.add(pid);
+          for (const descId of descendantPageIds(allPages, pid)) {
+            if (inTrash(allPages, descId) && !allPages[descId]?.archived) affected.add(descId);
+          }
+          recordTokenEvent(store.db, who.tokenId, {
+            action: "untrash",
+            pageId: pid,
+            pageTitle: loaded.get(pid)!.page.title ?? "",
+          });
+        }
+        const firstScope = loaded.get(restoredIds[0] ?? uniqueIds[0])!.scope;
+        return {
+          status: 200,
+          body: { ok: true, restoredIds, totalAffected: affected.size },
+          scope: firstScope,
+          pageIds: restoredIds,
+        };
+      },
+      { verifyReplay: (who, cached) => verifyLifecycleReplay(store, who, cached) },
+    );
+  });
+
+  app.post("/api/v1/pages/archive", (req, res) => {
+    const input = archiveSchema.parse(req.body);
+    mutation(
+      store,
+      actor,
+      req,
+      res,
+      input,
+      (who) => resolveLifecycleTargets(store, who, input.pageIds),
+      (who, { uniqueIds, loaded, allPages }) => {
+        for (const pid of uniqueIds) {
+          const entry = loaded.get(pid)!;
+          if (inTrash(allPages, pid)) fail(409, "回收站中的页面无法调整归档状态。", "conflict");
+          assertLifecycleWritable(store, who, entry, { allowKbHome: false });
+        }
+        const rawCandidates = input.shelved
+          ? uniqueIds
+          : [...new Set(uniqueIds.map((pid) => shelvedRoot(allPages, pid)?.id ?? pid))];
+        for (const pid of rawCandidates) {
+          if (!loaded.has(pid)) {
+            const entry = store.page(who, pid);
+            if (entry.page.kind === "memo" || store.pageTrashState(entry.scope, pid).purging) {
+              fail(404, "页面不存在。", "not_found");
+            }
+            store.scope(who, externalScope(entry.scope), true);
+            assertLifecycleWritable(store, who, entry, { allowKbHome: false });
+            loaded.set(pid, entry);
+          }
+        }
+        const normalized = input.shelved ? normalizeMovedPageIds(allPages, rawCandidates) : rawCandidates;
+        const eligible = normalized.filter((pid) => Boolean(allPages[pid]?.shelved) !== input.shelved);
+        const skipped = normalized.length - eligible.length;
+        const now = new Date().toISOString();
+        const author = asAuthor(who);
+        const writes: Write[] = [];
+        const affected = new Set<string>();
+
+        for (const pid of eligible) {
+          const entry = loaded.get(pid)!;
+          const base = store.record(entry.scope, "pages", pid);
+          if (!base) fail(404, "页面不存在。", "not_found");
+          writes.push({
+            scope: externalScope(entry.scope),
+            collection: "pages",
+            id: pid,
+            action: "patch",
+            base,
+            patch: input.shelved
+              ? { shelved: true, shelved_at: now, updated_at: now, updated_by: author }
+              : { shelved: null, shelved_at: null, updated_at: now, updated_by: author },
+          });
+          affected.add(pid);
+          for (const descId of descendantPageIds(allPages, pid)) {
+            if (!inTrash(allPages, descId)) affected.add(descId);
+          }
+        }
+        if (writes.length) store.apply(who, writes);
+        for (const pid of eligible) {
+          recordTokenEvent(store.db, who.tokenId, {
+            action: input.shelved ? "archive" : "unarchive",
+            pageId: pid,
+            pageTitle: loaded.get(pid)!.page.title ?? "",
+          });
+        }
+        const firstScope = loaded.get(eligible[0] ?? uniqueIds[0])!.scope;
+        return {
+          status: 200,
+          body: { ok: true, shelved: input.shelved, pageIds: eligible, totalAffected: affected.size, skipped },
+          scope: firstScope,
+          pageIds: eligible,
+        };
+      },
+      { verifyReplay: (who, cached) => verifyLifecycleReplay(store, who, cached) },
+    );
+  });
 
   app.post("/api/v1/pages/:id/move", (req, res) => {
     const pageId = pageIdParam.parse(req.params.id);

@@ -3,10 +3,11 @@ import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import schema from "../schema.ts";
 import { newPage } from "../src/core/block-tree.ts";
-import { markdownToBlockTree } from "../src/core/markdown-blocks.ts";
 import { isImageType, normalizeStoredFile } from "../src/core/files.ts";
+import { storedRuns } from "../src/core/stored-runs.ts";
 import type { DatabaseConfig, DatabaseProperty, DatabaseView, NotePage } from "../src/core/types.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
+import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import {
   boardGroupableProperties, calcKinds, changePropertyType, changeViewKind, createView, databaseRows, dateRange,
   defaultFilterOp, FILTER_OPS, filterable, filterNeedsValue, groupableProperties, isDay, isMetaType, mapViewFilters,
@@ -303,10 +304,22 @@ export function createPage(store: Store, who: Actor, scope: string, kind: NotePa
     { scope: externalScope(scope), collection: "pages", id: page.id, action: "put", base: null, value: { ...fields, title_content: [{ text: title }], ...(parentId ? { parent_id: parentId } : {}), ...extra } },
   ];
   if (markdown !== undefined) {
-    const tree = markdownToBlockTree(markdown, id);
+    const tree = agentMarkdownToBlockTree(store, who, scope, markdown, id);
     for (const block of Object.values(tree.by_id)) {
       const { parent_id: blockParent, ...blockFields } = block;
-      writes.push({ scope: externalScope(scope), collection: "blocks", id: blockRecordId(page.id, block.id), action: "put", base: null, value: { ...blockFields, page: page.id, ...(blockParent ? { parent_id: blockParent } : {}) } });
+      writes.push({
+        scope: externalScope(scope),
+        collection: "blocks",
+        id: blockRecordId(page.id, block.id),
+        action: "put",
+        base: null,
+        value: {
+          ...blockFields,
+          content: storedRuns(block.content),
+          page: page.id,
+          ...(blockParent ? { parent_id: blockParent } : {}),
+        },
+      });
     }
   } else {
     const block = Object.values(block_tree.by_id)[0];
