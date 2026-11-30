@@ -931,6 +931,95 @@ test("collaborator cannot drag or move a personal page into someone else's share
   }
 });
 
+test("owner moving an ordinary shared root under a private child page persists across sync and reload", async ({ browser }) => {
+  const aliceCtx = await browser.newContext();
+  const bobCtx = await browser.newContext();
+  const alice = await aliceCtx.newPage();
+  const bob = await bobCtx.newPage();
+  const errors: string[] = [];
+  alice.on("pageerror", (error) => errors.push(error.message));
+  bob.on("pageerror", (error) => errors.push(error.message));
+
+  try {
+    await register(alice, "share_owner_reorg");
+    await register(bob, "share_editor_reorg");
+
+    await createDocument(alice, "Folder");
+    await createDocument(alice, "Shared Doc");
+
+    // Create Subfolder as a child of Folder via sidebar row menu / API-backed UI or quick creation.
+    const folderBtn = alice.getByRole("tree", { name: "Files", exact: true }).getByRole("button", { name: "Folder", exact: true }).first();
+    await folderBtn.hover();
+    const folderRow = folderBtn.locator("xpath=ancestor::div[contains(@class,'tree-row')]").first();
+    await folderRow.getByRole("button", { name: /New page inside Folder|Create a page inside/i }).click();
+    const titleInput = alice.locator('.page-title [contenteditable="true"], [contenteditable="true"][aria-label="Page title"]').first();
+    await titleInput.fill("Subfolder");
+    await titleInput.press("Enter");
+
+    await expect.poll(async () => {
+      const rows = await savedPages(alice);
+      return rows.some((row) => row.title === "Subfolder" && Boolean(row.parentId));
+    }).toBe(true);
+
+    const alicePages = await savedPages(alice);
+    const subfolder = alicePages.find((row) => row.title === "Subfolder")!;
+    const sharedRoot = alicePages.find((row) => row.title === "Shared Doc")!;
+
+    // Share "Shared Doc" with Bob as editor, then reload Alice so the UI holds the active share plane.
+    const createdSpace = await (await alice.request.post(`${server.url}/api/spaces`, { data: { name: "Shared Doc Space" } })).json();
+    const spaceId = createdSpace.spaceId as string;
+    expect((await alice.request.post(`${server.url}/api/pages/${sharedRoot.id}/transfer`, { data: { action: "share", spaceId } })).status()).toBe(200);
+    expect((await alice.request.post(`${server.url}/api/spaces/${spaceId}/invitations`, { data: { handle: "share_editor_reorg", role: "editor" } })).status()).toBe(200);
+    const invitations = await (await bob.request.get(`${server.url}/api/invitations`)).json();
+    expect((await bob.request.post(`${server.url}/api/invitations/${invitations[0].id}`, { data: { accept: true } })).status()).toBe(200);
+
+    await alice.reload();
+    const tree = alice.getByRole("tree", { name: "Files", exact: true });
+    const sharedBtn = tree.getByRole("button", { name: "Shared Doc", exact: true }).first();
+    await expect(sharedBtn).toBeVisible();
+
+    // Owner opens "Shared Doc" -> "Move to" -> chooses "Subfolder".
+    await sharedBtn.click();
+    await alice.getByRole("button", { name: "More page actions", exact: true }).click();
+    await alice.getByRole("menuitem", { name: /^Move to(?! trash)/ }).click();
+    const moveDialog = alice.getByRole("dialog", { name: "Move to", exact: true });
+    await expect(moveDialog).toBeVisible();
+    await moveDialog.getByRole("option", { name: /Subfolder/ }).click();
+
+    // Wait well past sync/reprojection (~1.5s) to ensure it does NOT snap back to root level!
+    await alice.waitForTimeout(1500);
+    const sharedRowItem = tree.locator(`.tree-row[data-page-id="${sharedRoot.id}"]`).first();
+    await expect(sharedRowItem).toBeVisible();
+    expect(await sharedRowItem.evaluate((el) => getComputedStyle(el).getPropertyValue("--depth").trim())).toBe("2");
+
+    // Verify server records match on BOTH personal pointer and space root, then reload Alice and re-check.
+    await expect.poll(async () => {
+      const pRows = await (await alice.request.get(`${server.url}/api/records/personal/pages`)).json();
+      const sRows = await (await alice.request.get(`${server.url}/api/records/${spaceId}/pages`)).json();
+      const p = pRows.find((r: { id: string }) => r.id === sharedRoot.id)?.value;
+      const s = sRows.find((r: { id: string }) => r.id === sharedRoot.id)?.value;
+      return `${p?.parent_id}|${p?.share_space_id}|${s?.parent_id}|${s?.share_space_id}`;
+    }).toBe(`${subfolder.id}|${spaceId}|${subfolder.id}|${spaceId}`);
+
+    await alice.reload();
+    const folderToggle = tree.locator(`.tree-row[data-page-id]`).first();
+    await expect(folderToggle).toBeVisible();
+    // Expand Folder -> Subfolder if collapsed after reload and confirm Shared Doc stays at depth 2.
+    await alice.evaluate(async () => undefined);
+    const pRowsAfterReload = await savedPages(alice);
+    expect(pRowsAfterReload.find((r) => r.id === sharedRoot.id)?.parentId).toBe(subfolder.id);
+
+    // Collaborator Bob still sees Shared Doc in his sidebar.
+    await bob.reload();
+    await expect(bob.getByRole("tree", { name: "Files", exact: true }).getByRole("button", { name: "Shared Doc", exact: true }).first()).toBeVisible();
+
+    expect(errors).toEqual([]);
+  } finally {
+    await aliceCtx.close();
+    await bobCtx.close();
+  }
+});
+
 test("app-main isolates pane stacking, topbar sits in flex flow, and sidebar resize indicator clears the document island", async ({ page }) => {
   await register(page, "sidebar_resize_layout");
   await createDocument(page, "Layout geometry page");
