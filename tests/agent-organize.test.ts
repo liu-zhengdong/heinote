@@ -167,6 +167,26 @@ test("UC-71: POST /api/v1/pages/:id/move moves pages, rows, and KB subtrees with
   assert.equal((await fx.agent.request(`/pages/${kbHomeId}/move`, { method: "POST", body: { requestId: crypto.randomUUID(), parentId: kbDir.id } })).status, 400);
   assert.equal((await fx.agent.request(`/pages/${kbNote.id}/move`, { method: "POST", body: { requestId: crypto.randomUUID(), parentId: pA.id } })).status, 403);
   assert.equal((await fx.agent.request(`/pages/${pA.id}/move`, { method: "POST", body: { requestId: crypto.randomUUID(), parentId: kbDir.id } })).status, 403);
+
+  // Ordinary shared root: owner can organize it inside their personal private tree via /api/v1/pages/:id/move without losing sharing.
+  const shareSpace = ok(await fx.browser.request("/api/spaces", { method: "POST", body: { name: "Shared Doc" } }), 201);
+  const sharedDoc = ok(await fx.agent.request("/pages", { method: "POST", body: { title: "Shared Root", spaceId: shareSpace.spaceId } }), 201);
+  const movedShared = ok(await fx.agent.request(`/pages/${sharedDoc.id}/move`, {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), parentId: pA.id },
+  }));
+  assert.equal(movedShared.parentId, pA.id);
+  assert.equal(movedShared.page.page.share_space_id, shareSpace.spaceId);
+  assert.equal((await fx.agent.request(`/pages/${sharedDoc.id}/move`, {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), parentId: db.id },
+  })).status, 400);
+  const movedSharedTop = ok(await fx.agent.request(`/pages/${sharedDoc.id}/move`, {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), parentId: null },
+  }));
+  assert.equal(movedSharedTop.parentId, null);
+  assert.equal(movedSharedTop.page.page.share_space_id, shareSpace.spaceId);
 });
 
 test("UC-71: POST /api/v1/pages/:id/convert handles doc <-> db conversion, body preservation, properties retention, and guards", async (t) => {

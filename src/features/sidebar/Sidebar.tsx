@@ -56,6 +56,7 @@ import {
   canConvertDatabaseToDocument,
   canConvertDocumentToDatabase,
   descendantPageIds,
+  hasSharedDescendant,
   inTrash,
   isPurging,
   isShelved,
@@ -897,12 +898,29 @@ export function Sidebar() {
   const moveBlockedMessage = useCallback((pageId: string, targetParentId: string | null): string => {
     const dragged = pages[pageId];
     if (!dragged) return "无法将页面移动到此处";
+    const fromSpace = spaceOfPage(pages, pageId);
+    const toSpace = targetParentId ? spaceOfPage(pages, targetParentId) : undefined;
+    if (dragged.share_space_id) {
+      if (spaces[dragged.share_space_id]?.knowledgeBase?.homePageId === pageId) {
+        return "团队知识库首页不能移动位置";
+      }
+      if (spaces[dragged.share_space_id]?.role !== "owner") {
+        return "只有所有者可以移动已共享的根页面";
+      }
+      if (targetParentId && pages[targetParentId]?.kind === "database") {
+        return "已共享的根页面不能直接移入数据库";
+      }
+      if (toSpace !== undefined) {
+        return "已共享的根页面只能在个人空间内整理位置，不能移入其他共享空间或知识库";
+      }
+      return "无法将页面移动到此处";
+    }
     if (targetParentId && pages[targetParentId]?.kind === "database" && dragged.kind !== "document") {
       return "只有普通页面可以移入数据库";
     }
-    const fromSpace = spaceOfPage(pages, pageId);
-    const toSpace = targetParentId ? spaceOfPage(pages, targetParentId) : undefined;
-    if (dragged.share_space_id) return "已共享的根页面不能直接移动位置";
+    if (toSpace !== undefined && fromSpace !== toSpace && hasSharedDescendant(pages, pageId, toSpace)) {
+      return "该页面包含已单独共享的子页面，不能移入其他共享空间";
+    }
     if (toSpace && fromSpace !== toSpace && spaces[toSpace]?.role !== "owner") {
       return "不能将页面移入他人共享的空间，请使用「拷贝到…」";
     }

@@ -143,6 +143,26 @@ describe("where a page may be moved", () => {
     expect(canMovePage(withSpaces, owner, "mine", "kbHome")).toBe(false);
     expect(canMovePage(withSpaces, owner, "kbChild", null)).toBe(false);
     expect(canMovePage(withSpaces, owner, "kbChild", "shared")).toBe(false);
+
+    // Ordinary shared root: owner can move it inside their personal private tree
+    // (preserving its share), while collaborators, databases, and other spaces remain blocked.
+    expect(canMovePage(withSpaces, owner, "shared", undefined)).toBe(true);
+    expect(canMovePage(withSpaces, owner, "shared", "mine")).toBe(true);
+    expect(canMovePage(withSpaces, owner, "shared", "note")).toBe(true);
+    expect(canMovePage(withSpaces, owner, "shared", "table")).toBe(false);
+    expect(canMovePage(withSpaces, owner, "shared", "app")).toBe(false);
+    expect(canMovePage(withSpaces, owner, "shared", "shared2")).toBe(false);
+    expect(canMovePage(withSpaces, owner, "shared", "kbHome")).toBe(false);
+    expect(canMovePage(withSpaces, adminMap, "shared", undefined)).toBe(false);
+    expect(canMovePage(withSpaces, editorMap, "shared", "mine")).toBe(false);
+    expect(canMovePage(withSpaces, owner, "kbHome", "mine")).toBe(false);
+
+    // Private folder containing a shared root descendant can move within personal space,
+    // but cannot move into another shared space (prevents nested share spaces).
+    const nested = { ...withSpaces, sharedUnderNote: page("sharedUnderNote", { parent_id: "note", share_space_id: "space_a" }) };
+    expect(canMovePage(nested, owner, "sharedUnderNote", null)).toBe(true);
+    expect(canMovePage(nested, owner, "note", null)).toBe(true);
+    expect(canMovePage(nested, owner, "note", "shared2")).toBe(false);
   });
 });
 

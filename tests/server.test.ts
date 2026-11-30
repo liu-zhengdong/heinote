@@ -1060,4 +1060,41 @@ test("cross-space moves are restricted to spaces owned by the actor on both tran
   status(await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: null } }), 200);
   assert.ok(status(await alice.request("/api/records/personal/pages"), 200).some((r: Json) => r.id === "alice_private"));
   assert.ok(!status(await alice.request(`/api/records/${spaceId}/pages`), 200).some((r: Json) => r.id === "alice_private"));
+
+  // Owner (Alice) can reorganize her shared root inside her own personal private tree without revoking the share.
+  // Non-owners (Bob/Carol) and moving into a database or another shared space are rejected.
+  const otherSpace = status(await alice.request("/api/spaces", { method: "POST", body: { name: "Alice Other Share" } }), 201);
+  await put(alice, "personal", "pages", "other_root", page("other_root", aliceUser.id));
+  status(await alice.request("/api/pages/other_root/transfer", { method: "POST", body: { action: "share", spaceId: otherSpace.spaceId } }), 200);
+
+  for (const who of [bob, carol]) {
+    assert.equal((await who.request("/api/pages/shared_root/transfer", { method: "POST", body: { action: "move", targetParentId: null } })).status, 403);
+  }
+  assert.equal((await alice.request("/api/pages/shared_root/transfer", { method: "POST", body: { action: "move", targetParentId: aliceDb.id } })).status, 400);
+  assert.equal((await alice.request("/api/pages/shared_root/transfer", { method: "POST", body: { action: "move", targetParentId: "other_root" } })).status, 400);
+
+  status(await alice.request("/api/pages/shared_root/transfer", { method: "POST", body: { action: "move", targetParentId: "alice_private", sidebarOrder: 777 } }), 200);
+  const sharedAfterMoveInSpace = status(await alice.request(`/api/records/${spaceId}/pages`), 200).find((r: Json) => r.id === "shared_root").value;
+  const sharedAfterMovePointer = status(await alice.request("/api/records/personal/pages"), 200).find((r: Json) => r.id === "shared_root").value;
+  assert.equal(sharedAfterMoveInSpace.parent_id, "alice_private");
+  assert.equal(sharedAfterMoveInSpace.share_space_id, spaceId);
+  assert.equal(sharedAfterMovePointer.parent_id, "alice_private");
+  assert.equal(sharedAfterMovePointer.share_space_id, spaceId);
+  assert.equal(sharedAfterMovePointer.sidebar_order, 777);
+  // Share remains intact for collaborators (bob can still read it).
+  assert.ok(status(await bob.request(`/api/records/${spaceId}/pages`), 200).some((r: Json) => r.id === "shared_root"));
+
+  // Private parent containing a shared root cannot move into another shared space, nor can non-owner patch shared_root parent_id.
+  assert.equal((await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: "other_root" } })).status, 400);
+  const bobSharedStored = status(await bob.request(`/api/records/${spaceId}/pages`), 200).find((r: Json) => r.id === "shared_root").value;
+  assert.equal((await bob.structure(`/api/records/${spaceId}/pages/shared_root`, {
+    method: "POST",
+    body: { action: "patch", patch: { parent_id: null }, base: bobSharedStored },
+  })).status, 403);
+
+  // Moving shared root back to personal top level succeeds while keeping share intact.
+  status(await alice.request("/api/pages/shared_root/transfer", { method: "POST", body: { action: "move", targetParentId: null } }), 200);
+  const sharedTopPointer = status(await alice.request("/api/records/personal/pages"), 200).find((r: Json) => r.id === "shared_root").value;
+  assert.equal(sharedTopPointer.parent_id, undefined);
+  assert.equal(sharedTopPointer.share_space_id, spaceId);
 });
