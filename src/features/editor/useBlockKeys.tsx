@@ -10,7 +10,7 @@ import {
   replaceRange,
   splitInlineContent,
 } from "../../core/inline-content";
-import type { Block } from "../../core/types";
+import type { Block, InlineContent } from "../../core/types";
 import { blockDefinition } from "./block-registry";
 import { codeIndent, codeNewline } from "./code-editing";
 import {
@@ -43,7 +43,7 @@ import {
 } from "./selection";
 import { CARET_KEYS, type Editor } from "./editor-state";
 import type { BlockTyping } from "./useBlockTyping";
-import { delimiterMark, markForKey, mentionOpener, wordsCanQueryMention } from "./marks";
+import { delimiterMark, markForKey, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 import { pointRect } from "../../hooks/useAnchoredPosition";
 
 /** A key pressed in a block: the slash and mention menus' keys while one is
@@ -53,7 +53,7 @@ import { pointRect } from "../../hooks/useAnchoredPosition";
 export function blockKeys(editor: Editor & BlockTyping) {
   const {
     page, tree: renderTree, latestTree, rows, embed, blocksRef, slash, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
-    mention, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions, setFormat, resume,
+    mention, mentionRef, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions, setFormat, resume,
     pendingTextSelection, checkpointHistory, execute, selectBlocks, runReplace, replaceSelection, nextEditable,
     moveCaret, applyBlockShortcut, runCommand, openMoveTo, closeMenus, chooseMention, applyMarkToBlocks, openLink,
   } = editor;
@@ -81,20 +81,65 @@ export function blockKeys(editor: Editor & BlockTyping) {
    *  itself here — `mentionQueryAt` only runs on real input — so its state
    *  is set directly; `chooseMention` then replaces `[[words` with the picked
    *  page as usual. */
+  const openSelectionMention = (
+    block: Block,
+    element: HTMLElement,
+    start: number,
+    end: number,
+    baseContent?: InlineContent,
+  ): boolean => {
+    if (block.kind === "code") return false;
+    const content = baseContent ?? (liveTree().by_id[block.id] ?? block).content;
+    const words = inlinePlainText(content).slice(start, end);
+    if (!wordsCanQueryMention(words)) return false;
+    const anchor = caretRect(element);
+    checkpointHistory({ kind: "text", pageId: page.id, ranges: [{ blockId: block.id, start, end: start }] });
+    execute(updateBlockContent(liveTree(), block.id, replaceRange(content, start, start, "[[")), {
+      id: block.id, start: start + 2 + words.length, force: true,
+    });
+    setMention({
+      blockId: block.id,
+      from: start,
+      query: words,
+      trigger: "[[",
+      anchor: pointRect(anchor?.left ?? 0, anchor?.bottom ?? 0),
+      absorbSecondOpener: true,
+    });
+    setMentionIndex(0);
+    return true;
+  };
+
   const delimitSelection = (block: Block, element: HTMLElement, char: string): boolean => {
     /* An input method can commit an auto-paired 【】 as one event — count it
        as its 【; the closer a typist never meant to type. */
     const ch = char === "【】" ? "【" : char;
+    const activeMention = mentionRef.current ?? mention;
+    const atActiveMentionEnd = (() => {
+      if (activeMention?.trigger !== "[[" || activeMention.blockId !== block.id) return false;
+      const end = activeMention.from + activeMention.trigger.length + activeMention.query.length;
+      const caret = selectionOffsets(element);
+      if (caret && caret.start === end && caret.end === end) return true;
+      return Boolean(
+        activeMention.absorbSecondOpener
+        && (element.textContent ?? "").slice(activeMention.from, activeMention.from + 2) !== "[[",
+      );
+    })();
 
     /* A closing bracket right at the end of an open [[ query is almost
        always the one an input method auto-paired with its 【 or [ — swallow
        it and the menu stays. A [[ keeps its own until Escape either way, so
        even a deliberate closer loses nothing. Anywhere else — mid-query, or
        no menu — it is the character it is. */
-    if ((ch === "]" || ch === "】") && mention?.trigger === "[[" && mention.blockId === block.id) {
-      const end = mention.from + mention.trigger.length + mention.query.length;
-      const caret = selectionOffsets(element);
-      if (caret && caret.start === end && caret.end === end) return true;
+    if ((ch === "]" || ch === "】") && atActiveMentionEnd) {
+      return true;
+    }
+
+    /* A second opener typed immediately after opening from a selection is a
+       habitual second bracket of [[ / 【【 — swallow it so the query stays
+       clean. */
+    if (selectionMentionOpener(char) && activeMention?.absorbSecondOpener && atActiveMentionEnd) {
+      setMention({ ...activeMention, absorbSecondOpener: false });
+      return true;
     }
 
     const across = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
@@ -112,31 +157,41 @@ export function blockKeys(editor: Editor & BlockTyping) {
       applyMarkToBlocks(spans, mark, !enabled);
       return true;
     }
-    if (mentionOpener(ch) && block.kind !== "code" && spans?.length === 1 && spans[0].blockId === block.id) {
+    if (spans?.length === 1 && spans[0].blockId === block.id && block.kind !== "code") {
       const liveBlock = liveTree().by_id[block.id] ?? block;
       const words = inlinePlainText(liveBlock.content).slice(spans[0].start, spans[0].end);
-      if (wordsCanQueryMention(words)) {
-        const anchor = caretRect(element);
-        checkpointHistory({ kind: "text", pageId: page.id, ranges: [{ blockId: block.id, start: spans[0].start, end: spans[0].start }] });
-        execute(updateBlockContent(liveTree(), block.id, replaceRange(liveBlock.content, spans[0].start, spans[0].start, "[[")), {
-          id: block.id, start: spans[0].start + 2 + words.length, force: true,
-        });
-        setMention({ blockId: block.id, from: spans[0].start, query: words, trigger: "[[", anchor: pointRect(anchor?.left ?? 0, anchor?.bottom ?? 0) });
-        setMentionIndex(0);
-        return true;
+      if (selectionMentionOpener(char, words)) {
+        return openSelectionMention(block, element, spans[0].start, spans[0].end, liveBlock.content);
       }
     }
     return false;
   };
 
   /** The input an input method commits (a Chinese keyboard's `·`, `＊`, `【`,
-   *  `～`…) reaches `beforeinput` as `insertText` without a printable
-   *  keydown — so a delimiter over a selection is caught here too, where the
-   *  selection still stands. `insertCompositionText` belongs to the method
-   *  mid-word; by the commit that ends it the selection is already replaced,
-   *  so only the direct `insertText` is checked. */
+   *  `～`, or a wrapped `【word】`…) reaches `beforeinput` as `insertText`
+   *  without a printable keydown — so a delimiter over a selection is caught
+   *  here too, where the selection still stands. */
   const onBlockBeforeInput = (block: Block, element: HTMLElement, data: string | null): boolean =>
-    data !== null && data.length <= 2 && delimitSelection(block, element, data);
+    data !== null
+    && data.length > 0
+    && (data.length <= 2 || (data.startsWith("[") && data.endsWith("]")) || (data.startsWith("【") && data.endsWith("】")))
+    && delimitSelection(block, element, data);
+
+  const onBlockCompositionCommit = (
+    block: Block,
+    element: HTMLElement,
+    prevContent: InlineContent,
+    start: number,
+    end: number,
+    inserted: string,
+  ): boolean => {
+    if (block.kind === "code") return false;
+    const words = inlinePlainText(prevContent).slice(start, end);
+    if (selectionMentionOpener(inserted, words)) {
+      return openSelectionMention(block, element, start, end, prevContent);
+    }
+    return false;
+  };
 
   const onBlockKeyDown = (block: Block, event: KeyboardEvent<HTMLElement>) => {
     const tree = liveTree();
@@ -521,5 +576,5 @@ export function blockKeys(editor: Editor & BlockTyping) {
       }
     }
   };
-  return { onBlockKeyDown, onBlockBeforeInput };
+  return { onBlockKeyDown, onBlockBeforeInput, onBlockCompositionCommit };
 }

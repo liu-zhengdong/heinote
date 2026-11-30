@@ -238,8 +238,18 @@ export function mentionQueryAt(text: string, caret: number): { from: number; que
      one kind. */
   const brackets = Math.max(head.lastIndexOf("[["), head.lastIndexOf("【【"));
   if (brackets >= 0 && brackets + 1 > at) {
-    const query = head.slice(brackets + 2);
-    return menuQuery(query, 60) && !/[\]】]/.test(query) ? { from: brackets, query, trigger: "[[" } : null;
+    const beforeCaret = head.slice(brackets + 2);
+    if (/[\]】]/.test(beforeCaret)) return null;
+    let query = beforeCaret;
+    const tail = text.slice(caret);
+    const close = tail.search(/[\]】]/);
+    if (close > 0) {
+      const afterCaret = tail.slice(0, close);
+      if (!/[\[【\n]/.test(afterCaret) && menuQuery(beforeCaret + afterCaret, 60)) {
+        query = beforeCaret + afterCaret;
+      }
+    }
+    return menuQuery(query, 60) ? { from: brackets, query, trigger: "[[" } : null;
   }
   if (at < 0 || (at > 0 && !/[\s\u00a0]/.test(head[at - 1]))) return null;
   const query = head.slice(at + 1);

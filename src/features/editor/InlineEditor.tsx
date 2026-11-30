@@ -48,6 +48,7 @@ export const InlineEditor = memo(function InlineEditor({
   onChange,
   onKeyDown,
   onBeforeInput,
+  onCompositionCommit,
   onPaste,
 }: {
   block: Block;
@@ -63,6 +64,7 @@ export const InlineEditor = memo(function InlineEditor({
   /** A character about to be typed — an input method's commit reaches here
    *  without a printable keydown. Answers whether the editor took it. */
   onBeforeInput(element: HTMLElement, data: string | null): boolean;
+  onCompositionCommit?(element: HTMLElement, prevContent: InlineContent, start: number, end: number, inserted: string): boolean;
   onPaste(event: ClipboardEvent<HTMLElement>): void;
 }) {
   const ref = useRef<HTMLElement | null>(null);
@@ -107,6 +109,8 @@ export const InlineEditor = memo(function InlineEditor({
    *  always reaches this render's `run` and `onBeforeInput`. */
   const runRef = useRef<(action: () => void) => boolean>(() => true);
   const beforeInputRef = useRef(onBeforeInput);
+  const compositionCommitRef = useRef(onCompositionCommit);
+  const compositionSelection = useRef<{ content: InlineContent; start: number; end: number } | null>(null);
   const definition = blockDefinition(block.kind);
   const Tag = definition.tag ?? "div";
   const code = block.kind === "code";
@@ -165,6 +169,7 @@ export const InlineEditor = memo(function InlineEditor({
   useLayoutEffect(() => {
     runRef.current = run;
     beforeInputRef.current = onBeforeInput;
+    compositionCommitRef.current = onCompositionCommit;
   });
   useEffect(() => {
     const element = ref.current;
@@ -307,6 +312,18 @@ export const InlineEditor = memo(function InlineEditor({
           commit.current(event.currentTarget);
         }
         composing.current = true;
+        if (!code && !readOnly) {
+          const offsets = selectionOffsets(event.currentTarget);
+          compositionSelection.current = offsets && offsets.start !== offsets.end
+            ? {
+                content: readDom(event.currentTarget),
+                start: Math.min(offsets.start, offsets.end),
+                end: Math.max(offsets.start, offsets.end),
+              }
+            : null;
+        } else {
+          compositionSelection.current = null;
+        }
         compositionDraft.current = { bound: bound.current ?? adoptBound(), content: readDom(event.currentTarget), address: collaboration };
       }}
       onCompositionEnd={(event: CompositionEvent<HTMLElement>) => {
@@ -319,6 +336,26 @@ export const InlineEditor = memo(function InlineEditor({
           compositionTimer.current = null;
           composing.current = false;
           if (!element.isConnected) return;
+          const sel = compositionSelection.current;
+          compositionSelection.current = null;
+          if (sel && !readOnly && compositionCommitRef.current) {
+            const prevText = inlinePlainText(sel.content);
+            const nextText = element.textContent ?? "";
+            const prefix = prevText.slice(0, sel.start);
+            const suffix = prevText.slice(sel.end);
+            if (nextText.startsWith(prefix) && nextText.endsWith(suffix) && nextText.length >= prefix.length + suffix.length) {
+              const inserted = nextText.slice(prefix.length, nextText.length - suffix.length);
+              let handled = false;
+              runRef.current(() => {
+                handled = compositionCommitRef.current!(element, sel.content, sel.start, sel.end, inserted);
+              });
+              if (handled) {
+                lastInput.current = null;
+                compositionDraft.current = null;
+                return;
+              }
+            }
+          }
           commit.current(element);
           compositionDraft.current = null;
           compositionFrame.current = window.requestAnimationFrame(() => {

@@ -50,6 +50,14 @@ export function mentionOpener(char: string): boolean {
   return char === "[" || char === "\u3010"; // 【
 }
 
+/** Whether a typed or IME-committed string opens a `[[` page mention over
+ *  selected words: `[` / `【`, auto-paired `[]` / `【】`, or an IME that wraps
+ *  the selected words directly into `[words]` / `【words】`. */
+export function selectionMentionOpener(data: string, selectedWords?: string): boolean {
+  if (data === "[" || data === "\u3010" || data === "[]" || data === "\u3010\u3011") return true;
+  return Boolean(selectedWords) && (data === `[${selectedWords}]` || data === `\u3010${selectedWords}\u3011`);
+}
+
 /** Whether selected words can stand as a `[[` mention's opening query — the
  *  same rules `mentionQueryAt`'s `menuQuery` holds a live `[[` query to (no
  *  leading or doubled spaces, no line break or word joiner, within its 60
