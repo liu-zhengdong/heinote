@@ -118,7 +118,6 @@ const editPageArgsSchema = z.object({
   action: z.enum(["append", "replace", "rename"]),
   markdown: z.string().max(100000).optional(),
   title: z.string().max(500).optional(),
-  mode: z.enum(["apply", "suggest"]).default("apply"),
   baseRevision: z.string().min(1).max(100).optional(),
 }).strict();
 
@@ -470,7 +469,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "edit_page",
-    description: "编辑已有文档页面：向末尾追加 Markdown（支持直接写入或 mode=suggest 生成可审核提案）、整页替换（自动保存历史检查点）或重命名标题。",
+    description: "编辑已有文档页面：向末尾追加 Markdown、整页替换（自动保存历史检查点）或重命名标题。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
@@ -480,7 +479,6 @@ const TOOLS: ToolDefinition[] = [
         action: { type: "string", enum: ["append", "replace", "rename"], description: "编辑方式" },
         markdown: { type: "string", description: "append 或 replace 时提供的 Markdown 正文" },
         title: { type: "string", description: "rename 或 replace 时的新标题" },
-        mode: { type: "string", enum: ["apply", "suggest"], default: "apply", description: "append 支持 suggest（保存为待用户审核的提案）" },
         baseRevision: { type: "string", description: "可选：若提供则用于并发冲突检查" },
       },
       required: ["pageId", "action"],
@@ -498,18 +496,9 @@ const TOOLS: ToolDefinition[] = [
           requestId: `mcp_${id()}`,
           epoch: snapshot.epoch,
           baseRevision: input.baseRevision ?? snapshot.revision,
-          mode: input.mode,
           operations: [{ type: "insert_blocks", markdown: input.markdown }],
         });
         const body = reply.body as Record<string, unknown>;
-        if (input.mode === "suggest") {
-          return {
-            proposalId: body.id,
-            status: body.status,
-            pageId: body.pageId,
-            baseRevision: body.baseRevision,
-          };
-        }
         const collab = body.collaboration as { revision?: string } | undefined;
         return {
           id: body.id,
@@ -518,9 +507,6 @@ const TOOLS: ToolDefinition[] = [
         };
       }
 
-      if (input.mode === "suggest") {
-        fail(400, `${input.action} 暂不支持提案模式（mode=suggest），请使用 action=append。`, "bad_request");
-      }
       const found = store.page(who, input.pageId);
       const currentRev = store.revision(found.scope, input.pageId);
       const baseRevision = input.baseRevision ?? currentRev;

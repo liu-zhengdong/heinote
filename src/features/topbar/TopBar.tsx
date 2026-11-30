@@ -14,7 +14,6 @@ import type { NotePage } from "../../core/types";
 import { pageIcon, type PageIcon } from "../editor/page-decoration";
 import { PageIconMark } from "../editor/PageIcon";
 import { PageActions } from "./PageActions";
-import { AgentProposals } from "../collaboration/AgentProposals";
 
 const MAX_CRUMBS = 4;
 
@@ -55,7 +54,7 @@ function OpenPageActions({
     : null;
 }
 
-/* On desktop: 44px top bar with breadcrumbs, presence, proposals and actions.
+/* On desktop: 44px top bar with breadcrumbs, presence and actions.
    On mobile (<560px, Direction C): borderless quiet paper header showing space
    dot (or < parent back link), save state, actions, and editing Done bar. */
 export function TopBar({
@@ -201,7 +200,6 @@ export function TopBar({
                   ))}
                 </div>
               ) : null}
-              {opened ? <AgentProposals key={`${platform?.bootstrap.user.id}:${selectedPageId}`} pageId={selectedPageId} compact /> : null}
               {opened ? <OpenPageActions pageId={effectivePageId} compact onHistory={onHistory} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} /> : null}
               {canManageLibrary ? (
                 <button
@@ -291,7 +289,6 @@ export function TopBar({
               </div>
             ) : null}
 
-            {opened ? <AgentProposals key={`${platform?.bootstrap.user.id}:${effectivePageId}`} pageId={effectivePageId} compact={false} /> : null}
             {opened ? <OpenPageActions pageId={effectivePageId} compact={false} onHistory={onHistory} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} /> : null}
             {canManageLibrary && isFocusedPane ? <Tooltip label="知识库设置">
               <button type="button" className="icon-btn knowledge-base-settings-entry" aria-label="知识库设置" aria-haspopup="dialog" aria-expanded={settingsOpen}

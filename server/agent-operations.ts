@@ -18,7 +18,7 @@ import { isKeptLink } from "../src/core/inline-content.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
 import type { RichText } from "../src/platform/schema.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
-import { fail, hash, id, type Actor, type Row, type Store } from "./store.ts";
+import { fail, hash, id, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 
 const identifier = z.string().min(1).max(256);
@@ -47,7 +47,7 @@ const commandSchema = z.object({
   epoch: z.string().min(1).max(100).optional(),
   baseRevision: z.string().min(1).max(100).optional(),
   baseSeq: z.number().int().min(0).optional(),
-  mode: z.enum(["apply", "suggest"]).default("apply"),
+  mode: z.literal("apply").default("apply"),
   operations: z.array(operationSchema).min(1).max(100),
 }).strict().superRefine((val, ctx) => {
   if (!val.generation && !val.epoch) {
@@ -56,7 +56,6 @@ const commandSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["epoch"], message: "epoch 与 generation 必须一致。" });
   }
 });
-const reviewSchema = z.object({ baseRevision: z.string().min(1).max(100).optional() }).strict();
 type Operation = z.infer<typeof operationSchema>;
 type Command = z.infer<typeof commandSchema>;
 type Reply = { status: number; body: object };
@@ -291,7 +290,6 @@ function execute(
   scopeName: string,
   actualScope: string,
   input: Pick<Command, "generation" | "epoch" | "baseRevision" | "baseSeq" | "operations">,
-  suggest: boolean,
 ): object {
   const current = store.collaboration.snapshot(who, scopeName, pageId);
   if (!current.canEdit) fail(403, "此页面仅可查看。", "read_only");
@@ -304,7 +302,6 @@ function execute(
     fail(409, "页面已有新修改。请重新读取。", "conflict");
   }
   const ops = translateOperations(store, who, actualScope, pageId, input.operations);
-  if (suggest) return { baseRevision: current.revision, generation: current.generation };
   if (ops.length) {
     const baseSeq = input.baseSeq !== undefined ? input.baseSeq : current.seq;
     store.applyBatch(who, [], undefined, [{
@@ -321,15 +318,6 @@ function execute(
   return { ...dto, collaboration: { scope: snapshot.scope, pageId, generation: snapshot.generation, epoch: snapshot.epoch, seq: snapshot.seq, revision: snapshot.revision } };
 }
 
-function proposalDto(row: Row) {
-  return {
-    id: String(row.id), pageId: String(row.page_id), scope: externalScope(String(row.scope)),
-    baseRevision: String(row.base_revision), generation: String(row.generation),
-    operations: JSON.parse(String(row.operations)) as Operation[], status: String(row.status),
-    author: JSON.parse(String(row.author)) as object, createdAt: String(row.created_at),
-  };
-}
-
 export function submitPageOperations(store: Store, who: Actor, rawPageId: string, rawInput: unknown): Reply {
   const pageId = identifier.parse(rawPageId);
   return store.transaction<Reply>(() => {
@@ -343,81 +331,17 @@ export function submitPageOperations(store: Store, who: Actor, rawPageId: string
       return JSON.parse(String(cached.result)) as Reply;
     }
     store.collaboration.markRequest(input.requestId);
-    let reply: Reply;
-    if (input.mode === "suggest") {
-      const basis = execute(store, who, pageId, scopeName, scope, input, true) as { baseRevision: string; generation: string };
-      const proposalId = id(); const createdAt = new Date().toISOString();
-      const { siteRole: _siteRole, ...author } = who.user;
-      const snapshot = { ...author, ...(who.displayName ? { displayName: who.displayName } : {}), ...(who.avatar ? { avatarUrl: who.avatar } : {}) };
-      store.db.prepare("INSERT INTO collaboration_proposals VALUES(?,?,?,?,?,?,?,?,?,?)").run(proposalId, scope, pageId, basis.generation, basis.baseRevision, JSON.stringify(input.operations), who.user.id, JSON.stringify(snapshot), "pending", createdAt);
-      const pageTitle = store.page(who, pageId).page.title ?? "";
-      recordTokenEvent(store.db, who.tokenId, { action: "propose", pageId, pageTitle, versionId: proposalId });
-      reply = { status: 201, body: proposalDto(store.one("SELECT * FROM collaboration_proposals WHERE id=?", proposalId)!) };
-    } else {
-      reply = { status: 200, body: execute(store, who, pageId, scopeName, scope, input, false) };
-    }
+    const reply: Reply = { status: 200, body: execute(store, who, pageId, scopeName, scope, input) };
     store.saveRequest(who.user.id, requestId, digest, reply);
     return reply;
   });
 }
 
-/** Register the Agent command and human review routes before the API catchall. */
+/** Register the Agent page operations route before the API catchall. */
 export function attachAgentOperations(app: Express, store: Store, actor: (req: Request) => Actor): void {
-  store.db.exec(`CREATE TABLE IF NOT EXISTS collaboration_proposals(
-    id TEXT PRIMARY KEY, scope TEXT NOT NULL, page_id TEXT NOT NULL,
-    generation TEXT NOT NULL, base_revision TEXT NOT NULL, operations TEXT NOT NULL,
-    author_id TEXT NOT NULL REFERENCES users(id), author TEXT NOT NULL,
-    status TEXT NOT NULL, created_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS collaboration_proposals_page ON collaboration_proposals(scope,page_id,created_at);`);
-
   app.post("/api/v1/pages/:id/operations", (req, res) => {
     const who = actor(req);
     const result = submitPageOperations(store, who, String(req.params.id), req.body);
     res.status(result.status).json(result.body);
-  });
-
-  const list = (who: Actor, pageId: string, requestedScope?: string) => {
-    const { scope } = authorizedPage(store, who, pageId, false, requestedScope);
-    return store.all("SELECT * FROM collaboration_proposals WHERE scope=? AND page_id=? ORDER BY created_at DESC,id DESC", scope, pageId).map(proposalDto);
-  };
-  app.get("/api/v1/pages/:id/proposals", (req, res) => res.json(list(actor(req), identifier.parse(req.params.id))));
-  const cookieActor = (req: Request): Actor => {
-    if (req.headers.authorization) fail(403, "提案审核使用浏览器登录会话。", "forbidden");
-    return actor(req);
-  };
-  app.get("/api/proposals", (req, res) => {
-    const who = cookieActor(req);
-    const input = z.object({ scope: identifier, pageId: identifier }).parse(req.query);
-    res.json(list(who, input.pageId, input.scope));
-  });
-  app.post("/api/proposals/:id/apply", (req, res) => {
-    const who = cookieActor(req); const proposalId = identifier.parse(req.params.id);
-    const result = store.transaction(() => {
-      const row = store.one("SELECT * FROM collaboration_proposals WHERE id=?", proposalId);
-      if (!row) fail(404, "提案不存在。", "not_found");
-      const { scope, scopeName } = authorizedPage(store, who, String(row.page_id), true);
-      if (scope !== row.scope) fail(409, "页面分享位置已变化。请重新生成提案。", "generation_conflict");
-      const input = reviewSchema.parse(req.body ?? {});
-      if (row.status !== "pending") fail(409, "此提案已处理。", "conflict");
-      if (input.baseRevision !== undefined && input.baseRevision !== row.base_revision) fail(409, "审核不能替换提案的基础修订。", "conflict");
-      const operations = z.array(operationSchema).min(1).max(100).parse(JSON.parse(String(row.operations)));
-      const body = execute(store, who, String(row.page_id), scopeName, scope, { generation: String(row.generation), baseRevision: String(row.base_revision), operations }, false);
-      store.db.prepare("UPDATE collaboration_proposals SET status='applied' WHERE id=? AND status='pending'").run(proposalId);
-      return body;
-    });
-    res.json(result);
-  });
-  app.post("/api/proposals/:id/reject", (req, res) => {
-    const who = cookieActor(req); const proposalId = identifier.parse(req.params.id);
-    store.transaction(() => {
-      const row = store.one("SELECT * FROM collaboration_proposals WHERE id=?", proposalId);
-      if (!row) fail(404, "提案不存在。", "not_found");
-      const { scope } = authorizedPage(store, who, String(row.page_id), true);
-      if (scope !== row.scope) fail(409, "页面分享位置已变化。请重新生成提案。", "generation_conflict");
-      if (row.status !== "pending") fail(409, "此提案已处理。", "conflict");
-      store.db.prepare("UPDATE collaboration_proposals SET status='rejected' WHERE id=? AND status='pending'").run(proposalId);
-    });
-    res.json({ ok: true });
   });
 }

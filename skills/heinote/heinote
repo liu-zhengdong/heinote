@@ -314,19 +314,14 @@ def cmd_append(client, a):
             op["format"] = a.format
     if a.kind and op["type"] == "insert_block":
         op["kind"] = a.kind
-    ops_body(client, a.id, [op], "suggest" if a.suggest else "apply", a.request_id, a.force)
+    ops_body(client, a.id, [op], "apply", a.request_id, a.force)
 
 
 def cmd_ops(client, a):
     operations = read_json(a.ops)
     if not isinstance(operations, list):
         die("--ops 需要 JSON 操作数组。")
-    ops_body(client, a.id, operations, "suggest" if a.suggest else "apply", a.request_id, a.force)
-
-
-def cmd_proposals(client, a):
-    status, payload = client.request("GET", f"/api/v1/pages/{a.id}/proposals")
-    emit(status, payload)
+    ops_body(client, a.id, operations, "apply", a.request_id, a.force)
 
 
 def cmd_versions(client, a):
@@ -1048,20 +1043,14 @@ def build_parser():
     sp.add_argument("--markdown", help="Markdown 展开为多个块插入（表格、列表、标题等）；`-` 从标准输入读取。与 --text 互斥")
     sp.add_argument("--format", choices=["markdown"], help="把 --text 按行内 Markdown 解析（code、粗斜体、链接）")
     sp.add_argument("--kind", help="块类型，默认 text")
-    sp.add_argument("--suggest", action="store_true", help="保存为提案而不直接修改")
     rid(sp)
     sp.set_defaults(fn=cmd_append)
 
     sp = sub.add_parser("ops", help="提交结构化修改（--ops 为 JSON 数组）")
     sp.add_argument("id")
     sp.add_argument("--ops", required=True, help="JSON 数组、文件路径或 `-`")
-    sp.add_argument("--suggest", action="store_true")
     rid(sp)
     sp.set_defaults(fn=cmd_ops)
-
-    sp = sub.add_parser("proposals", help="读取页面提案与处理状态")
-    sp.add_argument("id")
-    sp.set_defaults(fn=cmd_proposals)
 
     sp = sub.add_parser("versions", help="读取页面检查点")
     sp.add_argument("id")

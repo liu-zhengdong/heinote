@@ -229,7 +229,6 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/pages/:id/move": { cli: "move", docPath: "/pages/:id/move" },
   "POST /api/v1/pages/:id/convert": { cli: "convert", docPath: "/pages/:id/convert" },
   "POST /api/v1/pages/:id/operations": { cli: "ops", mcp: "edit_page", docPath: "/pages/:id/operations" },
-  "GET /api/v1/pages/:id/proposals": { cli: "proposals" },
   "POST /api/v1/pages/:id/enable": { cli: "enable", docPath: "/pages/:id/enable" },
   "GET /api/v1/pages/:id/versions": { cli: "versions", docPath: "/pages/:id/versions" },
   "GET /api/v1/pages/:id/events": { cli: "events", docPath: "/pages/:id/events" },
@@ -340,7 +339,6 @@ export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
   "/api/tokens",
   "/api/shares",
   "/api/public/",
-  "/api/proposals",
 ];
 
 /** Frozen zero-growth ratchet: tests fail if any NEW gap is added or removed

@@ -2,10 +2,10 @@
 name: heinote
 tags: notes, heinote, 小黑笔记, http-api, rest, agent-api
 description: >
-  通过预置脚本读写 小黑笔记：页面、数据库条目、结构化修改、审核提案
+  通过预置脚本读写 小黑笔记：页面、数据库条目、结构化修改
   与版本恢复。当 Agent 需要在 小黑笔记 中创建、查询或修改笔记内容，
   或遇到 HEINOTE_URL / HEINOTE_TOKEN / /api/v1 时使用。
-  触发词：笔记、notes、小黑笔记、知识库写入、数据库条目、提案。
+  触发词：笔记、notes、小黑笔记、知识库写入、数据库条目。
 ---
 
 # 小黑笔记 HTTP 接入
@@ -100,9 +100,8 @@ heinote move <id...> --parent (<id>|top) [--sidebar-order N]
                                               # 移动页面（含子树）到指定父页面、数据库或个人顶层
 heinote convert <id> --to (database|document) # 普通页面与数据库原地互转
 heinote set-title <id> --title T              # 只改标题
-heinote append <id> --text STR [--format markdown] | --markdown STR [--suggest]
-heinote ops <id> --ops ops.json [--suggest]   # 结构化修改，JSON 数组
-heinote proposals <id>                        # 提案与状态
+heinote append <id> --text STR [--format markdown] | --markdown STR
+heinote ops <id> --ops ops.json               # 结构化修改，JSON 数组
 heinote versions <id> / events <id> / checkpoint <id> --summary S / restore <id> --version-id V
 heinote enable <id>                           # 启用应用页面草稿
 heinote set-app <id> --file F [--draft-only]  # 本地 HTML 上传/替换应用源码并启用（--file - 读 stdin）

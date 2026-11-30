@@ -504,7 +504,7 @@ test("version restore rotates epoch, broadcasts reset, and rejects stale-epoch o
   assert.ok(versions.some((entry: Json) => JSON.stringify(entry.snapshot).includes("后续修改")));
 });
 
-test("Agent semantic operations merge with human edits, enforce revisions/roles, and handle proposals", { timeout: 10000 }, async (t) => {
+test("Agent semantic operations merge with human edits and enforce revisions/roles", { timeout: 10000 }, async (t) => {
   const s = await shared(t, "共同基线");
   const base = await snapshot(s.alice, s.scope, s.pageId);
 
@@ -541,24 +541,13 @@ test("Agent semantic operations merge with human edits, enforce revisions/roles,
   ok(await s.alice.request(`/api/v1/pages/${s.pageId}/operations`, { method: "POST", token: s.token.token, body: { ...numericAction, requestId: randomUUID(), baseRevision: merged.revision } }));
   assert.equal(text(await snapshot(s.bob, s.scope, s.pageId), s.bodyKey), "共同基线Agent的文字");
 
-  // Suggest mode -> apply / stale / reject workflow.
+  // Removed suggest mode is rejected with 400 and leaves text unchanged.
   const cur = await snapshot(s.alice, s.scope, s.pageId);
-  const proposal = ok(await s.alice.request(`/api/v1/pages/${s.pageId}/operations`, {
+  ok(await s.alice.request(`/api/v1/pages/${s.pageId}/operations`, {
     method: "POST", token: s.token.token,
     body: { requestId: randomUUID(), generation: cur.generation, baseRevision: cur.revision, mode: "suggest", operations: [{ type: "insert_text", blockId: s.block.value.id, index: "end", text: "提案" }] },
-  }), 201);
-  assert.equal(proposal.status, "pending");
-  ok(await s.bob.request(`/api/proposals/${proposal.id}/apply`, { method: "POST", body: { baseRevision: cur.revision } }));
-  assert.equal(text(await snapshot(s.alice, s.scope, s.pageId), s.bodyKey), "共同基线Agent的文字提案");
-
-  const staleProp = ok(await s.alice.request(`/api/v1/pages/${s.pageId}/operations`, {
-    method: "POST", token: s.token.token,
-    body: { requestId: randomUUID(), generation: cur.generation, baseRevision: (await snapshot(s.alice, s.scope, s.pageId)).revision, mode: "suggest", operations: [{ type: "delete_text", blockId: s.block.value.id, index: 0, length: 2 }] },
-  }), 201);
-  const cur2 = await snapshot(s.alice, s.scope, s.pageId);
-  ok(await submitOps(s.bob, cur2, [{ type: "text", field: s.bodyKey, ops: [{ insert: "新" }] }]));
-  ok(await s.alice.request(`/api/proposals/${staleProp.id}/apply`, { method: "POST", body: { baseRevision: (await snapshot(s.alice, s.scope, s.pageId)).revision } }), 409);
-  assert.equal(ok(await s.alice.request(`/api/proposals/${staleProp.id}/reject`, { method: "POST", body: {} })).ok, true);
+  }), 400);
+  assert.equal(text(await snapshot(s.alice, s.scope, s.pageId), s.bodyKey), "共同基线Agent的文字");
 });
 
 test("stop-sharing atomically migrates committed text, rotates epoch, and revokes former room", { timeout: 10000 }, async (t) => {

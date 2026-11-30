@@ -1,10 +1,10 @@
 # Agent HTTP API
 
-Agent 使用 Bearer 令牌访问同源 HTTP 服务。令牌由用户在账号面板创建。Agent 路径以 `/api/v1` 开头。浏览器审核路径在提案一节另列。
+Agent 使用 Bearer 令牌访问同源 HTTP 服务。令牌由用户在账号面板创建。Agent 路径以 `/api/v1` 开头。
 
 本文档、接入技能与站点导览在部署站点上公开托管：`GET /llms.txt`、`GET /api/v1/skill.md`、`GET /api/v1/agent-api.md`，均免鉴权。站点根路径 `GET /` 在 `Accept` 不偏好 `text/html`（如 `*/*` 或优先 `text/markdown`）时直接返回 `llms.txt` 导览；浏览器及请求 HTML 的抓取器收到网页端，并在响应头 `Link`、`<meta name="description">` 与 `<noscript>` 中携带导览指针。Agent 拿到站点 URL 即可自取接入材料，再经下方「授权请求」拿令牌。
 
-令牌携带一个 Agent 身份：显示名与头像。写操作以此身份署名版本、提案与变更记录。用户在设置中按令牌查看最近写操作；撤销令牌清除操作记录但保留已产生的署名。
+令牌携带一个 Agent 身份：显示名与头像。写操作以此身份署名版本与变更记录。用户在设置中按令牌查看最近写操作；撤销令牌清除操作记录但保留已产生的署名。
 
 ## 认证
 
@@ -29,8 +29,7 @@ Authorization: Bearer notes_...
 | POST | `/pages/:id/copy` | 把页面及其子树拷贝到个人空间或指定空间 |
 | PATCH | `/pages/:id` | 修改标题或替换纯文本正文；应用页面改 `app` 字段 |
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
-| POST | `/pages/:id/operations` | 幂等结构化修改或创建提案 |
-| GET | `/pages/:id/proposals` | 读取提案与处理状态 |
+| POST | `/pages/:id/operations` | 幂等结构化修改 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
 | GET | `/pages/:id/events` | 读取页面活动事件时间线 |
 | POST | `/pages/:id/checkpoint` | 保存检查点 |
@@ -531,36 +530,6 @@ Linked view 以页面链接 mention 的字段表达：`expanded: true` 就地展
 
 收到 409 后，Agent 应读取当前页面，再决定新操作。不得只替换旧请求的代次并重发旧范围。
 
-## 可审核提案
-
-把 `mode` 改为 `suggest`，可保存提案而不修改正文。请求使用同样的操作、权限、代次和基础修订检查。服务器返回 201：
-
-```json
-{
-  "id": "提案 ID",
-  "pageId": "页面 ID",
-  "scope": "personal 或共享空间 ID",
-  "generation": "创建时的代次",
-  "baseRevision": "创建时的完整修订",
-  "operations": [{"type":"insert_text","blockId":"块 ID","index":"end","text":"建议补充"}],
-  "status": "pending",
-  "author": {"id":"令牌所属账号 ID","displayName":"账号名称","handle":"账号"},
-  "createdAt": "ISO 时间"
-}
-```
-
-Agent 通过 `GET /api/v1/pages/:id/proposals` 查询结果。状态为 `pending`、`applied` 或 `rejected`。
-
-用户在页头的“Agent 提案”中预览、应用或拒绝。查看者可读，编辑者可审核。审核接口只接受浏览器登录会话：
-
-- `GET /api/proposals?scope=personal&pageId=...`
-- `POST /api/proposals/:id/apply {}`
-- `POST /api/proposals/:id/reject {}`
-
-应用时仍使用创建提案时的基础修订。页面已有变化时返回 409。用户或 Agent 不能提供新修订强制应用旧提案。Agent 应生成新提案。拒绝操作不修改正文。
-
-提案作者使用令牌所属账号。提案不是独立 Agent 账号，也不是完整审计记录。
-
 ## 版本接口
 
 保存检查点：
@@ -680,6 +649,6 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | `query_database` | 只读 | 按视图、筛选与排序查询数据库条目摘要 |
 | `list_memos` | 只读 | 列出或搜索个人空间闪念流与标签树 |
 | `create_page` | 读写 | 使用 Markdown 新建文档页面 |
-| `edit_page` | 读写 | 追加（支持 `mode: "suggest"` 提交可审核提案）、整页替换（自动检查点）或重命名 |
+| `edit_page` | 读写 | 追加、整页替换（自动检查点）或重命名 |
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
 | `save_database_row` | 读写 | 新增或更新数据库条目与属性值 |

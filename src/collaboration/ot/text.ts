@@ -863,25 +863,3 @@ export function diffRichText(before: RichText, after: RichText): TextStep[] {
 
   return compactTextOps(ops);
 }
-
-/**
- * Character-level plain string diff (Unicode code-point safe) for UI proposal previews.
- * Replaces `diffChars` from the `diff` npm package.
- */
-export function diffPlainChars(before: string, after: string): Array<{ value: string; added?: boolean; removed?: boolean }> {
-  if (before === after) return before ? [{ value: before }] : [];
-  const a = Array.from(before);
-  const b = Array.from(after);
-  const chunks = myersDiff(a, b, (x, y) => x === y);
-  const result: Array<{ value: string; added?: boolean; removed?: boolean }> = [];
-  for (const chunk of chunks) {
-    if (chunk.kind === "equal") {
-      result.push({ value: a.slice(chunk.aStart, chunk.aStart + chunk.count).join("") });
-    } else if (chunk.kind === "delete") {
-      result.push({ value: a.slice(chunk.aStart, chunk.aStart + chunk.count).join(""), removed: true });
-    } else {
-      result.push({ value: b.slice(chunk.bStart, chunk.bStart + chunk.count).join(""), added: true });
-    }
-  }
-  return result;
-}
