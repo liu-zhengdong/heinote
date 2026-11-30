@@ -381,3 +381,96 @@ test("UC-55 AC-04: 公开分享底部目录胶囊、历史 peek 抽屉与全屏�
     await guest.close();
   }
 });
+
+test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触发收起并丢失焦点", async ({ page }) => {
+  await page.addInitScript(() => {
+    const target = new EventTarget();
+    const state = {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      offsetTop: 0,
+      offsetLeft: 0,
+      pageTop: 0,
+      pageLeft: 0,
+      scale: 1,
+    };
+    const vv = {
+      get width() { return state.width; },
+      get height() { return state.height; },
+      get offsetTop() { return state.offsetTop; },
+      get offsetLeft() { return state.offsetLeft; },
+      get pageTop() { return state.pageTop; },
+      get pageLeft() { return state.pageLeft; },
+      get scale() { return state.scale; },
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    };
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      get: () => vv,
+    });
+    (window as Window & {
+      __setVisualViewport?: (patch: Partial<typeof state>, events?: Array<"resize" | "scroll">) => void;
+    }).__setVisualViewport = (patch, events = ["resize"]) => {
+      Object.assign(state, patch);
+      for (const type of events) target.dispatchEvent(new Event(type));
+    };
+  });
+
+  await registerMobile(page, "uc55_peek_kb");
+  const token = await createToken(page, "UC-55 Peek Keyboard");
+  const dbRes = await api(page, "/api/v1/databases", "POST", {
+    requestId: "uc55-peek-kb-db",
+    title: "移动端键盘测试库",
+    database: {
+      properties: [{ id: "prop_tag", name: "分类", type: "text" }],
+      views: [{ id: "view_table", name: "全部", kind: "table" }],
+    },
+  }, token);
+  expect(dbRes.status()).toBe(201);
+  const db = await dbRes.json();
+
+  const rowRes = await api(page, `/api/v1/databases/${db.id}/rows`, "POST", {
+    requestId: "uc55-peek-kb-row",
+    baseRevision: db.revision,
+    title: "待编辑行笔记",
+    properties: { prop_tag: "随笔" },
+  }, token);
+  expect(rowRes.status()).toBe(201);
+
+  await page.goto(`${server.url}?page=${db.id}`);
+  await page.getByRole("button", { name: "Open 待编辑行笔记", exact: true }).tap();
+  const peekSheet = await waitSheetReady(page, ".bottom-sheet.side-peek--sheet.is-shown");
+
+  const peekEditable = peekSheet.locator(".block__editable").first();
+  await peekEditable.tap();
+  await expect(peekEditable).toBeFocused();
+  await expect(peekSheet.locator(".side-peek__head--mobile .topbar__done")).toBeVisible();
+
+  // 1) Soft keyboard opens: visualViewport.height shrinks while offsetTop is 0.
+  await page.evaluate(() => {
+    (window as Window & { __setVisualViewport?: (p: Record<string, number>, e?: string[]) => void })
+      .__setVisualViewport?.({ height: 508, offsetTop: 0 }, ["resize"]);
+  });
+  await expect(peekEditable).toBeFocused();
+
+  // 2) Browser pans visualViewport down (offsetTop increases) to keep the BottomSheet caret visible.
+  await page.evaluate(() => {
+    (window as Window & { __setVisualViewport?: (p: Record<string, number>, e?: string[]) => void })
+      .__setVisualViewport?.({ height: 508, offsetTop: 300 }, ["scroll"]);
+  });
+  await expect(peekEditable).toBeFocused();
+  await expect(peekSheet.locator(".side-peek__head--mobile .topbar__done")).toBeVisible();
+
+  await page.keyboard.type("正常输入内容");
+  await expect(peekEditable).toContainText("正常输入内容");
+
+  // 3) Genuine keyboard dismissal restores visualViewport.height to full height.
+  await page.evaluate(() => {
+    (window as Window & { __setVisualViewport?: (p: Record<string, number>, e?: string[]) => void })
+      .__setVisualViewport?.({ height: 844, offsetTop: 0 }, ["resize"]);
+  });
+  await expect(peekSheet.getByRole("button", { name: "Close side peek", exact: true })).toBeVisible();
+  await expect(peekEditable).not.toBeFocused();
+});
