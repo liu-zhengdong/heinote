@@ -141,7 +141,15 @@ import { HISTORY_REPLAY_EVENT, SELECT_BLOCK_EVENT } from "./history-cursor";
 import { MoveToMenu } from "./MoveToMenu";
 import type { TypingResume } from "../../core/inline-markdown";
 import { MentionMenu } from "./MentionMenu";
-import { LAND_EVENT, requestLanding, takeLanding } from "./landing";
+import {
+  clearSearchHighlight,
+  findMatchRanges,
+  flashSearchHighlight,
+  LAND_EVENT,
+  requestLanding,
+  scrollToLandingTarget,
+  takeLanding,
+} from "./landing";
 import {
   backlinksTo,
   homeOf,
@@ -2047,18 +2055,26 @@ export function DocumentEditor({
   });
 
   /* Asked to land on a paragraph or a block — a backlink, "Open in" a block's
-     page — the page scrolls to it and it flashes, the way Notion lands you on
-     one. A block folded away is its row there, so that is where it lands. */
+     page, or a ⌘K search hit — the page scrolls to it and it flashes, the
+     way Notion lands you on one. A block folded away is its row there, so
+     that is where it lands. */
+  const rowFlashTimers = useRef(new WeakMap<HTMLElement, number>());
   useEffect(() => {
     if (embed) return;
     const drawnAs = (id: string): string | null => {
       if (tree.by_id[id]) return id;
       const row = Object.values(tree.by_id).find((block) => lineLink(block)?.page_id === id);
-      return row?.id ?? null;
+      if (row) return row.id;
+      for (const [childPageId, rowId] of composite.rows) {
+        if (rowId === id && tree.by_id[childPageId]) return childPageId;
+      }
+      return null;
     };
     const land = () => {
-      const asked = takeLanding(page.id, (id) => drawnAs(id) !== null);
-      const blockId = asked ? drawnAs(asked) : null;
+      const pane = blocksRef.current?.closest<HTMLElement>(".workspace-pane");
+      if (pane && !pane.classList.contains("is-focused")) return;
+      const landing = takeLanding(page.id, (id) => drawnAs(id) !== null);
+      const blockId = landing ? drawnAs(landing.blockId) : null;
       if (!blockId) return;
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
         const container = blocksRef.current;
@@ -2070,17 +2086,28 @@ export function DocumentEditor({
           row = findRow();
         }
         if (!row) return;
-        row.scrollIntoView({ block: row.offsetHeight > window.innerHeight / 2 ? "start" : "center" });
+        const ranges = landing?.query ? findMatchRanges(row, landing.query) : [];
+        scrollToLandingTarget(row, ranges);
+        const prevTimer = rowFlashTimers.current.get(row);
+        if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+        row.classList.remove("is-flash");
+        void row.offsetWidth;
         // A timer, not animationend: with reduced motion the flash is a
         // steady tint that never animates, and it still has to go.
         row.classList.add("is-flash");
-        window.setTimeout(() => row.classList.remove("is-flash"), 1800);
+        const timer = window.setTimeout(() => {
+          row.classList.remove("is-flash");
+          rowFlashTimers.current.delete(row);
+        }, 1800);
+        rowFlashTimers.current.set(row, timer);
+        if (ranges.length) flashSearchHighlight(ranges);
+        else clearSearchHighlight();
       }));
     };
     land();
     window.addEventListener(LAND_EVENT, land);
     return () => window.removeEventListener(LAND_EVENT, land);
-  }, [embed, page.id, tree]);
+  }, [composite.rows, embed, page.id, tree]);
 
   /* Undo and redo close the menus opened on the text as it was: a slash menu
      left open over text that undo took away would strip the wrong letters. */

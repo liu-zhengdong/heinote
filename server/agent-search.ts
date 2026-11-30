@@ -110,17 +110,22 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
     const title = fold(pageName(page));
     let rank: number;
     let excerpt: string | undefined;
+    let blockId: string | undefined;
     if (title.startsWith(q)) rank = 0;
     else if (title.includes(q)) rank = 1;
     else {
       rank = 2;
       const match = orderedBlocks(page.block_tree)
-        .map((block) => (block.kind === "table"
-          ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
-          : inlineReadableText(block.content, readable)))
-        .find((line) => fold(line).includes(q));
+        .map((block) => ({
+          blockId: block.id,
+          line: block.kind === "table"
+            ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
+            : inlineReadableText(block.content, readable),
+        }))
+        .find((entry) => fold(entry.line).includes(q));
       if (!match) continue;
-      excerpt = match.slice(0, 90);
+      excerpt = match.line.slice(0, 90);
+      blockId = match.blockId;
     }
     const library = store.knowledgeBases.get(scope);
     const spaceId = scope.startsWith("user:") ? "personal" : (library ? scope : "personal");
@@ -136,6 +141,7 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
         space: scope.startsWith("user:") ? "个人空间" : (spaceNames.get(scope) ?? scope),
         crumb: crumb(page),
         ...(excerpt !== undefined ? { excerpt } : {}),
+        ...(blockId !== undefined ? { blockId } : {}),
         ...(archived ? { archived: true } : {}),
       },
       rank,
