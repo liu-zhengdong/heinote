@@ -177,7 +177,14 @@ export function PageActions({
       if (!moreRef.current) return;
       event.preventDefault();
       if (!canMove) {
-        toast(current.share_space_id ? "A shared page stays where it is shared" : "You can view this page, but not move it", "info");
+        toast(
+          isLibraryHome
+            ? "团队知识库首页不能移动位置"
+            : current.share_space_id
+              ? "只有所有者可以移动已共享的根页面"
+              : "当前页面没有移动权限",
+          "info",
+        );
         return;
       }
       setMoreAnchor(null);

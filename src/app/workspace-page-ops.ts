@@ -6,7 +6,7 @@ import { planDatabaseToDocument, planDocumentToDatabase, planGroupIntoDatabase }
 import { markFresh } from "../features/database/fresh";
 import { reidentify } from "../features/editor/editor-commands";
 import type { BlockMutation, BlockTree, DatabaseConfig, NotePage, PageVersion, SpaceSummary } from "../core/types";
-import { canDeletePage as canDeletePageIn, canMovePage as canMovePageIn, canOrderPage as canOrderPageIn, canRestorePage as canRestorePageIn, canShelvePage as canShelvePageIn, canTrashPage as canTrashPageIn, descendantPageIds, inTrash, isPurging, normalizeMovedPageIds, pageAncestry, shelvedRoot, spaceOfPage } from "../core/page-tree";
+import { canDeletePage as canDeletePageIn, canMovePage as canMovePageIn, canOrderPage as canOrderPageIn, canRestorePage as canRestorePageIn, canShelvePage as canShelvePageIn, canTrashPage as canTrashPageIn, descendantPageIds, inTrash, isOwnedOrdinarySharedRoot, isPurging, normalizeMovedPageIds, pageAncestry, shelvedRoot, spaceOfPage } from "../core/page-tree";
 import { comparePages, nextSidebarOrder, planSidebarReorder, SIDEBAR_ORDER_STEP } from "../features/sidebar/tree";
 import { firstPageInSpace, navigationSpaceOf } from "../core/space-navigation";
 import { renamedTitle } from "../core/title";
@@ -358,7 +358,11 @@ export function useWorkspacePageOps({
     for (const id of targets) {
       const page = state.pages[id];
       const reparented = (page.parent_id ?? null) !== parentId;
-      const crossing = reparented && spaceOfPage(state.pages, id) !== targetSpace;
+      // Moving an owner's ordinary shared root within their personal tree
+      // updates placement on both the personal pointer and shared root via
+      // local workspace mutations without transferring the share space.
+      const keepSharedRootLocal = isOwnedOrdinarySharedRoot(state.pages, spacesRef.current, id) && targetSpace === undefined;
+      const crossing = reparented && !keepSharedRootLocal && spaceOfPage(state.pages, id) !== targetSpace;
       if (crossing) crossingIds.push(id);
       else localIds.push(id);
     }

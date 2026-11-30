@@ -130,16 +130,46 @@ export function withoutUnhomed(state: WorkspaceState): WorkspaceState {
   return { ...state, pages };
 }
 
+/** Whether `pageId` is the root of an ordinary share space (not a team
+ *  knowledge base) owned by the current user — these may be reorganized inside
+ *  their owner's personal tree without disturbing the share itself. */
+export function isOwnedOrdinarySharedRoot(
+  pages: Record<string, NotePage>,
+  spaces: Record<string, PermissionSpace>,
+  pageId: string,
+): boolean {
+  const page = pages[pageId];
+  const spaceId = page?.share_space_id;
+  if (!spaceId) return false;
+  const space = spaces[spaceId];
+  return Boolean(space && !space.knowledgeBase && space.role === "owner");
+}
+
+/** Whether `pageId` has any descendant carrying its own `share_space_id`
+ *  (optionally excluding `excludeSpaceId`). */
+export function hasSharedDescendant(
+  pages: Record<string, NotePage>,
+  pageId: string,
+  excludeSpaceId?: string,
+): boolean {
+  return descendantPageIds(pages, pageId).some((descId) => {
+    const childSpace = pages[descId]?.share_space_id;
+    return Boolean(childSpace && childSpace !== excludeSpaceId);
+  });
+}
+
 /** Whether a member may move `pageId` under `targetId` (null: to the top
  *  level; left out: anywhere at all). One rule for dragging a page in the
  *  list and for "Move to", so the two cannot disagree. Ordinary `document`
  *  pages may move into a database (becoming rows), while non-document pages
- *  (databases, apps) cannot. Never into itself, its own branch, an app or the
- *  trash; never a shared page itself, which stays where it is shared; nothing a
- *  viewer can only read; and across spaces only when the member owns both sides
- *  (personal or a shared space they own) — never into or out of someone else's
- *  shared space or a team knowledge base (use "Copy to" to transfer content
- *  across ownership). */
+ *  (databases, apps) cannot. An owner's ordinary shared root may move within
+ *  their personal private tree (preserving the share), though not into another
+ *  shared space, knowledge base, or database. Never into itself, its own
+ *  branch, an app or the trash; never someone else's shared root or a team KB
+ *  home; nothing a viewer can only read; and across spaces only when the member
+ *  owns both sides (personal or a shared space they own) — never into or out
+ *  of someone else's shared space or a team knowledge base (use "Copy to" to
+ *  transfer content across ownership). */
 export function canMovePage(
   pages: Record<string, NotePage>,
   spaces: Record<string, PermissionSpace>,
@@ -151,7 +181,21 @@ export function canMovePage(
     return !spaceId || (spaces[spaceId]?.role !== "viewer" && !spaces[spaceId]?.knowledgeBase?.archived);
   };
   const page = pages[pageId];
-  if (!page || inTrash(pages, pageId) || page.share_space_id || !editable(pageId)) return false;
+  if (!page || inTrash(pages, pageId) || !editable(pageId)) return false;
+
+  if (page.share_space_id) {
+    if (!isOwnedOrdinarySharedRoot(pages, spaces, pageId)) return false;
+    if (targetId === undefined) return true;
+    if ((page.parent_id ?? null) === targetId) return false;
+    if (targetId !== null) {
+      const target = pages[targetId];
+      if (!target || target.kind !== "document" || inTrash(pages, targetId) || !editable(targetId)) return false;
+      if (spaceOfPage(pages, targetId) !== undefined) return false;
+      if (pageAncestry(pages, targetId).some((ancestor) => ancestor.id === pageId)) return false;
+    }
+    return true;
+  }
+
   if (targetId === undefined) return true;
   if ((page.parent_id ?? null) === targetId) return false;
   if (targetId) {
@@ -166,6 +210,7 @@ export function canMovePage(
   if (from !== to) {
     if ((from && spaces[from]?.knowledgeBase) || (to && spaces[to]?.knowledgeBase)) return false;
     if ((from && spaces[from]?.role !== "owner") || (to && spaces[to]?.role !== "owner")) return false;
+    if (to !== undefined && hasSharedDescendant(pages, pageId, to)) return false;
   }
   return true;
 }

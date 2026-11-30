@@ -234,6 +234,44 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       }
     }
 
+    const isSharedRoot = !sourceScope.startsWith("user:") && !sourceKb && sourceRoot.share_space_id === sourceScope;
+    if (isSharedRoot) {
+      if (store.role(actor, sourceScope) !== "owner") {
+        fail(403, "只有所有者可以移动已共享的根页面。", "owner_required");
+      }
+      if (targetScope !== personalScope) {
+        fail(400, "已共享的根页面只能在个人空间内调整位置，不能移入其他共享空间。", "nested_share");
+      }
+      if (targetParent?.kind === "database") {
+        fail(400, "已共享的根页面不能直接移入数据库。", "bad_request");
+      }
+      // Update placement on both the shared root and the owner's personal
+      // pointer without disturbing the share space, members, or links.
+      const nextSharedRoot: Row = { ...sourceRoot };
+      if (input.targetParentId === null) delete nextSharedRoot.parent_id;
+      else nextSharedRoot.parent_id = input.targetParentId;
+      if (input.sidebarOrder !== undefined) nextSharedRoot.sidebar_order = input.sidebarOrder;
+
+      const personalPointer = store.record(personalScope, "pages", pageId);
+      const nextPointer: Row = { ...(personalPointer ?? nextSharedRoot), share_space_id: sourceScope };
+      if (input.targetParentId === null) delete nextPointer.parent_id;
+      else nextPointer.parent_id = input.targetParentId;
+      if (input.sidebarOrder !== undefined) nextPointer.sidebar_order = input.sidebarOrder;
+
+      store.put(sourceScope, "pages", pageId, nextSharedRoot);
+      store.put(personalScope, "pages", pageId, nextPointer);
+      updatePersonalRoots(input.targetParentId === null ? "add" : "remove", pageId);
+      const planeTouch = {
+        putPages: new Set([pageId]),
+        deletedPages: new Set<string>(),
+        putBlocks: new Map<string, Row>(),
+        putVersions: new Map<string, Row>(),
+      };
+      store.validatePlane(actor, sourceScope, planeTouch);
+      store.validatePlane(actor, personalScope, planeTouch);
+      return { ok: true, pageId, sourceScope: externalScope(sourceScope), targetScope: externalScope(sourceScope), movedPages: 1 };
+    }
+
     if (sourceScope === targetScope) {
       if (!sourceScope.startsWith("user:") && sourceRoot.share_space_id === sourceScope && input.targetParentId === null) {
         fail(400, "空间页面必须属于已分享的页面树。", "bad_request");

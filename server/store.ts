@@ -773,7 +773,7 @@ export class Store {
               if (scope !== `user:${actor.user.id}` && next.share_space_id !== scope) fail(400, "分享空间不一致。");
             }
             if (current && current.share_space_id !== next.share_space_id && scope !== `user:${actor.user.id}` && this.role(actor, scope) !== "owner") fail(403, "只有所有者可修改分享位置。", "owner_required");
-            if (current && !library && !scope.startsWith("user:") && current.share_space_id === scope && (Boolean(next.archived) !== Boolean(current.archived) || Boolean(next.shelved) !== Boolean(current.shelved)) && this.role(actor, scope) !== "owner") {
+            if (current && !library && !scope.startsWith("user:") && current.share_space_id === scope && (Boolean(next.archived) !== Boolean(current.archived) || Boolean(next.shelved) !== Boolean(current.shelved) || (next.parent_id ?? null) !== (current.parent_id ?? null)) && this.role(actor, scope) !== "owner") {
               fail(403, "只有所有者可以移入、归档或恢复共享根页面。", "owner_required");
             }
             markRawPage(scope, write.id, current ? "updated" : "created");
