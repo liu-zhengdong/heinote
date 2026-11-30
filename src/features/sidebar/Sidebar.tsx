@@ -125,6 +125,19 @@ const MOBILE_VIEW_LABELS: Record<SidebarView, string> = { files: "全部", memos
 const SECTION_LABELS: Record<SidebarView, string> = { files: "笔记", memos: "闪念", favorites: "星标置顶", shared: "已分享", graph: "知识拓扑", trash: "回收站" };
 
 const SORTS: readonly SidebarSort[] = SIDEBAR_SORTS;
+const SIDEBAR_FOCUS_RING_KEYS = new Set([
+  "Tab",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Enter",
+  " ",
+]);
 
 export function Sidebar() {
   const {
@@ -1921,6 +1934,19 @@ export function Sidebar() {
           ref={asideRef}
           className={["sidebar", resizing ? "is-resizing" : ""].filter(Boolean).join(" ")}
           aria-label="Pages"
+          onPointerDownCapture={(event) => {
+            event.currentTarget.dataset.pointerFocus = "true";
+          }}
+          onKeyDownCapture={(event) => {
+            if (!event.ctrlKey && !event.metaKey && SIDEBAR_FOCUS_RING_KEYS.has(event.key)) {
+              delete event.currentTarget.dataset.pointerFocus;
+            }
+          }}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              delete event.currentTarget.dataset.pointerFocus;
+            }
+          }}
         >
           {list}
           <div
