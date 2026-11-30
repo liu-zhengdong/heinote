@@ -111,6 +111,8 @@ export class WorkspaceDocument {
   private refusalVersion = 0;
   /** Knowledge base space ids known from membership metadata (opened lazily on switch). */
   private readonly knowledgeBaseIds = new Set<string>();
+  /** Ordinary share space ids owned by this user (personal pointers mirror root edits). */
+  private readonly ownedOrdinarySpaces = new Set<string>();
   private activeSpaceId = PERSONAL;
   /** Viewer spaces and archived knowledge bases receive no content writes. */
   private readonly readOnly = new Set<string>();
@@ -182,10 +184,12 @@ export class WorkspaceDocument {
     this.desired.clear();
     this.readOnly.clear();
     this.knowledgeBaseIds.clear();
+    this.ownedOrdinarySpaces.clear();
     for (const space of list) {
       if (!space.spaceId) continue;
       this.desired.add(space.spaceId);
       if (space.knowledgeBase) this.knowledgeBaseIds.add(space.spaceId);
+      else if (space.role === "owner") this.ownedOrdinarySpaces.add(space.spaceId);
       if (space.role === "viewer" || space.knowledgeBase?.archived) this.readOnly.add(space.spaceId);
     }
   }
@@ -503,6 +507,22 @@ export class WorkspaceDocument {
         const plane = page === undefined ? PERSONAL : planeOfPage(next, page) ?? planeOfPage(before, page);
         if (!plane || (page && carried.has(page))) continue;
         this.write(plane, ref, false, bases.get(refKey(ref)));
+        const shareSpaceId = page
+          ? (next.pages[page]?.share_space_id ?? before.pages[page]?.share_space_id)
+          : undefined;
+        const personalPointer = ref.collection === "pages"
+          ? (this.planes.get(PERSONAL)?.get(ref) as { share_space_id?: unknown } | undefined)
+          : undefined;
+        if (
+          plane !== PERSONAL
+          && ref.collection === "pages"
+          && page
+          && shareSpaceId === plane
+          && !this.knowledgeBaseIds.has(plane)
+          && (this.ownedOrdinarySpaces.has(plane) || personalPointer?.share_space_id === plane)
+        ) {
+          this.write(PERSONAL, ref, false, bases.get(refKey(ref)));
+        }
       }
       for (const pageId of carried) {
         const from = planeOfPage(before, pageId);
@@ -625,6 +645,7 @@ export class WorkspaceDocument {
       body: JSON.stringify({ action: "share", spaceId }),
     });
     for (const id of moved) closeCollaborativePage(PERSONAL, id, { consume: false });
+    this.ownedOrdinarySpaces.add(spaceId);
     await this.addSpace(spaceId);
     await Promise.all([this.refreshScope(PERSONAL), this.refreshScope(spaceId)]);
     await this.loadPages([pageId]);

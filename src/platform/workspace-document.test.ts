@@ -407,3 +407,46 @@ it("shares and stops an ordinary tree via server-side transfer without batch wri
   expect(records("ordinary", "pages").size).toBe(0);
   expect(records("personal", "blocks").size).toBe(2); expect(records("ordinary", "blocks").size).toBe(0);
 });
+
+it("mirrors owner placement updates on an ordinary shared root to its personal pointer so reprojection never snaps back", async () => {
+  seedPage("personal", "folder");
+  seedPage("personal", "subfolder", { parent_id: "folder" });
+  seedPage("personal", "root");
+  const document = await open();
+  await document.sharePageTree("root", "ordinary"); await drain();
+
+  // Move the owned shared root under a nested personal child page.
+  document.transact([
+    { type: "set", path: ["pages", "root", "parent_id"], value: "subfolder" },
+    { type: "set", path: ["roots"], value: ["folder"] },
+  ]);
+  await document.flush(); await drain();
+
+  // Both the shared space root and the personal pointer keep the new parent_id across flush/reproject.
+  expect(records("ordinary", "pages").get("root")!.parent_id).toBe("subfolder");
+  expect(records("personal", "pages").get("root")!.parent_id).toBe("subfolder");
+  expect(document.state.pages.root.parent_id).toBe("subfolder");
+
+  // Moving back to personal top level clears parent_id on both planes.
+  document.transact([
+    { type: "set", path: ["pages", "root", "parent_id"], value: null },
+    { type: "set", path: ["roots"], value: ["folder", "root"] },
+  ]);
+  await document.flush(); await drain();
+
+  expect(records("ordinary", "pages").get("root")!.parent_id).toBeUndefined();
+  expect(records("personal", "pages").get("root")!.parent_id).toBeUndefined();
+  expect(document.state.pages.root.parent_id).toBeNull();
+});
+
+it("does not mirror shared-root edits into personal records for non-owner collaborators", async () => {
+  seedPage("ordinary", "root", { share_space_id: "ordinary" });
+  const document = await open(platform([{ spaceId: "ordinary", name: "Shared", role: "editor", canInvite: false, canManageRoles: false, canRemoveMembers: false, canLeave: true }]));
+  await drain();
+
+  document.transact([{ type: "set", path: ["pages", "root", "icon"], value: "✨" }]);
+  await document.flush(); await drain();
+
+  expect(records("ordinary", "pages").get("root")!.icon).toBe("✨");
+  expect(records("personal", "pages").has("root")).toBe(false);
+});
