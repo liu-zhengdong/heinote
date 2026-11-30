@@ -44,6 +44,7 @@ const FUNCTIONAL_SPECS = [
   "table-scroll-edges-browser.test.ts",
   "embed-browser.test.ts",
   "mcp-oauth-browser.test.ts",
+  "pinned-versions-browser.test.ts",
 ];
 
 const PERF_SPECS = [

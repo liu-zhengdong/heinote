@@ -142,6 +142,9 @@ export interface WorkspaceActionsValue {
   deletePage(pageId: string): Promise<void>;
   deletePages(pageIds: readonly string[]): Promise<{ deletedRoots: string[]; totalAffected: number; failed: number; skipped: number }>;
   restoreVersion(pageId: string, version: PageVersion): void;
+  savePinnedVersion(pageId: string, summary?: string): Promise<PageVersion>;
+  deleteVersion(pageId: string, versionId: string): Promise<void>;
+  canDeleteVersion(pageId: string, version: PageVersion): boolean;
   /** The space a shared page lives in — its own, or its shared parent's —
    *  created (and the page tree carried into it) the first time. */
   ensureShareSpace(pageId: string): Promise<string>;
@@ -986,6 +989,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     deletePage: pageOps.deletePage,
     deletePages: pageOps.deletePages,
     restoreVersion: pageOps.restoreVersion,
+    savePinnedVersion: pageOps.savePinnedVersion,
+    deleteVersion: pageOps.deleteVersion,
+    canDeleteVersion: pageOps.canDeleteVersion,
     ensureShareSpace: spaceOps.ensureShareSpace,
     stopSharing: spaceOps.stopSharing,
     leaveShare: spaceOps.leaveShare,
@@ -1055,6 +1061,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     pageOps.deletePage,
     pageOps.deletePages,
     pageOps.restoreVersion,
+    pageOps.savePinnedVersion,
+    pageOps.deleteVersion,
+    pageOps.canDeleteVersion,
     spaceOps.ensureShareSpace,
     spaceOps.stopSharing,
     spaceOps.leaveShare,

@@ -896,13 +896,26 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.get("/api/v1/pages/:id/events", (req, res) => { const who = actor(req); const pageId = text(req.params.id); res.json(store.pageEvents(who, pageId)); });
   app.post("/api/v1/pages/:id/checkpoint", (req, res) => {
     const who = actor(req); const pageId = text(req.params.id);
+    const summary = text(req.body?.summary).trim().slice(0, 200) || "手动保存";
+    const pinned = req.body?.pinned === true;
     const version = store.transaction(() => {
-      const made = store.checkpoint(who, pageId, text(req.body?.summary).slice(0, 200) || "手动保存");
+      const made = store.checkpoint(who, pageId, summary, { pinned });
       const title = made.snapshot.title ?? "";
       recordTokenEvent(store.db, who.tokenId, { action: "checkpoint", pageId, pageTitle: title, versionId: made?.id });
       return made;
     });
     res.json(version);
+  });
+  app.delete("/api/v1/pages/:id/versions/:versionId", (req, res) => {
+    const who = actor(req);
+    const pageId = text(req.params.id);
+    const versionId = text(req.params.versionId);
+    const result = store.transaction(() => {
+      const deleted = store.deleteVersion(who, pageId, versionId);
+      recordTokenEvent(store.db, who.tokenId, { action: "delete", pageId, pageTitle: deleted.pageTitle, versionId });
+      return { deleted: true, id: versionId };
+    });
+    res.json(result);
   });
   app.post("/api/v1/pages/:id/restore", (req, res) => {
     const who = actor(req); const pageId = text(req.params.id); const { versionId, baseRevision } = parse(z.object({ versionId: z.string(), baseRevision: z.string().optional() }), req.body);
@@ -910,7 +923,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       const { page, scope } = store.page(who, pageId); store.scope(who, scope.startsWith("user:") ? "personal" : scope, true);
       if (baseRevision && store.revision(scope, pageId) !== baseRevision) fail(409, "页面已有新修改。请重新检查后恢复。", "conflict");
       const version = store.pageVersions(who, pageId)[versionId]; if (!version) fail(404, "版本不存在。");
-      store.checkpoint(who, pageId, "恢复前", true);
+      store.checkpoint(who, pageId, "恢复前", { restored: true });
       // A version's snapshot was written from a whole page: it keeps its body.
       const restored: LoadedNotePage = restoredPage(version.snapshot, page) as LoadedNotePage; restored.updated_at = currentTime(); restored.updated_by = asAuthor(who);
       store.savePage(scope, restored, who, "恢复了历史版本");

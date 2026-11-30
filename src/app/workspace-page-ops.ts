@@ -734,6 +734,38 @@ export function useWorkspacePageOps({
     }).catch((error) => publishRecovery(platform.bootstrap.user.id, { message: error instanceof Error ? error.message : "版本未恢复。", writes: [] }));
   }, [document, platform]);
 
+  const savePinnedVersion = useCallback(async (pageId: string, summary?: string): Promise<PageVersion> => {
+    if (!document || !platform) throw new Error("工作区尚未就绪");
+    const created = await document.afterWrites(
+      () => request<PageVersion>(`/api/v1/pages/${encodeURIComponent(pageId)}/checkpoint`, {
+        method: "POST",
+        body: JSON.stringify({ summary: summary?.trim() ?? "", pinned: true }),
+      }),
+      { trackRefusal: false },
+    );
+    await document.refreshHistory([pageId]);
+    return created;
+  }, [document, platform]);
+
+  const deleteVersion = useCallback(async (pageId: string, versionId: string): Promise<void> => {
+    if (!document || !platform) throw new Error("工作区尚未就绪");
+    await request(`/api/v1/pages/${encodeURIComponent(pageId)}/versions/${encodeURIComponent(versionId)}`, {
+      method: "DELETE",
+    });
+    await document.refreshHistory([pageId]);
+  }, [document, platform]);
+
+  const canDeleteVersion = useCallback((pageId: string, version: PageVersion): boolean => {
+    if (!document || !platform || !version.pinned) return false;
+    const spaceId = spaceOfPage(document.state.pages, pageId);
+    if (!spaceId) return true;
+    const space = spaces[spaceId];
+    if (!space || space.knowledgeBase?.archived) return false;
+    if (space.role === "owner" || space.role === "admin") return true;
+    if (space.role === "editor") return version.author_id === platform.bootstrap.user.id;
+    return false;
+  }, [document, platform, spaces]);
+
   const groupPagesIntoDatabase = useCallback(async (pageIds: readonly string[]) => {
     if (!document || !platform) return { refusal: "工作区尚未就绪" };
     const now = new Date().toISOString();
@@ -835,5 +867,8 @@ export function useWorkspacePageOps({
     deletePage,
     deletePages,
     restoreVersion,
+    savePinnedVersion,
+    deleteVersion,
+    canDeleteVersion,
   };
 }

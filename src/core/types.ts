@@ -260,6 +260,8 @@ export interface PageVersion {
   snapshot: NotePage;
   /** A checkpoint a restore wrote: never coalesced, nor coalesced into. */
   restored?: boolean;
+  /** A manually saved version: never auto-pruned or coalesced; removed only by explicit deletion. */
+  pinned?: boolean;
 }
 
 /** One committed edit on a page: who made it and what it touched — the

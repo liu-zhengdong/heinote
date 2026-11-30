@@ -190,6 +190,16 @@ export class Plane {
     ]);
   }
 
+  /** Force-sync lazy history collections for `pageIds` so mutations made
+   *  outside local writes (pinned version save/delete) appear immediately. */
+  async refreshHistory(pageIds: readonly string[]): Promise<void> {
+    await this.loadHistory(pageIds);
+    await Promise.all([
+      this.live.get("versions")?.sync(),
+      this.live.get("page_events")?.sync(),
+    ]);
+  }
+
   /** Pull the latest directory and settings deltas from the server. */
   async refreshMetadata(): Promise<void> {
     await Promise.all([

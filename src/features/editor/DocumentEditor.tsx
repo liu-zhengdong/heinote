@@ -353,7 +353,7 @@ export function DocumentEditor({
     () => (readOnly && !historical && localExpanded.size ? applyLocalExpanded(rawPages, localExpanded) : rawPages),
     [historical, localExpanded, rawPages, readOnly],
   );
-  const activePage = pages[page.id] ?? page;
+  const activePage = historical ? page : (pages[page.id] ?? page);
   /* The tree drawn and edited here: this page's own paragraphs, with each of
      its blocks — a page of its own — shown in place among them as itself,
      holding its own (see composite.ts). A block this reader may not write in

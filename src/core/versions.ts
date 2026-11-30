@@ -62,11 +62,11 @@ export function versionWrites(pageId: string, versions: Readonly<Record<string, 
   const now = Date.parse(next.created_at);
   const current = versionList(versions);
   const latest = current.at(-1);
-  const unchanged = latest && sameContent(latest.snapshot, next.snapshot);
+  const unchanged = !next.pinned && latest && sameContent(latest.snapshot, next.snapshot);
   // Reuse the checkpoint's identity and birth time within one editing interval.
   // Preserving birth time prevents coalescing from keeping an entry forever.
   const coalesce = latest && latest.author_id === next.author_id && !latest.restored
-    && !next.restored && now - Date.parse(latest.created_at) >= 0
+    && !next.restored && !latest.pinned && !next.pinned && now - Date.parse(latest.created_at) >= 0
     && now - Date.parse(latest.created_at) < HISTORY_COALESCE_MS;
   const checkpoint = coalesce ? { ...next, id: latest.id, created_at: latest.created_at } : next;
   // Physical removal belongs to the host; never write an ever-growing set of

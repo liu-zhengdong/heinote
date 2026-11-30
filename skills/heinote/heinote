@@ -640,7 +640,14 @@ def cmd_events(client, a):
 
 def cmd_checkpoint(client, a):
     body = {"summary": a.summary} if a.summary else {}
+    if getattr(a, "pinned", False):
+        body["pinned"] = True
     status, payload = client.request("POST", f"/api/v1/pages/{a.id}/checkpoint", body)
+    emit(status, payload)
+
+
+def cmd_version_delete(client, a):
+    status, payload = client.request("DELETE", f"/api/v1/pages/{a.id}/versions/{a.version_id}")
     emit(status, payload)
 
 
@@ -1437,7 +1444,13 @@ def build_parser():
     sp = sub.add_parser("checkpoint", help="保存检查点")
     sp.add_argument("id")
     sp.add_argument("--summary")
+    sp.add_argument("--pinned", action="store_true", help="保存为手动固定版本")
     sp.set_defaults(fn=cmd_checkpoint)
+
+    sp = sub.add_parser("version-delete", help="删除手动保存的固定版本")
+    sp.add_argument("id")
+    sp.add_argument("--version-id", required=True)
+    sp.set_defaults(fn=cmd_version_delete)
 
     sp = sub.add_parser("restore", help="恢复检查点")
     sp.add_argument("id")
