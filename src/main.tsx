@@ -38,3 +38,11 @@ createRoot(document.getElementById("root")!).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+/* Load Noto Sans SC Variable asynchronously after first paint so initial CSS
+   stays render-unblocked (UC-56) while Windows/Linux render CJK in Noto Sans
+   SC instead of Microsoft YaHei. On macOS, PingFang SC matches earlier in the
+   stack so zero .woff2 slices are fetched. */
+queueMicrotask(() => {
+  void import("./styles/noto-sans");
+});
