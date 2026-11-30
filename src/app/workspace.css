@@ -716,16 +716,9 @@
 }
 
 /* Narrow, the margins keep just the room they need: the left one the "+"
-   (see `.doc`), the right one little. */
+   (see `.doc`), the right one little. Document mobile typography lives in
+   editor.css so standalone PublicShare pages share the same rules. */
 @container page (max-width: 520px) {
-  .doc {
-    --head-top: 40px;
-  }
-
-  .doc__title {
-    font-size: 32px;
-  }
-
   .doc,
   .db,
   .history-banner {

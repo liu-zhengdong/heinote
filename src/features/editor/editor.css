@@ -6,8 +6,7 @@
    drag handle can never reflow a paragraph.
    ========================================================================== */
 
-/* Match Notion's 16px body and 24px line height at every viewport. */
-.doc,
+/* Separate `.db` density from `.doc` long-form Chinese reading cadence. */
 .db {
   --read: 16px;
   --lead: 1.5;
@@ -17,6 +16,9 @@
 }
 
 .doc {
+  --read: 16px;
+  --lead: 1.7;
+  --block-gap: 6px;
   --indent: 26px;
   /* The air above a page's title — where "Add icon · Add cover" appears when
      the head is approached. Every head keeps this much, so the row always
@@ -25,6 +27,10 @@
   position: relative;
   display: block;
   padding: 0 var(--gutter-end) 0 var(--gutter-start);
+  line-break: strict;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  hanging-punctuation: allow-end last;
 }
 
 /* The left margin holds a line's "+", so it never runs narrower than that
@@ -197,19 +203,20 @@
   font-weight: 500;
 }
 
-/* Page titles use Notion's 40px / 48px scale. */
+/* Page titles tuned for comfortable Chinese display hierarchy (34px / 1.3). */
 .doc__title {
   width: 100%;
   min-height: calc(1lh + 4px);
   padding: 2px 2px;
   border: 0;
-  margin: 0 0 16px -2px;
+  margin: 0 0 22px -2px;
   background: none;
   color: var(--ink);
-  font-size: 40px;
+  font-size: 34px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.3;
   letter-spacing: normal;
+  overflow-wrap: break-word;
   outline: 0;
 }
 
@@ -453,6 +460,16 @@
   margin-left: calc((var(--block-depth, 0) - var(--depth-base, 0)) * var(--indent));
 }
 
+.doc .block {
+  margin-top: var(--block-gap, 0px);
+}
+
+/* Keep `.blocks__chunk > .block:first-child` margin-top so chunked long docs keep uniform spacing. */
+.doc .blocks > .block:first-child,
+.doc .page-frame > .block:first-child {
+  margin-top: 0;
+}
+
 .block__content {
   position: relative;
   display: flex;
@@ -529,10 +546,22 @@
 /* The largest space belongs at the largest boundary. Consecutive items of one
    list are one object and close up; the gap between a list and what follows it
    is the paragraph gap, and stays. */
+.doc .block--bullet + .block--bullet,
+.doc .block--numbered + .block--numbered,
+.doc .block--todo + .block--todo {
+  margin-top: 0;
+}
+
 .block--bullet + .block--bullet > .block__content,
 .block--numbered + .block--numbered > .block__content,
 .block--todo + .block--todo > .block__content {
   padding-top: 0;
+}
+
+/* Headings control their own top spacing via `--h-top` and sit closer to the following block. */
+.doc :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5),
+.doc :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) + .block {
+  margin-top: 0;
 }
 
 .block.is-dragging {
@@ -615,11 +644,11 @@
   --head-center: calc(3px + var(--read) * var(--lead) / 2);
 }
 
-.page-frame[data-head-kind="heading1"] { --head-center: calc(var(--read) * 1.5 + var(--read) * 1.875 * 1.3 / 2); }
-.page-frame[data-head-kind="heading2"] { --head-center: calc(var(--read) * 1.2 + var(--read) * 1.5 * 1.3 / 2); }
-.page-frame[data-head-kind="heading3"] { --head-center: calc(var(--read) * 0.95 + var(--read) * 1.25 * 1.3 / 2); }
-.page-frame[data-head-kind="heading4"] { --head-center: calc(var(--read) * 0.75 + var(--read) * 1.125 * 1.35 / 2); }
-.page-frame[data-head-kind="heading5"] { --head-center: calc(var(--read) * 0.55 + var(--read) * 1.4 / 2); }
+.page-frame[data-head-kind="heading1"] { --head-center: calc(var(--read) * 2 + var(--read) * 1.75 * 1.35 / 2); }
+.page-frame[data-head-kind="heading2"] { --head-center: calc(var(--read) * 1.75 + var(--read) * 1.5 * 1.35 / 2); }
+.page-frame[data-head-kind="heading3"] { --head-center: calc(var(--read) * 1.375 + var(--read) * 1.25 * 1.4 / 2); }
+.page-frame[data-head-kind="heading4"] { --head-center: calc(var(--read) * 1.125 + var(--read) * 1.125 * 1.45 / 2); }
+.page-frame[data-head-kind="heading5"] { --head-center: calc(var(--read) * 0.875 + var(--read) * 1.5 / 2); }
 .page-frame[data-head-kind="page-title"] { --head-center: calc(3px + var(--read) * 1.125 * 1.35 / 2); }
 .page-frame[data-head-kind="callout"] { --head-center: calc(18px + var(--read) * var(--lead) / 2); }
 
@@ -861,13 +890,26 @@
   white-space: nowrap;
 }
 
-/* Headings claim their space above, never below — a heading must sit closer to
-   the text it introduces than to the paragraph it follows. */
-.block--heading1 > .block__content { padding-top: calc(var(--read) * 1.5); }
-.block--heading2 > .block__content { padding-top: calc(var(--read) * 1.2); }
-.block--heading3 > .block__content { padding-top: calc(var(--read) * 0.95); }
-.block--heading4 > .block__content { padding-top: calc(var(--read) * 0.75); }
-.block--heading5 > .block__content { padding-top: calc(var(--read) * 0.55); }
+/* Headings claim their space above via `--h-top`, never below — a heading
+   must sit closer to the text it introduces than to the paragraph it follows. */
+.block--heading1 { --h-top: calc(var(--read) * 2);     --h-bottom: 5px; --h-size: calc(var(--read) * 1.75);  --h-lead: 1.35; }
+.block--heading2 { --h-top: calc(var(--read) * 1.75);  --h-bottom: 4px; --h-size: calc(var(--read) * 1.5);   --h-lead: 1.35; }
+.block--heading3 { --h-top: calc(var(--read) * 1.375); --h-bottom: 4px; --h-size: calc(var(--read) * 1.25);  --h-lead: 1.4; }
+.block--heading4 { --h-top: calc(var(--read) * 1.125); --h-bottom: 3px; --h-size: calc(var(--read) * 1.125); --h-lead: 1.45; }
+.block--heading5 { --h-top: calc(var(--read) * 0.875); --h-bottom: 3px; --h-size: var(--read);                --h-lead: 1.5; }
+
+.doc .blocks > :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5):first-child {
+  --h-top: calc(var(--read) * 0.5);
+}
+
+.doc :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) + :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) {
+  --h-top: calc(var(--read) * 0.75);
+}
+
+:is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) > .block__content {
+  padding-top: var(--h-top);
+  padding-bottom: var(--h-bottom);
+}
 
 .block__editable {
   position: relative;
@@ -881,6 +923,22 @@
   font-weight: inherit;
   line-height: var(--lead);
   white-space: pre-wrap;
+}
+
+/* Editable blocks keep preceding lines stable while typing; read-only surfaces
+   enable balanced headings and orphan-aware body wrapping. */
+.doc__title[contenteditable="true"],
+.blocks:not(.is-read-only) .block__editable {
+  text-wrap: stable;
+}
+
+.doc__title:not([contenteditable="true"]),
+.blocks.is-read-only .block:not([data-color$="_background"]) :is(h1, h2, h3, h4, h5).block__editable {
+  text-wrap: balance;
+}
+
+.blocks.is-read-only :is(.block--text, .block--bullet, .block--numbered, .block--todo, .block--quote, .block--callout) .block__editable {
+  text-wrap: pretty;
 }
 
 /* The editable tracks visible words with data-blank, including IME preedit.
@@ -929,8 +987,9 @@
   opacity: 0.7;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-skip-ink: auto;
   text-decoration-thickness: max(1px, 0.05em);
-  text-underline-offset: 0.2em;
+  text-underline-offset: 0.24em;
   transition: text-decoration-color var(--t-fast) var(--e-out);
 }
 
@@ -941,48 +1000,35 @@
 }
 
 .block__editable code {
-  padding: 0.12em 0.34em;
+  margin-inline: 0.14em;
+  padding: 0.12em 0.36em;
   border-radius: var(--r-xs);
   background: var(--code-bg);
   color: var(--code-ink);
   font-family: var(--heinote-font-code);
-  font-size: 0.88em;
+  font-size: 0.875em;
   line-height: 1.4;
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
 }
 
-/* Document headings: 30px, 24px, 20px, 18px and 16px semibold. */
+/* Document headings: 28px (700), 24px, 20px, 18px and 16px (600). */
 h1.block__editable {
-  font-size: calc(var(--read) * 1.875);
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: var(--h-size);
+  font-weight: 700;
+  line-height: var(--h-lead);
   letter-spacing: normal;
 }
 
-h2.block__editable {
-  font-size: calc(var(--read) * 1.5);
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: normal;
-}
-
-h3.block__editable {
-  font-size: calc(var(--read) * 1.25);
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: normal;
-}
-
-h4.block__editable {
-  font-size: calc(var(--read) * 1.125);
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: normal;
-}
-
+h2.block__editable,
+h3.block__editable,
+h4.block__editable,
 h5.block__editable {
-  font-size: var(--read);
+  font-size: var(--h-size);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: var(--h-lead);
   letter-spacing: normal;
 }
 
@@ -1005,6 +1051,7 @@ h5.block__editable {
   justify-content: flex-end;
   padding-right: 5px;
   font-size: calc(var(--read) * 0.94);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
 
@@ -1053,16 +1100,21 @@ h5.block__editable {
   padding-left: 0;
 }
 
+.block--quote:not([data-color]) > .block__content {
+  color: var(--ink-2);
+}
+
 .block--quote .block__editable {
-  padding-left: 14px;
-  border-left: 3px solid currentColor;
+  padding: 1px 0 1px 15px;
+  border-left: 3px solid color-mix(in srgb, currentColor 32%, transparent);
   font-size: var(--read);
 }
 
 .block--callout > .block__content {
+  gap: 6px;
   padding: 14px 14px 14px 12px;
   border-radius: var(--r-sm);
-  margin: 4px 0;
+  margin: 6px 0;
   background: var(--callout-bg);
 }
 
@@ -1070,6 +1122,7 @@ h5.block__editable {
   display: grid;
   width: 24px;
   height: 24px;
+  margin-top: calc((var(--read) * var(--lead) - 24px) / 2);
   flex: none;
   place-items: center;
   border-radius: var(--r-xs);
@@ -1083,7 +1136,7 @@ h5.block__editable {
 }
 
 .block--divider > .block__content {
-  padding: 10px 2px;
+  padding: 14px 2px;
 }
 
 /* A rule is a pause, not a border: Notion draws it in the faintest hairline,
@@ -1098,7 +1151,7 @@ h5.block__editable {
 
 .block--code > .block__content {
   padding: 0;
-  margin: 4px 0;
+  margin: 6px 0;
 }
 
 .block__code {
@@ -1115,8 +1168,13 @@ pre.block__editable {
   overflow-x: auto;
   font-family: var(--heinote-font-code);
   font-size: 13.5px;
-  line-height: 1.5;
+  line-height: 1.6;
+  line-break: auto;
   tab-size: 2;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+  text-wrap: wrap;
 }
 
 /* highlight.js names every token with a class; these are Prism's groupings,
@@ -1330,26 +1388,23 @@ pre.block__editable {
 
 /* A table's pair is level with its first row. */
 .block--table > .block__content > .block__add {
-  top: calc(2px + (var(--read) * 0.875 * 1.5 + 15px) / 2 - 12px);
+  top: calc(2px + (var(--read) * 0.875 * 1.6 + 17px) / 2 - 12px);
   height: 24px;
 }
 
 .block--table > .block__content > .block__handle {
-  top: calc(2px + (var(--read) * 0.875 * 1.5 + 15px) / 2 - 12px);
+  top: calc(2px + (var(--read) * 0.875 * 1.6 + 17px) / 2 - 12px);
 }
 
 /* A heading's pair is beside its first line, not up in the room it keeps
    above. */
-.block--heading1 > .block__content > .block__add { top: calc(var(--read) * 1.5 + (var(--read) * 1.875 * 1.3 - 22px) / 2); }
-.block--heading2 > .block__content > .block__add { top: calc(var(--read) * 1.2 + (var(--read) * 1.5 * 1.3 - 22px) / 2); }
-.block--heading3 > .block__content > .block__add { top: calc(var(--read) * 0.95 + (var(--read) * 1.25 * 1.3 - 22px) / 2); }
-.block--heading4 > .block__content > .block__add { top: calc(var(--read) * 0.75 + (var(--read) * 1.125 * 1.35 - 22px) / 2); }
-.block--heading5 > .block__content > .block__add { top: calc(var(--read) * 0.55 + (var(--read) * 1.4 - 22px) / 2); }
-.block--heading1 > .block__content > .block__handle { top: calc(var(--read) * 1.5 + (var(--read) * 1.875 * 1.3 - 24px) / 2); }
-.block--heading2 > .block__content > .block__handle { top: calc(var(--read) * 1.2 + (var(--read) * 1.5 * 1.3 - 24px) / 2); }
-.block--heading3 > .block__content > .block__handle { top: calc(var(--read) * 0.95 + (var(--read) * 1.25 * 1.3 - 24px) / 2); }
-.block--heading4 > .block__content > .block__handle { top: calc(var(--read) * 0.75 + (var(--read) * 1.125 * 1.35 - 24px) / 2); }
-.block--heading5 > .block__content > .block__handle { top: calc(var(--read) * 0.55 + (var(--read) * 1.4 - 24px) / 2); }
+:is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) > .block__content > .block__add {
+  top: calc(var(--h-top) + (var(--h-size) * var(--h-lead) - 22px) / 2);
+}
+
+:is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) > .block__content > .block__handle {
+  top: calc(var(--h-top) + (var(--h-size) * var(--h-lead) - 24px) / 2);
+}
 
 .block.is-link-line > .block__content > :is(.block__add, .block__handle) {
   top: 50%;
@@ -1590,9 +1645,9 @@ pre.block__editable {
 .block--file .block__editable {
   width: 100%;
   padding-top: 6px;
-  color: var(--ink-2);
-  font-size: 14px;
-  line-height: 1.45;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 
 .block--file.is-empty .block__editable:not(:focus) {
@@ -2285,22 +2340,28 @@ pre.block__editable {
 }
 
 .stbl__text.title-field {
-  min-height: calc(1.5em + 14px);
-  padding: 7px 9px;
+  min-height: calc(1.6em + 16px);
+  padding: 8px 10px;
   color: var(--ink);
   font-family: var(--font-page, var(--heinote-font-body));
   /* Notion's cells read a step smaller than the page: 14px beside 16px. */
   font-size: calc(var(--read) * 0.875);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .stbl__text code {
-  padding: 0.12em 0.34em;
+  margin-inline: 0.14em;
+  padding: 0.12em 0.36em;
   border-radius: var(--r-xs);
   background: var(--code-bg);
   color: var(--code-ink);
   font-family: var(--heinote-font-code);
-  font-size: 0.88em;
+  font-size: 0.875em;
+  line-height: 1.4;
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
 }
 
 /* The cell being typed in wears Notion's blue ring. */
@@ -3011,7 +3072,43 @@ pre.block__editable {
   background: var(--tone-bg);
 }
 
+@container page (max-width: 520px) {
+  .doc {
+    --head-top: 36px;
+    --lead: 1.7;
+    --block-gap: 4px;
+  }
+
+  .doc:has(.blocks.is-read-only) {
+    --head-top: 20px;
+  }
+
+  .doc__title {
+    margin-bottom: 16px;
+    font-size: 26px;
+    line-height: 1.3;
+  }
+
+  .doc .block--heading1 { --h-top: calc(var(--read) * 1.5);   --h-bottom: 4px; --h-size: calc(var(--read) * 1.375);  --h-lead: 1.35; }
+  .doc .block--heading2 { --h-top: calc(var(--read) * 1.25);  --h-bottom: 4px; --h-size: calc(var(--read) * 1.25);   --h-lead: 1.38; }
+  .doc .block--heading3 { --h-top: var(--read);               --h-bottom: 3px; --h-size: calc(var(--read) * 1.125);  --h-lead: 1.4; }
+  .doc .block--heading4 { --h-top: calc(var(--read) * 0.875); --h-bottom: 3px; --h-size: calc(var(--read) * 1.0625); --h-lead: 1.45; }
+  .doc .block--heading5 { --h-top: calc(var(--read) * 0.75);  --h-bottom: 3px; --h-size: var(--read);                --h-lead: 1.5; }
+
+  .doc .page-frame[data-head-kind="heading1"] { --head-center: calc(var(--read) * 1.5 + var(--read) * 1.375 * 1.35 / 2); }
+  .doc .page-frame[data-head-kind="heading2"] { --head-center: calc(var(--read) * 1.25 + var(--read) * 1.25 * 1.38 / 2); }
+  .doc .page-frame[data-head-kind="heading3"] { --head-center: calc(var(--read) + var(--read) * 1.125 * 1.4 / 2); }
+  .doc .page-frame[data-head-kind="heading4"] { --head-center: calc(var(--read) * 0.875 + var(--read) * 1.0625 * 1.45 / 2); }
+  .doc .page-frame[data-head-kind="heading5"] { --head-center: calc(var(--read) * 0.75 + var(--read) * 1.5 / 2); }
+}
+
 @media (max-width: 559.98px) {
+  :is(.app-shell--mobile, .public-reader) :is(.doc, .history-banner) {
+    --gutter: 20px;
+    --gutter-start: 20px;
+    --gutter-end: 20px;
+  }
+
   .stbl__scroll {
     margin-inline: 0;
     padding-inline: 4px;
@@ -3026,6 +3123,14 @@ pre.block__editable {
   .block__code {
     min-width: 0;
     max-inline-size: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  :is(.app-shell--mobile, .public-reader) :is(.doc, .history-banner) {
+    --gutter: 16px;
+    --gutter-start: 16px;
+    --gutter-end: 16px;
   }
 }
 
@@ -3128,6 +3233,14 @@ button.block__equation.is-empty:hover {
 .math-fallback {
   font-family: var(--heinote-font-code, monospace);
   font-size: 0.9em;
+}
+
+.katex,
+.math-fallback {
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
 }
 
 .math-view.is-error .katex-error {
