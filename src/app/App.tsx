@@ -24,6 +24,7 @@ import { useWorkspace } from "./workspace-context";
 import { linkedPageId } from "../features/editor/mentions";
 import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store";
 import { WorkspacePane } from "./WorkspacePane";
+import { consumePendingShare } from "../platform/pwa";
 
 /* Sharing, page history, the graph, databases, apps, settings and the admin
    console are loaded the first time they are opened. */
@@ -35,7 +36,7 @@ const MemoStream = lazy(() => import("../features/memos/MemoStream").then((modul
 
 export function App() {
   const {
-    selectedPageId, tabLayout, loading, error, preferences, activeSpace, createPage, selectPage, openLocatedPage, closeTab, setSplitRatio, setPreference, graphOpen, deletePage, saveNow,
+    selectedPageId, tabLayout, loading, error, preferences, activeSpace, switchSpace, createPage, selectPage, openLocatedPage, closeTab, setSplitRatio, setPreference, graphOpen, closeGraph, deletePage, saveNow,
   } = useWorkspace();
   const store = useWorkspaceStore();
   const { user, githubOutcome, clearGithubOutcome } = useSession();
@@ -57,6 +58,8 @@ export function App() {
     accountSettingsNotice,
     openAccountSettings,
     closeAccountSettings,
+    focusMemoComposer,
+    setPendingMemoShare,
     importJobs,
     selectedImportId,
     selectImport,
@@ -282,6 +285,61 @@ export function App() {
     else here.searchParams.delete("page");
     if (here.href !== window.location.href) window.history.replaceState(window.history.state, "", here);
   }, [loading, selectedPageId]);
+
+  /* UC-72: handle PWA launcher shortcuts (?action=memo|new) and Web Share Target (?action=share) once ready. */
+  const handledPwaAction = useRef(false);
+  useEffect(() => {
+    if (loading || handledPwaAction.current) return;
+    const here = new URL(window.location.href);
+    const action = here.searchParams.get("action");
+    if (!action) return;
+    handledPwaAction.current = true;
+
+    const cleanActionUrl = () => {
+      const cleaned = new URL(window.location.href);
+      cleaned.searchParams.delete("action");
+      cleaned.searchParams.delete("title");
+      cleaned.searchParams.delete("text");
+      cleaned.searchParams.delete("url");
+      if (cleaned.href !== window.location.href) {
+        window.history.replaceState(window.history.state, "", cleaned);
+      }
+    };
+
+    if (action === "memo") {
+      setAdminOpen(false);
+      closeGraph();
+      if (activeSpace?.knowledgeBase) switchSpace("personal");
+      setPreference("sidebar_view", "memos");
+      focusMemoComposer();
+      cleanActionUrl();
+      return;
+    }
+
+    if (action === "new") {
+      setAdminOpen(false);
+      closeGraph();
+      if (activeSpace?.knowledgeBase) switchSpace("personal");
+      setPreference("sidebar_view", "files");
+      createPage(null, "document");
+      cleanActionUrl();
+      return;
+    }
+
+    if (action === "share") {
+      const snapshotParams = new URLSearchParams(here.search);
+      cleanActionUrl();
+      void consumePendingShare(snapshotParams).then((payload) => {
+        if (!payload) return;
+        setAdminOpen(false);
+        closeGraph();
+        if (activeSpace?.knowledgeBase) switchSpace("personal");
+        setPreference("sidebar_view", "memos");
+        setPendingMemoShare(payload);
+        focusMemoComposer();
+      });
+    }
+  }, [activeSpace, closeGraph, createPage, focusMemoComposer, loading, setAdminOpen, setPendingMemoShare, setPreference, switchSpace]);
 
   /* A peeked row's history belongs to the row as a page: opening it selects
      the row, and the page-change cleanup below then opens it — doing it in

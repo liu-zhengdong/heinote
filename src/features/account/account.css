@@ -16,7 +16,7 @@
   width: 100%;
   height: 100dvh;
   overflow: auto;
-  padding: 32px 20px;
+  padding: max(32px, calc(16px + env(safe-area-inset-top, 0px))) max(20px, env(safe-area-inset-right, 0px)) max(32px, calc(16px + env(safe-area-inset-bottom, 0px))) max(20px, env(safe-area-inset-left, 0px));
   background: var(--sidebar);
 }
 .account-gate__card {

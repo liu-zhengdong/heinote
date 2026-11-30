@@ -274,6 +274,8 @@ export function PublicWorkspaceHost({
     bumpMemoRefresh: () => {},
     memoFocusNonce: 0,
     focusMemoComposer: () => {},
+    pendingMemoShare: null,
+    setPendingMemoShare: () => {},
     sharePageId: null,
     requestShare: () => {},
     closeShare: () => {},

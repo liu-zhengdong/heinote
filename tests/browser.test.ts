@@ -65,7 +65,7 @@ test("register, edit, reload, publish, use Agent token, and logout through the r
   const publicUrl = new URL((await link.getAttribute("href"))!, server.url).href;
   const guest = await browser.newContext(); const reader = await guest.newPage();
   await reader.goto(publicUrl);
-  await expect(reader.getByRole("heading", { name: "协作笔记", exact: true })).toBeVisible();
+  await expect(reader.locator(".doc__title")).toHaveText("协作笔记");
   await expect(reader.getByText("这是通过浏览器保存的正文。", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /^撤销公开链接/ }).click();
   await page.getByRole("button", { name: /^确认撤销公开链接/ }).click();

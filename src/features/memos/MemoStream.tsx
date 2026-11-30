@@ -23,6 +23,8 @@ import {
 import { useUi, type MemoQuickFilter } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
+import { useSession } from "../account/AuthGate";
+import { formatSharedText, isNetworkError } from "../../platform/pwa";
 import { Modal } from "../../components/Modal";
 import { BLOCK_ORDER_STEP, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
@@ -158,7 +160,8 @@ function appendBlockKindToTree(tree: BlockTree, kind: "todo", extra?: Partial<Bl
 }
 
 export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement | null) => void }) {
-  const { selectPage, setPreference, openLocatedPage, spaces } = useWorkspace();
+  const { selectPage, setPreference, openLocatedPage, spaces, createPage, applyBlockMutations } = useWorkspace();
+  const { offlineSession } = useSession();
   const {
     memoQuickFilter,
     setMemoQuickFilter,
@@ -168,6 +171,8 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     memoRefreshNonce,
     bumpMemoRefresh,
     memoFocusNonce,
+    pendingMemoShare,
+    setPendingMemoShare,
     toast,
   } = useUi();
 
@@ -195,6 +200,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   composerTreeRef.current = composerTree;
   const [submitting, setSubmitting] = useState(false);
   const [composerShake, setComposerShake] = useState(false);
+  const [offlineShareHint, setOfflineShareHint] = useState<{ title: string } | null>(null);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const composerWrapRef = useRef<HTMLElement | null>(null);
@@ -261,10 +267,11 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
         if (controller.signal.aborted) return;
         loadedOnceRef.current = true;
         setLoading(false);
+        if (offlineSession || isNetworkError(reason)) return;
         toast(reason instanceof Error ? reason.message : "加载闪念失败。", "error");
       });
     return () => controller.abort();
-  }, [memoQuickFilter, memoTagFilter, streamQuery, toast]);
+  }, [memoQuickFilter, memoTagFilter, offlineSession, streamQuery, toast]);
 
   useEffect(() => loadStream(memoTarget?.memoId), [loadStream, memoRefreshNonce, memoTarget?.memoId]);
 
@@ -283,6 +290,30 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     surfaceRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     focusComposerBlock();
   }, [focusComposerBlock, memoFocusNonce]);
+
+  useEffect(() => {
+    if (!pendingMemoShare) return;
+    const payload = pendingMemoShare;
+    setPendingMemoShare(null);
+    const sharedText = formatSharedText(payload);
+    if (sharedText) {
+      const res = appendInlineToLastBlock(composerTreeRef.current, [{ text: sharedText }]);
+      composerTreeRef.current = res.tree;
+      setComposerTree(res.tree);
+      focusComposerBlock(res.focusId);
+    }
+    const online = !offlineSession && (typeof navigator === "undefined" || navigator.onLine !== false);
+    if (payload.files.length > 0 && online) {
+      const files = payload.files.map((item) => new File([item.blob], item.name, { type: item.type }));
+      void handleUploadFiles(files);
+    } else if (payload.files.length > 0 && !online) {
+      toast("当前处于离线状态，图片暂未上传；可先保存文字草稿", "info");
+    }
+    if (!online) {
+      setOfflineShareHint({ title: payload.title.trim() || "离线分享" });
+    }
+    surfaceRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [focusComposerBlock, offlineSession, pendingMemoShare, setPendingMemoShare, toast]);
 
   useEffect(() => {
     if (!memoTarget) return;
@@ -373,6 +404,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       const created = await createMemo({ blockTree: latest }) as MemoDto;
       setComposerTree(freshBlankTree());
       setComposerEpoch((epoch) => epoch + 1);
+      setOfflineShareHint(null);
       setTagPickerOpen(false);
       setMentionPickerOpen(false);
       setFlashMemoId(created.id);
@@ -384,6 +416,30 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       setSubmitting(false);
     }
   }, [bumpMemoRefresh, submitting, toast]);
+
+  const saveShareAsOfflineNote = useCallback(() => {
+    const latest = composerTreeRef.current;
+    if (!hasTreeContent(latest)) return;
+    const pageTitle = offlineShareHint?.title || "离线分享";
+    const pageId = createPage(null, "document", { title: pageTitle });
+    if (!pageId) return;
+    const blocks = orderedBlocks(latest, null).filter((block) => (
+      block.kind === "divider"
+      || (block.kind === "file" && Boolean(block.file))
+      || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
+    ));
+    if (blocks.length > 0) {
+      applyBlockMutations(pageId, blocks.map((block, index) => ({
+        action: "put" as const,
+        block: { ...block, order: (index + 1) * BLOCK_ORDER_STEP },
+      })));
+    }
+    setComposerTree(freshBlankTree());
+    setComposerEpoch((epoch) => epoch + 1);
+    setOfflineShareHint(null);
+    setPreference("sidebar_view", "files");
+    toast("已保存为离线笔记，联网后将自动同步", "info");
+  }, [applyBlockMutations, createPage, offlineShareHint?.title, setPreference, toast]);
 
   const handleComposerShortcut = useCallback((event: ReactKeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -771,6 +827,16 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                 </button>
               </div>
               <div className="memo-composer__submit">
+                {offlineShareHint ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={saveShareAsOfflineNote}
+                  >
+                    存为离线笔记
+                  </button>
+                ) : null}
                 <kbd className="memo-kbd" aria-hidden="true">⌘↵</kbd>
                 <button
                   type="button"

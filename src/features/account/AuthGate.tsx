@@ -5,6 +5,14 @@ import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, errorMessage } from "./api";
 import "./account.css";
 import { clearPrefetchedSpaces, prefetchSpaces } from "../../platform/http";
+import {
+  clearCachedSpaces,
+  clearOfflineSession,
+  clearPendingShare,
+  isNetworkError,
+  readOfflineSession,
+  writeOfflineSession,
+} from "../../platform/pwa";
 import { AgentAuthRequest } from "./AgentAuthRequest";
 import { OAuthAuthorize } from "./OAuthAuthorize";
 import { GithubMark, GithubSignupChoice } from "./Github";
@@ -13,6 +21,7 @@ export type SessionUser = Person & { siteRole: "admin" | "user" };
 interface SessionResponse { user: SessionUser | null; registrationOpen: boolean; githubEnabled?: boolean }
 interface SessionContextValue {
   user: SessionUser | null;
+  offlineSession: boolean;
   githubOutcome: GithubResult | null;
   clearGithubOutcome(): void;
   refresh(): Promise<void>;
@@ -42,6 +51,7 @@ export function useSession(): SessionContextValue {
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionResponse | null>(null);
+  const [offlineSession, setOfflineSession] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -92,25 +102,56 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const id = ++requestId.current;
     const initial = pendingInitialSession;
     pendingInitialSession = null;
-    const next = await (initial ?? api<SessionResponse>("/api/session"));
-    if (id !== requestId.current) return;
-    if (identity.current && next.user?.id !== identity.current) {
-      window.location.reload();
-      return;
+    try {
+      const next = await (initial ?? api<SessionResponse>("/api/session"));
+      if (id !== requestId.current) return;
+      if (next.user) writeOfflineSession(next.user);
+      else clearOfflineSession();
+      if (identity.current && next.user?.id !== identity.current) {
+        window.location.reload();
+        return;
+      }
+      identity.current = next.user?.id ?? null;
+      setOfflineSession(false);
+      setSession(next);
+    } catch (reason) {
+      if (id !== requestId.current) return;
+      if (isNetworkError(reason)) {
+        const cached = readOfflineSession();
+        if (cached) {
+          if (identity.current && cached.id !== identity.current) {
+            window.location.reload();
+            return;
+          }
+          identity.current = cached.id;
+          setOfflineSession(true);
+          setSession({ user: cached, registrationOpen: false });
+          return;
+        }
+      }
+      throw reason;
     }
-    identity.current = next.user?.id ?? null;
-    setSession(next);
   }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try { await refresh(); }
-    catch (reason) { setError(errorMessage(reason)); }
+    catch (reason) {
+      setError(isNetworkError(reason) ? "当前处于离线状态，请联网后登录" : errorMessage(reason));
+    }
     finally { setLoading(false); }
   }, [refresh]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!offlineSession) return;
+    const revalidate = () => {
+      void refresh().catch(() => undefined);
+    };
+    window.addEventListener("online", revalidate);
+    return () => window.removeEventListener("online", revalidate);
+  }, [offlineSession, refresh]);
   useEffect(() => {
     if (loading || !session || session.user) return;
     const win = window as Window & {
@@ -138,7 +179,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const userId = identity.current || undefined;
     clearPrefetchedSpaces();
-    await api("/api/auth/logout", { method: "POST" });
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch (reason) {
+      if (!isNetworkError(reason)) throw reason;
+    }
+    clearOfflineSession();
+    clearCachedSpaces(userId);
+    setOfflineSession(false);
+    await clearPendingShare().catch(() => undefined);
     await import("../../platform/mirror").then((mirror) => mirror.clearUserMirror(userId)).catch(() => undefined);
     ++requestId.current;
     // A new page clears the previous account's module-level write queues.
@@ -147,8 +196,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const clearGithubOutcome = useCallback(() => setGithubOutcome(null), []);
   const value = useMemo<SessionContextValue>(() => (
-    { user: session?.user ?? null, githubOutcome, clearGithubOutcome, refresh, logout }
-  ), [session?.user, githubOutcome, clearGithubOutcome, refresh, logout]);
+    { user: session?.user ?? null, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout }
+  ), [session?.user, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout]);
   const registering = mode === "register" && Boolean(session?.registrationOpen);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -166,6 +215,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (!next.user) throw new Error("登录未完成，请重试");
       ++requestId.current;
       identity.current = next.user.id;
+      writeOfflineSession(next.user);
+      setOfflineSession(false);
       prefetchSpaces(next.user.id);
       setSession(next);
       setPassword("");
@@ -205,6 +256,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (reply?.user) {
         ++requestId.current;
         identity.current = reply.user.id;
+        writeOfflineSession(reply.user);
+        setOfflineSession(false);
         prefetchSpaces(reply.user.id);
         setSession((previous) => ({
           user: reply.user!,

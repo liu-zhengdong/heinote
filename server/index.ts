@@ -3,7 +3,7 @@ import compression from "compression";
 import { scrypt, timingSafeEqual, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -150,7 +150,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
         || req.path === "/mcp"
         || req.path === "/oauth/register"
         || req.path === "/oauth/token"
-        || req.path === "/oauth/revoke";
+        || req.path === "/oauth/revoke"
+        || req.path === "/share-target";
       if (!crossSiteApi && ((origin && origin !== expected) || req.get("sec-fetch-site") === "cross-site")) return next(new HttpError(403, "请求来源无效。"));
     }
     next();
@@ -947,13 +948,51 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const mcpOAuth = attachMcpOAuth(app, { store, sessionUser, publicUrl, cimdFetcher: options.cimdFetcher });
   attachMcp(app, { store, authenticateMcp: mcpOAuth.authenticateMcp, packageMeta });
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "接口不存在。", "not_found")));
+
+  const redirectShareTarget = (source: Record<string, unknown>, res: Response) => {
+    const params = new URLSearchParams({ action: "share" });
+    const limits: Record<string, number> = { title: 300, text: 4000, url: 1500 };
+    for (const [key, max] of Object.entries(limits)) {
+      const value = typeof source[key] === "string" ? source[key].trim().slice(0, max) : "";
+      if (value) params.set(key, value);
+    }
+    res.redirect(303, `/?${params.toString()}`);
+  };
+  app.get("/share-target", (req, res) => redirectShareTarget(req.query as Record<string, unknown>, res));
+  app.post("/share-target", express.urlencoded({ extended: false, limit: "64kb" }), (req, res) => {
+    const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+    redirectShareTarget(body, res);
+  });
+
+  const serverDir = dirname(fileURLToPath(import.meta.url));
+  const publicDir = resolve(serverDir, "../public");
+  const attachPwaMetadataRoutes = (primaryDir: string) => {
+    const resolveAsset = (file: string) => {
+      const primary = resolve(primaryDir, file);
+      return existsSync(primary) ? primary : resolve(publicDir, file);
+    };
+    app.get("/sw.js", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Service-Worker-Allowed", "/");
+      res.sendFile(resolveAsset("sw.js"));
+    });
+    app.get("/manifest.webmanifest", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+      res.sendFile(resolveAsset("manifest.webmanifest"));
+    });
+  };
+
   let vite: { close(): Promise<void> } | undefined;
   if (options.dev) {
+    attachPwaMetadataRoutes(publicDir);
     const { createServer } = await import("vite");
     const server = await createServer({ server: { middlewareMode: true }, appType: "spa" });
     vite = server; app.use(server.middlewares);
   } else if (options.serveStatic !== false) {
-    const root = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
+    const root = resolve(serverDir, "../dist");
+    attachPwaMetadataRoutes(root);
     app.use("/assets", express.static(resolve(root, "assets"), { index: false, maxAge: "1y", immutable: true }));
     app.use(express.static(root, { index: false, maxAge: "1d" }));
     app.get("/{*path}", (_req, res) => {

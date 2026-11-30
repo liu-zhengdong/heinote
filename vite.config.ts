@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -20,9 +22,107 @@ function browserSchema(): Plugin {
   };
 }
 
+function heinotePwaSw(): Plugin {
+  const root = dirname(fileURLToPath(import.meta.url));
+  return {
+    name: "heinote-pwa-sw",
+    apply: "build",
+    closeBundle() {
+      const distDir = resolve(root, "dist");
+      const swPath = resolve(distDir, "sw.js");
+      if (!existsSync(swPath)) return;
+
+      const indexHtmlPath = resolve(distDir, "index.html");
+      const indexHtml = existsSync(indexHtmlPath) ? readFileSync(indexHtmlPath, "utf8") : "";
+
+      const assetsDir = resolve(distDir, "assets");
+      const allAssetNames = existsSync(assetsDir)
+        ? readdirSync(assetsDir).filter((name) => name.endsWith(".js") || name.endsWith(".css")).sort()
+        : [];
+
+      // Collect entry assets from index.html plus core workspace/auth/memo/settings
+      // chunks and their static ES imports so offline cold-start has the full shell
+      // without precaching ~80 lazy highlight.js language grammar chunks.
+      const corePrefixes = [
+        "app-",
+        "AuthGate-",
+        "WorkspaceShell-",
+        "MemoStream-",
+        "AccountSettings-",
+        "DatabasePage-",
+        "DatabaseView-",
+        "SidePeek-",
+        "database-",
+        "properties-",
+        "select-",
+        "code-highlight-",
+        "standalone-",
+        "ui-context-",
+        "live-",
+        "mirror-",
+        "pwa-",
+      ];
+      const seedAssets = new Set<string>();
+      for (const match of indexHtml.matchAll(/\/assets\/([^"'\s>]+)/g)) {
+        if (match[1]) seedAssets.add(match[1]);
+      }
+      for (const name of allAssetNames) {
+        if (corePrefixes.some((prefix) => name.startsWith(prefix))) {
+          seedAssets.add(name);
+        }
+      }
+      const precacheAssets = new Set<string>(seedAssets);
+      const queue = [...seedAssets].filter((name) => name.endsWith(".js"));
+      while (queue.length > 0) {
+        const current = queue.pop()!;
+        const filePath = resolve(assetsDir, current);
+        if (!existsSync(filePath)) continue;
+        const code = readFileSync(filePath, "utf8");
+        // Static imports in Vite/Rolldown output use `from"./..."` or `import"./..."` (without `(`).
+        for (const match of code.matchAll(/(?:from|import)\s*["']\.\/([^"']+\.(?:js|css))["']/g)) {
+          const dep = match[1];
+          if (dep && !precacheAssets.has(dep)) {
+            precacheAssets.add(dep);
+            if (dep.endsWith(".js")) queue.push(dep);
+          }
+        }
+      }
+
+      const brandFiles = [
+        "/brand/heinote-icon-64.png",
+        "/brand/heinote-icon-192.png",
+        "/brand/favicon.ico",
+      ];
+      const precacheUrls = [
+        ...[...precacheAssets].sort().map((name) => `/assets/${name}`),
+        ...brandFiles,
+      ];
+
+      const pkgPath = resolve(root, "package.json");
+      const pkgVersion = existsSync(pkgPath)
+        ? (JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string }).version ?? ""
+        : "";
+      const hash = createHash("sha256")
+        .update(pkgVersion)
+        .update("\0")
+        .update(indexHtml)
+        .update("\0")
+        .update(JSON.stringify(allAssetNames))
+        .digest("hex")
+        .slice(0, 10);
+      const cacheName = `heinote-shell-${hash}`;
+
+      const swSource = readFileSync(swPath, "utf8")
+        .replace(`"__HEINOTE_CACHE_NAME__"`, JSON.stringify(cacheName))
+        .replace(`["__HEINOTE_PRECACHE_URLS__"]`, JSON.stringify(precacheUrls));
+      writeFileSync(swPath, swSource, "utf8");
+    },
+  };
+}
+
 export default defineConfig({
   base: "/",
-  plugins: [browserSchema(), react()],
+  plugins: [browserSchema(), react(), heinotePwaSw()],
   build: {
     rollupOptions: { input: { app: "index.html", select: "components/select.html" } },
   },

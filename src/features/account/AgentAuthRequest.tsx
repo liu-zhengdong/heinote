@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AgentMark } from "../../components/AgentMark";
+import { syncThemeColor } from "../../platform/pwa";
 import { api, errorMessage } from "./api";
 import { useSession } from "./AuthGate";
 
@@ -38,7 +39,9 @@ export function useStandaloneTheme(): void {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     let mode = "system";
     const apply = () => {
-      root.dataset.theme = mode === "light" || mode === "dark" ? mode : (query.matches ? "dark" : "light");
+      const resolved = mode === "light" || mode === "dark" ? mode : (query.matches ? "dark" : "light");
+      root.dataset.theme = resolved;
+      syncThemeColor(resolved);
     };
     query.addEventListener("change", apply);
     let alive = true;

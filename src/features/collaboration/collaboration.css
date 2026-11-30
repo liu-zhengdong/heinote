@@ -82,6 +82,28 @@
 .sync-indicator__spin { animation: sync-spin 1.2s linear infinite; }
 @keyframes sync-spin { to { transform: rotate(360deg); } }
 
+.pwa-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 30px; padding: 0 11px; border-radius: 15px;
+  background: var(--paper); color: var(--ink-2);
+  box-shadow: var(--shadow-menu);
+  font-family: var(--heinote-font-body); font-size: 12px; font-weight: 500;
+}
+.pwa-pill--offline svg { color: var(--yellow); flex: none; }
+.pwa-pill--update svg { color: var(--blue); flex: none; }
+.pwa-pill__action {
+  padding: 2px 6px; border-radius: 999px;
+  color: var(--blue); font-size: 12px; font-weight: 550;
+}
+.pwa-pill__action:hover:not(:disabled) { background: var(--blue-tint); }
+.pwa-pill__action:disabled { opacity: .55; cursor: default; }
+.pwa-pill__close {
+  display: inline-grid; place-items: center;
+  width: 20px; height: 20px; margin-right: -4px; border-radius: 50%;
+  color: var(--ink-3);
+}
+.pwa-pill__close:hover { background: var(--fill-hover); color: var(--ink); }
+
 @media (max-width: 600px) {
   .corner-stack { right: 12px; bottom: var(--mobile-bottom-offset, 12px); }
   .save-recovery-scrim { padding: 12px; }
