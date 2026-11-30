@@ -43,7 +43,16 @@ export function historyParts(version: PageVersion): Array<{ id: string; value: H
   const generation = generationOf(payload);
   const parts = pieces.map((piece, part) => ({
     id: historyId(version.page_id, version.id, part),
-    value: { page: version.page_id, version: version.id, generation, created_at: version.created_at, part, parts: pieces.length, payload: piece },
+    value: {
+      page: version.page_id,
+      version: version.id,
+      generation,
+      created_at: version.created_at,
+      part,
+      parts: pieces.length,
+      payload: piece,
+      ...(version.pinned ? { pinned: true } : {}),
+    },
   }));
   parted.set(version, parts);
   return parts;

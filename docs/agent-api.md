@@ -35,6 +35,7 @@ Authorization: Bearer notes_...
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
 | POST | `/pages/:id/operations` | 幂等结构化修改 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
+| DELETE | `/pages/:id/versions/:versionId` | 删除手动保存的固定版本 |
 | GET | `/pages/:id/events` | 读取页面活动事件时间线 |
 | POST | `/pages/:id/checkpoint` | 保存检查点 |
 | DELETE | `/pages/:id/versions/:versionId` | 删除手动保存的固定版本 |
@@ -581,10 +582,20 @@ Linked view 以页面链接 mention 的字段表达：`expanded: true` 就地展
 POST /api/v1/pages/:id/checkpoint
 Content-Type: application/json
 
-{"summary":"批量修改前"}
+{"summary":"批量修改前","pinned":true}
 ```
 
-返回 `PageVersion`，包含 `id`、`page_id`、作者、时间、摘要和完整快照。版本列表返回同样的对象数组。
+- 默认保存自动检查点（`pinned` 为 false/省略），自动检查点按单页最多 20 条、30 天、10 MiB 滚动清理。
+- 传入 `"pinned": true` 时保存为手动固定版本（名称 `summary` 留空默认为 `"手动保存"`），**不参与自动淘汰与合并**，单页最多保留 10 个固定版本；超过 10 个返回 `409`（`code: "pinned_limit_reached"`），需先删除旧固定版本。
+- 返回 `PageVersion`，包含 `id`、`page_id`、作者、时间、摘要、`pinned`（仅固定版本为 `true`）和完整快照。版本列表返回同样的对象数组。
+
+删除手动保存的固定版本：
+
+```http
+DELETE /api/v1/pages/:id/versions/:versionId
+```
+
+仅允许删除 `pinned: true` 的手动保存版本（自动检查点返回 `400` `not_pinned`）。权限规则：个人空间由所有者删除；共享空间与团队知识库中仅允许**版本保存者本人**或**空间管理员（`owner` / `admin`）**删除，其他编辑者或只读成员返回 `403`。成功返回 `{"deleted":true,"id":"版本 ID"}`。
 
 恢复版本：
 

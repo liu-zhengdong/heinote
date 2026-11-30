@@ -1230,7 +1230,15 @@ export function heinoteCommands(host: () => CommandHost | null): HeiNoteCommands
     async checkpointPage(input) {
       const h = await opened();
       const page = writablePage(h, input.page_id);
-      const summaryText = input.summary?.trim() || "Checkpoint";
+      const summaryText = input.summary?.trim() || (input.pinned ? "手动保存" : "Checkpoint");
+      if (input.pinned) {
+        try {
+          const saved = await h.workspace.savePinnedVersion(page.id, summaryText);
+          return { page_id: page.id, version_id: saved.id };
+        } catch (error) {
+          refuse("pinned_limit_reached", error instanceof Error ? error.message : "无法保存固定版本。");
+        }
+      }
       return change(h, () => {
         if (!h.workspace.checkpointPage(page.id, summaryText)) refuse("too_large", `${describe(page)} is too large for a checkpoint: its history keeps at most 10 MiB.`);
         const newest = versionList(h.document.state.versions[page.id]).at(-1);

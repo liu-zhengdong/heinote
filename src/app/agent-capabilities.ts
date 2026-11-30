@@ -128,6 +128,17 @@ export const WORKSPACE_CAPABILITIES = {
     apis: ["POST /api/v1/pages/:id/checkpoint"],
     cli: ["checkpoint"],
   },
+  savePinnedVersion: {
+    status: "exposed",
+    apis: ["POST /api/v1/pages/:id/checkpoint"],
+    cli: ["checkpoint"],
+  },
+  deleteVersion: {
+    status: "exposed",
+    apis: ["DELETE /api/v1/pages/:id/versions/:versionId"],
+    cli: ["version-delete"],
+  },
+  canDeleteVersion: { status: "ui_only", reason: "Client UI permission guard" },
   restoreVersion: {
     status: "exposed",
     apis: ["POST /api/v1/pages/:id/restore"],
@@ -220,6 +231,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/pages/:id/operations": { cli: "ops", mcp: "edit_page", docPath: "/pages/:id/operations" },
   "POST /api/v1/pages/:id/enable": { cli: "enable", docPath: "/pages/:id/enable" },
   "GET /api/v1/pages/:id/versions": { cli: "versions", docPath: "/pages/:id/versions" },
+  "DELETE /api/v1/pages/:id/versions/:versionId": { cli: "version-delete", docPath: "/pages/:id/versions/:versionId" },
   "GET /api/v1/pages/:id/events": { cli: "events", docPath: "/pages/:id/events" },
   "POST /api/v1/pages/:id/checkpoint": { cli: "checkpoint", docPath: "/pages/:id/checkpoint" },
   "POST /api/v1/pages/:id/restore": { cli: "restore", docPath: "/pages/:id/restore" },

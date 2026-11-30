@@ -298,6 +298,11 @@ export class WorkspaceDocument {
     await this.pullPages(pageIds, (plane, ids) => plane.loadHistory(ids));
   }
 
+  /** Pull the latest history deltas for `pageIds` immediately. */
+  async refreshHistory(pageIds: readonly string[]): Promise<void> {
+    await this.pullPages(pageIds, (plane, ids) => plane.refreshHistory(ids));
+  }
+
   /** Pull the latest pages and settings metadata for `scope`. */
   async refreshScope(scope: string): Promise<void> {
     if (this.closed) return;

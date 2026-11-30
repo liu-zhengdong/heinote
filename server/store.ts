@@ -4,11 +4,11 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import schema, { HISTORY_AGE_MS, HISTORY_BUDGET_BYTES } from "../schema.ts";
+import schema, { HISTORY_AGE_MS, HISTORY_BUDGET_BYTES, HISTORY_LIMIT, PINNED_VERSION_LIMIT } from "../schema.ts";
 import { isCurrent } from "../src/core/versions.ts";
 import { inTrash, isPurging } from "../src/core/page-tree.ts";
 import { emptyPlane, Projector, type PlaneRecords, type RecordValue } from "../src/platform/records.ts";
-import { historyParts } from "../src/platform/history-record.ts";
+import { historyParts, versionOfParts } from "../src/platform/history-record.ts";
 import { blockRecordId, eventId, parseBlockRecordId, parseHistoryId } from "../src/platform/record-ids.ts";
 import type { LoadedNotePage, LoadedWorkspaceState, NotePage, PageEvent, PageVersion, Person, SpaceRole } from "../src/core/types.ts";
 import { CollaborationStore } from "./collaboration.ts";
@@ -209,6 +209,25 @@ export class Store {
     if (scope.startsWith("user:")) return false;
     const member = this.one("SELECT role FROM members WHERE space_id=? AND user_id=?", scope, actor.user.id);
     return member?.role === "owner";
+  }
+  private canManageSpaceVersions(actor: Actor, scope: string): boolean {
+    if (scope === `user:${actor.user.id}`) return true;
+    if (scope.startsWith("user:")) return false;
+    const role = this.role(actor, scope);
+    return role === "owner" || role === "admin";
+  }
+  private assertCanModifyVersionRecord(actor: Actor, scope: string, current: Row): void {
+    if (current.pinned !== true || this.canManageSpaceVersions(actor, scope)) return;
+    const parts = this.all(
+      "SELECT id,value FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?",
+      scope,
+      String(current.page ?? ""),
+      String(current.version ?? ""),
+    ).map((row) => [String(row.id), JSON.parse(String(row.value))] as const);
+    const existing = versionOfParts(parts);
+    if (!existing || existing.author_id !== actor.user.id) {
+      fail(403, "只能删除自己保存的版本，或由空间管理员删除。", "forbidden");
+    }
   }
   private assertPageLocation(scope: string, pageId: string, actor?: Actor): void {
     const targetIsLibrary = Boolean(this.knowledgeBases.get(scope));
@@ -708,6 +727,7 @@ export class Store {
         return entry;
       };
       const touchedVersionPages = new Map<string, Set<string>>();
+      const touchedPinnedVersionPages = new Map<string, Set<string>>();
       // Track raw page/block writes so non-OT mutations broadcast reset/removed (UC-60 H2).
       const rawPages = new Map<string, { scope: string; pageId: string; action: "created" | "updated" | "deleted" }>();
       const markRawPage = (scope: string, pageId: string, action: "created" | "updated" | "deleted") => {
@@ -757,11 +777,15 @@ export class Store {
           if (!write.patch || !write.base) fail(400, "修改必须携带原记录。");
           next = patched(current, write.patch, write.base);
         } else {
+          if (write.collection === "versions" && current) this.assertCanModifyVersionRecord(actor, scope, current);
           if (current && !isDeepStrictEqual(comparable(current), comparable(write.base))) fail(409, "记录已修改，无法删除。", "conflict");
         }
         if (next) {
           const spec = schema.definition.collections[write.collection as keyof typeof schema.definition.collections];
           next = z.object(spec.fields).strict().parse(next) as Row;
+          if (write.collection === "versions" && current) {
+            this.assertCanModifyVersionRecord(actor, scope, current);
+          }
           if (write.collection === "pages") {
             if (next.kind === "memo" && !scope.startsWith("user:")) fail(400, "闪念仅支持个人空间。", "bad_request");
             if (Boolean(next.purging) !== Boolean(current?.purging)) fail(403, "不能直接修改删除状态。", "forbidden");
@@ -822,6 +846,11 @@ export class Store {
               let set = touchedVersionPages.get(scope);
               if (!set) touchedVersionPages.set(scope, set = new Set());
               set.add(verPage);
+              if (next.pinned === true) {
+                let pinnedSet = touchedPinnedVersionPages.get(scope);
+                if (!pinnedSet) touchedPinnedVersionPages.set(scope, pinnedSet = new Set());
+                pinnedSet.add(verPage);
+              }
             }
           } else {
             planeTouch.putVersions.delete(write.id);
@@ -865,6 +894,18 @@ export class Store {
 
       if (requested.length) {
         for (const scope of scopes) this.validatePlane(actor, scope, planeTouches.get(scope));
+        for (const [scope, pageIds] of touchedPinnedVersionPages) {
+          for (const pageId of pageIds) {
+            const count = Number(this.one(
+              "SELECT COUNT(DISTINCT json_extract(value,'$.version')) AS n FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.pinned')=1",
+              scope,
+              pageId,
+            )?.n ?? 0);
+            if (count > PINNED_VERSION_LIMIT) {
+              fail(409, `每页最多手动保存 ${PINNED_VERSION_LIMIT} 个固定版本，请先删除旧的固定版本。`, "pinned_limit_reached");
+            }
+          }
+        }
         for (const [scope, pageIds] of touchedVersionPages) this.pruneHistory(scope, [...pageIds]);
       }
       for (const entry of touched.values()) {
@@ -1085,6 +1126,7 @@ export class Store {
     for (const row of rows) { const key = `${row.value.page}/${row.value.version}`; groups.set(key, [...groups.get(key) ?? [], row]); }
     const byPage = new Map<string, Array<{ rows: typeof rows; time: string; bytes: number }>>();
     for (const parts of groups.values()) {
+      if (parts.some((row) => row.value.pinned === true)) continue;
       const pageId = String(parts[0].value.page);
       byPage.set(pageId, [...byPage.get(pageId) ?? [], { rows: parts, time: String(parts[0].value.created_at), bytes: Buffer.byteLength(JSON.stringify(parts)) }]);
     }
@@ -1092,19 +1134,55 @@ export class Store {
       let bytes = 0;
       entries.sort((a, b) => b.time.localeCompare(a.time)).forEach((entry, index) => {
         bytes += entry.bytes;
-        if (index >= 20 || bytes > 10 * 1024 * 1024 || Date.parse(entry.time) < Date.now() - 30 * 86400000) for (const row of entry.rows) this.stmt("DELETE FROM records WHERE scope=? AND collection='versions' AND id=?").run(scope, row.id);
+        if (index >= HISTORY_LIMIT || bytes > HISTORY_BUDGET_BYTES || Date.parse(entry.time) < Date.now() - HISTORY_AGE_MS) {
+          for (const row of entry.rows) this.stmt("DELETE FROM records WHERE scope=? AND collection='versions' AND id=?").run(scope, row.id);
+        }
       });
     }
   }
-  checkpoint(actor: Actor, pageId: string, summary: string, restored = false): PageVersion {
+  checkpoint(actor: Actor, pageId: string, summary: string, options: { restored?: boolean; pinned?: boolean } = {}): PageVersion {
     const { projected, page, scope } = this.pageProjection(actor, pageId);
     this.scope(actor, scope.startsWith("user:") ? "personal" : scope, true);
-    const latest = Object.values(projected.versions[pageId] ?? {}).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-    if (!restored && latest && isCurrent(latest, page)) return latest;
-    const version: PageVersion = { id: id(), page_id: pageId, author_id: actor.user.id, author_name: asAuthor(actor), author_avatar_url: actor.avatar ?? null, summary, created_at: now(), snapshot: structuredClone(page), ...(restored ? { restored: true } : {}) };
+    const existing = Object.values(projected.versions[pageId] ?? {});
+    if (options.pinned) {
+      const pinnedCount = existing.filter((item) => item.pinned).length;
+      if (pinnedCount >= PINNED_VERSION_LIMIT) {
+        fail(409, `每页最多手动保存 ${PINNED_VERSION_LIMIT} 个固定版本，请先删除旧的固定版本。`, "pinned_limit_reached");
+      }
+    } else {
+      const latest = existing.sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      if (!options.restored && latest && isCurrent(latest, page)) return latest;
+    }
+    const version: PageVersion = {
+      id: id(),
+      page_id: pageId,
+      author_id: actor.user.id,
+      author_name: asAuthor(actor),
+      author_avatar_url: actor.avatar ?? null,
+      summary,
+      created_at: now(),
+      snapshot: structuredClone(page),
+      ...(options.restored ? { restored: true } : {}),
+      ...(options.pinned ? { pinned: true } : {}),
+    };
     if (Buffer.byteLength(JSON.stringify(version)) > HISTORY_BUDGET_BYTES) fail(413, "此页面超过版本保存大小限制。", "too_large");
     for (const part of historyParts(version)) this.put(scope, "versions", part.id, part.value as unknown as Row);
-    this.pruneHistory(scope, [pageId]); return version;
+    this.pruneHistory(scope, [pageId]);
+    this.collaboration.noteScope(scope);
+    return version;
+  }
+  deleteVersion(actor: Actor, pageId: string, versionId: string): { version: PageVersion; pageTitle: string } {
+    const { projected, page, scope } = this.pageProjection(actor, pageId);
+    this.scope(actor, scope.startsWith("user:") ? "personal" : scope, true);
+    const version = projected.versions[pageId]?.[versionId];
+    if (!version) fail(404, "版本不存在。", "not_found");
+    if (!version.pinned) fail(400, "只能删除手动保存的固定版本。", "not_pinned");
+    if (!this.canManageSpaceVersions(actor, scope) && version.author_id !== actor.user.id) {
+      fail(403, "只能删除自己保存的版本，或由空间管理员删除。", "forbidden");
+    }
+    this.stmt("DELETE FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?").run(scope, pageId, versionId);
+    this.collaboration.noteScope(scope);
+    return { version, pageTitle: page.title ?? "" };
   }
   /** Content hash used for optimistic concurrency. The hash itself cost
    *  700ms on the largest vault page — cache it against the same

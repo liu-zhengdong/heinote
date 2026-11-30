@@ -113,7 +113,7 @@ heinote convert <id> --to (database|document) # 普通页面与数据库原地�
 heinote set-title <id> --title T              # 只改标题
 heinote append <id> (--text STR [--format markdown] | --markdown STR | --markdown-file F) [--assets-dir D]
 heinote ops <id> --ops ops.json               # 结构化修改，JSON 数组
-heinote versions <id> / events <id> / checkpoint <id> --summary S / restore <id> --version-id V
+heinote versions <id> / events <id> / checkpoint <id> --summary S [--pinned] / restore <id> --version-id V / version-delete <id> --version-id V
 heinote enable <id>                           # 启用应用页面草稿
 heinote set-app <id> [--file F] [--db DB[:r|w|rw]] [--databases JSON] [--draft-only]
                                               # 上传应用源码或绑定数据源并启用（--file - 读 stdin）
@@ -185,7 +185,8 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查页面活动事件 | `heinote events <id>` |
 | 修改/升级闪念 | `heinote memo-edit <id> --pin` / `heinote memo-promote <id>` |
 | 管理闪念标签 | `heinote memo-tag-pin <tag>` / `memo-tag-rename` / `memo-tag-delete` |
-| 存检查点 | `heinote checkpoint <id> --summary S` |
+| 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
+| 删除固定版本 | `heinote version-delete <id> --version-id V` |
 | 恢复版本 | `heinote restore <id> --version-id V` |
 | 嵌 HTML 进正文 | `create-page --kind app --parent-id <宿主>` → `set-app <app> --file f.html`。创建子页时父页末尾已自动生成展开嵌入块，不要再手动插（见下方「嵌入块的形状与摆放」） |
 | 改已嵌 HTML | `get-app <app> --out f.html` → 改文件 → `set-app <app> --file f.html` |

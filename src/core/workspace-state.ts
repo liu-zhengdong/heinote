@@ -53,7 +53,9 @@ export function normalizeVersion(item: unknown): PageVersion | null {
   const version = item as PageVersion;
   if (typeof version.id !== "string" || !version.id) return null;
   const snapshot = normalizePage(version.snapshot);
-  return snapshot ? { ...version, snapshot } : null;
+  if (!snapshot) return null;
+  const { pinned, ...rest } = version;
+  return pinned === true ? { ...rest, pinned: true, snapshot } : { ...rest, snapshot };
 }
 
 const ROOTS = new Set(["pages", "versions", "roots", "preferences"]);

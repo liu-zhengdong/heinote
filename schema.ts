@@ -62,6 +62,7 @@ export const SIDEBAR_SORTS = ["manual", "name", "name-desc", "modified", "modifi
 
 /** How much history a page keeps: the host retires what is past them. */
 export const HISTORY_LIMIT = 20;
+export const PINNED_VERSION_LIMIT = 10;
 export const HISTORY_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const HISTORY_BUDGET_BYTES = 10 * 1024 * 1024;
 
@@ -377,6 +378,7 @@ export default schema({
       fields: {
         page: t.string(), version: t.string(), generation: t.string(), created_at: t.string(),
         part: t.int(), parts: t.int(), payload: t.string(),
+        pinned: t.bool().optional(),
       },
       retention: HISTORY_RETENTION,
     },
@@ -464,7 +466,7 @@ export default schema({
     listVersions: {
       runs: "window",
       effect: "read",
-      description: "A page's history: the checkpoints kept of it (at most 20, none older than 30 days), oldest first — each with its id, summary, author and time. Read one with export_markdown {version_id}; bring one back with restore_version.",
+      description: "A page's history: auto-checkpoints (at most 20, none older than 30 days) plus manually saved pinned versions (at most 10, retained until deleted), oldest first — each with its id, summary, author, time, and pinned flag. Read one with export_markdown {version_id}; bring one back with restore_version.",
       input: { page_id: pageId },
     },
     createPage: {
@@ -699,8 +701,8 @@ export default schema({
     checkpointPage: {
       runs: "window",
       effect: "write",
-      description: "Keep a checkpoint of a page in its history before a larger change, so restore_version can bring it back. Checkpoints close in time coalesce, and an unchanged page adds none. Answers the newest checkpoint's id.",
-      input: { page_id: pageId, summary: t.string(200).optional().describe("What it is before.") },
+      description: "Keep a checkpoint of a page in its history before a larger change, so restore_version can bring it back. Automatic checkpoints close in time coalesce, and an unchanged page adds none; pinned saves a named permanent checkpoint (up to 10 per page). Answers the newest checkpoint's id.",
+      input: { page_id: pageId, summary: t.string(200).optional().describe("What it is before, or the pinned version's name."), pinned: t.bool().optional().describe("True to pin this version so it is never auto-pruned or coalesced (max 10 per page).") },
     },
     restoreVersion: {
       runs: "window",
