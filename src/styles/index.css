@@ -4,7 +4,8 @@
    Page controls appear on hover or focus. The concrete data-theme owns dark
    colours; motion tokens govern feedback and panel transitions. */
 
-/* Font stacks come from standalone.css, using each OS's built-in sans, serif and CJK faces. */
+/* Font stacks come from standalone.css. macOS uses system sans and PingFang SC;
+   other systems use async-loaded Noto Sans SC Variable instead of Microsoft YaHei. */
 :root {
   color-scheme: light dark;
 
