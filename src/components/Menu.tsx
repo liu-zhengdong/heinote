@@ -112,7 +112,7 @@ export function MenuItem({
         {description ? <span className="menu__description">{description}</span> : null}
       </span>
       {hint ? <span className="menu__hint">{hint}</span> : null}
-      {!hint && selected ? <span className="menu__hint"><Check size={14} /></span> : null}
+      {selected ? <span className="menu__hint menu__check"><Check size={14} /></span> : null}
     </button>
   );
 }

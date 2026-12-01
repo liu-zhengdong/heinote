@@ -587,7 +587,7 @@ kbd {
   font-weight: 500;
 }
 
-.menu__item.is-selected:not(.is-active) .menu__hint {
+.menu__item.is-selected:not(.is-active) .menu__check {
   color: var(--blue);
 }
 
@@ -663,6 +663,11 @@ kbd {
   flex: none;
   color: var(--ink-3);
   font-size: 12px;
+}
+
+.menu__check {
+  display: inline-flex;
+  align-items: center;
 }
 
 .menu__divider {

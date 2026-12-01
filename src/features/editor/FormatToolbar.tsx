@@ -7,7 +7,7 @@ import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { findAddresses } from "../../core/autolink";
 import type { ToggleableMark } from "../../core/inline-content";
 import type { BlockKind, ContentColor } from "../../core/types";
-import { blockDefinition } from "./block-registry";
+import { blockDefinition, blockKeyHint } from "./block-registry";
 import { ColorMenu } from "./ColorMenu";
 import { MARKS } from "./marks";
 import { isWebLink } from "../../core/inline-content";
@@ -294,6 +294,7 @@ export function FormatToolbar({
                 key={kind}
                 icon={<Icon size={16} />}
                 label={definition.label}
+                hint={blockKeyHint(kind)}
                 selected={state.ranges.length === 1 && kind === state.kind}
                 onSelect={() => {
                   setTurnOpen(false);

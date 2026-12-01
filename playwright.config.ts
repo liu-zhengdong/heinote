@@ -41,6 +41,7 @@ const FUNCTIONAL_SPECS = [
   "simple-table-browser.test.ts",
   "mermaid-browser.test.ts",
   "selection-marks-browser.test.ts",
+  "block-format-shortcuts-browser.test.ts",
   "save-shortcut-browser.test.ts",
   "export-browser.test.ts",
   "table-scroll-edges-browser.test.ts",

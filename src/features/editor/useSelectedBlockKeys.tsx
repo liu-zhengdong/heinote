@@ -6,6 +6,7 @@ import { createBlock, orderedBlocks } from "../../core/block-tree";
 import { inlineFromText } from "../../core/inline-content";
 import { copySingleImageBlocks, readBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
 import { readFileBlob } from "./file-store";
+import { blockKindForKey } from "./block-registry";
 import {
   checkLines,
   extractFragment,
@@ -13,6 +14,7 @@ import {
   insertFragmentAfter,
   outdentBlocks,
   shiftBlocks,
+  toggleBlockKind,
   topLevelBlocks,
 } from "./editor-commands";
 import { editableWithin, focusAtEnd } from "./selection";
@@ -102,6 +104,13 @@ export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[]
         return;
       }
       if (!meta) return;
+      const targetKind = blockKindForKey(event);
+      if (targetKind) {
+        event.preventDefault();
+        const converted = toggleBlockKind(tree, selectedIds, targetKind);
+        if (converted) executeOnBlocks(converted);
+        return;
+      }
       const shortcut = key.toLowerCase();
       if (shortcut === "d") {
         event.preventDefault();
