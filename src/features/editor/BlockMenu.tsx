@@ -6,7 +6,7 @@ import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { soleImage } from "../../core/inline-content";
 import { normalizeSimpleTable } from "../../core/simple-table";
 import type { Block, BlockKind, ContentColor } from "../../core/types";
-import { blockDefinition } from "./block-registry";
+import { blockDefinition, blockKeyHint } from "./block-registry";
 import { ColorMenu } from "./ColorMenu";
 
 const TURN_INTO: BlockKind[] = [
@@ -173,6 +173,7 @@ export function BlockMenu({
                 key={option}
                 icon={<Icon size={16} />}
                 label={definition.label}
+                hint={blockKeyHint(option)}
                 selected={option === kind}
                 onSelect={() => { setTurnOpen(false); onClose(); onTurnInto(option); }}
               />

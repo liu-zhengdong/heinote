@@ -38,6 +38,8 @@ export interface BlockDefinition {
    *  except on a page's single empty paragraph. */
   placeholder?: string;
   shortcuts: string[];
+  /** Notion-style digit shortcut (`⌘⌥<digit>` on macOS, `Ctrl+Shift+<digit>` elsewhere). */
+  keyDigit?: string;
   canHaveChildren: boolean;
   /** Offered by the slash menu, matched on its label and these keywords as
    *  well, so "check" finds the to-do the way Notion's aliases do. What
@@ -50,22 +52,22 @@ export interface BlockDefinition {
 export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
   {
     kind: "text", label: "Text",
-    icon: TextIcon, tag: "div", editable: true, continueAs: "text", shortcuts: [], canHaveChildren: true,
+    icon: TextIcon, tag: "div", editable: true, continueAs: "text", shortcuts: [], keyDigit: "0", canHaveChildren: true,
     placeholder: "Write something, or press ‘/’ for commands",
   },
   {
     kind: "heading1", label: "Heading 1",
-    icon: Heading1, tag: "h1", editable: true, continueAs: "text", shortcuts: ["#"], canHaveChildren: true,
+    icon: Heading1, tag: "h1", editable: true, continueAs: "text", shortcuts: ["#"], keyDigit: "1", canHaveChildren: true,
     placeholder: "Heading 1",
   },
   {
     kind: "heading2", label: "Heading 2",
-    icon: Heading2, tag: "h2", editable: true, continueAs: "text", shortcuts: ["##"], canHaveChildren: true,
+    icon: Heading2, tag: "h2", editable: true, continueAs: "text", shortcuts: ["##"], keyDigit: "2", canHaveChildren: true,
     placeholder: "Heading 2",
   },
   {
     kind: "heading3", label: "Heading 3",
-    icon: Heading3, tag: "h3", editable: true, continueAs: "text", shortcuts: ["###"], canHaveChildren: true,
+    icon: Heading3, tag: "h3", editable: true, continueAs: "text", shortcuts: ["###"], keyDigit: "3", canHaveChildren: true,
     placeholder: "Heading 3",
   },
   {
@@ -81,23 +83,23 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
   {
     kind: "todo", label: "To-do list",
     icon: SquareCheck, tag: "div", editable: true, continueAs: "todo",
-    shortcuts: ["[]", "[ ]", "- [ ]", "[x]", "[X]", "- [x]", "- [X]"], canHaveChildren: true,
+    shortcuts: ["[]", "[ ]", "- [ ]", "[x]", "[X]", "- [x]", "- [X]"], keyDigit: "4", canHaveChildren: true,
     placeholder: "To-do",
     slash: { aliases: ["checkbox", "task", "todo"] },
   },
   {
     kind: "bullet", label: "Bulleted list",
-    icon: List, tag: "div", editable: true, continueAs: "bullet", shortcuts: ["-", "*", "+"],
+    icon: List, tag: "div", editable: true, continueAs: "bullet", shortcuts: ["-", "*", "+"], keyDigit: "5",
     canHaveChildren: true, placeholder: "List",
   },
   {
     kind: "numbered", label: "Numbered list",
-    icon: ListOrdered, tag: "div", editable: true, continueAs: "numbered", shortcuts: ["1.", "1)"],
+    icon: ListOrdered, tag: "div", editable: true, continueAs: "numbered", shortcuts: ["1.", "1)"], keyDigit: "6",
     canHaveChildren: true, placeholder: "List",
   },
   {
     kind: "quote", label: "Quote",
-    icon: Quote, tag: "blockquote", editable: true, continueAs: "text", shortcuts: [">", '"', "|"],
+    icon: Quote, tag: "blockquote", editable: true, continueAs: "text", shortcuts: [">", '"', "|"], keyDigit: "7",
     canHaveChildren: true, placeholder: "Empty quote",
   },
   {
@@ -108,7 +110,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
   },
   {
     kind: "code", label: "Code",
-    icon: Code2, tag: "pre", editable: true, continueAs: "text", shortcuts: ["```"], canHaveChildren: false,
+    icon: Code2, tag: "pre", editable: true, continueAs: "text", shortcuts: ["```"], keyDigit: "8", canHaveChildren: false,
     placeholder: "Code",
   },
   {
@@ -156,6 +158,9 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
 
 const DEFINITIONS_BY_KIND = new Map(BLOCK_DEFINITIONS.map((definition) => [definition.kind, definition]));
 const SHORTCUTS = new Map(BLOCK_DEFINITIONS.flatMap((definition) => definition.shortcuts.map((shortcut) => [shortcut, definition.kind] as const)));
+const KEY_SHORTCUTS = new Map(
+  BLOCK_DEFINITIONS.flatMap((definition) => (definition.keyDigit ? [[definition.keyDigit, definition.kind] as const] : [])),
+);
 
 export function blockDefinition(kind: BlockKind): BlockDefinition {
   return DEFINITIONS_BY_KIND.get(kind) ?? BLOCK_DEFINITIONS[0];
@@ -166,6 +171,31 @@ export function blockShortcut(value: string): { kind: BlockKind; checked?: boole
   if (!kind) return null;
   if (kind !== "todo") return { kind };
   return { kind, checked: /x/i.test(value) };
+}
+
+/** Display hint for a block kind's Notion-style keyboard shortcut (`⌘⌥0`–`8`). */
+export function blockKeyHint(kind: BlockKind): string | undefined {
+  const digit = blockDefinition(kind).keyDigit;
+  return digit ? `⌘⌥${digit}` : undefined;
+}
+
+/** Resolves a Notion-style block-format shortcut (`⌘⌥0`–`8` on macOS,
+ *  `Ctrl+Shift+0`–`8` elsewhere) to its target BlockKind, or null. */
+export function blockKindForKey(event: {
+  key: string;
+  code?: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): BlockKind | null {
+  const macCombo = event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey;
+  const nonMacCombo = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey;
+  if (!macCombo && !nonMacCombo) return null;
+  // Option / Shift rewrite event.key (e.g., ¡, ™, ¢, !, @); prefer physical Digit code.
+  const fromCode = event.code ? /^Digit([0-9])$/.exec(event.code)?.[1] : undefined;
+  const digit = fromCode ?? (event.code ? undefined : /^[0-9]$/.exec(event.key)?.[0]);
+  return digit ? KEY_SHORTCUTS.get(digit) ?? null : null;
 }
 
 export { Table2 as DatabaseIcon, FileText as PageIcon };

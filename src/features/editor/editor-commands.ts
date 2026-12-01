@@ -4,10 +4,11 @@ import {
   blocksInOrder,
   createBlock,
   descendantsOf,
+  lineLink,
   orderedBlocks,
   pageLine,
 } from "../../core/block-tree";
-import { concatInlineContent, inlinePlainText, sliceInlineContent, splitInlineContent } from "../../core/inline-content";
+import { concatInlineContent, inlinePlainText, sliceInlineContent, soleImage, splitInlineContent } from "../../core/inline-content";
 import type { Block, BlockKind, BlockMutation, BlockTree, Embed, InlineContent } from "../../core/types";
 
 export type EditorSemanticOp =
@@ -663,6 +664,48 @@ export function outdentBlocks(tree: BlockTree, blockIds: readonly string[]): Edi
     ],
     semantic,
   };
+}
+
+/** Whether a block is a convertible text-bearing paragraph (never a sub-page,
+ *  table, card, file, equation, divider, page link row, or standalone image). */
+export function isConvertibleParagraph(block: Block | undefined): block is Block {
+  if (!block) return false;
+  if (
+    block.kind === "page"
+    || block.kind === "table"
+    || block.kind === "embed"
+    || block.kind === "file"
+    || block.kind === "equation"
+    || block.kind === "divider"
+  ) {
+    return false;
+  }
+  if (lineLink(block)) return false;
+  if (block.kind !== "code" && soleImage(block.content)) return false;
+  return true;
+}
+
+/** Converts `blockIds` to `kind`, or toggles back to `"text"` when every
+ *  convertible target is already `kind`. Returns `null` if nothing changes. */
+export function toggleBlockKind(tree: BlockTree, blockIds: readonly string[], kind: BlockKind): EditorTransaction | null {
+  const seen = new Set<string>();
+  const targets: Block[] = [];
+  for (const id of blockIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const block = tree.by_id[id];
+    if (isConvertibleParagraph(block)) targets.push(block);
+  }
+  if (!targets.length) return null;
+  const nextKind: BlockKind = kind !== "text" && targets.every((block) => block.kind === kind) ? "text" : kind;
+  const changed = targets.filter((block) => block.kind !== nextKind);
+  if (!changed.length) return null;
+  const converted = changed
+    .map((block) => convertBlock(tree, block.id, nextKind))
+    .filter((tx): tx is EditorTransaction => Boolean(tx));
+  const mutations = converted.flatMap((tx) => tx.mutations);
+  const semantic = converted.flatMap((tx) => tx.semantic ?? []);
+  return mutations.length ? { mutations, ...(semantic.length ? { semantic } : {}) } : null;
 }
 
 /** Turn into, for every selected block that is text in some form — never a

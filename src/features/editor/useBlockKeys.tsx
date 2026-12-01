@@ -11,7 +11,7 @@ import {
   splitInlineContent,
 } from "../../core/inline-content";
 import type { Block, InlineContent } from "../../core/types";
-import { blockDefinition } from "./block-registry";
+import { blockDefinition, blockKindForKey } from "./block-registry";
 import { codeIndent, codeNewline } from "./code-editing";
 import {
   applyEditorTransaction,
@@ -27,6 +27,7 @@ import {
   outdentBlocks,
   shiftBlocks,
   splitBlock,
+  toggleBlockKind,
   updateBlockContent,
 } from "./editor-commands";
 import { linkAddressBefore } from "../../core/autolink";
@@ -332,6 +333,23 @@ export function blockKeys(editor: Editor & BlockTyping) {
     }
 
     if (meta) {
+      const targetKind = blockKindForKey(event);
+      if (targetKind) {
+        event.preventDefault();
+        const reached = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
+        const several = reached.length > 1;
+        const converted = toggleBlockKind(tree, several ? reached.map((range) => range.blockId) : [block.id], targetKind);
+        if (!converted) return;
+        closeMenus();
+        if (several) {
+          pendingTextSelection.current = { ranges: reached, forceIds: reached.map((range) => range.blockId) };
+          execute(converted);
+        } else {
+          const range = selectionOffsets(element) ?? { start: caretOffset(element), end: caretOffset(element) };
+          execute(converted, { id: block.id, start: range.start, end: range.end, force: true });
+        }
+        return;
+      }
       const shortcut = event.key.toLowerCase();
       // ⌘A selects the block's text; once it is all selected, every block.
       if (shortcut === "a" && !event.shiftKey) {

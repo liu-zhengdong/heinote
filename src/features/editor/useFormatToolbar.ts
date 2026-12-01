@@ -24,6 +24,8 @@ interface FormatContext {
  *  the marks it puts on the text — across blocks, the selection kept. */
 export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendingTextSelection, format, setFormat, execute }: FormatContext) {
   const updateFormat = useRef<() => void>(() => {});
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
 
   /* ── Format toolbar ─────────────────────────────────────────────────── */
 
@@ -58,9 +60,10 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
       // from the formatting bar — moves focus out of the block temporarily.
       if (document.activeElement?.closest('[data-pop-group="format"], .mobile-edit-bar, .bottom-sheet')) return;
       {
+        const currentTree = treeRef.current;
         const rect = selectionRect();
         const ranges = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
-        const blocks = ranges.map((range) => tree.by_id[range.blockId]).filter(Boolean);
+        const blocks = ranges.map((range) => currentTree.by_id[range.blockId]).filter(Boolean);
         const block = blocks[0];
         if (!rect || !block || blocks.some((item) => item.kind === "code")) {
           setFormat(null);
@@ -77,14 +80,14 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
           ranges,
           marks: Object.fromEntries(MARKS.map(({ mark }) => [
             mark,
-            ranges.every((range) => rangeHasMark(tree.by_id[range.blockId].content, range.start, range.end, mark)),
+            ranges.every((range) => rangeHasMark(currentTree.by_id[range.blockId].content, range.start, range.end, mark)),
           ])) as Record<ToggleableMark, boolean>,
-          link: ranges.every((range) => rangeLink(tree.by_id[range.blockId].content, range.start, range.end) === sharedLink)
+          link: ranges.every((range) => rangeLink(currentTree.by_id[range.blockId].content, range.start, range.end) === sharedLink)
             ? sharedLink
             : undefined,
           color: (() => {
             const shared = rangeColor(block.content, ranges[0].start, ranges[0].end);
-            return ranges.every((range) => rangeColor(tree.by_id[range.blockId].content, range.start, range.end) === shared) ? shared : undefined;
+            return ranges.every((range) => rangeColor(currentTree.by_id[range.blockId].content, range.start, range.end) === shared) ? shared : undefined;
           })(),
           text: ranges.length === 1 ? inlinePlainText(block.content).slice(ranges[0].start, ranges[0].end) : undefined,
         });
@@ -95,7 +98,7 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
       cancelAnimationFrame(frame);
       document.removeEventListener("selectionchange", onSelectionChange);
     };
-  }, [blocksRef, pointerDown, readOnly, setFormat, tree]);
+  }, [blocksRef, pointerDown, readOnly, setFormat]);
 
   const applyMarkToBlocks = useCallback((ranges: BlockTextRange[], mark: ToggleableMark | "link" | "color", value: boolean | string | undefined) => {
     const mutations: BlockMutation[] = [];
