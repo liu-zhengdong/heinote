@@ -24,21 +24,47 @@ function browserSchema(): Plugin {
 
 function heinotePwaSw(): Plugin {
   const root = dirname(fileURLToPath(import.meta.url));
+  const escapeAttr = (value: string) =>
+    value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
   return {
     name: "heinote-pwa-sw",
     apply: "build",
     closeBundle() {
       const distDir = resolve(root, "dist");
       const swPath = resolve(distDir, "sw.js");
-      if (!existsSync(swPath)) return;
-
       const indexHtmlPath = resolve(distDir, "index.html");
-      const indexHtml = existsSync(indexHtmlPath) ? readFileSync(indexHtmlPath, "utf8") : "";
+      const hasIndexHtml = existsSync(indexHtmlPath);
+      const rawIndexHtml = hasIndexHtml ? readFileSync(indexHtmlPath, "utf8") : "";
+      const baseIndexHtml = rawIndexHtml.replace(
+        /\n?[ \t]*<meta\s+name="heinote-(?:version|build)"\s+content="[^"]*"\s*\/?>/gi,
+        "",
+      );
 
       const assetsDir = resolve(distDir, "assets");
       const allAssetNames = existsSync(assetsDir)
         ? readdirSync(assetsDir).filter((name) => name.endsWith(".js") || name.endsWith(".css")).sort()
         : [];
+
+      const pkgPath = resolve(root, "package.json");
+      const pkgVersion = existsSync(pkgPath)
+        ? (JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string }).version ?? ""
+        : "";
+      const buildId = createHash("sha256")
+        .update(pkgVersion)
+        .update("\0")
+        .update(baseIndexHtml)
+        .update("\0")
+        .update(JSON.stringify(allAssetNames))
+        .digest("hex")
+        .slice(0, 12);
+
+      if (hasIndexHtml && /<\/head>/i.test(baseIndexHtml)) {
+        const metaTags = `    <meta name="heinote-version" content="${escapeAttr(pkgVersion)}" />\n    <meta name="heinote-build" content="${escapeAttr(buildId)}" />\n  </head>`;
+        writeFileSync(indexHtmlPath, baseIndexHtml.replace(/<\/head>/i, metaTags), "utf8");
+      }
+
+      if (!existsSync(swPath)) return;
 
       // Collect entry assets from index.html plus core workspace/auth/memo/settings
       // chunks and their static ES imports so offline cold-start has the full shell
@@ -63,7 +89,7 @@ function heinotePwaSw(): Plugin {
         "pwa-",
       ];
       const seedAssets = new Set<string>();
-      for (const match of indexHtml.matchAll(/\/assets\/([^"'\s>]+)/g)) {
+      for (const match of baseIndexHtml.matchAll(/\/assets\/([^"'\s>]+)/g)) {
         if (match[1]) seedAssets.add(match[1]);
       }
       for (const name of allAssetNames) {
@@ -98,19 +124,7 @@ function heinotePwaSw(): Plugin {
         ...brandFiles,
       ];
 
-      const pkgPath = resolve(root, "package.json");
-      const pkgVersion = existsSync(pkgPath)
-        ? (JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string }).version ?? ""
-        : "";
-      const hash = createHash("sha256")
-        .update(pkgVersion)
-        .update("\0")
-        .update(indexHtml)
-        .update("\0")
-        .update(JSON.stringify(allAssetNames))
-        .digest("hex")
-        .slice(0, 10);
-      const cacheName = `heinote-shell-${hash}`;
+      const cacheName = `heinote-shell-${buildId}`;
 
       const swSource = readFileSync(swPath, "utf8")
         .replace(`"__HEINOTE_CACHE_NAME__"`, JSON.stringify(cacheName))

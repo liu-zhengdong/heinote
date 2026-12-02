@@ -4,6 +4,7 @@ import { useLayer } from "../../components/layer-stack";
 import { Select } from "../../components/Select";
 import { ProfileAvatar, personName } from "../../components/ProfileAvatar";
 import { useUi } from "../../app/ui-context";
+import { checkForAppUpdate } from "../../platform/app-update";
 import { useSession } from "../account/AuthGate";
 import { api, ApiError, errorMessage } from "../account/api";
 import { formatBytes, formatDate, formatDateTime, parseBytesInput, type About, type AdminTeam, type AdminUser, type BackupStatus, type BackupTestResult, type Overview, type QuotaImpact, type QuotaSettings, type UpdateCheck, type UpdateStatus, type UpdateStep } from "./types";
@@ -995,10 +996,17 @@ function UpdateCard({ data }: { data: About }) {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
+    let prevStatus: UpdateStatus["status"] | undefined;
     const poll = async () => {
       try {
         const next = await api<UpdateStatus>("/api/admin/update-status");
-        if (!stopped) setStatus(next);
+        if (!stopped) {
+          setStatus(next);
+          if (prevStatus === "running" && next.status === "applied") {
+            void checkForAppUpdate({ force: true, checkSw: true });
+          }
+          prevStatus = next.status;
+        }
         if (next.status === "running" && !stopped) timer = setTimeout(poll, 2000);
       } catch {
         // The service is down mid-restart; keep polling until it returns.

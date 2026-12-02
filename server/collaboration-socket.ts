@@ -132,6 +132,7 @@ export function attachCollaborationSocket(
   extractCredentials: (request: IncomingMessage) => SocketCredentials,
   resolveActor: (creds: SocketCredentials) => Actor,
   presenceHub: PresenceHub,
+  getServerVersion?: () => { version: string; buildId: string },
 ) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 32_768 });
   const clients = new Set<Client>();
@@ -329,6 +330,10 @@ export function attachCollaborationSocket(
       spaces: new Set(),
     };
     clients.add(client);
+    const versionInfo = getServerVersion?.();
+    if (versionInfo) {
+      send(client, { type: "server_version", version: versionInfo.version, buildId: versionInfo.buildId });
+    }
 
     socket.on("pong", () => { client.alive = true; });
 

@@ -1,6 +1,7 @@
 import type { CollaboratorPresence, PresenceState } from "../core/types";
 import { nextHistoryOrder } from "../core/history-clock";
 import { ApiError, request } from "../platform/http";
+import { reportServerVersion } from "../platform/app-update";
 import { blockRecordId, parseBlockRecordId } from "../platform/record-ids";
 import type { RichText } from "../platform/schema";
 import { installTextLookup, observedText, preserveTextDraft, setObservedShown, type RegisteredField } from "./binding";
@@ -859,10 +860,17 @@ function connect(): void {
       spaceId?: string;
       list?: CollaboratorPresence[];
       pending?: unknown[];
+      version?: string;
+      buildId?: string;
     };
     try {
       message = JSON.parse(String(event.data));
     } catch {
+      return;
+    }
+
+    if (message.type === "server_version") {
+      reportServerVersion({ version: message.version, buildId: message.buildId });
       return;
     }
 
