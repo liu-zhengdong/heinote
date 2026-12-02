@@ -137,6 +137,7 @@ heinote import (obsidian|notion) <dir-or-zip> [--parent-id P] [--space-id S] [--
                                               # 自动打包、多通道并发分片上传并断点续传导入整库
 heinote imports / import-status <id> / import-cancel <id>
                                               # 查看或取消批量导入任务
+                                              # 状态查询偶发 500 属可重试错误，间隔几秒重试两次再下结论
 heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 ```
 
@@ -193,6 +194,17 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 插入页面链接提及 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
 | 上传附件 | `heinote upload pic.png --name "截图"`（返回 `StoredFile`） |
 | 整库迁入指定父页 | `heinote import obsidian ./MyVault --parent-id <父页ID>`（支持断点续传） |
+
+**Obsidian 批量迁移优先用 imports 接口，不要逐页 POST 手工重建**：wikilink
+按 Obsidian 规则解析为页面 mention、`![[图片]]` 与 frontmatter 自动落为
+附件块/inline image 与 yaml code 块。已验证的坑：
+
+- 原文中 `[[全路径/页名#锚点|别名]]` 形式的全路径链接导入后无法解析（库名
+  路径段与导入树不匹配），变成纯文本，须事后读块树用 `insert_page_link`
+  修补；验证修补结果必须读块树 JSON，导出 markdown 里 mention 只显示为
+  标题文字，看不出身份。
+- 页面不能嵌入自身，页内章节自链保持纯文本即可。
+- zip 内附件按 basename 扁平收集即可，目录结构不需要重建。
 | 插图进段落 | `upload` 后 `ops`：`{"type":"insert_image","blockId":...,"index":"end","file":<StoredFile>}` |
 | 附件块 | `ops`：`{"type":"insert_block","text":"说明","file":<StoredFile>}`（kind 自动为 file） |
 | 条目图片属性 | `row-create --data` 的 `propertyFiles`：`{"<属性id>":[<StoredFile>]}` |
