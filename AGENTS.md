@@ -16,8 +16,8 @@
 - 共编架构见 [ADR-004](docs/adr/0004-semantic-collaboration.md)（替代 ADR-002）。`records` 是唯一永久事实源；`collaboration_ops` 保存有界滑动窗口语义操作，由维护任务按页裁剪；语义变换、投影与权限在同一 SQLite 事务内提交。
 - 协作引擎位于 `src/collaboration/ot/`，零外部协作/差分依赖（不引入 `yjs`、`lib0`、`diff`）。单页文字与语义结构操作（分段、合段、移动、创建、删除、字段）共用同一套个人选择性撤销栈；跨页组合操作走原子记录写入并轮转 `epoch`。
 - 永久拒绝按批次保留账号分区草稿，不暂停整个空间。可重放冲突（含 `epoch_conflict`、`seq_pruned`）按最新快照重放：纯文字经 `fallbackFields` 三路 OT 合并，被删段落或单元格的孤儿文字保留为非模态恢复草稿。
-- 长期 UC 总览：Obsidian `正在干什么/小黑笔记/小黑笔记.md`。UC 卡在 `UC/`，问题卡在 `问题/`，设计笔记与早期交付记录在 `设计/`。
-- 团队知识库：Obsidian `正在干什么/小黑笔记/UC/UC-13-维护与查用团队知识库.md`。
-- 工作入口：Obsidian UC 卡与问题卡，按卡片状态推进。
+- 长期事项总览：Obsidian `正在干什么/小黑笔记/小黑笔记.md`。事项卡在 `事项/`，问题卡在 `问题/`，设计笔记与早期交付记录在 `设计/`。
+- 团队知识库：Obsidian `正在干什么/小黑笔记/事项/ITEM-13-维护与查用团队知识库.md`。
+- 工作入口：Obsidian 事项卡与问题卡，按卡片状态推进。
 - 历史执行稿见 [独立部署](docs/dev/archive/standalone.md)与[实时共编](docs/dev/archive/realtime-collaboration.md)，保留当轮事实。不再新增 docs/dev 执行稿。
 - `data/` 和 `backups/` 含用户数据，不进入源码交付。
