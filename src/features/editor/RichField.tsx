@@ -39,7 +39,7 @@ import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DismissReason } from "../../hooks/useDismiss";
 import { useFold } from "../../hooks/useFold";
 import { LinkForm, linkHref, selectedAddress } from "./FormatToolbar";
-import { inlineFromNodes, keptOffset } from "./rich-text";
+import { hasCleanEditableDom, inlineFromNodes, keptOffset } from "./rich-text";
 import { focusRange, selectionOffsets, selectionRect } from "./selection";
 import { delimiterMark, markForKey, MARKS } from "./marks";
 
@@ -104,14 +104,6 @@ const POP_GROUP = "field-bar";
 /** The words the field shows now, read back. */
 function shownWords(element: HTMLElement, grammar: FieldGrammar): InlineContent {
   return grammar.normalize(inlineFromNodes(element));
-}
-
-/** Whether the field holds only markup its grammar draws. */
-function holdsOnly(element: HTMLElement, grammar: FieldGrammar): boolean {
-  for (const child of element.querySelectorAll("*")) {
-    if (!grammar.tags.has(child.tagName)) return false;
-  }
-  return true;
 }
 
 /** Words selected in the field: where, and what they are now. */
@@ -267,7 +259,7 @@ export function RichField({
         if (element.innerHTML !== html) element.innerHTML = html;
       } else {
         const showing = shownWords(element, grammar);
-        if (!sameInlineContent(showing, wantedContent) || !holdsOnly(element, grammar)) {
+        if (!sameInlineContent(showing, wantedContent) || !hasCleanEditableDom(element, grammar.tags)) {
           const selection = selectionOffsets(element);
           const caretOps = collaboration ? consumePendingCaretOps(collaboration.pageId, collaboration.key) : [];
           const shown = inlinePlainText(showing);
@@ -457,7 +449,7 @@ export function RichField({
         return;
       }
       const next = shownWords(element, grammar);
-      if (!holdsOnly(element, grammar)) {
+      if (!hasCleanEditableDom(element, grammar.tags)) {
         const selection = selectionOffsets(element);
         element.innerHTML = grammar.html(next);
         if (selection) focusRange(element, selection.start, selection.end);

@@ -419,3 +419,88 @@ test("caret inside 【【|Softmax】 recovers Softmax as query and replaces the 
   await expect(mention).toHaveAttribute("data-label", "Softmax");
   await expect(paragraph).toHaveText("use ⁣ here");
 });
+
+test("FormatToolbar links or converts selected text to a page and omits block-level actions", async ({ page }) => {
+  await openPage(page, "fmt-link-page", "Format Link Page");
+  const created = await page.request.post(`${server.url}/api/v1/pages`, { data: { title: "已有目标页" } });
+  expect(created.status()).toBe(201);
+
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("关于 新概念页面 和 已有目标 的笔记");
+
+  // 1. Single-block selection shows Link to page & Create equation, without block actions.
+  const firstStart = "关于 ".length;
+  const firstEnd = firstStart + "新概念页面".length;
+  await selectIn(paragraph, firstStart, firstEnd);
+
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting", exact: true });
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar.locator(".format-bar__turn")).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "Group", exact: true })).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "Copy link to block", exact: true })).toHaveCount(0);
+  const linkPageBtn = toolbar.getByRole("button", { name: "Link to page", exact: true });
+  await expect(linkPageBtn).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "Create equation", exact: true })).toBeVisible();
+
+  // 2. Opening Link to page pre-fills selected text; Escape cancels without inserting [[.
+  await linkPageBtn.click();
+  const picker = page.getByRole("dialog", { name: "Link to page", exact: true });
+  await expect(picker).toBeVisible();
+  const searchInput = picker.getByRole("textbox", { name: "Search or create page", exact: true });
+  await expect(searchInput).toBeFocused();
+  await expect(searchInput).toHaveValue("新概念页面");
+  await expect(picker.locator(".mention-menu")).toContainText("New page “新概念页面”");
+
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(paragraph).toHaveText("关于 新概念页面 和 已有目标 的笔记");
+
+  // 3. Re-opening and confirming creates the child page and replaces selected text; ⌘Z undoes cleanly.
+  await selectIn(paragraph, firstStart, firstEnd);
+  await expect(toolbar).toBeVisible();
+  await linkPageBtn.click();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(picker).toBeHidden();
+
+  const createdMention = paragraph.locator('.mention[data-mention="page"]');
+  await expect(createdMention).toHaveCount(1);
+  await expect(createdMention).toHaveAttribute("data-label", "新概念页面");
+  await expect(paragraph).toHaveText("关于 ⁣ 和 已有目标 的笔记");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(paragraph.locator('.mention[data-mention="page"]')).toHaveCount(0);
+  await expect(paragraph).toHaveText("关于 新概念页面 和 已有目标 的笔记");
+
+  // 4. Selecting existing target phrase shows matching existing page and links it on click.
+  const secondStart = "关于 新概念页面 和 ".length;
+  const secondEnd = secondStart + "已有目标".length;
+  await selectIn(paragraph, secondStart, secondEnd);
+  await expect(toolbar).toBeVisible();
+  await linkPageBtn.click();
+  await expect(picker).toBeVisible();
+  const existingOption = picker.getByRole("option", { name: /已有目标页/ });
+  await expect(existingOption).toBeVisible();
+  await existingOption.click();
+
+  const linkedMention = paragraph.locator('.mention[data-mention="page"]');
+  await expect(linkedMention).toHaveCount(1);
+  await expect(linkedMention).toHaveAttribute("data-label", "已有目标页");
+  await expect(paragraph).toHaveText("关于 新概念页面 和 ⁣ 的笔记");
+
+  // 5. Cross-block selection shows inline marks / Link / Text color, and hides Link to page & Create equation.
+  await paragraph.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  const secondParagraph = page.locator('.block__editable[contenteditable="true"]').nth(1);
+  await secondParagraph.pressSequentially("第二段文字");
+
+  await selectBetween(page, paragraph, 0, secondParagraph, 3);
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "Bold", exact: true })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "Link", exact: true })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "Text color", exact: true })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "Link to page", exact: true })).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "Create equation", exact: true })).toHaveCount(0);
+});

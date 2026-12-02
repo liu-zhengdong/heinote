@@ -1595,6 +1595,25 @@ pre.block__editable {
   box-shadow: inset 0 0 0 1px var(--blue);
 }
 
+.page-link-picker {
+  display: flex;
+  width: min(300px, calc(100vw - 32px));
+  flex-direction: column;
+}
+
+.page-link-picker__head {
+  padding: 6px 6px 2px;
+}
+
+.page-link-picker__head input {
+  width: 100%;
+}
+
+.page-link-picker .mention-menu {
+  width: 100%;
+  max-height: min(260px, 50vh);
+}
+
 /* ── Slash menu ───────────────────────────────────────────────────────── */
 
 /* One line an entry, as Notion's menu is now: its glyph and its name — what

@@ -20,7 +20,7 @@ import { transformTextOffset } from "../../collaboration/ot/text";
 import { editableHtml } from "./block-html";
 import { blockDefinition } from "./block-registry";
 import { highlighterReady, whenHighlighterReady } from "./code-highlight";
-import { inlineFromNodes, keptOffset } from "./rich-text";
+import { BLOCK_EDITABLE_TAGS, hasCleanEditableDom, inlineFromNodes, keptOffset } from "./rich-text";
 import { focusRange, selectionOffsets } from "./selection";
 
 /** One `contenteditable` per block.
@@ -193,6 +193,13 @@ export const InlineEditor = memo(function InlineEditor({
       }
       const text = element.textContent ?? "";
       const content = code ? inlineFromText(text) : inlineFromNodes(element);
+      if (!code && !hasCleanEditableDom(element, BLOCK_EDITABLE_TAGS, { mentions: true })) {
+        const selection = selectionOffsets(element);
+        const html = editableHtml({ ...block, content }, describe);
+        element.innerHTML = html;
+        drawn.current = html;
+        if (selection) focusRange(element, selection.start, selection.end);
+      }
       if (lastInput.current && sameInlineContent(lastInput.current, content)) return;
       if (!adoptBound() && collaboration) {
         const live = renderedText(collaboration.pageId, collaboration.key);
@@ -221,10 +228,12 @@ export const InlineEditor = memo(function InlineEditor({
       const nextBound = collaboration ? renderedText(collaboration.pageId, collaboration.key) : null;
       const useBound = Boolean(nextBound && collaboration && !hasPendingRawPageWrites(collaboration.pageId));
       const content = useBound && nextBound ? contentOfRuns(nextBound.shown) : block.content;
+      const clean = code || hasCleanEditableDom(element, BLOCK_EDITABLE_TAGS, { mentions: true });
       if (document.activeElement !== element) {
         const prev = drawnMeta.current;
         if (
-          prev
+          clean
+          && prev
           && prev.element === element
           && prev.kind === block.kind
           && prev.language === block.language
@@ -238,8 +247,8 @@ export const InlineEditor = memo(function InlineEditor({
         }
         const html = editableHtml({ ...block, content }, describe);
         element.toggleAttribute("data-blank", !inlinePlainText(content));
-        if (!prev || prev.element !== element) {
-          if (html || element.innerHTML) element.innerHTML = html;
+        if (!clean || !prev || prev.element !== element) {
+          if (!clean || html || element.innerHTML) element.innerHTML = html;
         } else if (drawn.current !== html) {
           element.innerHTML = html;
         }
@@ -254,7 +263,8 @@ export const InlineEditor = memo(function InlineEditor({
       element.toggleAttribute("data-blank", !inlinePlainText(content));
       const shown = inlinePlainText(showing);
       const wanted = inlinePlainText(content);
-      const agree = (!code || html === drawn.current)
+      const agree = clean
+        && (!code || html === drawn.current)
         && (marks || nextBound ? sameInlineContent(showing, content) : inlineSignature(showing) === inlineSignature(content));
       if (!agree) {
         const selection = selectionOffsets(element);
