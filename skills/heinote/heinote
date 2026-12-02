@@ -1077,6 +1077,101 @@ def cmd_memo_tag_delete(client, a):
     emit(status, payload)
 
 
+def cmd_todos(client, a):
+    from urllib.parse import urlencode
+    params = {}
+    if a.status:
+        params["status"] = a.status
+    if a.date:
+        params["date"] = a.date
+    if a.from_date:
+        params["from"] = a.from_date
+    if a.to_date:
+        params["to"] = a.to_date
+    if a.page_id:
+        params["pageId"] = a.page_id
+    if a.q:
+        params["q"] = a.q
+    if a.tz_offset is not None:
+        params["tzOffset"] = a.tz_offset
+    if a.limit is not None:
+        params["limit"] = a.limit
+    qs = f"?{urlencode(params)}" if params else ""
+    status, payload = client.request("GET", f"/api/v1/todos{qs}")
+    emit(status, payload)
+
+
+def cmd_todo_add(client, a):
+    title = a.title_flag if a.title_flag is not None else a.title
+    if not title or not title.strip():
+        die("请提供待办标题（位置参数或 --title）。")
+    if a.done and a.undone:
+        die("--done 与 --undone 不能同时指定。")
+    body = {"title": title}
+    if a.note is not None:
+        body["note"] = read_value(a.note)
+    if a.link:
+        body["linkedPageIds"] = a.link
+    if a.pin:
+        body["pinned"] = True
+    if a.done:
+        body["completed"] = True
+    elif a.undone:
+        body["completed"] = False
+    if a.completed_at is not None:
+        body["completedAt"] = a.completed_at
+    if a.order is not None:
+        body["order"] = a.order
+    status, payload = client.request("POST", "/api/v1/todos", body)
+    emit(status, payload)
+
+
+def cmd_todo_edit(client, a):
+    if a.pin and a.unpin:
+        die("--pin 与 --unpin 不能同时指定。")
+    if a.done and a.undone:
+        die("--done 与 --undone 不能同时指定。")
+    if a.link and a.clear_links:
+        die("--link 与 --clear-links 不能同时指定。")
+    body = {}
+    if a.title is not None:
+        body["title"] = a.title
+    if a.note is not None:
+        body["note"] = read_value(a.note)
+    if a.clear_links:
+        body["linkedPageIds"] = []
+    elif a.link:
+        body["linkedPageIds"] = a.link
+    if a.pin:
+        body["pinned"] = True
+    elif a.unpin:
+        body["pinned"] = False
+    if a.done:
+        body["completed"] = True
+    elif a.undone:
+        body["completed"] = False
+        body["completedAt"] = None
+    if a.completed_at is not None:
+        body["completedAt"] = None if a.completed_at.lower() == "null" else a.completed_at
+    if a.order is not None:
+        body["order"] = a.order
+    if not body:
+        die("至少需要一个待更新字段。")
+    status, payload = client.request("PATCH", f"/api/v1/todos/{urllib.parse.quote(a.id, safe='')}", body)
+    emit(status, payload)
+
+
+def cmd_todo_delete(client, a):
+    qs = "?permanent=true" if a.permanent else ""
+    status, payload = client.request("DELETE", f"/api/v1/todos/{urllib.parse.quote(a.id, safe='')}{qs}")
+    emit(status, payload)
+
+
+def cmd_todo_restore(client, a):
+    status, payload = client.request("POST", f"/api/v1/todos/{urllib.parse.quote(a.id, safe='')}/restore")
+    emit(status, payload)
+
+
 def cmd_req(client, a):
     path = a.path if a.path.startswith("/api/v1") else "/api/v1" + (a.path if a.path.startswith("/") else "/" + a.path)
     body = read_json(a.data) if a.data else None
@@ -1622,6 +1717,52 @@ def build_parser():
     sp = sub.add_parser("memo-tag-delete", help="删除指定闪念标签及子级标签")
     sp.add_argument("tag", help="标签名（不含 #）")
     sp.set_defaults(fn=cmd_memo_tag_delete)
+
+    sp = sub.add_parser("todos", help="列出个人空间极简待办与完成日志日期树")
+    sp.add_argument("--status", choices=["active", "completed", "all", "trashed"], help="筛选状态")
+    sp.add_argument("--date", help="按完成日期 YYYY-MM-DD 筛选")
+    sp.add_argument("--from", dest="from_date", help="完成日期起 YYYY-MM-DD")
+    sp.add_argument("--to", dest="to_date", help="完成日期止 YYYY-MM-DD")
+    sp.add_argument("--page-id", help="仅返回关联了指定页面 ID 的待办")
+    sp.add_argument("--q", help="搜索标题、备注或关联页面标题")
+    sp.add_argument("--tz-offset", type=int, help="时区偏移分钟（同 JS getTimezoneOffset，如东八区 -480）")
+    sp.add_argument("--limit", type=int, help="最大返回条数")
+    sp.set_defaults(fn=cmd_todos)
+
+    sp = sub.add_parser("todo-add", help="创建个人空间极简待办")
+    sp.add_argument("title", nargs="?", help="待办标题")
+    sp.add_argument("--title", dest="title_flag", help="待办标题（与位置参数二选一）")
+    sp.add_argument("--note", help="可选备注文本、文件路径或 -")
+    sp.add_argument("--link", action="append", help="关联已有页面 ID（可重复多次）")
+    sp.add_argument("--pin", action="store_true", help="创建时置顶")
+    sp.add_argument("--done", action="store_true", help="创建时直接标记已完成")
+    sp.add_argument("--undone", action="store_true", help="显式标记未完成")
+    sp.add_argument("--completed-at", help="指定 ISO 完成时间（支持补录历史时间）")
+    sp.add_argument("--order", type=float, help="可选排序数值")
+    sp.set_defaults(fn=cmd_todo_add)
+
+    sp = sub.add_parser("todo-edit", help="修改极简待办内容、备注、关联页或完成状态")
+    sp.add_argument("id")
+    sp.add_argument("--title", help="新标题")
+    sp.add_argument("--note", help="新备注文本、文件路径或 -")
+    sp.add_argument("--link", action="append", help="覆盖关联页面 ID 列表（可重复多次）")
+    sp.add_argument("--clear-links", action="store_true", help="清空所有关联页面")
+    sp.add_argument("--pin", action="store_true", help="置顶")
+    sp.add_argument("--unpin", action="store_true", help="取消置顶")
+    sp.add_argument("--done", action="store_true", help="标记已完成")
+    sp.add_argument("--undone", action="store_true", help="撤回为未完成")
+    sp.add_argument("--completed-at", help="指定或改写 ISO 完成时间（传 null 清空）")
+    sp.add_argument("--order", type=float, help="更新排序数值")
+    sp.set_defaults(fn=cmd_todo_edit)
+
+    sp = sub.add_parser("todo-delete", help="将极简待办移入回收站（--permanent 彻底删除）")
+    sp.add_argument("id")
+    sp.add_argument("--permanent", action="store_true", help="从回收站彻底删除")
+    sp.set_defaults(fn=cmd_todo_delete)
+
+    sp = sub.add_parser("todo-restore", help="从回收站恢复极简待办")
+    sp.add_argument("id")
+    sp.set_defaults(fn=cmd_todo_restore)
 
     sp = sub.add_parser("import", help="分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传与指定父页）")
     sp.add_argument("source", choices=["obsidian", "notion"], help="导入来源")

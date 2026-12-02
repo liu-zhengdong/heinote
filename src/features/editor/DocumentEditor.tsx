@@ -1,4 +1,4 @@
-import { AppWindow, ArrowUpRight, ImageIcon, Link2, MoreHorizontal, RefreshCw, Smile, X } from "lucide-react";
+import { AppWindow, ArrowUpRight, ImageIcon, Link2, ListTodo, MoreHorizontal, RefreshCw, Smile, X } from "lucide-react";
 import "./editor.css";
 import "./picker.css";
 import {
@@ -29,6 +29,8 @@ import { PageOutline } from "../../components/PageOutline";
 import { extractOutline } from "../../core/outline";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useWorkspace } from "../../app/workspace-context";
+import { formatTodoCompletedSpan, formatTodoCreated } from "../../core/todos";
+import { listTodos, type TodoDto } from "../todos/todo-api";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
 import { useUi } from "../../app/ui-context";
@@ -342,13 +344,16 @@ export function DocumentEditor({
     canTrashPage,
     preferences,
     spaces,
+    activeSpace,
+    switchSpace,
+    setPreference,
     undo,
     redo,
     canUndo,
     canRedo,
     shareToken,
   } = useWorkspace();
-  const { sharePageId, toast, openPeek, requestShare } = useUi();
+  const { sharePageId, toast, openPeek, closePeek, requestShare, openTodo, todoRefreshNonce } = useUi();
   const mobile = useFold();
   const surfaceId = useId();
   /* Mentions read the workspace as it is at the moment they are drawn: a
@@ -552,6 +557,22 @@ export function DocumentEditor({
     [mention, page.id, pages],
   );
   const backlinks = useMemo(() => backlinksTo(pages, page), [page, pages]);
+  const [todoBacklinks, setTodoBacklinks] = useState<TodoDto[]>([]);
+  useEffect(() => {
+    if (shareToken || page.kind === "memo" || page.kind === "todo") {
+      setTodoBacklinks([]);
+      return;
+    }
+    const controller = new AbortController();
+    void listTodos({ pageId: page.id, status: "all", limit: 50, signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setTodoBacklinks(res.todos);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTodoBacklinks([]);
+      });
+    return () => controller.abort();
+  }, [page.id, page.kind, shareToken, todoRefreshNonce]);
   /* Every link to every page and block, across the workspace. */
   const references = useMemo(() => referenceIndex(pages), [pages]);
   const lonely = rows.length === 1 && rows[0].block.kind === "text";
@@ -3780,7 +3801,7 @@ export function DocumentEditor({
 
           {/* Notion's backlinks: the pages that link here from outside,
               under the title, folded to a count until asked for. */}
-          {backlinks.length ? (
+          {(backlinks.length || todoBacklinks.length) ? (
             <div className="doc__backlinks">
               <button
                 type="button"
@@ -3789,7 +3810,7 @@ export function DocumentEditor({
                 onClick={() => setBacklinksOpen((open) => !open)}
               >
                 <ArrowUpRight size={15} />
-                {backlinks.length} backlink{backlinks.length === 1 ? "" : "s"}
+                {backlinks.length + todoBacklinks.length} backlink{backlinks.length + todoBacklinks.length === 1 ? "" : "s"}
               </button>
               {backlinksOpen ? (
                 <ul className="doc__backlinks-list">
@@ -3801,6 +3822,31 @@ export function DocumentEditor({
                       </button>
                     </li>
                   ))}
+                  {todoBacklinks.map((todo) => {
+                    const timeMeta = todo.completed && todo.completedAt
+                      ? formatTodoCompletedSpan(todo.createdAt, todo.completedAt)
+                      : formatTodoCreated(todo.createdAt);
+                    return (
+                      <li key={`todo:${todo.id}`}>
+                        <button
+                          type="button"
+                          className="doc__backlink"
+                          onClick={() => {
+                            if (activeSpace?.knowledgeBase) switchSpace("personal");
+                            setPreference("sidebar_view", "todos");
+                            closePeek();
+                            openTodo(todo.id, todo.completed);
+                          }}
+                        >
+                          <span className="doc__backlink-icon"><ListTodo size={15} /></span>
+                          <span className="doc__backlink-title">
+                            {todo.completed ? "已完成" : "待办"} · {todo.title}
+                          </span>
+                          <span className="doc__backlink-meta">{timeMeta}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </div>

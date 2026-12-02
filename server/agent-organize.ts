@@ -129,7 +129,7 @@ function resolveLifecycleTargets(store: Store, who: Actor, pageIds: readonly str
   const loaded = new Map<string, { page: LoadedNotePage; scope: string }>();
   for (const pid of uniqueIds) {
     const entry = store.page(who, pid);
-    if (entry.page.kind === "memo" || store.pageTrashState(entry.scope, pid).purging) {
+    if (entry.page.kind === "memo" || entry.page.kind === "todo" || store.pageTrashState(entry.scope, pid).purging) {
       fail(404, "页面不存在。", "not_found");
     }
     store.scope(who, externalScope(entry.scope), true);
@@ -343,7 +343,7 @@ export function attachAgentOrganize(
         for (const pid of rawCandidates) {
           if (!loaded.has(pid)) {
             const entry = store.page(who, pid);
-            if (entry.page.kind === "memo" || store.pageTrashState(entry.scope, pid).purging) {
+            if (entry.page.kind === "memo" || entry.page.kind === "todo" || store.pageTrashState(entry.scope, pid).purging) {
               fail(404, "页面不存在。", "not_found");
             }
             store.scope(who, externalScope(entry.scope), true);

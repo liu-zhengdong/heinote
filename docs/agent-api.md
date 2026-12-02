@@ -265,7 +265,7 @@ POST /api/v1/pages/:id/copy
 }
 ```
 
-`archived` 仅在命中属于已归档页面或已归档团队知识库时出现。个人空间的闪念及其批注也会返回在 `hits` 中：此时 `kind` 为 `"memo"`，`title` 为摘要，`createdAt` 为原始创建时间；若命中批注，还附带 `"memoParentId": "<主闪念 ID>"` 与 `"memoComment": true`。正文命中行截取最多 90 个字符。无命中返回空 `hits` 与 `total: 0`。
+`archived` 仅在命中属于已归档页面或已归档团队知识库时出现。个人空间的闪念及其批注也会返回在 `hits` 中：此时 `kind` 为 `"memo"`，`title` 为摘要，`createdAt` 为原始创建时间；若命中批注，还附带 `"memoParentId": "<主闪念 ID>"` 与 `"memoComment": true`。个人空间的极简待办同样会返回在 `hits` 中：此时 `kind` 为 `"todo"`，携带 `title`、`createdAt`、`completed`（布尔值）与 `completedAt`。正文命中行截取最多 90 个字符。无命中返回空 `hits` 与 `total: 0`。
 
 ## 闪念接口
 
@@ -289,7 +289,25 @@ POST /api/v1/pages/:id/copy
 - `GET /memos` 的 `filter` 可选 `all`、`pinned`、`commented`、`untagged`、`trashed`；传 `tag=parent` 会同时匹配 `#parent` 与 `#parent/...`；传 `around=<memoId>` 返回能包含该卡片的窗口结果。默认按 `pinned DESC, created_at DESC` 排序。
 - `POST /memos` 接受 `markdown`、`text` 或无损 `blockTree`（三者互斥；可与 `attachments` 并存）、可选 `parentId`（仅允许指向顶层闪念，不可嵌套）、可选 `pinned` 与 `mentionPageIds`。`PATCH /memos/:id` 同样支持传入 `blockTree`，响应始终附带 `blockTree`。
 - 闪念与 `#tag`（含多级 `#工作/设计`）自动从正文提取并索引；添加或删除批注不会改变父闪念的 `created_at` 排序位置。
-- `GET /pages` 与 `/api/records/personal/pages` 不返回 `kind: "memo"` 记录。
+- `GET /pages` 与 `/api/records/personal/pages` 不返回 `kind: "memo"` 与 `kind: "todo"` 记录。
+
+## 极简待办接口（仅个人空间）
+
+极简待办仅存在于账号私有个人空间（`user:<id>`），记录创建时间与精确到分钟的完成时间，支持关联 `0..N` 篇跨空间可读页面（含双向反向链接），不进入普通页面目录、关系图谱或团队知识库。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/todos` | 列出个人待办、统计（`counts`）与有已完成记录的日期树（`days`） |
+| POST | `/todos` | 创建一条待办，支持 `title`、`note`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt` |
+| PATCH | `/todos/:id` | 更新待办内容、备注、关联页、置顶、排序或完成状态/补录时间 |
+| DELETE | `/todos/:id` | 默认软删进回收站；传 `?permanent=true` 彻底删除 |
+| POST | `/todos/:id/restore` | 从回收站恢复待办 |
+
+筛选与时间约定：
+
+- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页筛选）、`q`（按标题、备注或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200）。
+- 完成时间 `completedAt` 为 ISO 时间戳；设为已完成未传 `completedAt` 时由服务端记录当前时间；传 `completed: false` 或 `completedAt: null` 则退回未完成。
+- 关联的每篇页面返回 `{ pageId, title, icon, status }`；原页面入回收站或彻底删除后分别呈现 `trashed` / `deleted`，不破坏待办记录本身。
 
 ## 批量导入接口（分片与断点续传）
 
@@ -694,16 +712,18 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 ### 收敛工具列表
 
-`read` 令牌仅在 `tools/list` 暴露以下前 5 个只读工具，`write` 令牌返回全部 9 个工具：
+`read` 令牌仅在 `tools/list` 暴露以下前 6 个只读工具，`write` 令牌返回全部 11 个工具：
 
 | 工具名 | 权限 | 用途 |
 | --- | --- | --- |
-| `search` | 只读 | 在个人空间与可见知识库中搜索页面、数据库与闪念 |
+| `search` | 只读 | 在个人空间与可见知识库中搜索页面、数据库、闪念与待办 |
 | `list_pages` | 只读 | 列出可见空间及页面目录树摘要 |
-| `read_page` | 只读 | 读取文档 Markdown 与子页、数据库字段与视图、或闪念详情 |
+| `read_page` | 只读 | 读取文档 Markdown 与子页、数据库字段与视图、闪念或待办详情 |
 | `query_database` | 只读 | 按视图、筛选与排序查询数据库条目摘要 |
 | `list_memos` | 只读 | 列出或搜索个人空间闪念流与标签树 |
+| `list_todos` | 只读 | 列出或筛选个人空间极简待办与完成日志日期树 |
 | `create_page` | 读写 | 使用 Markdown 新建文档页面 |
 | `edit_page` | 读写 | 追加 Markdown、整页替换（自动检查点）或重命名 |
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
+| `save_todo` | 读写 | 新建极简待办，或更新待办标题、备注、关联页、置顶、排序与完成时间 |
 | `save_database_row` | 读写 | 新增或更新数据库条目与属性值 |

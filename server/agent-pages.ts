@@ -167,7 +167,7 @@ export function listAgentPages(store: Store, who: Actor, rawQuery: unknown) {
   if (!hasFilter) {
     const pages = store.pagesState(who);
     return Object.values(pages)
-      .filter((page) => page.kind !== "memo" && !inTrash(pages, page.id))
+      .filter((page) => page.kind !== "memo" && page.kind !== "todo" && !inTrash(pages, page.id))
       .map((page) => store.pageDto(who, page.id));
   }
 
@@ -180,14 +180,14 @@ export function listAgentPages(store: Store, who: Actor, rawQuery: unknown) {
   const pages = store.projectScopes(who, ["pages"], wantedScope).pages;
   const childCounts = new Map<string, number>();
   for (const page of Object.values(pages)) {
-    if (page.kind === "memo" || isPurging(pages, page.id)) continue;
+    if (page.kind === "memo" || page.kind === "todo" || isPurging(pages, page.id)) continue;
     if (!includeTrashed && inTrash(pages, page.id)) continue;
     if (page.parent_id) childCounts.set(page.parent_id, (childCounts.get(page.parent_id) ?? 0) + 1);
   }
 
   const matched: NotePage[] = [];
   for (const page of Object.values(pages)) {
-    if (page.kind === "memo" || isPurging(pages, page.id)) continue;
+    if (page.kind === "memo" || page.kind === "todo" || isPurging(pages, page.id)) continue;
     if (!includeTrashed && inTrash(pages, page.id)) continue;
     const pageScope = resolveScopeOf(pages, page, who.user.id);
     if (wantedScope && pageScope !== wantedScope) continue;

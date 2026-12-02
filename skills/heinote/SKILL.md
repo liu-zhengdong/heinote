@@ -93,6 +93,11 @@ heinote memo-tags                             # 列出闪念多级标签树与�
 heinote memo-tag-pin <tag...> | --clear       # 设置闪念置顶标签列表（--clear 清空）
 heinote memo-tag-rename <from> <to>           # 全量重命名闪念标签
 heinote memo-tag-delete <tag>                 # 删除指定闪念标签及子级标签
+heinote todos [--status active|completed|all|trashed] [--date YYYY-MM-DD] [--from D] [--to D] [--page-id P] [--q Q] [--tz-offset MIN] [--limit N]
+heinote todo-add [<title> | --title T] [--note N] [--link P...] [--pin] [--done] [--completed-at ISO]
+heinote todo-edit <id> [--title T] [--note N] [--link P... | --clear-links] [--pin | --unpin] [--done | --undone] [--completed-at ISO] [--order NUM]
+heinote todo-delete <id> [--permanent]        # 将待办移入回收站（--permanent 彻底删除）
+heinote todo-restore <id>                     # 从回收站恢复待办
 heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
@@ -186,6 +191,10 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查页面活动事件 | `heinote events <id>` |
 | 修改/升级闪念 | `heinote memo-edit <id> --pin` / `heinote memo-promote <id>` |
 | 管理闪念标签 | `heinote memo-tag-pin <tag>` / `memo-tag-rename` / `memo-tag-delete` |
+| 列出或按完成日期查待办 | `heinote todos [--status active|completed|all] [--date YYYY-MM-DD]` |
+| 新建极简待办并关联多篇页 | `heinote todo-add "联调待办接口" --link <page1> --link <page2>` |
+| 勾选完成、补录时间或改待办 | `heinote todo-edit <id> --done` / `--completed-at <ISO>` / `--pin` |
+| 删除或恢复待办 | `heinote todo-delete <id>` / `todo-restore <id>` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |
 | 恢复版本 | `heinote restore <id> --version-id V` |

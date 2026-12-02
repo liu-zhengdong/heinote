@@ -1,0 +1,246 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { startServer } from "../server/index.ts";
+
+type App = Awaited<ReturnType<typeof startServer>>;
+const password = "Todos-browser-acceptance-2026!";
+
+const test = base.extend<{ app: App }>({
+  app: async ({}, use) => {
+    const directory = await mkdtemp(join(tmpdir(), "notes-uc73-todos-browser-"));
+    let server: App | undefined;
+    try {
+      server = await startServer({
+        dataDir: directory,
+        port: 0,
+        host: "127.0.0.1",
+        github: null,
+        dev: process.env.HEINOTE_TEST_DEV === "1",
+      });
+      await use(server);
+    } finally {
+      await server?.close();
+      const target = resolve(directory);
+      expect(dirname(target)).toBe(resolve(tmpdir()));
+      expect(basename(target)).toMatch(/^notes-uc73-todos-browser-/);
+      await rm(target, { recursive: true, force: true });
+    }
+  },
+});
+
+async function register(page: Page, app: App, handle: string, displayName = handle) {
+  await page.goto(app.url);
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
+  await page.locator('input[name="handle"]').fill(handle);
+  await page.locator('input[name="displayName"]').fill(displayName);
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+}
+
+function todoRailTab(page: Page) {
+  return page.getByRole("navigation", { name: "HeiNote navigation", exact: true })
+    .getByRole("tab", { name: "Todos", exact: true });
+}
+
+test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, SidePeek backlinks, backfill, QuickFind, Trash & KB isolation", async ({ page, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "todo_desktop", "待办桌面验收");
+
+  // Seed two regular documents via REST API so they appear immediately in workspace
+  const p1 = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "方案文档 A", markdown: "方案详情正文" },
+  });
+  expect(p1.status()).toBe(201);
+  const docA = await p1.json();
+
+  const p2 = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "会议纪要 B", markdown: "会议结论记录" },
+  });
+  expect(p2.status()).toBe(201);
+  const docB = await p2.json();
+
+  // Reload to ensure pages tree + workspace state include seeded pages cleanly
+  await page.reload();
+  await expect(todoRailTab(page)).toBeVisible();
+  await todoRailTab(page).click();
+
+  const main = page.getByRole("main", { name: "极简待办", exact: true });
+  await expect(main).toBeVisible();
+
+  // Create todo linked to BOTH docA and docB via multi-select popover
+  await main.getByLabel("新建待办", { exact: true }).fill("联调极简待办与日报");
+  await main.getByRole("button", { name: "关联页面到新待办", exact: true }).click();
+
+  const picker = page.getByRole("dialog", { name: "关联小黑笔记页面", exact: true });
+  await expect(picker).toBeVisible();
+  await picker.getByRole("option", { name: /方案文档 A/ }).click();
+  await picker.getByRole("option", { name: /会议纪要 B/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+
+  await main.getByLabel("新建待办", { exact: true }).press("Enter");
+
+  const row = main.locator(".todo-row", { hasText: "联调极简待办与日报" }).first();
+  await expect(row).toBeVisible();
+  await expect(row.locator(".todo-row__time")).toHaveText(/^今天 \d{2}:\d{2}$/);
+  await expect(row).toContainText("@方案文档 A");
+  await expect(row).toContainText("@会议纪要 B");
+
+  // Click @方案文档 A chip -> opens SidePeek and lists the todo in backlinks
+  await row.locator(".todo-chip__open", { hasText: "方案文档 A" }).click();
+  const peek = page.locator(".side-peek");
+  await expect(peek).toBeVisible();
+  await expect(peek).toContainText("方案文档 A");
+  const backlinksToggle = peek.locator(".doc__backlinks-toggle");
+  await expect(backlinksToggle).toBeVisible();
+  await backlinksToggle.click();
+  await expect(peek.locator(".doc__backlinks-list")).toContainText("联调极简待办与日报");
+  await peek.getByRole("button", { name: "Close side peek", exact: true }).click();
+  await expect(peek).toBeHidden();
+
+  // Complete todo -> moves to 今日已完成 & creates 今天 entry in sidebar 完成日志
+  await row.getByRole("button", { name: /完成 联调极简待办与日报/ }).click();
+  await expect(main.locator(".todo-today-done__toggle")).toContainText("今日已完成 (1)");
+
+  const todoNav = page.getByRole("navigation", { name: "极简待办导航", exact: true });
+  const todayDayBtn = todoNav.locator(".todo-sidebar__day", { hasText: "今天" });
+  await expect(todayDayBtn).toBeVisible();
+  await todayDayBtn.click();
+
+  const completedRow = main.locator(".todo-row", { hasText: "联调极简待办与日报" }).first();
+  await expect(completedRow).toBeVisible();
+  await expect(completedRow.locator(".todo-row__time")).toHaveText(/\d{2}:\d{2} → \d{2}:\d{2}/);
+
+  // Open backfill popover -> move completion date to yesterday & time 21:45
+  await completedRow.locator(".todo-row__time").click();
+  const timeDialog = page.getByRole("dialog", { name: "补录完成时间", exact: true });
+  await expect(timeDialog).toBeVisible();
+  await timeDialog.getByRole("button", { name: "昨天", exact: true }).click();
+  await timeDialog.getByLabel("完成时刻", { exact: true }).fill("21:45");
+  await timeDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(timeDialog).toBeHidden();
+
+  const yesterdayBtn = todoNav.locator(".todo-sidebar__day", { hasText: "昨天" });
+  await expect(yesterdayBtn).toBeVisible();
+  await yesterdayBtn.click();
+  await expect(main.locator(".todo-row", { hasText: "联调极简待办与日报" }).locator(".todo-row__time")).toContainText("21:45");
+
+  // Create another todo, test expandable note + 新建关联页 + unlink chip + degraded deleted page
+  await todoNav.getByRole("button", { name: /^待办/ }).click();
+  await main.getByLabel("新建待办", { exact: true }).fill("准备复盘材料");
+  await main.getByLabel("新建待办", { exact: true }).press("Enter");
+
+  const secondRow = main.locator(".todo-row", { hasText: "准备复盘材料" }).first();
+  await expect(secondRow).toBeVisible();
+  await secondRow.locator(".todo-row__title").click();
+  const noteBox = secondRow.getByLabel(/待办备注 准备复盘材料/);
+  await expect(noteBox).toBeVisible();
+  await noteBox.fill("附带验收要点");
+  await secondRow.getByRole("button", { name: "新建关联页", exact: true }).click();
+  await expect(peek).toBeVisible();
+  await peek.getByRole("button", { name: "Close side peek", exact: true }).click();
+  await expect(secondRow).toContainText("@准备复盘材料");
+
+  // Permanently delete linked docB while preserving todo1 integrity (degraded chip)
+  await page.request.post(`${app.url}/api/v1/pages/trash`, {
+    headers: { Origin: app.url },
+    data: { requestId: randomUUID(), pageIds: [docB.id] },
+  });
+  await page.request.post(`${app.url}/api/pages/${docB.id}/purge`, {
+    headers: { Origin: app.url },
+    data: {},
+  });
+  await yesterdayBtn.click();
+  await expect(main.locator(".todo-chip--deleted")).toContainText("已删除页面");
+
+  // Verify exclusion from normal Files tree & Graph view, and verify QuickFind jump
+  await page.getByRole("navigation", { name: "HeiNote navigation", exact: true })
+    .getByRole("tab", { name: "Files", exact: true }).click();
+  await expect(page.getByRole("tree", { name: "Files", exact: true })).not.toContainText("准备复盘材料");
+  await page.getByRole("navigation", { name: "HeiNote navigation", exact: true })
+    .getByRole("tab", { name: "Graph", exact: true }).click();
+  await expect(page.locator(".sidebar .graph")).not.toContainText("准备复盘材料");
+
+  await page.locator(".rail__tab--search, button[aria-label='Search']").first().click();
+  const qf = page.locator(".quickfind");
+  await qf.getByLabel("Search pages", { exact: true }).fill("准备复盘材料");
+  const todoHit = qf.locator('[role="option"]').filter({ hasText: "待办" }).first();
+  await expect(todoHit).toBeVisible();
+  await todoHit.click();
+  await expect(qf).toBeHidden();
+  await expect(main).toBeVisible();
+  await expect(main.locator(".todo-row", { hasText: "准备复盘材料" })).toBeVisible();
+
+  // Soft delete -> appears in Trash -> restore works
+  const targetRow = main.locator(".todo-row", { hasText: "准备复盘材料" }).first();
+  await targetRow.hover();
+  await targetRow.getByRole("button", { name: /删除待办 准备复盘材料/ }).click();
+  await expect(main.locator(".todo-row", { hasText: "准备复盘材料" })).toHaveCount(0);
+
+  await page.getByRole("navigation", { name: "HeiNote navigation", exact: true })
+    .getByRole("tab", { name: "Trash", exact: true }).click();
+  const trashedOption = page.getByRole("listbox", { name: "Pages in the trash", exact: true })
+    .getByRole("option", { name: /准备复盘材料/ });
+  await expect(trashedOption).toBeVisible();
+  await trashedOption.hover();
+  await page.getByRole("button", { name: /恢复待办 .*准备复盘材料/ }).click();
+
+  await todoRailTab(page).click();
+  await expect(main.locator(".todo-row", { hasText: "准备复盘材料" })).toBeVisible();
+
+  // Team knowledge base hides the Todos tab
+  const kbRes = await page.request.post(`${app.url}/api/knowledge-bases`, {
+    data: { requestId: randomUUID(), name: "团队协作空间" },
+    headers: { Origin: app.url },
+  });
+  expect(kbRes.status()).toBe(201);
+  const kb = await kbRes.json();
+  await page.reload();
+  await page.getByRole("button", { name: "切换空间", exact: true }).click();
+  await page.getByRole("menu", { name: "切换空间", exact: true }).getByRole("menuitem", { name: kb.knowledgeBase.name }).click();
+  await expect(todoRailTab(page)).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test("ITEM-73 mobile (390px): MobileDock todos pill, + composer focus, completion drawer & zero horizontal overflow", async ({ page, app }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await register(page, app, "todo_mobile", "移动端待办");
+
+  const dock = page.getByRole("navigation", { name: "移动端命令坞", exact: true });
+  await expect(dock).toBeVisible();
+  const todoBtn = dock.getByRole("button", { name: "Todos", exact: true });
+  await expect(todoBtn).toBeVisible();
+
+  await todoBtn.click();
+  const main = page.getByRole("main", { name: "极简待办", exact: true });
+  await expect(main).toBeVisible();
+
+  // Tapping + focuses composer directly
+  await dock.getByRole("button", { name: "新建", exact: true }).click();
+  const composerInput = main.getByLabel("新建待办", { exact: true });
+  await expect(composerInput).toBeFocused();
+  await composerInput.fill("手机记录极简待办");
+  await composerInput.press("Enter");
+
+  const row = main.locator(".todo-row", { hasText: "手机记录极简待办" }).first();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: /完成 手机记录极简待办/ }).click();
+
+  // Open mobile completion log bottom sheet & switch to 今天
+  await main.getByRole("button", { name: "切换完成日志", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "待办视图与完成日志", exact: true });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: /今天/ }).click();
+  await expect(main.locator(".todo-row", { hasText: "手机记录极简待办" })).toBeVisible();
+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

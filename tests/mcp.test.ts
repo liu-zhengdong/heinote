@@ -302,7 +302,7 @@ test("AC-02: /oauth/authorize 安全拦截、拒绝跳转、降级只读、PKCE 
   // Confirm minted token works right now
   const listBefore = await rpc(f.server, tokens.access_token, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.equal(listBefore.status, 200);
-  assert.equal((listBefore.body.result.tools as Array<{ name: string }>).length, 5);
+  assert.equal((listBefore.body.result.tools as Array<{ name: string }>).length, 6);
 
   // Replaying the same authorization code fails AND revokes the issued token
   const replayRes = await fetch(`${f.server.url}/oauth/token`, {
@@ -414,7 +414,7 @@ test("AC-03 & AC-04: Refresh 轮换保持 token_id、设置页撤销与 /oauth/r
   assert.equal((await fetch(`${f.server.url}/api/v1/pages`, { headers: { Authorization: `Bearer ${staticToken}` } })).status, 200);
   const staticMcp = await rpc(f.server, staticToken, { jsonrpc: "2.0", id: 4, method: "tools/list" });
   assert.equal(staticMcp.status, 200);
-  assert.equal((staticMcp.body.result.tools as Array<Json>).length, 9);
+  assert.equal((staticMcp.body.result.tools as Array<Json>).length, 11);
   void redirectUri;
 });
 
@@ -458,17 +458,17 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
   assert.equal(batchRes.status, 200);
   assert.equal(batchRes.body.length, 2);
   assert.deepEqual(batchRes.body[0].result, {});
-  assert.equal(batchRes.body[1].result.tools.length, 9);
+  assert.equal(batchRes.body[1].result.tools.length, 11);
 
   const getRes = await fetch(`${f.server.url}/mcp`, { headers: { Authorization: `Bearer ${writeTokens.access_token}` } });
   assert.equal(getRes.status, 405);
   const delRes = await fetch(`${f.server.url}/mcp`, { method: "DELETE", headers: { Authorization: `Bearer ${writeTokens.access_token}` } });
   assert.equal(delRes.status, 204);
 
-  // Read-only token only sees 5 tools and is blocked when calling a write tool
+  // Read-only token only sees 6 tools and is blocked when calling a write tool
   const readList = await rpc(f.server, readTokens.access_token, { jsonrpc: "2.0", id: 10, method: "tools/list" });
   const readNames = (readList.body.result.tools as Array<{ name: string }>).map((x) => x.name);
-  assert.deepEqual(readNames, ["search", "list_pages", "read_page", "query_database", "list_memos"]);
+  assert.deepEqual(readNames, ["search", "list_pages", "read_page", "query_database", "list_memos", "list_todos"]);
   const readWriteAttempt = await rpc(f.server, readTokens.access_token, {
     jsonrpc: "2.0",
     id: 11,
@@ -544,6 +544,34 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
   assert.equal((memos.memos as Array<Json>).length, 1);
   assert.equal(memos.memos[0].comments.length, 1);
   assert.ok(memos.tags);
+
+  // 7b. save_todo, list_todos & read_page (todo)
+  const todoCreated = await callTool("save_todo", {
+    title: "MCP 待办回归检查",
+    note: "验证关联页与补录时间",
+    linkedPageIds: [pageId],
+    pinned: true,
+  });
+  assert.ok(todoCreated.id);
+  assert.equal(todoCreated.completed, false);
+  assert.deepEqual(todoCreated.linkedPageIds, [pageId]);
+
+  const todoCompleted = await callTool("save_todo", {
+    todoId: todoCreated.id,
+    completed: true,
+    completedAt: "2026-11-30T13:45:00.000Z",
+  });
+  assert.equal(todoCompleted.completed, true);
+  assert.equal(todoCompleted.completedAt, "2026-11-30T13:45:00.000Z");
+
+  const todoRead = await callTool("read_page", { pageId: todoCreated.id });
+  assert.equal(todoRead.kind, "todo");
+  assert.equal(todoRead.title, "MCP 待办回归检查");
+
+  const todoList = await callTool("list_todos", { status: "completed", date: "2026-11-30", tzOffset: -480 });
+  assert.equal((todoList.todos as Array<Json>).length, 1);
+  assert.equal(todoList.todos[0].id, todoCreated.id);
+  assert.deepEqual(todoList.days, [{ date: "2026-11-30", count: 1 }]);
 
   // Create a database via session to test 8. read_page (database), 9. save_database_row, query_database
   const dbRes = await alice.request("/api/records/personal/pages", {

@@ -1,4 +1,4 @@
-import { AppWindow, FileText, Menu, Plus, Search, Table2, Zap } from "lucide-react";
+import { AppWindow, FileText, ListTodo, Menu, Plus, Search, Table2, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useIsMobileEditing } from "../../app/edit-surface";
 import { useUi } from "../../app/ui-context";
@@ -29,9 +29,11 @@ export function MobileDock({
     sharePageId,
     adminOpen,
     focusMemoComposer,
+    focusTodoComposer,
   } = useUi();
   const inPersonal = !activeSpace?.knowledgeBase;
   const inMemos = inPersonal && preferences.sidebar_view === "memos";
+  const inTodos = inPersonal && preferences.sidebar_view === "todos";
   const editing = useIsMobileEditing();
   const [condensed, setCondensed] = useState(false);
   const [newSheetOpen, setNewSheetOpen] = useState(false);
@@ -94,19 +96,34 @@ export function MobileDock({
           </button>
 
           {inPersonal ? (
-            <button
-              type="button"
-              className={`mobile-dock__memo ${inMemos ? "is-active" : ""}`}
-              aria-label="Memos"
-              aria-pressed={inMemos}
-              onClick={() => {
-                setCondensed(false);
-                setPreference("sidebar_view", inMemos ? "files" : "memos");
-              }}
-            >
-              <Zap size={16} aria-hidden="true" />
-              <span>闪念</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`mobile-dock__memo ${inMemos ? "is-active" : ""}`}
+                aria-label="Memos"
+                aria-pressed={inMemos}
+                onClick={() => {
+                  setCondensed(false);
+                  setPreference("sidebar_view", inMemos ? "files" : "memos");
+                }}
+              >
+                <Zap size={16} aria-hidden="true" />
+                <span>闪念</span>
+              </button>
+              <button
+                type="button"
+                className={`mobile-dock__todo ${inTodos ? "is-active" : ""}`}
+                aria-label="Todos"
+                aria-pressed={inTodos}
+                onClick={() => {
+                  setCondensed(false);
+                  setPreference("sidebar_view", inTodos ? "files" : "todos");
+                }}
+              >
+                <ListTodo size={16} aria-hidden="true" />
+                <span>待办</span>
+              </button>
+            </>
           ) : null}
 
           {condensed ? (
@@ -138,11 +155,12 @@ export function MobileDock({
             className="mobile-dock__add"
             aria-label="新建"
             disabled={!writable}
-            aria-haspopup={inMemos ? undefined : "dialog"}
-            aria-expanded={inMemos ? undefined : newSheetOpen}
+            aria-haspopup={inMemos || inTodos ? undefined : "dialog"}
+            aria-expanded={inMemos || inTodos ? undefined : newSheetOpen}
             onClick={() => {
               setCondensed(false);
               if (inMemos) focusMemoComposer();
+              else if (inTodos) focusTodoComposer();
               else setNewSheetOpen(true);
             }}
           >

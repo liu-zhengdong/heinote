@@ -32,6 +32,7 @@ import {
   resolveTargetScopeForCreate,
 } from "./agent-pages.ts";
 import { attachMemos } from "./memos.ts";
+import { attachTodos } from "./todos.ts";
 import { attachAgentAuthRequests, pendingAuthRequests } from "./agent-auth-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
 import { attachPublicApp } from "./public-app.ts";
@@ -632,8 +633,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       for (const group of groups) if (group.since > 0) merge(store.recordsSincePages(scope, collection, [group.pageId], group.since));
       res.json({ latest, epoch: store.dbEpoch, ...(reset ? { reset: true } : {}), rows: [...rows].map(([id, value]) => ({ id, value })), deleted: [...deleted] });
     }
-    else if (after === undefined) res.json(store.records(scope, collection, collection === "pages" ? { excludeKind: "memo" } : {}));
-    else res.json(store.recordsSince(scope, collection, after, collection === "pages" ? { excludeKind: "memo" } : {}));
+    else if (after === undefined) res.json(store.records(scope, collection, collection === "pages" ? { excludeKinds: ["memo", "todo"] } : {}));
+    else res.json(store.recordsSince(scope, collection, after, collection === "pages" ? { excludeKinds: ["memo", "todo"] } : {}));
   });
   app.get("/api/collaboration/:scope/:pageId/ops", (req, res) => {
     const after = parse(z.number().int().min(0), Number(req.query.after ?? 0));
@@ -838,6 +839,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.post("/api/shares", (req, res) => {
     const who = actor(req); const { pageId } = parse(z.object({ pageId: z.string() }), req.body); const { scope, page } = store.page(who, pageId);
     if (page.kind === "memo") fail(400, "闪念需先转为正式页面后再公开分享。", "bad_request");
+    if (page.kind === "todo") fail(400, "待办不支持公开分享。", "bad_request");
     if (store.knowledgeBases.get(scope)) fail(403, "团队知识库页面不能公开分享。", "forbidden");
     if (!scope.startsWith("user:") && store.role(who, scope) !== "owner") fail(403, "只有所有者可以公开分享。");
     const row = { id: id(), token: secret(), created_at: currentTime() };
@@ -958,6 +960,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
 
   attachAgentDatabases(app, store, actor);
   attachMemos(app, store, actor);
+  attachTodos(app, store, actor);
   attachAgentSearch(app, store, actor);
   attachAgentAuthRequests(app, store, actor, (userId) => {
     collaborationSocket?.notifyAuthRequests(userId, pendingAuthRequests(store, userId));

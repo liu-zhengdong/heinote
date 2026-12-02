@@ -165,8 +165,9 @@ export function SidePeek({
    *  belongs to a row of the page the peek sits on, not that page. */
   onHistory?(): void;
 }) {
-  const { canEdit, selectPage, loadPages, shareToken } = useWorkspace();
+  const { canEdit, selectPage, loadPages, shareToken, setPreference } = useWorkspace();
   const { peekPageId, closePeek } = useUi();
+  const sidebarView = useWorkspaceState((state) => state.preferences.sidebar_view);
   const copyLink = useCopyPageLink();
   const mobile = useFold();
   const activeSurface = useActiveEditSurface();
@@ -324,6 +325,7 @@ export function SidePeek({
                   className="icon-btn"
                   aria-label="Open as full page"
                   onClick={() => {
+                    if (sidebarView === "memos" || sidebarView === "todos") setPreference("sidebar_view", "files");
                     selectPage(drawn.id);
                     closePeek();
                   }}
@@ -391,6 +393,7 @@ export function SidePeek({
               className="icon-btn"
               aria-label="Open as full page"
               onClick={() => {
+                if (sidebarView === "memos" || sidebarView === "todos") setPreference("sidebar_view", "files");
                 selectPage(drawn.id);
                 closePeek();
               }}

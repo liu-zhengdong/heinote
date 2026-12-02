@@ -57,7 +57,7 @@ export const VIEW_KINDS = ["table", "board", "list", "gallery", "calendar"] as c
 export const THEMES = ["system", "light", "dark"] as const;
 
 /** The page list's views and the file tree's orders. */
-export const SIDEBAR_VIEWS = ["files", "memos", "favorites", "shared", "graph", "trash"] as const;
+export const SIDEBAR_VIEWS = ["files", "memos", "todos", "favorites", "shared", "graph", "trash"] as const;
 export const SIDEBAR_SORTS = ["manual", "name", "name-desc", "modified", "modified-asc", "created", "created-asc"] as const;
 
 /** How much history a page keeps: the host retires what is past them. */
@@ -300,11 +300,17 @@ export default schema({
         id: t.string(),
         title_content: t.richText().describe("Its name: the only place it is kept."),
         icon: t.string(),
-        kind: t.choice("document", "database", "app", "memo"),
-        /** Whether a memo card is pinned at the top of the memo stream. */
+        kind: t.choice("document", "database", "app", "memo", "todo"),
+        /** Whether a memo card or todo item is pinned at the top. */
         pinned: t.bool().optional(),
         /** Extracted #tag paths for memo cards (personal scope only). */
         tags: t.list(t.string()).optional(),
+        /** Completion timestamp (ISO 8601) for personal todo items; omitted when active. */
+        completed_at: t.string().optional(),
+        /** Ordered unique page IDs linked to a personal todo item. */
+        linked_page_ids: t.list(t.string()).optional(),
+        /** Manual sort order among active personal todo items. */
+        todo_order: t.number().optional(),
         /** The page it is in; none at the top level. */
         parent_id: t.string().optional(),
         /** A database row's values, words, and its pictures apart from them,

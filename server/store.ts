@@ -92,6 +92,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_page ON records(scope,collection,json_extract(value,'$.page'));
       CREATE INDEX IF NOT EXISTS records_parent ON records(scope,collection,json_extract(value,'$.parent_id'));
       CREATE INDEX IF NOT EXISTS records_memo_kind ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.created_at'));
+      CREATE INDEX IF NOT EXISTS records_todo_completed ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.completed_at'));
       CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS token_events(id TEXT PRIMARY KEY, token_id TEXT NOT NULL REFERENCES tokens(id), action TEXT NOT NULL, page_id TEXT NOT NULL, page_title TEXT NOT NULL, version_id TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS token_events_token ON token_events(token_id,created_at);
@@ -257,13 +258,18 @@ export class Store {
     if (role !== "owner" && role !== "admin") fail(403, "需要空间管理权限。", "forbidden");
     return role;
   }
-  records(scope: string, collection: string, options: { excludeKind?: string } = {}): Array<{ id: string; value: Row }> {
-    if (options.excludeKind) {
+  records(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Array<{ id: string; value: Row }> {
+    const excluded = [
+      ...(options.excludeKinds ?? []),
+      ...(options.excludeKind ? [options.excludeKind] : []),
+    ];
+    if (excluded.length) {
+      const marks = excluded.map(() => "?").join(",");
       return this.all(
-        "SELECT id,value FROM records WHERE scope=? AND collection=? AND coalesce(json_extract(value,'$.kind'),'')!=? ORDER BY id",
+        `SELECT id,value FROM records WHERE scope=? AND collection=? AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${marks}) ORDER BY id`,
         scope,
         collection,
-        options.excludeKind,
+        ...excluded,
       ).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
     }
     return this.all("SELECT id,value FROM records WHERE scope=? AND collection=? ORDER BY id", scope, collection).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
@@ -292,7 +298,11 @@ export class Store {
    *  the changelog never entered it, so they're read from `records`).
    *  When tombstones at or past `after` were compacted, `reset: true` tells
    *  the client to perform a fresh `after=0` snapshot pull (UC-59). */
-  recordsSince(scope: string, collection: string, after: number, options: { excludeKind?: string } = {}): { latest: number; epoch: string; reset?: boolean; rows: Array<{ id: string; value: Row }>; deleted: string[] } {
+  recordsSince(scope: string, collection: string, after: number, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): { latest: number; epoch: string; reset?: boolean; rows: Array<{ id: string; value: Row }>; deleted: string[] } {
+    const excluded = new Set([
+      ...(options.excludeKinds ?? []),
+      ...(options.excludeKind ? [options.excludeKind] : []),
+    ]);
     const { latest, prunedBefore } = this.watermarkState(scope, collection);
     if (after <= 0) return { latest, epoch: this.dbEpoch, rows: this.records(scope, collection, options), deleted: [] };
     if (after <= prunedBefore) return { latest, epoch: this.dbEpoch, reset: true, rows: [], deleted: [] };
@@ -303,7 +313,7 @@ export class Store {
       if (Number(row.deleted) || row.value == null) deleted.push(String(row.id));
       else {
         const value = JSON.parse(String(row.value)) as Row;
-        if (options.excludeKind && value.kind === options.excludeKind) continue;
+        if (excluded.size && typeof value.kind === "string" && excluded.has(value.kind)) continue;
         rows.push({ id: String(row.id), value });
       }
     }
@@ -788,6 +798,7 @@ export class Store {
           }
           if (write.collection === "pages") {
             if (next.kind === "memo" && !scope.startsWith("user:")) fail(400, "闪念仅支持个人空间。", "bad_request");
+            if (next.kind === "todo" && !scope.startsWith("user:")) fail(400, "待办仅支持个人空间。", "bad_request");
             if (Boolean(next.purging) !== Boolean(current?.purging)) fail(403, "不能直接修改删除状态。", "forbidden");
             if (next.id !== write.id) fail(400, "页面 ID 不一致。");
             if (next.share_space_id) {

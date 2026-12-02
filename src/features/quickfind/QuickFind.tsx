@@ -26,6 +26,8 @@ export interface Hit {
   archived?: boolean;
   memoParentId?: string;
   memoComment?: boolean;
+  completed?: boolean;
+  completedAt?: string | null;
 }
 
 export interface QuickFindBuckets {
@@ -47,6 +49,8 @@ type RemoteHit = {
   archived?: boolean;
   memoParentId?: string;
   memoComment?: boolean;
+  completed?: boolean;
+  completedAt?: string | null;
 };
 
 type QuickFindEntry =
@@ -168,7 +172,7 @@ export function quickFind(allPages: Record<string, NotePage>, query: string): Hi
  *  bottom until expanded, or expand automatically when active hits are empty. */
 export function QuickFind() {
   const { selectPage, openInNewTab, openInRightSplit, activateSpace, activeSpaceId, activeSpace, spaces, preferences, setPreference } = useWorkspace();
-  const { quickFindOpen, setQuickFindOpen, openMemo } = useUi();
+  const { quickFindOpen, setQuickFindOpen, openMemo, openTodo } = useUi();
   // Closed, it reads nothing — and is not redrawn as pages change.
   const allPages = useWorkspaceState((state) => (quickFindOpen ? state.pages : null));
   const [query, setQuery] = useState("");
@@ -269,6 +273,29 @@ export function QuickFind() {
             spaceId: targetSpace,
             ...(hit.memoParentId ? { memoParentId: hit.memoParentId } : {}),
             ...(hit.memoComment ? { memoComment: true } : {}),
+          }];
+        }
+        if (hit.kind === "todo") {
+          if (expectArchived || hit.archived) return [];
+          const placeholder: NotePage = {
+            id: hit.id,
+            kind: "todo",
+            icon: hit.icon ?? "",
+            title: hit.title,
+            title_content: [{ text: hit.title }],
+            parent_id: null,
+            created_at: "",
+            updated_at: "",
+            created_by: "",
+            updated_by: "",
+          };
+          return [{
+            page: placeholder,
+            excerpt: hit.excerpt,
+            crumb,
+            spaceId: targetSpace,
+            completed: Boolean(hit.completed),
+            completedAt: hit.completedAt ?? null,
           }];
         }
         if (page) {
@@ -377,11 +404,24 @@ export function QuickFind() {
       }
       return;
     }
+    if (hit.page.kind === "todo") {
+      const finishTodo = () => {
+        setPreference("sidebar_view", "todos");
+        openTodo(hit.page.id, hit.completed);
+        setQuickFindOpen(false);
+      };
+      if (activeSpaceId !== "personal") {
+        void activateSpace("personal").then(finishTodo).catch(() => undefined);
+      } else {
+        finishTodo();
+      }
+      return;
+    }
     const trimmed = query.trim();
     if (hit.blockId) requestLanding(hit.page.id, hit.blockId, trimmed || undefined);
     else clearLanding();
     const finish = () => {
-      if (preferences.sidebar_view === "memos") setPreference("sidebar_view", "files");
+      if (preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos") setPreference("sidebar_view", "files");
       if (mode === "new-tab") openInNewTab(hit.page.id);
       else if (mode === "split-right") openInRightSplit(hit.page.id);
       else selectPage(hit.page.id);
@@ -429,6 +469,7 @@ export function QuickFind() {
       </span>
       {hit.crumb ? <span className="quickfind__crumb">{hit.crumb}</span> : null}
       {hit.page.kind === "memo" ? <span className="quickfind__badge">{hit.memoComment ? "批注" : "闪念"}</span> : null}
+      {hit.page.kind === "todo" ? <span className="quickfind__badge">{hit.completed ? "已完成待办" : "待办"}</span> : null}
       {hit.archived ? <span className="quickfind__badge">已归档</span> : null}
     </button>
   );
