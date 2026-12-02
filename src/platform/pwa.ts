@@ -1,5 +1,6 @@
 import type { Person, SpaceSummary } from "../core/types";
 import { ApiError } from "./http";
+import { registerServiceWorkerUpdater, reportServiceWorkerUpdate } from "./app-update";
 
 export type OfflineSessionUser = Person & { siteRole: "admin" | "user" };
 
@@ -23,8 +24,6 @@ export interface PwaState {
   supportsWebInstall: boolean;
   canPromptInstall: boolean;
   isIosSafari: boolean;
-  updateAvailable: boolean;
-  updateDismissed: boolean;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -42,10 +41,8 @@ const SPACES_CACHE_PREFIX = "heinote:spaces:";
 const SHARE_DB_NAME = "heinote-share-target";
 const SHARE_STORE_NAME = "pending";
 const SHARE_KEY = "latest";
-const UPDATE_CHECK_THROTTLE_MS = 5 * 60 * 1000;
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
-let waitingRegistration: ServiceWorkerRegistration | null = null;
 let listenersInitialized = false;
 let externalLinksInitialized = false;
 let swRegistrationStarted = false;
@@ -79,8 +76,6 @@ let currentState: PwaState = {
   supportsWebInstall: detectSupportsWebInstall(),
   canPromptInstall: false,
   isIosSafari: isIosSafari(),
-  updateAvailable: false,
-  updateDismissed: false,
 };
 
 function updateState(patch: Partial<PwaState>): void {
@@ -91,8 +86,6 @@ function updateState(patch: Partial<PwaState>): void {
     && next.supportsWebInstall === currentState.supportsWebInstall
     && next.canPromptInstall === currentState.canPromptInstall
     && next.isIosSafari === currentState.isIosSafari
-    && next.updateAvailable === currentState.updateAvailable
-    && next.updateDismissed === currentState.updateDismissed
   ) {
     return;
   }
@@ -226,12 +219,12 @@ export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistrat
   swRegistrationStarted = true;
 
   const markWaiting = (reg: ServiceWorkerRegistration) => {
-    waitingRegistration = reg;
-    updateState({ updateAvailable: true, updateDismissed: false });
+    reportServiceWorkerUpdate(reg);
   };
 
   try {
     const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    registerServiceWorkerUpdater(() => registration.update());
     if (registration.waiting && navigator.serviceWorker.controller) {
       markWaiting(registration);
     }
@@ -245,39 +238,11 @@ export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistrat
       });
     });
 
-    let lastChecked = Date.now();
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState !== "visible") return;
-      const now = Date.now();
-      if (now - lastChecked < UPDATE_CHECK_THROTTLE_MS) return;
-      lastChecked = now;
-      void registration.update().catch(() => undefined);
-    });
     return registration;
   } catch {
     swRegistrationStarted = false;
     return null;
   }
-}
-
-export function dismissPwaUpdate(): void {
-  updateState({ updateDismissed: true });
-}
-
-export function applyPwaUpdate(): void {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-  const waiting = waitingRegistration?.waiting;
-  if (!waiting) {
-    window.location.reload();
-    return;
-  }
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (reloaded) return;
-    reloaded = true;
-    window.location.reload();
-  }, { once: true });
-  waiting.postMessage({ type: "SKIP_WAITING" });
 }
 
 /** Prevent standalone PWA windows from navigating away to external origins without a back button. */
@@ -542,7 +507,7 @@ export function formatSharedText(payload: Pick<SharedPayload, "title" | "text" |
 
 export function __resetPwaForTests(): void {
   deferredPrompt = null;
-  waitingRegistration = null;
+  registerServiceWorkerUpdater(null);
   listenersInitialized = false;
   externalLinksInitialized = false;
   swRegistrationStarted = false;
@@ -553,7 +518,5 @@ export function __resetPwaForTests(): void {
     supportsWebInstall: false,
     canPromptInstall: false,
     isIosSafari: false,
-    updateAvailable: false,
-    updateDismissed: false,
   };
 }

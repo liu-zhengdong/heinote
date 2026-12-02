@@ -3,7 +3,7 @@ import compression from "compression";
 import { scrypt, timingSafeEqual, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -91,10 +91,33 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
   const publicUrl = githubConfig?.publicUrl ?? process.env.PUBLIC_URL;
   const startedAt = new Date();
+  const serverDir = dirname(fileURLToPath(import.meta.url));
+  const publicDir = resolve(serverDir, "../public");
+  const distIndexPath = resolve(serverDir, "../dist/index.html");
+  const appVersion = options.appVersion ?? packageMeta.version;
+  let cachedDistBuild: { mtimeMs: number; buildId: string } | null = null;
+  const resolveBuildId = (): string => {
+    if (options.buildId !== undefined) return options.buildId;
+    if (options.dev) return "dev";
+    try {
+      const mtimeMs = statSync(distIndexPath).mtimeMs;
+      if (cachedDistBuild && cachedDistBuild.mtimeMs === mtimeMs) {
+        return cachedDistBuild.buildId;
+      }
+      const html = readFileSync(distIndexPath, "utf8");
+      const match = /<meta\s+name="heinote-build"\s+content="([^"]+)"/i.exec(html);
+      const buildId = match?.[1]?.trim() || appVersion;
+      cachedDistBuild = { mtimeMs, buildId };
+      return buildId;
+    } catch {
+      return appVersion;
+    }
+  };
+  const currentServerVersion = () => ({ version: appVersion, buildId: resolveBuildId() });
   const dataDir = resolve(options.dataDir ?? process.env.DATA_DIR ?? "data");
   await migrateDatabase(dataDir);
   const store = new Store(dataDir);
@@ -104,7 +127,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   store.maintenance.setPaused(() => importActive() || store.purge.pendingCount() > 0);
   store.maintenance.start();
   const updateConfig: UpdateConfig = {
-    repository: packageMeta.repository, version: packageMeta.version || "0.0.0",
+    repository: packageMeta.repository, version: appVersion || "0.0.0",
     dataDir, apiBase: options.update?.apiBase, runnerPath: options.update?.runnerPath,
   };
   const app = express();
@@ -257,7 +280,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
      deployment that was since replaced. */
   app.get("/api/version", (_req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json({ name: packageMeta.name, version: packageMeta.version, startedAt: startedAt.toISOString() });
+    res.json({ name: packageMeta.name, version: appVersion, buildId: resolveBuildId(), startedAt: startedAt.toISOString() });
   });
   app.get("/api/session", (req, res) => {
     const embedded = embed.resolve(req);
@@ -426,7 +449,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     admin(req);
     res.json({
       name: packageMeta.name,
-      version: packageMeta.version,
+      version: appVersion,
       repository: packageMeta.repository,
       node: process.versions.node,
       timezone: store.quotas.timezone,
@@ -964,8 +987,6 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     redirectShareTarget(body, res);
   });
 
-  const serverDir = dirname(fileURLToPath(import.meta.url));
-  const publicDir = resolve(serverDir, "../public");
   const attachPwaMetadataRoutes = (primaryDir: string) => {
     const resolveAsset = (file: string) => {
       const primary = resolve(primaryDir, file);
@@ -1067,6 +1088,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       fail(401, "请重新登录。", "unauthorized");
     },
     presenceHub,
+    currentServerVersion,
   );
   setImportUpdateListener((targetScope, userId) => {
     collaborationSocket?.notifyImportUpdate(targetScope, userId);

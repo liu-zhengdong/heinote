@@ -83,13 +83,20 @@
 @keyframes sync-spin { to { transform: rotate(360deg); } }
 
 .pwa-pill {
-  display: inline-flex; align-items: center; gap: 7px;
-  min-height: 30px; padding: 0 11px; border-radius: 15px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 7px;
+  max-width: min(420px, calc(100vw - 24px));
+  min-height: 30px; padding: 4px 11px; border-radius: 15px;
   background: var(--paper); color: var(--ink-2);
   box-shadow: var(--shadow-menu);
   font-family: var(--heinote-font-body); font-size: 12px; font-weight: 500;
 }
+.pwa-pill__text { line-height: 1.4; overflow-wrap: anywhere; }
 .pwa-pill--offline svg { color: var(--yellow); flex: none; }
+.pwa-pill--update {
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
+  animation: pwa-pill-arrive 180ms var(--e-pop) both;
+}
+@keyframes pwa-pill-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .pwa-pill--update svg { color: var(--blue); flex: none; }
 .pwa-pill__action {
   padding: 2px 6px; border-radius: 999px;
@@ -102,7 +109,7 @@
   width: 20px; height: 20px; margin-right: -4px; border-radius: 50%;
   color: var(--ink-3);
 }
-.pwa-pill__close:hover { background: var(--fill-hover); color: var(--ink); }
+.pwa-pill__close:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); }
 
 @media (max-width: 600px) {
   .corner-stack { right: 12px; bottom: var(--mobile-bottom-offset, 12px); }
@@ -113,5 +120,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .save-recovery__choice, .save-recovery-pill { transition: none; }
-  .save-recovery { animation: none; }
+  .save-recovery, .pwa-pill--update, .sync-indicator__spin { animation: none; }
 }

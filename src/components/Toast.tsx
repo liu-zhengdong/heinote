@@ -81,7 +81,7 @@ export function ToastStack({
    Portal'd once so the order never depends on where siblings mount. */
 export function CornerStack({ activity, children }: { activity?: ReactNode; children?: ReactNode }) {
   return createPortal(
-    <div className="corner-stack">
+    <div className="corner-stack" role="region" aria-label="状态与通知">
       {activity}
       {children}
     </div>,

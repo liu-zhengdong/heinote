@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import WebSocket from "ws";
 import { startServer } from "../server/index.ts";
 
 // Exercise the deployed HTTP boundary. Do not import handlers or database internals.
@@ -182,7 +183,53 @@ test("the public version probe answers the deployed package identity without a s
   assert.equal(reply.headers.get("cache-control"), "no-store");
   assert.equal(reply.body.name, "heinote");
   assert.equal(reply.body.version, (await import("../package.json", { with: { type: "json" } })).default.version);
+  assert.ok(typeof reply.body.buildId === "string" && reply.body.buildId.length > 0);
   assert.ok(typeof reply.body.startedAt === "string" && !Number.isNaN(Date.parse(reply.body.startedAt)));
+});
+
+test("startServer version overrides reflect on /api/version and WebSocket server_version", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "heinote-version-"));
+  const server = await startServer({
+    dataDir: directory,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    appVersion: "9.8.7",
+    buildId: "build-custom-987",
+  });
+  t.after(async () => {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const browser = new Browser(() => server.url);
+  const reply = await browser.request("/api/version");
+  assert.equal(reply.status, 200);
+  assert.equal(reply.body.version, "9.8.7");
+  assert.equal(reply.body.buildId, "build-custom-987");
+
+  await register(browser, "ver_user");
+  const firstMessage = await new Promise<Record<string, unknown>>((resolvePromise, rejectPromise) => {
+    const ws = new WebSocket(`${server.url.replace(/^http/, "ws")}/api/collaboration`, {
+      headers: { Origin: server.url, Cookie: browser.cookie },
+    });
+    const timer = setTimeout(() => { ws.terminate(); rejectPromise(new Error("Timed out waiting for server_version")); }, 3000);
+    ws.once("message", (raw) => {
+      clearTimeout(timer);
+      ws.close();
+      resolvePromise(JSON.parse(raw.toString()) as Record<string, unknown>);
+    });
+    ws.once("error", (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+  });
+
+  assert.deepEqual(firstMessage, {
+    type: "server_version",
+    version: "9.8.7",
+    buildId: "build-custom-987",
+  });
 });
 
 test("registration, session cookies, login, and logout invalidate the old session", async (t) => {
