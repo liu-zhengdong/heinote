@@ -605,8 +605,31 @@
   background: var(--fill);
 }
 
+.todo-popover__item.is-active {
+  background: var(--fill-2);
+}
+
 .todo-popover__item.is-checked {
   background: var(--blue-tint);
+}
+
+.todo-popover__item.is-checked.is-active {
+  background: var(--blue-tint);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.todo-mention-pop {
+  width: min(300px, calc(100vw - 24px));
+}
+
+.todo-mention-pop__hint {
+  border-top: 1px solid var(--hairline);
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .todo-popover__check {

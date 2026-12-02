@@ -29,6 +29,7 @@ const FUNCTIONAL_SPECS = [
   "uc70-multiselect-browser.test.ts",
   "uc71-page-database-convert-browser.test.ts",
   "uc72-pwa-browser.test.ts",
+  "uc73-todos-browser.test.ts",
   "app-update-browser.test.ts",
   "account-avatar-browser.test.ts",
   "knowledge-bases-browser.test.ts",

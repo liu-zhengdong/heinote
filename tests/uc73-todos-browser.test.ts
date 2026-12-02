@@ -38,7 +38,10 @@ async function register(page: Page, app: App, handle: string, displayName = hand
   await page.locator('input[name="displayName"]').fill(displayName);
   await page.locator('input[name="password"]').fill(password);
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "切换空间", exact: true })
+      .or(page.getByRole("navigation", { name: "移动端命令坞", exact: true })),
+  ).toBeVisible();
 }
 
 function todoRailTab(page: Page) {
@@ -75,7 +78,34 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
   const main = page.getByRole("main", { name: "极简待办", exact: true });
   await expect(main).toBeVisible();
 
-  // Create todo linked to BOTH docA and docB via multi-select popover
+  // Inline @ autocomplete while typing in composer (keyboard + mouse click + non-email check)
+  const composerInput = main.getByLabel("新建待办", { exact: true });
+  await composerInput.click();
+  await composerInput.pressSequentially("检查接口 @方案");
+  const mentionList = page.getByRole("listbox", { name: "提及并关联页面", exact: true });
+  await expect(mentionList).toBeVisible();
+  await expect(mentionList).toContainText("方案文档 A");
+  await composerInput.press("Enter");
+  await expect(mentionList).toBeHidden();
+  await expect(composerInput).toHaveValue("检查接口 ");
+  await expect(main.locator(".todo-composer__chips")).toContainText("@方案文档 A");
+
+  await composerInput.pressSequentially("@会议");
+  await expect(mentionList).toBeVisible();
+  await mentionList.getByRole("option", { name: /会议纪要 B/ }).click();
+  await expect(mentionList).toBeHidden();
+  await expect(main.locator(".todo-composer__chips")).toContainText("@会议纪要 B");
+
+  await composerInput.pressSequentially("发给 alice@example.com");
+  await expect(mentionList).toBeHidden();
+  await composerInput.press("Enter");
+
+  const inlineRow = main.locator(".todo-row", { hasText: "检查接口 发给 alice@example.com" }).first();
+  await expect(inlineRow).toBeVisible();
+  await expect(inlineRow).toContainText("@方案文档 A");
+  await expect(inlineRow).toContainText("@会议纪要 B");
+
+  // Create todo linked to BOTH docA and docB via multi-select popover button
   await main.getByLabel("新建待办", { exact: true }).fill("联调极简待办与日报");
   await main.getByRole("button", { name: "关联页面到新待办", exact: true }).click();
 
@@ -140,7 +170,8 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
 
   const secondRow = main.locator(".todo-row", { hasText: "准备复盘材料" }).first();
   await expect(secondRow).toBeVisible();
-  await secondRow.locator(".todo-row__title").click();
+  await secondRow.hover();
+  await secondRow.getByRole("button", { name: /展开备注 准备复盘材料/ }).click();
   const noteBox = secondRow.getByLabel(/待办备注 准备复盘材料/);
   await expect(noteBox).toBeVisible();
   await noteBox.fill("附带验收要点");
@@ -161,13 +192,27 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
   await yesterdayBtn.click();
   await expect(main.locator(".todo-chip--deleted")).toContainText("已删除页面");
 
+  // Verify existing row inline title edit also opens @ mention autocomplete
+  await todoNav.getByRole("button", { name: /^待办/ }).click();
+  await inlineRow.locator(".todo-row__title").click();
+  const rowTitleInput = main.getByLabel("编辑待办标题", { exact: true });
+  await expect(rowTitleInput).toBeFocused();
+  await rowTitleInput.pressSequentially(" @方案");
+  await expect(mentionList).toBeVisible();
+  await rowTitleInput.press("Escape");
+  await expect(mentionList).toBeHidden();
+  await expect(rowTitleInput).toBeFocused();
+  await rowTitleInput.press("Escape");
+
   // Verify exclusion from normal Files tree & Graph view, and verify QuickFind jump
   await page.getByRole("navigation", { name: "HeiNote navigation", exact: true })
     .getByRole("tab", { name: "Files", exact: true }).click();
-  await expect(page.getByRole("tree", { name: "Files", exact: true })).not.toContainText("准备复盘材料");
+  await expect(page.getByRole("tree", { name: "Files", exact: true })).not.toContainText("检查接口");
+  await expect(page.getByRole("tree", { name: "Files", exact: true })).not.toContainText("联调极简待办与日报");
   await page.getByRole("navigation", { name: "HeiNote navigation", exact: true })
     .getByRole("tab", { name: "Graph", exact: true }).click();
-  await expect(page.locator(".sidebar .graph")).not.toContainText("准备复盘材料");
+  await expect(page.locator(".sidebar .graph")).not.toContainText("检查接口");
+  await expect(page.locator(".sidebar .graph")).not.toContainText("联调极简待办与日报");
 
   await page.locator(".rail__tab--search, button[aria-label='Search']").first().click();
   const qf = page.locator(".quickfind");
@@ -205,7 +250,7 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
   const kb = await kbRes.json();
   await page.reload();
   await page.getByRole("button", { name: "切换空间", exact: true }).click();
-  await page.getByRole("menu", { name: "切换空间", exact: true }).getByRole("menuitem", { name: kb.knowledgeBase.name }).click();
+  await page.getByRole("menu", { name: "切换空间", exact: true }).getByRole("menuitem", { name: /团队协作空间/ }).click();
   await expect(todoRailTab(page)).toHaveCount(0);
 
   expect(errors).toEqual([]);
