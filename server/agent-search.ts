@@ -107,6 +107,57 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
       else activeScored.push(entry);
       continue;
     }
+    if (page.kind === "todo") {
+      if (!scope.startsWith("user:")) continue;
+      const rawTitle = pageName(page);
+      const foldedTitle = fold(rawTitle);
+      const noteLines = orderedBlocks(page.block_tree).map((block) => inlineReadableText(block.content, readable));
+      const linkedTitles = Array.isArray(page.linked_page_ids)
+        ? page.linked_page_ids.map((pid) => {
+          const target = pages[pid];
+          if (target) return pageName(target);
+          const rec = store.pageRecord(who, pid);
+          const runs = Array.isArray(rec?.title_content) ? (rec.title_content as Array<{ text?: string }>) : [];
+          return runs.map((r) => r.text ?? "").join("");
+        }).filter(Boolean)
+        : [];
+      let rank: number;
+      let excerpt: string | undefined;
+      if (foldedTitle.startsWith(q)) rank = 0;
+      else if (foldedTitle.includes(q)) rank = 1;
+      else {
+        rank = 2;
+        const matchedNote = noteLines.find((line) => fold(line).includes(q));
+        const matchedLink = linkedTitles.find((name) => fold(name).includes(q));
+        if (!matchedNote && !matchedLink) continue;
+        excerpt = matchedNote ? matchedNote.slice(0, 90) : `@${matchedLink!.slice(0, 88)}`;
+      }
+      const library = store.knowledgeBases.get(scope);
+      const archived = Boolean(library?.archived);
+      const completedAt = typeof page.completed_at === "string" && page.completed_at ? page.completed_at : null;
+      const entry: ScoredHit = {
+        hit: {
+          id: page.id,
+          title: rawTitle || "无标题待办",
+          scope,
+          spaceId: "personal",
+          icon: "",
+          kind: page.kind,
+          space: "个人空间",
+          crumb: completedAt ? "待办 · 已完成" : "待办",
+          completed: Boolean(completedAt),
+          completedAt,
+          createdAt: page.created_at,
+          ...(excerpt !== undefined ? { excerpt } : {}),
+          ...(archived ? { archived: true } : {}),
+        },
+        rank,
+        updated: page.updated_at,
+      };
+      if (archived) archivedScored.push(entry);
+      else activeScored.push(entry);
+      continue;
+    }
     const title = fold(pageName(page));
     let rank: number;
     let excerpt: string | undefined;

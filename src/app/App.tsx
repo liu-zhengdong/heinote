@@ -33,6 +33,7 @@ const ShareDialog = lazy(() => import("../features/share/ShareDialog").then((mod
 const HistoryPanel = lazy(() => import("../features/history/HistoryPanel").then((module) => ({ default: module.HistoryPanel })));
 const AdminConsole = lazy(() => import("../features/admin/AdminConsole").then((module) => ({ default: module.AdminConsole })));
 const MemoStream = lazy(() => import("../features/memos/MemoStream").then((module) => ({ default: module.MemoStream })));
+const TodoWorkspace = lazy(() => import("../features/todos/TodoWorkspace").then((module) => ({ default: module.TodoWorkspace })));
 
 export function App() {
   const {
@@ -59,6 +60,8 @@ export function App() {
     openAccountSettings,
     closeAccountSettings,
     focusMemoComposer,
+    setTodoNav,
+    focusTodoComposer,
     setPendingMemoShare,
     importJobs,
     selectedImportId,
@@ -230,7 +233,7 @@ export function App() {
       const id = linkedPageId(wanted, store.getState().pages);
       if (id) {
         wantedPage.current = null;
-        if (sidebarViewRef.current === "memos") setPreference("sidebar_view", "files");
+        if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") setPreference("sidebar_view", "files");
         selectPage(id);
         return;
       }
@@ -238,7 +241,7 @@ export function App() {
         locating.current.add(wanted);
         void openLocatedPage(wanted).then((opened) => {
           if (opened) {
-            if (sidebarViewRef.current === "memos") setPreference("sidebar_view", "files");
+            if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") setPreference("sidebar_view", "files");
             if (wantedPage.current === wanted) wantedPage.current = null;
           }
         });
@@ -312,6 +315,17 @@ export function App() {
       if (activeSpace?.knowledgeBase) switchSpace("personal");
       setPreference("sidebar_view", "memos");
       focusMemoComposer();
+      cleanActionUrl();
+      return;
+    }
+
+    if (action === "todo") {
+      setAdminOpen(false);
+      closeGraph();
+      if (activeSpace?.knowledgeBase) switchSpace("personal");
+      setPreference("sidebar_view", "todos");
+      setTodoNav({ kind: "active" });
+      focusTodoComposer();
       cleanActionUrl();
       return;
     }
@@ -417,8 +431,10 @@ export function App() {
   }, [liveSplitRatio, setSplitRatio]);
 
   const inMemos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "memos" && !graphOpen && !adminOpen;
+  const inTodos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "todos" && !graphOpen && !adminOpen;
+  const inPersonalFeed = inMemos || inTodos;
   const canFitSplit = !mobile && (peek.pane === 0 || peek.pane >= SPLIT_PANE_MIN * 2 + 8);
-  const splitVisible = !mobile && !inMemos && tabLayout.split && canFitSplit;
+  const splitVisible = !mobile && !inPersonalFeed && tabLayout.split && canFitSplit;
   const activePaneId: PaneId = tabLayout.split ? tabLayout.activePane : "left";
 
   const [fullscreenPane, setFullscreenPane] = useState<PaneId | null>(null);
@@ -440,14 +456,14 @@ export function App() {
     });
   }, []);
   useEffect(() => {
-    if (mobile || inMemos || adminOpen) {
+    if (mobile || inPersonalFeed || adminOpen) {
       exitPaneFullscreen();
       return;
     }
     if (fullscreenPane === "right" && !splitVisible) {
       setFullscreenPane(tabLayout.left.activePageId ? "left" : null);
     }
-  }, [adminOpen, exitPaneFullscreen, fullscreenPane, inMemos, mobile, splitVisible, tabLayout.left.activePageId]);
+  }, [adminOpen, exitPaneFullscreen, fullscreenPane, inPersonalFeed, mobile, splitVisible, tabLayout.left.activePageId]);
   useLayer(Boolean(fullscreenPane), exitPaneFullscreen, { phase: "bubble" });
 
   if (loading) {
@@ -477,10 +493,14 @@ export function App() {
       style={{ ["--sidebar-w" as string]: `${preferences.sidebar_width}px`, ["--peek-w" as string]: `${peek.width}px` }}
     >
       <Sidebar />
-      <div ref={mainContainerRef} className={`app-main ${!mobile && !inMemos ? "app-main--tabbed" : ""}`}>
+      <div ref={mainContainerRef} className={`app-main ${!mobile && !inPersonalFeed ? "app-main--tabbed" : ""}`}>
         {inMemos ? (
           <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
             <MemoStream onSurfaceRef={setSurfaceEl} />
+          </Suspense>
+        ) : inTodos ? (
+          <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
+            <TodoWorkspace onSurfaceRef={setSurfaceEl} />
           </Suspense>
         ) : splitVisible ? (
           <>

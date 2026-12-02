@@ -19,6 +19,7 @@ import {
   Star,
   Table2,
   Trash2,
+  ListTodo,
   UserPlus,
   Users,
   Waypoints,
@@ -75,6 +76,7 @@ import { usePublicLinks } from "../share/usePublicLinks";
 import { capitalized } from "../../core/title";
 import { EmptyTrashConfirm, TrashView } from "./TrashView";
 import { MemoSidebarPane } from "../memos/MemoSidebarPane";
+import { TodoSidebarPane } from "../todos/TodoSidebarPane";
 import { MoveToMenu } from "../editor/MoveToMenu";
 import { AccountSettingsButton } from "../account/AccountMenu";
 import { useSession } from "../account/AuthGate";
@@ -116,13 +118,13 @@ import "./sidebar.css";
 /* The graph is loaded the first time it is looked at. */
 const GraphView = lazy(() => import("./GraphView").then((module) => ({ default: module.GraphView })));
 
-const VIEW_ICONS: Record<SidebarView, typeof Files> = { files: Files, memos: Zap, favorites: Star, shared: Users, graph: Waypoints, trash: Trash2 };
+const VIEW_ICONS: Record<SidebarView, typeof Files> = { files: Files, memos: Zap, todos: ListTodo, favorites: Star, shared: Users, graph: Waypoints, trash: Trash2 };
 /* One word for every way a page leaves the member's private space:
    member-shared trees and public read-only links. "空间" stays with
    knowledge bases — the only real space the member navigates between. */
-const VIEW_LABELS: Record<SidebarView, string> = { files: "全部页面", memos: "闪念", favorites: "收藏夹", shared: "已分享", graph: "关系图谱", trash: "回收站" };
-const MOBILE_VIEW_LABELS: Record<SidebarView, string> = { files: "全部", memos: "闪念", favorites: "收藏", shared: "已分享", graph: "图谱", trash: "回收站" };
-const SECTION_LABELS: Record<SidebarView, string> = { files: "笔记", memos: "闪念", favorites: "星标置顶", shared: "已分享", graph: "知识拓扑", trash: "回收站" };
+const VIEW_LABELS: Record<SidebarView, string> = { files: "全部页面", memos: "闪念", todos: "待办", favorites: "收藏夹", shared: "已分享", graph: "关系图谱", trash: "回收站" };
+const MOBILE_VIEW_LABELS: Record<SidebarView, string> = { files: "全部", memos: "闪念", todos: "待办", favorites: "收藏", shared: "已分享", graph: "图谱", trash: "回收站" };
+const SECTION_LABELS: Record<SidebarView, string> = { files: "笔记", memos: "闪念", todos: "待办", favorites: "星标置顶", shared: "已分享", graph: "知识拓扑", trash: "回收站" };
 
 const SORTS: readonly SidebarSort[] = SIDEBAR_SORTS;
 const SIDEBAR_FOCUS_RING_KEYS = new Set([
@@ -235,10 +237,10 @@ export function Sidebar() {
      page list and hide the tab below. */
   const inLibrary = Boolean(activeSpace?.knowledgeBase);
   const visibleViews = useMemo(
-    () => SIDEBAR_VIEWS.filter((value) => !(inLibrary && (value === "shared" || value === "memos"))),
+    () => SIDEBAR_VIEWS.filter((value) => !(inLibrary && (value === "shared" || value === "memos" || value === "todos"))),
     [inLibrary],
   );
-  const view: SidebarView = inLibrary && (preferences.sidebar_view === "shared" || preferences.sidebar_view === "memos")
+  const view: SidebarView = inLibrary && (preferences.sidebar_view === "shared" || preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos")
     ? "files"
     : preferences.sidebar_view;
   const tree = useMemo(() => buildTree(pages, sort), [pages, sort]);
@@ -1025,19 +1027,19 @@ export function Sidebar() {
         selectionAnchorRef.current = pageId;
         selectImport(null);
         selectPage(pageId);
-        if (view === "memos") setPreference("sidebar_view", "files");
+        if (view === "memos" || view === "todos") setPreference("sidebar_view", "files");
         afterNavigate();
       },
       openInNewTab: (pageId) => {
         selectImport(null);
         openInNewTab(pageId);
-        if (view === "memos") setPreference("sidebar_view", "files");
+        if (view === "memos" || view === "todos") setPreference("sidebar_view", "files");
         afterNavigate();
       },
       openInRightSplit: (pageId) => {
         selectImport(null);
         openInRightSplit(pageId);
-        if (view === "memos") setPreference("sidebar_view", "files");
+        if (view === "memos" || view === "todos") setPreference("sidebar_view", "files");
         afterNavigate();
       },
       toggle: (id) => updateExpanded((current) => {
@@ -1690,6 +1692,7 @@ export function Sidebar() {
           ) : null}
 
           {view === "memos" ? <MemoSidebarPane /> : null}
+          {view === "todos" ? <TodoSidebarPane /> : null}
 
           {view === "favorites" ? (
             favorites.length ? favorites.map((favorite) => flatRow(favorite)) : (

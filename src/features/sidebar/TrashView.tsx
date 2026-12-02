@@ -1,4 +1,4 @@
-import { RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { ListTodo, RotateCcw, Trash2, X, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Tooltip } from "../../components/Tooltip";
@@ -10,6 +10,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { pageGlyph } from "../editor/block-registry";
 import { listMemos, purgeMemo, restoreMemo, type MemoDto } from "../memos/memo-api";
+import { listTodos, purgeTodo, restoreTodo, type TodoDto } from "../todos/todo-api";
 import {
   isEditableTarget,
   partitionBatchRoots,
@@ -29,6 +30,7 @@ function when(value: string | undefined): string {
 
 const pageKey = (id: string) => `page:${id}`;
 const memoKey = (id: string) => `memo:${id}`;
+const todoKey = (id: string) => `todo:${id}`;
 
 /** The trash tab's whole list area: search, then the trashed pages newest
  *  first, each row carrying where it lived and when it went — and, under the
@@ -46,13 +48,15 @@ export function TrashView({
   onOpenPage(pageId: string): void;
 }) {
   const { activeSpaceId, restorePage, restorePages, deletePage, deletePages, canEdit, canRestorePage, canDeletePage } = useWorkspace();
-  const { toast, memoRefreshNonce, bumpMemoRefresh } = useUi();
+  const { toast, memoRefreshNonce, bumpMemoRefresh, todoRefreshNonce, bumpTodoRefresh } = useUi();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [confirmingMemo, setConfirmingMemo] = useState<MemoDto | null>(null);
+  const [confirmingTodo, setConfirmingTodo] = useState<TodoDto | null>(null);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [trashedMemos, setTrashedMemos] = useState<MemoDto[]>([]);
+  const [trashedTodos, setTrashedTodos] = useState<TodoDto[]>([]);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [multiSelectedKeys, setMultiSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const anchorKeyRef = useRef<string | null>(null);
@@ -63,6 +67,7 @@ export function TrashView({
   useEffect(() => {
     if (activeSpaceId !== "personal") {
       setTrashedMemos([]);
+      setTrashedTodos([]);
       return;
     }
     const controller = new AbortController();
@@ -71,8 +76,13 @@ export function TrashView({
         if (!controller.signal.aborted) setTrashedMemos(res.memos);
       })
       .catch(() => undefined);
+    void listTodos({ status: "trashed", limit: 50, signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setTrashedTodos(res.todos);
+      })
+      .catch(() => undefined);
     return () => controller.abort();
-  }, [activeSpaceId, memoRefreshNonce]);
+  }, [activeSpaceId, memoRefreshNonce, todoRefreshNonce]);
 
   useEffect(() => {
     setMultiSelectedKeys(new Set());
@@ -97,21 +107,33 @@ export function TrashView({
     || memo.tags.some((tag) => tag.toLowerCase().includes(needle))
   )), [needle, trashedMemos]);
 
+  const todoHits = useMemo(() => trashedTodos.filter((todo) => (
+    !needle
+    || todo.title.toLowerCase().includes(needle)
+    || todo.note.toLowerCase().includes(needle)
+    || todo.linkedPages.some((ref) => ref.title.toLowerCase().includes(needle))
+  )), [needle, trashedTodos]);
+
   const visibleKeys = useMemo(
-    () => [...hits.map((hit) => pageKey(hit.page.id)), ...memoHits.map((memo) => memoKey(memo.id))],
-    [hits, memoHits],
+    () => [
+      ...hits.map((hit) => pageKey(hit.page.id)),
+      ...memoHits.map((memo) => memoKey(memo.id)),
+      ...todoHits.map((todo) => todoKey(todo.id)),
+    ],
+    [hits, memoHits, todoHits],
   );
 
   const activeSelected = useMemo(() => {
     if (!multiSelectedKeys.size) return multiSelectedKeys;
     const validPages = new Set(Object.values(pages).filter((p) => p.archived && !isPurging(pages, p.id)).map((p) => pageKey(p.id)));
     const validMemos = new Set(trashedMemos.map((m) => memoKey(m.id)));
+    const validTodos = new Set(trashedTodos.map((t) => todoKey(t.id)));
     const next = new Set<string>();
     for (const key of multiSelectedKeys) {
-      if (validPages.has(key) || validMemos.has(key)) next.add(key);
+      if (validPages.has(key) || validMemos.has(key) || validTodos.has(key)) next.add(key);
     }
     return next.size === multiSelectedKeys.size ? multiSelectedKeys : next;
-  }, [multiSelectedKeys, pages, trashedMemos]);
+  }, [multiSelectedKeys, pages, trashedMemos, trashedTodos]);
 
   const selectedPageIds = useMemo(() => {
     const out = new Set<string>();
@@ -129,6 +151,14 @@ export function TrashView({
     return out;
   }, [activeSelected]);
 
+  const selectedTodoIds = useMemo(() => {
+    const out: string[] = [];
+    for (const key of activeSelected) {
+      if (key.startsWith("todo:")) out.push(key.slice(5));
+    }
+    return out;
+  }, [activeSelected]);
+
   const pageOrder = useMemo(() => hits.map((hit) => hit.page.id), [hits]);
   const orderedSelectedPageIds = useMemo(() => {
     const ordered = pageOrder.filter((id) => selectedPageIds.has(id));
@@ -142,7 +172,7 @@ export function TrashView({
     [canDeletePage, orderedSelectedPageIds, pages],
   );
   const canRestoreAny = useMemo(() => {
-    if (selectedMemoIds.length > 0) return true;
+    if (selectedMemoIds.length > 0 || selectedTodoIds.length > 0) return true;
     const selectedSet = selectedPageIds;
     for (const id of selectedSet) {
       const page = pages[id];
@@ -156,7 +186,7 @@ export function TrashView({
       }
     }
     return false;
-  }, [canRestorePage, pages, selectedMemoIds.length, selectedPageIds]);
+  }, [canRestorePage, pages, selectedMemoIds.length, selectedPageIds, selectedTodoIds.length]);
 
   const clearSelection = useCallback((exitSelect = false) => {
     setMultiSelectedKeys(new Set());
@@ -170,7 +200,7 @@ export function TrashView({
   const batchDeleteRootCount = deletableBatchPages.eligible.length;
   const batchDeleteTotalPages = deletableBatchPages.eligibleAffected;
   const batchDeleteDescendantCount = Math.max(0, batchDeleteTotalPages - batchDeleteRootCount);
-  const canDeleteAny = batchDeleteRootCount > 0 || selectedMemoIds.length > 0;
+  const canDeleteAny = batchDeleteRootCount > 0 || selectedMemoIds.length > 0 || selectedTodoIds.length > 0;
 
   const removePermanently = async (pageId: string) => {
     setConfirming(null);
@@ -223,6 +253,41 @@ export function TrashView({
     }
   };
 
+  const restoreTrashedTodo = async (todo: TodoDto) => {
+    if (deleting.current.has(todo.id)) return;
+    deleting.current.add(todo.id);
+    setPendingIds(new Set(deleting.current));
+    try {
+      await restoreTodo(todo.id);
+      setTrashedTodos((current) => current.filter((item) => item.id !== todo.id));
+      bumpTodoRefresh();
+      toast("已恢复待办", "success");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "无法恢复待办，请重试。", "error");
+    } finally {
+      deleting.current.delete(todo.id);
+      setPendingIds(new Set(deleting.current));
+    }
+  };
+
+  const removeTodoPermanently = async (todoId: string) => {
+    setConfirmingTodo(null);
+    if (deleting.current.has(todoId)) return;
+    deleting.current.add(todoId);
+    setPendingIds(new Set(deleting.current));
+    try {
+      await purgeTodo(todoId);
+      setTrashedTodos((current) => current.filter((item) => item.id !== todoId));
+      bumpTodoRefresh();
+      toast("Deleted permanently", "success");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "无法永久删除待办，请重试。", "error");
+    } finally {
+      deleting.current.delete(todoId);
+      setPendingIds(new Set(deleting.current));
+    }
+  };
+
   const executeBatchRestore = useCallback(async () => {
     if (!activeSelected.size) return;
     const orderedPageIds = pageOrder.filter((id) => selectedPageIds.has(id));
@@ -242,9 +307,21 @@ export function TrashView({
       }
     }
     if (restoredMemos > 0) bumpMemoRefresh();
+    let restoredTodos = 0;
+    let failedTodos = 0;
+    for (const todoId of selectedTodoIds) {
+      try {
+        await restoreTodo(todoId);
+        restoredTodos += 1;
+        setTrashedTodos((current) => current.filter((item) => item.id !== todoId));
+      } catch {
+        failedTodos += 1;
+      }
+    }
+    if (restoredTodos > 0) bumpTodoRefresh();
     clearSelection(true);
-    const restoredTotal = pageResult.restored.length + restoredMemos;
-    const skippedTotal = pageResult.skipped + failedMemos;
+    const restoredTotal = pageResult.restored.length + restoredMemos + restoredTodos;
+    const skippedTotal = pageResult.skipped + failedMemos + failedTodos;
     if (restoredTotal === 0) {
       toast(skippedTotal > 0 ? "所选条目不可恢复（请先恢复父页面或确认权限）" : "没有可恢复的条目", "info");
       return;
@@ -253,14 +330,15 @@ export function TrashView({
       skippedTotal > 0 ? `已恢复 ${restoredTotal} 项，跳过 ${skippedTotal} 项` : `已恢复 ${restoredTotal} 项`,
       "success",
     );
-  }, [activeSelected.size, bumpMemoRefresh, clearSelection, pageOrder, restorePages, selectedMemoIds, selectedPageIds, toast]);
+  }, [activeSelected.size, bumpMemoRefresh, bumpTodoRefresh, clearSelection, pageOrder, restorePages, selectedMemoIds, selectedPageIds, selectedTodoIds, toast]);
 
   const executeBatchPermanentDelete = useCallback(async () => {
     setBatchDeleteOpen(false);
     const pageTargets = deletableBatchPages.eligible;
     const memoTargets = [...selectedMemoIds];
-    if (!pageTargets.length && !memoTargets.length) return;
-    for (const id of [...pageTargets, ...memoTargets]) deleting.current.add(id);
+    const todoTargets = [...selectedTodoIds];
+    if (!pageTargets.length && !memoTargets.length && !todoTargets.length) return;
+    for (const id of [...pageTargets, ...memoTargets, ...todoTargets]) deleting.current.add(id);
     setPendingIds(new Set(deleting.current));
     try {
       const pageResult = pageTargets.length
@@ -278,22 +356,34 @@ export function TrashView({
         }
       }
       if (deletedMemos > 0) bumpMemoRefresh();
+      let deletedTodos = 0;
+      let failedTodos = 0;
+      for (const todoId of todoTargets) {
+        try {
+          await purgeTodo(todoId);
+          deletedTodos += 1;
+          setTrashedTodos((current) => current.filter((item) => item.id !== todoId));
+        } catch {
+          failedTodos += 1;
+        }
+      }
+      if (deletedTodos > 0) bumpTodoRefresh();
       clearSelection(true);
-      const totalDeleted = pageResult.totalAffected + deletedMemos;
-      const totalFailed = pageResult.failed + failedMemos;
+      const totalDeleted = pageResult.totalAffected + deletedMemos + deletedTodos;
+      const totalFailed = pageResult.failed + failedMemos + failedTodos;
       if (totalDeleted > 0) {
         toast(totalFailed > 0 ? `已永久删除 ${totalDeleted} 项，${totalFailed} 项失败` : `已永久删除 ${totalDeleted} 项`, totalFailed > 0 ? "info" : "success");
       } else if (totalFailed > 0) {
         toast("无法永久删除所选条目，请重试。", "error");
       }
     } finally {
-      for (const id of [...pageTargets, ...memoTargets]) deleting.current.delete(id);
+      for (const id of [...pageTargets, ...memoTargets, ...todoTargets]) deleting.current.delete(id);
       setPendingIds(new Set(deleting.current));
     }
-  }, [bumpMemoRefresh, clearSelection, deletableBatchPages.eligible, deletePages, selectedMemoIds, toast]);
+  }, [bumpMemoRefresh, bumpTodoRefresh, clearSelection, deletableBatchPages.eligible, deletePages, selectedMemoIds, selectedTodoIds, toast]);
 
   useEffect(() => {
-    if (confirming || confirmingMemo || batchDeleteOpen) return;
+    if (confirming || confirmingMemo || confirmingTodo || batchDeleteOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (imeComposing(event)) return;
       if (event.key === "Escape" && (activeSelected.size > 0 || selectMode)) {
@@ -316,7 +406,7 @@ export function TrashView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSelected.size, batchDeleteOpen, canDeleteAny, clearSelection, confirming, confirmingMemo, selectMode, visibleKeys]);
+  }, [activeSelected.size, batchDeleteOpen, canDeleteAny, clearSelection, confirming, confirmingMemo, confirmingTodo, selectMode, visibleKeys]);
 
   const handleRowSelect = (
     key: string,
@@ -542,7 +632,66 @@ export function TrashView({
             </div>
           );
         })}
-        {!hits.length && !memoHits.length ? <p className="move-to__empty">{needle ? "No pages match" : "Trash is empty"}</p> : null}
+        {todoHits.map((todo, todoIdx) => {
+          const index = hits.length + memoHits.length + todoIdx;
+          const key = todoKey(todo.id);
+          const pending = pendingIds.has(todo.id);
+          const title = todo.title || "无标题待办";
+          const multiSelected = activeSelected.has(key);
+          return (
+            <div
+              key={todo.id}
+              role="option"
+              tabIndex={index === active ? 0 : -1}
+              data-trash-key={key}
+              data-multi-selected={multiSelected ? "true" : undefined}
+              aria-selected={multiSelected || index === active}
+              className={`move-to__item trash__item ${index === active ? "is-active" : ""} ${multiSelected ? "is-multi-selected" : ""}`}
+              onPointerMove={() => setActive(index)}
+              onMouseDown={(event) => {
+                if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault();
+              }}
+              onClick={(event) => handleRowSelect(key, index, event)}
+              onKeyDown={(event) => handleItemKeyDown(key, event)}
+            >
+              {selectMode ? (
+                <span className={`tree-row__check trash__check ${multiSelected ? "is-checked" : ""}`} aria-hidden="true" />
+              ) : null}
+              <span className="move-to__icon" aria-hidden="true"><ListTodo size={15} /></span>
+              <span className="move-to__copy">
+                <span className="move-to__title">{title}</span>
+                <span className="move-to__crumb">
+                  {["待办", todo.completed ? "已完成" : "", when(todo.archivedAt ?? undefined)].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              {!selectMode ? (
+                <span className="trash__actions">
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--sm"
+                    aria-label={`恢复待办 ${title}`}
+                    disabled={pending}
+                    title="恢复待办"
+                    onClick={(event) => { event.stopPropagation(); void restoreTrashedTodo(todo); }}
+                  >
+                    <RotateCcw size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--sm"
+                    aria-label={`永久删除待办 ${title}`}
+                    disabled={pending}
+                    aria-busy={pending}
+                    onClick={(event) => { event.stopPropagation(); setConfirmingTodo(todo); }}
+                  >
+                    <X size={14} />
+                  </button>
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+        {!hits.length && !memoHits.length && !todoHits.length ? <p className="move-to__empty">{needle ? "No pages match" : "Trash is empty"}</p> : null}
       </div>
 
       {showSelectionBar ? (
@@ -599,13 +748,20 @@ export function TrashView({
       ) : null}
 
       <DeletePageConfirm
-        open={Boolean(confirmingPage || confirmingMemo)}
-        title={confirmingPage ? pageName(confirmingPage) || "Untitled" : (confirmingMemo?.summary || "无标题闪念")}
+        open={Boolean(confirmingPage || confirmingMemo || confirmingTodo)}
+        title={
+          confirmingPage
+            ? pageName(confirmingPage) || "Untitled"
+            : confirmingMemo
+              ? (confirmingMemo.summary || "无标题闪念")
+              : (confirmingTodo?.title || "无标题待办")
+        }
         childCount={confirmingPage ? descendantCount(pages, confirmingPage.id) : (confirmingMemo?.commentCount ?? 0)}
-        onCancel={() => { setConfirming(null); setConfirmingMemo(null); }}
+        onCancel={() => { setConfirming(null); setConfirmingMemo(null); setConfirmingTodo(null); }}
         onConfirm={() => {
           if (confirmingPage) void removePermanently(confirmingPage.id);
           else if (confirmingMemo) void removeMemoPermanently(confirmingMemo.id);
+          else if (confirmingTodo) void removeTodoPermanently(confirmingTodo.id);
         }}
       />
 
@@ -614,6 +770,7 @@ export function TrashView({
         pageRootCount={batchDeleteRootCount}
         pageDescendantCount={batchDeleteDescendantCount}
         memoCount={selectedMemoIds.length}
+        todoCount={selectedTodoIds.length}
         onCancel={() => setBatchDeleteOpen(false)}
         onConfirm={() => void executeBatchPermanentDelete()}
       />
@@ -646,12 +803,13 @@ export function DeletePageConfirm({ open, title, childCount = 0, onCancel, onCon
   );
 }
 
-/** Confirmation modal for permanently deleting multiple selected trashed pages/memos. */
+/** Confirmation modal for permanently deleting multiple selected trashed pages/memos/todos. */
 export function BatchDeleteConfirm({
   open,
   pageRootCount,
   pageDescendantCount,
   memoCount,
+  todoCount = 0,
   onCancel,
   onConfirm,
 }: {
@@ -659,23 +817,20 @@ export function BatchDeleteConfirm({
   pageRootCount: number;
   pageDescendantCount: number;
   memoCount: number;
+  todoCount?: number;
   onCancel(): void;
   onConfirm(): void;
 }) {
   const totalPages = pageRootCount + pageDescendantCount;
-  const copy = (() => {
-    if (pageRootCount > 0 && memoCount > 0) {
-      return pageDescendantCount > 0
-        ? `选中的 ${pageRootCount} 个主页面及底下 ${pageDescendantCount} 个子页面（共 ${totalPages} 个页面）和 ${memoCount} 条闪念将被永久删除，连同其中所有内容和历史。此操作不可撤销。`
-        : `选中的 ${pageRootCount} 个页面和 ${memoCount} 条闪念将被永久删除，连同其中所有内容和历史。此操作不可撤销。`;
-    }
-    if (pageRootCount > 0) {
-      return pageDescendantCount > 0
-        ? `选中的 ${pageRootCount} 个主页面及底下 ${pageDescendantCount} 个子页面（共 ${totalPages} 个页面）将被永久删除，连同其中所有内容和历史。此操作不可撤销。`
-        : `选中的 ${pageRootCount} 个页面将被永久删除，连同其中所有内容和历史。此操作不可撤销。`;
-    }
-    return `选中的 ${memoCount} 条闪念将被永久删除，连同所有批注。此操作不可撤销。`;
-  })();
+  const parts: string[] = [];
+  if (pageRootCount > 0) {
+    parts.push(pageDescendantCount > 0
+      ? `${pageRootCount} 个主页面及底下 ${pageDescendantCount} 个子页面（共 ${totalPages} 个页面）`
+      : `${pageRootCount} 个页面`);
+  }
+  if (memoCount > 0) parts.push(`${memoCount} 条闪念`);
+  if (todoCount > 0) parts.push(`${todoCount} 条待办`);
+  const copy = `选中的 ${parts.join("和")}将被永久删除，连同其中所有内容和历史。此操作不可撤销。`;
   return (
     <Modal open={open} label="批量永久删除" onClose={onCancel} className="confirm">
       <h2>永久删除所选条目？</h2>

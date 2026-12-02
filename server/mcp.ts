@@ -9,6 +9,7 @@ import { createDocumentPage, exportPageMarkdown, patchDocumentPage } from "./age
 import { searchPages } from "./agent-search.ts";
 import { importCommitting } from "./import.ts";
 import { createPersonalMemo, getPersonalMemoTags, listPersonalMemos, readPersonalMemo, updatePersonalMemo } from "./memos.ts";
+import { createPersonalTodo, listPersonalTodos, readPersonalTodo, updatePersonalTodo } from "./todos.ts";
 import { activePage, externalScope } from "./mutation.ts";
 import { HttpError, fail, id, type Actor, type Store } from "./store.ts";
 
@@ -121,6 +122,29 @@ const editPageArgsSchema = z.object({
   baseRevision: z.string().min(1).max(100).optional(),
 }).strict();
 
+const listTodosArgsSchema = z.object({
+  space: z.string().min(1).max(256).optional(),
+  status: z.enum(["active", "completed", "all", "trashed"]).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  pageId: z.string().min(1).max(256).optional(),
+  q: z.string().max(200).optional(),
+  tzOffset: z.number().int().min(-840).max(840).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+}).strict();
+
+const saveTodoArgsSchema = z.object({
+  todoId: z.string().min(1).max(256).optional(),
+  title: z.string().max(500).optional(),
+  note: z.string().max(50000).optional(),
+  pinned: z.boolean().optional(),
+  order: z.number().finite().optional(),
+  linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
+  completed: z.boolean().optional(),
+  completedAt: z.string().min(10).max(64).nullable().optional(),
+}).strict();
+
 const saveMemoArgsSchema = z.object({
   memoId: z.string().min(1).max(256).optional(),
   parentId: z.string().min(1).max(256).optional(),
@@ -225,7 +249,7 @@ const TOOLS: ToolDefinition[] = [
       const pages = store.projectScopes(who, ["pages"], wanted).pages;
       const childCounts = new Map<string, number>();
       for (const page of Object.values(pages)) {
-        if (page.kind === "memo" || inTrash(pages, page.id)) continue;
+        if (page.kind === "memo" || page.kind === "todo" || inTrash(pages, page.id)) continue;
         if (page.parent_id) childCounts.set(page.parent_id, (childCounts.get(page.parent_id) ?? 0) + 1);
       }
 
@@ -242,7 +266,7 @@ const TOOLS: ToolDefinition[] = [
       }> = [];
 
       for (const page of Object.values(pages)) {
-        if (page.kind === "memo" || inTrash(pages, page.id)) continue;
+        if (page.kind === "memo" || page.kind === "todo" || inTrash(pages, page.id)) continue;
         const scope = resolveScopeOf(pages, page, who.user.id);
         if (wanted && scope !== wanted) continue;
         if (input.parentId !== undefined && page.parent_id !== input.parentId) continue;
@@ -299,6 +323,9 @@ const TOOLS: ToolDefinition[] = [
       if (page.kind === "memo") {
         return { kind: "memo", ...readPersonalMemo(store, who, pageId) };
       }
+      if (page.kind === "todo") {
+        return { kind: "todo", ...readPersonalTodo(store, who, pageId) };
+      }
       if (page.kind === "app") {
         return {
           id: page.id,
@@ -322,7 +349,7 @@ const TOOLS: ToolDefinition[] = [
       const children: Array<{ id: string; title: string; kind: string }> = [];
       for (const row of childRows) {
         const val = JSON.parse(String(row.value)) as NotePage;
-        if (val.archived || val.purging || val.kind === "memo") continue;
+        if (val.archived || val.purging || val.kind === "memo" || val.kind === "todo") continue;
         children.push({ id: String(row.id), title: pageName(val), kind: val.kind });
       }
       return {
@@ -619,6 +646,75 @@ const TOOLS: ToolDefinition[] = [
         ...(input.properties !== undefined ? { properties: input.properties } : {}),
       });
       return { id: dto.id, title: dto.title, revision: dto.revision, values: dto.values };
+    },
+  },
+  {
+    name: "list_todos",
+    description: "列出或搜索个人空间极简待办与完成日志日期树。仅支持个人空间。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        space: { type: "string", description: "可选：仅支持 \"personal\"" },
+        status: { type: "string", enum: ["active", "completed", "all", "trashed"], description: "按状态筛选（默认 all）" },
+        date: { type: "string", description: "按完成日期 YYYY-MM-DD 筛选（基于 tzOffset）" },
+        from: { type: "string", description: "按完成日期起 YYYY-MM-DD 筛选" },
+        to: { type: "string", description: "按完成日期止 YYYY-MM-DD 筛选" },
+        pageId: { type: "string", description: "仅返回关联了指定页面 ID 的待办" },
+        q: { type: "string", description: "按标题、备注或关联页标题搜索" },
+        tzOffset: { type: "integer", description: "时区偏移分钟，同 JS getTimezoneOffset（如东八区 -480）" },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "最多返回条数（1-200）" },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = listTodosArgsSchema.parse(rawArgs);
+      return listPersonalTodos(store, who, input);
+    },
+  },
+  {
+    name: "save_todo",
+    description: "新建个人空间极简待办（不传 todoId 时必传 title），或更新已有待办（传 todoId）的标题、备注、关联页面、置顶、排序与完成状态/补录时间。",
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        todoId: { type: "string", description: "可选：传入则更新已有待办" },
+        title: { type: "string", description: "待办标题（新建时必填）" },
+        note: { type: "string", description: "可选备注文本" },
+        pinned: { type: "boolean", description: "可选：是否置顶" },
+        order: { type: "number", description: "可选：排序数值" },
+        linkedPageIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "可选：关联页面 ID 列表（全量覆盖，支持多条）",
+        },
+        completed: { type: "boolean", description: "可选：true 标记完成，false 撤回未完成" },
+        completedAt: {
+          type: ["string", "null"],
+          description: "可选：ISO 完成时间（用于补录历史完成时刻）；传 null 可撤回完成状态",
+        },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = saveTodoArgsSchema.parse(rawArgs);
+      if (input.todoId) {
+        const { todoId, ...patch } = input;
+        return updatePersonalTodo(store, who, todoId, patch);
+      }
+      if (!input.title || !input.title.trim()) {
+        fail(400, "新建待办必须提供 title。", "bad_request");
+      }
+      return createPersonalTodo(store, who, {
+        title: input.title,
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+        ...(input.order !== undefined ? { order: input.order } : {}),
+        ...(input.linkedPageIds !== undefined ? { linkedPageIds: input.linkedPageIds } : {}),
+        ...(input.completed !== undefined ? { completed: input.completed } : {}),
+        ...(input.completedAt !== undefined ? { completedAt: input.completedAt } : {}),
+      });
     },
   },
 ];

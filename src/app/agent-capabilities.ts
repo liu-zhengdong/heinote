@@ -275,6 +275,13 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/memos/tags/rename": { cli: "memo-tag-rename", docPath: "/memos/tags/rename" },
   "POST /api/v1/memos/tags/delete": { cli: "memo-tag-delete", docPath: "/memos/tags/delete" },
 
+  // ── Todos (ITEM-73) ──
+  "GET /api/v1/todos": { cli: "todos", mcp: "list_todos", docPath: "/todos" },
+  "POST /api/v1/todos": { cli: "todo-add", mcp: "save_todo", docPath: "/todos" },
+  "PATCH /api/v1/todos/:id": { cli: "todo-edit", mcp: "save_todo", docPath: "/todos/:id" },
+  "DELETE /api/v1/todos/:id": { cli: "todo-delete", docPath: "/todos/:id" },
+  "POST /api/v1/todos/:id/restore": { cli: "todo-restore", docPath: "/todos/:id/restore" },
+
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
     cli: null,

@@ -341,16 +341,30 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
       ? "app"
       : candidate.kind === "memo"
         ? "memo"
-        : "document";
+        : candidate.kind === "todo"
+          ? "todo"
+          : "document";
   const pinned = typeof candidate.pinned === "boolean" ? candidate.pinned : undefined;
   const tags = Array.isArray(candidate.tags)
     ? candidate.tags.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
+    : undefined;
+  const completed_at = typeof candidate.completed_at === "string" && candidate.completed_at.length > 0
+    ? candidate.completed_at
+    : undefined;
+  const linked_page_ids = Array.isArray(candidate.linked_page_ids)
+    ? [...new Set(candidate.linked_page_ids.filter((id): id is string => typeof id === "string" && id.length > 0))]
+    : undefined;
+  const todo_order = typeof candidate.todo_order === "number" && Number.isFinite(candidate.todo_order)
+    ? candidate.todo_order
     : undefined;
   return {
     ...candidate,
     kind,
     ...(pinned !== undefined ? { pinned } : {}),
     ...(tags !== undefined ? { tags } : {}),
+    ...(completed_at !== undefined ? { completed_at } : {}),
+    ...(linked_page_ids !== undefined ? { linked_page_ids } : {}),
+    ...(todo_order !== undefined ? { todo_order } : {}),
     block_tree: blockTree,
   } as unknown as NotePage;
 }

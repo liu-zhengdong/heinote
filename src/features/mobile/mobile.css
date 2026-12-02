@@ -48,6 +48,7 @@
 
 .mobile-dock__nav,
 .mobile-dock__memo,
+.mobile-dock__todo,
 .mobile-dock__search,
 .mobile-dock__icon-search,
 .mobile-dock__add {
@@ -85,6 +86,34 @@
 .mobile-dock__memo.is-active {
   background: var(--green-tint, var(--blue-tint));
   color: var(--green);
+}
+
+.mobile-dock__todo {
+  gap: 4px;
+  padding: 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.mobile-dock__todo:hover,
+.mobile-dock__todo:active {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.mobile-dock__todo.is-active {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+@media (max-width: 400px) {
+  .mobile-dock__nav,
+  .mobile-dock__memo,
+  .mobile-dock__todo {
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
 }
 
 .mobile-dock__nav:hover,

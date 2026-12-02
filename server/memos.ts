@@ -228,7 +228,7 @@ function buildMemoBlockTree(
     const validTitles = new Map<string, string>();
     for (const pageId of mentionPageIds) {
       const target = store.pageRecord(who, pageId);
-      if (target && target.kind !== "memo" && !target.archived && !target.purging) {
+      if (target && target.kind !== "memo" && target.kind !== "todo" && !target.archived && !target.purging) {
         const runs = Array.isArray(target.title_content) ? (target.title_content as Array<{ text?: string }>) : [];
         validTitles.set(pageId, runs.map((r) => r.text ?? "").join("") || "Untitled");
       }

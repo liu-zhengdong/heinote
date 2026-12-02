@@ -180,7 +180,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const personalPages = useMemo(() => {
     const scoped = pagesInSpace(allPages, spaces, "personal");
     return Object.values(scoped)
-      .filter((page) => page.kind !== "memo" && !inTrash(allPages, page.id) && !isPurging(allPages, page.id) && !isShelved(allPages, page.id))
+      .filter((page) => page.kind !== "memo" && page.kind !== "todo" && !inTrash(allPages, page.id) && !isPurging(allPages, page.id) && !isShelved(allPages, page.id))
       .toSorted((left, right) => (right.updated_at ?? "").localeCompare(left.updated_at ?? ""));
   }, [allPages, spaces]);
 

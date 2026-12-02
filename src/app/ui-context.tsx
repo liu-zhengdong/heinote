@@ -19,12 +19,19 @@ import { syncThemeColor, type SharedPayload } from "../platform/pwa";
 import { useFold } from "../hooks/useFold";
 import { useIsMobileEditing } from "./edit-surface";
 import { useWorkspace } from "./workspace-context";
+import type { TodoNavTarget } from "../features/todos/todo-api";
 
 export type MemoQuickFilter = "all" | "pinned" | "commented" | "untagged";
 
 export interface MemoJumpTarget {
   memoId: string;
   commentId?: string;
+  nonce: number;
+}
+
+export interface TodoJumpTarget {
+  id: string;
+  completed?: boolean;
   nonce: number;
 }
 
@@ -48,6 +55,14 @@ export interface UiContextValue {
   bumpMemoRefresh(): void;
   memoFocusNonce: number;
   focusMemoComposer(): void;
+  todoNav: TodoNavTarget;
+  setTodoNav(nav: TodoNavTarget): void;
+  todoTarget: TodoJumpTarget | null;
+  openTodo(id: string, completed?: boolean): void;
+  todoRefreshNonce: number;
+  bumpTodoRefresh(): void;
+  todoFocusNonce: number;
+  focusTodoComposer(): void;
   pendingMemoShare: SharedPayload | null;
   setPendingMemoShare(payload: SharedPayload | null): void;
   /** The page whose sharing is open, or null. Keyed by page rather than a
@@ -127,6 +142,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [memoTarget, setMemoTarget] = useState<MemoJumpTarget | null>(null);
   const [memoRefreshNonce, setMemoRefreshNonce] = useState(0);
   const [memoFocusNonce, setMemoFocusNonce] = useState(0);
+  const [todoNav, setTodoNav] = useState<TodoNavTarget>({ kind: "active" });
+  const [todoTarget, setTodoTarget] = useState<TodoJumpTarget | null>(null);
+  const [todoRefreshNonce, setTodoRefreshNonce] = useState(0);
+  const [todoFocusNonce, setTodoFocusNonce] = useState(0);
   const [pendingMemoShare, setPendingMemoShare] = useState<SharedPayload | null>(null);
   // `/admin` is a real URL: deep links and reloads land back on the console.
   const [adminOpen, setAdminOpen] = useState(() => window.location.pathname === "/admin");
@@ -201,6 +220,18 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const focusMemoComposer = useCallback(() => {
     setMemoFocusNonce((value) => value + 1);
   }, []);
+  const openTodo = useCallback((id: string, completed?: boolean) => {
+    setAdminOpen(false);
+    setDrawerOpen(false);
+    setQuickFindOpen(false);
+    setTodoTarget({ id, ...(completed !== undefined ? { completed } : {}), nonce: Date.now() + Math.random() });
+  }, []);
+  const bumpTodoRefresh = useCallback(() => {
+    setTodoRefreshNonce((value) => value + 1);
+  }, []);
+  const focusTodoComposer = useCallback(() => {
+    setTodoFocusNonce((value) => value + 1);
+  }, []);
   const selectImport = useCallback((id: string | null) => {
     setSelectedImportId(id);
     if (id) {
@@ -233,6 +264,14 @@ export function UiProvider({ children }: { children: ReactNode }) {
       bumpMemoRefresh,
       memoFocusNonce,
       focusMemoComposer,
+      todoNav,
+      setTodoNav,
+      todoTarget,
+      openTodo,
+      todoRefreshNonce,
+      bumpTodoRefresh,
+      todoFocusNonce,
+      focusTodoComposer,
       pendingMemoShare,
       setPendingMemoShare,
       sharePageId,
@@ -258,7 +297,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, dismissImportJob, drawerOpen, focusMemoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, sharePageId, toast],
+    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
   );
 
   return (

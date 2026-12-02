@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildLocalIso,
+  formatTodoCompletedSpan,
+  formatTodoCreated,
+  formatTodoDayFull,
+  formatTodoDayLabel,
+  formatTodoDuration,
+  formatTodosDayMarkdown,
+  localDateKey,
+  localTimeHHMM,
+  normalizeLinkedPageIds,
+} from "./todos";
+
+const TZ_UTC8 = -480;
+const REF_NOW = new Date("2026-12-02T09:00:00.000Z"); // 2026-12-02 17:00 UTC+8
+
+describe("core/todos", () => {
+  it("normalizes and deduplicates linked page IDs cleanly", () => {
+    expect(normalizeLinkedPageIds(["p1", " p2 ", "p1", "", 123, null])).toEqual(["p1", "p2"]);
+    expect(normalizeLinkedPageIds(null)).toEqual([]);
+    expect(normalizeLinkedPageIds("p1")).toEqual([]);
+  });
+
+  it("extracts local dateKey and HH:mm respecting timezone offset across midnight", () => {
+    // 2026-12-01T18:30:00Z is 2026-12-02 02:30 in UTC+8
+    const iso = "2026-12-01T18:30:00.000Z";
+    expect(localDateKey(iso, TZ_UTC8)).toBe("2026-12-02");
+    expect(localTimeHHMM(iso, TZ_UTC8)).toBe("02:30");
+    expect(localDateKey(iso, 0)).toBe("2026-12-01");
+    expect(localTimeHHMM("not-a-date", TZ_UTC8)).toBe("");
+    expect(localDateKey("", TZ_UTC8)).toBe("");
+  });
+
+  it("formats created timestamps with exact HH:mm for today, yesterday, same year, and prior year", () => {
+    expect(formatTodoCreated("2026-12-02T01:15:00.000Z", REF_NOW, TZ_UTC8)).toBe("今天 09:15");
+    expect(formatTodoCreated("2026-12-01T08:40:00.000Z", REF_NOW, TZ_UTC8)).toBe("昨天 16:40");
+    expect(formatTodoCreated("2026-11-30T02:05:00.000Z", REF_NOW, TZ_UTC8)).toBe("11-30 10:05");
+    expect(formatTodoCreated("2025-12-30T02:05:00.000Z", REF_NOW, TZ_UTC8)).toBe("2025-12-30 10:05");
+  });
+
+  it("formats completed spans and exact minute durations", () => {
+    const sameDayStart = "2026-12-02T01:05:00.000Z"; // 09:05
+    const sameDayEnd = "2026-12-02T01:32:00.000Z";   // 09:32
+    expect(formatTodoCompletedSpan(sameDayStart, sameDayEnd, REF_NOW, TZ_UTC8)).toBe("09:05 → 09:32");
+    expect(formatTodoDuration(sameDayStart, sameDayEnd)).toBe("耗时 27分钟");
+
+    const crossDayStart = "2026-11-30T06:20:00.000Z"; // 11-30 14:20
+    const crossDayEnd = "2026-12-02T06:25:00.000Z";   // 12-02 14:25
+    expect(formatTodoCompletedSpan(crossDayStart, crossDayEnd, REF_NOW, TZ_UTC8)).toBe("11-30 14:20 → 14:25");
+    expect(formatTodoDuration(crossDayStart, crossDayEnd)).toBe("耗时 2天5分钟");
+    expect(formatTodoDuration(crossDayEnd, crossDayEnd)).toBe("耗时 <1分钟");
+  });
+
+  it("formats day labels and builds exact UTC ISOs from local date and HH:mm", () => {
+    expect(formatTodoDayLabel("2026-12-02", REF_NOW, TZ_UTC8)).toBe("今天");
+    expect(formatTodoDayLabel("2026-12-01", REF_NOW, TZ_UTC8)).toBe("昨天");
+    expect(formatTodoDayLabel("2026-11-30", REF_NOW, TZ_UTC8)).toBe("11月30日");
+    expect(formatTodoDayLabel("2025-12-30", REF_NOW, TZ_UTC8)).toBe("2025年12月30日");
+    expect(formatTodoDayFull("2026-12-02", REF_NOW, TZ_UTC8)).toBe("今天 · 12月2日 周三");
+
+    const iso = buildLocalIso("2026-12-01", "21:45", TZ_UTC8);
+    expect(iso).toBe("2026-12-01T13:45:00.000Z");
+    expect(localDateKey(iso, TZ_UTC8)).toBe("2026-12-01");
+    expect(localTimeHHMM(iso, TZ_UTC8)).toBe("21:45");
+
+    expect(() => buildLocalIso("2026-02-30", "12:00", TZ_UTC8)).toThrow();
+    expect(() => buildLocalIso("2026-12-01", "25:00", TZ_UTC8)).toThrow();
+    expect(() => buildLocalIso("bad", "12:00", TZ_UTC8)).toThrow();
+  });
+
+  it("formats daily Markdown summary with exact HH:mm spans and multi-page mentions", () => {
+    const md = formatTodosDayMarkdown(
+      "2026-12-02",
+      [
+        {
+          title: "核对发票",
+          createdAt: "2026-12-01T08:40:00.000Z",
+          completedAt: "2026-12-02T01:32:00.000Z",
+          linkedPages: [
+            { pageId: "p1", title: "报销规范" },
+            { pageId: "p2", title: "云盘账单" },
+          ],
+          note: "已归档 PDF",
+        },
+      ],
+      REF_NOW,
+      TZ_UTC8,
+    );
+    expect(md).toContain("## 今天 · 12月2日 周三 已完成 (1)");
+    expect(md).toContain("- [x] 核对发票 @报销规范 @云盘账单（昨天 16:40 → 09:32）");
+    expect(md).toContain("  > 已归档 PDF");
+  });
+});

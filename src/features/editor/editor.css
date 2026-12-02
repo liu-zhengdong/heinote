@@ -3026,6 +3026,16 @@ pre.block__editable {
   white-space: nowrap;
 }
 
+.doc__backlink-meta {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .block-backlinks {
   width: 320px;
   max-width: calc(100vw - 32px);
