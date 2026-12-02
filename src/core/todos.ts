@@ -216,3 +216,40 @@ export function formatTodosDayMarkdown(
   }
   return lines.join("\n");
 }
+
+export interface InlineMentionTrigger {
+  start: number;
+  end: number;
+  query: string;
+}
+
+/** Detect an active `@query` mention token right before the input caret. */
+export function extractInlineMentionTrigger(text: string, caret: number): InlineMentionTrigger | null {
+  const pos = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, pos);
+  const atIndex = before.lastIndexOf("@");
+  if (atIndex < 0) return null;
+  if (atIndex > 0 && /[A-Za-z0-9._+-]/.test(before[atIndex - 1])) return null;
+  const query = before.slice(atIndex + 1);
+  if (query.length > 60 || /\s/.test(query)) return null;
+  return { start: atIndex, end: pos, query };
+}
+
+/** Remove the `@query` token after choosing a page, collapsing boundary whitespace cleanly. */
+export function stripInlineMentionToken(
+  text: string,
+  start: number,
+  end: number,
+): { value: string; caret: number } {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  if (!before) {
+    const trimmedAfter = after.replace(/^\s+/, "");
+    return { value: trimmedAfter, caret: 0 };
+  }
+  if (before.endsWith(" ") && after.startsWith(" ")) {
+    const nextAfter = after.replace(/^ +/, "");
+    return { value: `${before}${nextAfter}`, caret: before.length };
+  }
+  return { value: `${before}${after}`, caret: before.length };
+}

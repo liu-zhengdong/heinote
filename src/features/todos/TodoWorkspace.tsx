@@ -19,6 +19,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,6 +38,7 @@ import { inTrash } from "../../core/page-tree";
 import { navigationSpaceOf } from "../../core/space-navigation";
 import {
   buildLocalIso,
+  extractInlineMentionTrigger,
   formatTodoCompletedSpan,
   formatTodoCreated,
   formatTodoDayFull,
@@ -45,6 +47,9 @@ import {
   formatTodosDayMarkdown,
   localDateKey,
   localTimeHHMM,
+  normalizeLinkedPageIds,
+  stripInlineMentionToken,
+  type InlineMentionTrigger,
 } from "../../core/todos";
 import type { NotePage, SpaceSummary } from "../../core/types";
 import { useAnchoredPosition, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -72,6 +77,76 @@ interface PageOption {
   updatedAt: string;
 }
 
+type InlineMentionEntry =
+  | { kind: "page"; option: PageOption }
+  | { kind: "create"; title: string };
+
+const INLINE_MENTION_LIMIT = 8;
+
+function rankPageMatch(title: string, needle: string): number {
+  if (!needle) return 0;
+  const folded = foldSearchText(title);
+  if (folded.startsWith(needle)) return 0;
+  if (folded.split(/[\s\-_/]+/).some((word) => word.startsWith(needle))) return 1;
+  return folded.includes(needle) ? 2 : -1;
+}
+
+function useTodoPageOptions(
+  pages: Record<string, NotePage>,
+  spaces: Record<string, SpaceSummary>,
+  activeSpaceId: string,
+): PageOption[] {
+  return useMemo(() => {
+    const out: PageOption[] = [];
+    for (const page of Object.values(pages)) {
+      if (page.kind === "memo" || page.kind === "todo" || inTrash(pages, page.id)) continue;
+      const spaceId = navigationSpaceOf(pages, spaces, page.id);
+      const space = spaces[spaceId];
+      out.push({
+        id: page.id,
+        title: pageName(page) || "Untitled",
+        spaceId,
+        spaceLabel: space?.knowledgeBase ? space.name : "个人空间",
+        updatedAt: page.updated_at || page.created_at || "",
+      });
+    }
+    out.sort((left, right) => {
+      const leftPersonal = left.spaceId === activeSpaceId ? 0 : 1;
+      const rightPersonal = right.spaceId === activeSpaceId ? 0 : 1;
+      if (leftPersonal !== rightPersonal) return leftPersonal - rightPersonal;
+      return right.updatedAt.localeCompare(left.updatedAt) || left.title.localeCompare(right.title);
+    });
+    return out;
+  }, [activeSpaceId, pages, spaces]);
+}
+
+function buildInlineMentionItems(
+  options: readonly PageOption[],
+  query: string,
+): InlineMentionEntry[] {
+  const trimmed = query.trim();
+  const needle = foldSearchText(trimmed);
+  const ranked: Array<{ option: PageOption; score: number; index: number }> = [];
+  for (let i = 0; i < options.length; i += 1) {
+    const opt = options[i];
+    if (!needle) {
+      ranked.push({ option: opt, score: 0, index: i });
+      continue;
+    }
+    const titleScore = rankPageMatch(opt.title, needle);
+    const spaceScore = titleScore >= 0 ? titleScore : foldSearchText(opt.spaceLabel).includes(needle) ? 3 : -1;
+    if (spaceScore >= 0) ranked.push({ option: opt, score: spaceScore, index: i });
+  }
+  ranked.sort((a, b) => a.score - b.score || a.index - b.index);
+  const items: InlineMentionEntry[] = ranked
+    .slice(0, INLINE_MENTION_LIMIT)
+    .map((entry) => ({ kind: "page", option: entry.option }));
+  if (trimmed) {
+    items.push({ kind: "create", title: trimmed });
+  }
+  return items;
+}
+
 function shiftDateKey(dateKey: string, deltaDays: number): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
   if (!m) return dateKey;
@@ -86,8 +161,7 @@ interface PagePickerPopoverProps {
   open: boolean;
   anchor: AnchorRect | null;
   popGroup: string;
-  pages: Record<string, NotePage>;
-  spaces: Record<string, SpaceSummary>;
+  pageOptions: readonly PageOption[];
   activeSpaceId: string;
   selectedIds: readonly string[];
   existingRefs?: readonly TodoLinkedPageDto[];
@@ -101,8 +175,7 @@ function PagePickerPopover({
   open,
   anchor,
   popGroup,
-  pages,
-  spaces,
+  pageOptions,
   activeSpaceId,
   selectedIds,
   existingRefs,
@@ -129,43 +202,27 @@ function PagePickerPopover({
     return () => cancelAnimationFrame(timer);
   }, [open]);
 
-  const options = useMemo(() => {
-    const out: PageOption[] = [];
-    for (const page of Object.values(pages)) {
-      if (page.kind === "memo" || page.kind === "todo" || inTrash(pages, page.id)) continue;
-      const spaceId = navigationSpaceOf(pages, spaces, page.id);
-      const space = spaces[spaceId];
-      out.push({
-        id: page.id,
-        title: pageName(page) || "Untitled",
-        spaceId,
-        spaceLabel: space?.knowledgeBase ? space.name : "个人空间",
-        updatedAt: page.updated_at || page.created_at || "",
-      });
-    }
-    out.sort((left, right) => {
-      const leftSelected = selectedIds.includes(left.id) ? 0 : 1;
-      const rightSelected = selectedIds.includes(right.id) ? 0 : 1;
+  const sortedOptions = useMemo(() => {
+    const selectedSet = new Set(selectedIds);
+    return [...pageOptions].sort((left, right) => {
+      const leftSelected = selectedSet.has(left.id) ? 0 : 1;
+      const rightSelected = selectedSet.has(right.id) ? 0 : 1;
       if (leftSelected !== rightSelected) return leftSelected - rightSelected;
-      const leftPersonal = left.spaceId === activeSpaceId ? 0 : 1;
-      const rightPersonal = right.spaceId === activeSpaceId ? 0 : 1;
-      if (leftPersonal !== rightPersonal) return leftPersonal - rightPersonal;
-      return right.updatedAt.localeCompare(left.updatedAt) || left.title.localeCompare(right.title);
+      return 0;
     });
-    return out;
-  }, [activeSpaceId, pages, selectedIds, spaces]);
+  }, [pageOptions, selectedIds]);
 
   const missingRefs = useMemo(() => {
     if (!existingRefs?.length) return [];
-    const known = new Set(options.map((o) => o.id));
+    const known = new Set(pageOptions.map((o) => o.id));
     return existingRefs.filter((ref) => !known.has(ref.pageId));
-  }, [existingRefs, options]);
+  }, [existingRefs, pageOptions]);
 
   const filtered = useMemo(() => {
     const needle = foldSearchText(query);
-    if (!needle) return options;
-    return options.filter((opt) => foldSearchText(opt.title).includes(needle) || foldSearchText(opt.spaceLabel).includes(needle));
-  }, [options, query]);
+    if (!needle) return sortedOptions;
+    return sortedOptions.filter((opt) => foldSearchText(opt.title).includes(needle) || foldSearchText(opt.spaceLabel).includes(needle));
+  }, [sortedOptions, query]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -285,6 +342,122 @@ function PagePickerPopover({
           </button>
         </div>
       ) : null}
+    </div>,
+    document.body,
+  );
+}
+
+interface InlineMentionPopoverProps {
+  open: boolean;
+  anchor: AnchorRect | null;
+  popGroup: string;
+  items: readonly InlineMentionEntry[];
+  selectedIds: readonly string[];
+  activeSpaceId: string;
+  activeIndex: number;
+  onHoverIndex(index: number): void;
+  onSelectEntry(entry: InlineMentionEntry): void;
+  onClose(): void;
+}
+
+function InlineMentionPopover({
+  open,
+  anchor,
+  popGroup,
+  items,
+  selectedIds,
+  activeSpaceId,
+  activeIndex,
+  onHoverIndex,
+  onSelectEntry,
+  onClose,
+}: InlineMentionPopoverProps) {
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const { style } = useAnchoredPosition(popRef, open ? anchor : null, "bottom-start", 6);
+  useDismiss(open, popRef, onClose, { group: popGroup });
+
+  const clampedIndex = items.length ? ((activeIndex % items.length) + items.length) % items.length : 0;
+
+  useEffect(() => {
+    if (!open) return;
+    listRef.current?.querySelector(`[data-inline-index="${clampedIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [clampedIndex, open]);
+
+  if (!open) return null;
+
+  const selectedSet = new Set(selectedIds);
+
+  return createPortal(
+    <div
+      ref={popRef}
+      style={style}
+      data-pop-group={popGroup}
+      className="todo-popover todo-mention-pop"
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      <div
+        ref={listRef}
+        className="todo-popover__list"
+        role="listbox"
+        aria-label="提及并关联页面"
+      >
+        {items.length ? (
+          items.map((entry, idx) => {
+            const isActive = idx === clampedIndex;
+            if (entry.kind === "create") {
+              return (
+                <button
+                  key={`create:${entry.title}`}
+                  type="button"
+                  role="option"
+                  data-inline-index={idx}
+                  aria-selected={isActive}
+                  className={`todo-popover__create ${isActive ? "is-active" : ""}`}
+                  onMouseEnter={() => onHoverIndex(idx)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => onSelectEntry(entry)}
+                >
+                  <FilePlus2 size={14} aria-hidden="true" />
+                  <span>新建「{entry.title}」并关联</span>
+                </button>
+              );
+            }
+            const opt = entry.option;
+            const linked = selectedSet.has(opt.id);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="option"
+                data-inline-index={idx}
+                aria-selected={isActive}
+                className={`todo-popover__item ${linked ? "is-checked" : ""} ${isActive ? "is-active" : ""}`}
+                onMouseEnter={() => onHoverIndex(idx)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onSelectEntry(entry)}
+              >
+                <span className={`todo-popover__check ${linked ? "is-checked" : ""}`} aria-hidden="true">
+                  {linked ? <Check size={11} /> : null}
+                </span>
+                <span className="todo-popover__title">{opt.title}</span>
+                {opt.spaceId !== activeSpaceId ? (
+                  <span className="todo-popover__meta">{opt.spaceLabel}</span>
+                ) : linked ? (
+                  <span className="todo-popover__meta">已关联</span>
+                ) : null}
+              </button>
+            );
+          })
+        ) : (
+          <div className="todo-popover__empty">暂无可关联页面</div>
+        )}
+      </div>
+      <div className="todo-mention-pop__hint">
+        <span>↑↓ 选择 · Enter 关联</span>
+        <span>Esc 关闭</span>
+      </div>
     </div>,
     document.body,
   );
@@ -442,6 +615,10 @@ interface TodoRowProps {
   onCreateLinkedPage(todo: TodoDto): Promise<void>;
   onDragStartRow(todoId: string): void;
   onDropOnRow(targetTodoId: string, position: "before" | "after"): void;
+  pageOptions: readonly PageOption[];
+  activeSpaceId: string;
+  onLinkPageFromInline(todo: TodoDto, pageId: string): Promise<void>;
+  onCreateAndLinkFromInline(todo: TodoDto, title: string): Promise<void>;
 }
 
 function TodoRow({
@@ -466,12 +643,33 @@ function TodoRow({
   onCreateLinkedPage,
   onDragStartRow,
   onDropOnRow,
+  pageOptions,
+  activeSpaceId,
+  onLinkPageFromInline,
+  onCreateAndLinkFromInline,
 }: TodoRowProps) {
   const [titleDraft, setTitleDraft] = useState(todo.title);
   const [noteDraft, setNoteDraft] = useState(todo.note);
   const [dragOverPos, setDragOverPos] = useState<"before" | "after" | null>(null);
+  const [rowMention, setRowMention] = useState<InlineMentionTrigger | null>(null);
+  const [rowMentionDismissedAt, setRowMentionDismissedAt] = useState<number | null>(null);
+  const [rowMentionIndex, setRowMentionIndex] = useState(0);
+  const [rowMentionAnchor, setRowMentionAnchor] = useState<AnchorRect | null>(null);
+  const prevRowQueryRef = useRef<string | null>(null);
+  const pendingRowCaretRef = useRef<number | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  useLayoutEffect(() => {
+    const pos = pendingRowCaretRef.current;
+    if (pos === null || !editingTitle) return;
+    pendingRowCaretRef.current = null;
+    const el = titleInputRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    }
+  }, [editingTitle, titleDraft]);
 
   useEffect(() => {
     setTitleDraft(todo.title);
@@ -484,8 +682,49 @@ function TodoRow({
   useEffect(() => {
     if (editingTitle) {
       requestAnimationFrame(() => titleInputRef.current?.focus());
+    } else {
+      setRowMention(null);
+      setRowMentionDismissedAt(null);
+      prevRowQueryRef.current = null;
     }
   }, [editingTitle]);
+
+  const rowMentionItems = useMemo(
+    () => (editingTitle && rowMention ? buildInlineMentionItems(pageOptions, rowMention.query) : []),
+    [editingTitle, pageOptions, rowMention],
+  );
+
+  const syncRowMention = (nextValue: string, caretPos: number | null) => {
+    const trigger = extractInlineMentionTrigger(nextValue, caretPos ?? nextValue.length);
+    if (!trigger) {
+      setRowMention(null);
+      setRowMentionDismissedAt(null);
+      prevRowQueryRef.current = null;
+      return;
+    }
+    if (rowMentionDismissedAt === trigger.start) return;
+    if (titleInputRef.current) setRowMentionAnchor(rectOf(titleInputRef.current));
+    if (prevRowQueryRef.current !== trigger.query) {
+      setRowMentionIndex(0);
+      prevRowQueryRef.current = trigger.query;
+    }
+    setRowMention(trigger);
+  };
+
+  const selectRowMentionEntry = async (entry: InlineMentionEntry) => {
+    if (!rowMention) return;
+    const stripped = stripInlineMentionToken(titleDraft, rowMention.start, rowMention.end);
+    pendingRowCaretRef.current = stripped.caret;
+    setTitleDraft(stripped.value);
+    setRowMention(null);
+    setRowMentionDismissedAt(null);
+    prevRowQueryRef.current = null;
+    if (entry.kind === "page") {
+      await onLinkPageFromInline(todo, entry.option.id);
+    } else {
+      await onCreateAndLinkFromInline(todo, entry.title);
+    }
+  };
 
   const timeLabel = useMemo(() => {
     if (todo.completed && todo.completedAt) {
@@ -502,6 +741,8 @@ function TodoRow({
   }, [todo.completed, todo.completedAt, todo.createdAt]);
 
   const commitTitle = () => {
+    setRowMention(null);
+    setRowMentionDismissedAt(null);
     const trimmed = titleDraft.trim();
     onStartEditTitle(null);
     if (!trimmed || trimmed === todo.title) {
@@ -578,31 +819,82 @@ function TodoRow({
             ) : null}
 
             {editingTitle ? (
-              <input
-                ref={titleInputRef}
-                type="text"
-                className="todo-row__title-input"
-                aria-label="编辑待办标题"
-                value={titleDraft}
-                onChange={(event) => setTitleDraft(event.target.value)}
-                onBlur={commitTitle}
-                onKeyDown={(event) => {
-                  if (imeComposing(event)) return;
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitTitle();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    setTitleDraft(todo.title);
-                    onStartEditTitle(null);
-                  }
-                }}
-              />
+              <>
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  className="todo-row__title-input"
+                  data-pop-group={`todo-row-mention-${todo.id}`}
+                  aria-label="编辑待办标题"
+                  value={titleDraft}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setTitleDraft(next);
+                    syncRowMention(next, event.currentTarget.selectionStart);
+                  }}
+                  onClick={(event) => syncRowMention(event.currentTarget.value, event.currentTarget.selectionStart)}
+                  onCompositionEnd={(event) => syncRowMention(event.currentTarget.value, event.currentTarget.selectionStart)}
+                  onBlur={commitTitle}
+                  onKeyDown={(event) => {
+                    if (imeComposing(event)) return;
+                    if (rowMention && rowMentionItems.length > 0) {
+                      if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        setRowMentionIndex((cur) => (cur + 1) % rowMentionItems.length);
+                        return;
+                      }
+                      if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        setRowMentionIndex((cur) => (cur - 1 + rowMentionItems.length) % rowMentionItems.length);
+                        return;
+                      }
+                      if (event.key === "Enter" || event.key === "Tab") {
+                        event.preventDefault();
+                        const chosen = rowMentionItems[((rowMentionIndex % rowMentionItems.length) + rowMentionItems.length) % rowMentionItems.length];
+                        if (chosen) void selectRowMentionEntry(chosen);
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setRowMentionDismissedAt(rowMention.start);
+                        setRowMention(null);
+                        return;
+                      }
+                    }
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      commitTitle();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      setTitleDraft(todo.title);
+                      onStartEditTitle(null);
+                    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                      const target = event.currentTarget;
+                      requestAnimationFrame(() => syncRowMention(target.value, target.selectionStart));
+                    }
+                  }}
+                />
+                <InlineMentionPopover
+                  open={Boolean(rowMention && rowMentionAnchor)}
+                  anchor={rowMentionAnchor}
+                  popGroup={`todo-row-mention-${todo.id}`}
+                  items={rowMentionItems}
+                  selectedIds={todo.linkedPageIds}
+                  activeSpaceId={activeSpaceId}
+                  activeIndex={rowMentionIndex}
+                  onHoverIndex={setRowMentionIndex}
+                  onSelectEntry={(entry) => void selectRowMentionEntry(entry)}
+                  onClose={() => {
+                    if (rowMention) setRowMentionDismissedAt(rowMention.start);
+                    setRowMention(null);
+                  }}
+                />
+              </>
             ) : (
               <span
                 className="todo-row__title"
-                onClick={() => onToggleExpand(todo.id)}
-                onDoubleClick={() => onStartEditTitle(todo.id)}
+                title="点击编辑标题（可输入 @ 关联页面）"
+                onClick={() => onStartEditTitle(todo.id)}
               >
                 {todo.title}
               </span>
@@ -805,6 +1097,11 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [draftTitle, setDraftTitle] = useState("");
   const [draftLinkedIds, setDraftLinkedIds] = useState<string[]>([]);
   const [submittingDraft, setSubmittingDraft] = useState(false);
+  const [composerMention, setComposerMention] = useState<InlineMentionTrigger | null>(null);
+  const [composerMentionDismissedAt, setComposerMentionDismissedAt] = useState<number | null>(null);
+  const [composerMentionIndex, setComposerMentionIndex] = useState(0);
+  const [composerMentionAnchor, setComposerMentionAnchor] = useState<AnchorRect | null>(null);
+  const prevComposerQueryRef = useRef<string | null>(null);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
@@ -818,6 +1115,24 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [timeTarget, setTimeTarget] = useState<{ todo: TodoDto; anchor: AnchorRect } | null>(null);
   const draggingIdRef = useRef<string | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingComposerCaretRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const pos = pendingComposerCaretRef.current;
+    if (pos === null) return;
+    pendingComposerCaretRef.current = null;
+    const el = composerInputRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    }
+  }, [draftTitle]);
+
+  const pageOptions = useTodoPageOptions(pages, spaces, activeSpaceId);
+  const composerMentionItems = useMemo(
+    () => (composerMention ? buildInlineMentionItems(pageOptions, composerMention.query) : []),
+    [composerMention, pageOptions],
+  );
 
   const tzOffset = new Date().getTimezoneOffset();
   const todayKey = localDateKey(new Date().toISOString(), tzOffset);
@@ -928,19 +1243,14 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       setDraftTitle("");
       setDraftLinkedIds([]);
       setPickerState(null);
+      setComposerMention(null);
+      setComposerMentionDismissedAt(null);
+      prevComposerQueryRef.current = null;
       bumpTodoRefresh();
     } catch (error) {
       toast(error instanceof Error ? error.message : "创建待办失败", "error");
     } finally {
       setSubmittingDraft(false);
-    }
-  };
-
-  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (imeComposing(event)) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      void handleSubmitDraft();
     }
   };
 
@@ -952,7 +1262,97 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     return newId;
   }, [createPage, saveNow, updatePage]);
 
-  const handleCreateLinkedPageForTodo = useCallback(async (todo: TodoDto, customTitle?: string) => {
+  const syncComposerMention = (nextValue: string, caretPos: number | null) => {
+    const trigger = extractInlineMentionTrigger(nextValue, caretPos ?? nextValue.length);
+    if (!trigger) {
+      setComposerMention(null);
+      setComposerMentionDismissedAt(null);
+      prevComposerQueryRef.current = null;
+      return;
+    }
+    if (composerMentionDismissedAt === trigger.start) return;
+    if (composerInputRef.current) setComposerMentionAnchor(rectOf(composerInputRef.current));
+    setPickerState(null);
+    if (prevComposerQueryRef.current !== trigger.query) {
+      setComposerMentionIndex(0);
+      prevComposerQueryRef.current = trigger.query;
+    }
+    setComposerMention(trigger);
+  };
+
+  const selectComposerMentionEntry = async (entry: InlineMentionEntry) => {
+    if (!composerMention) return;
+    const stripped = stripInlineMentionToken(draftTitle, composerMention.start, composerMention.end);
+    pendingComposerCaretRef.current = stripped.caret;
+    setDraftTitle(stripped.value);
+    setComposerMention(null);
+    setComposerMentionDismissedAt(null);
+    prevComposerQueryRef.current = null;
+    if (entry.kind === "page") {
+      setDraftLinkedIds((cur) => (cur.includes(entry.option.id) ? cur : [...cur, entry.option.id]));
+      return;
+    }
+    try {
+      const newId = await createDocumentAndSave(entry.title);
+      if (!newId) {
+        toast("无法新建关联页面", "error");
+        return;
+      }
+      setDraftLinkedIds((cur) => (cur.includes(newId) ? cur : [...cur, newId]));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "新建关联页面失败", "error");
+    }
+  };
+
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (imeComposing(event)) return;
+    if (composerMention && composerMentionItems.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setComposerMentionIndex((cur) => (cur + 1) % composerMentionItems.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setComposerMentionIndex((cur) => (cur - 1 + composerMentionItems.length) % composerMentionItems.length);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        const chosen = composerMentionItems[((composerMentionIndex % composerMentionItems.length) + composerMentionItems.length) % composerMentionItems.length];
+        if (chosen) void selectComposerMentionEntry(chosen);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setComposerMentionDismissedAt(composerMention.start);
+        setComposerMention(null);
+        return;
+      }
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void handleSubmitDraft();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const target = event.currentTarget;
+      requestAnimationFrame(() => syncComposerMention(target.value, target.selectionStart));
+    }
+  };
+
+  const handleLinkPageToTodo = useCallback(async (todo: TodoDto, pageId: string) => {
+    const nextIds = normalizeLinkedPageIds([...todo.linkedPageIds, pageId]);
+    if (nextIds.length === todo.linkedPageIds.length) return;
+    try {
+      const updated = await updateTodo(todo.id, { linkedPageIds: nextIds });
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "关联页面失败", "error");
+    }
+  }, [bumpTodoRefresh, toast]);
+
+  const handleCreateLinkedPageForTodo = useCallback(async (todo: TodoDto, customTitle?: string, shouldOpenPeek = true) => {
     const title = (customTitle ?? todo.title).trim() || "Untitled";
     try {
       const newId = await createDocumentAndSave(title);
@@ -960,11 +1360,11 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
         toast("无法新建关联页面", "error");
         return;
       }
-      const nextIds = [...todo.linkedPageIds, newId];
+      const nextIds = normalizeLinkedPageIds([...todo.linkedPageIds, newId]);
       const updated = await updateTodo(todo.id, { linkedPageIds: nextIds });
       setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
       bumpTodoRefresh();
-      openPeek(newId);
+      if (shouldOpenPeek) openPeek(newId);
     } catch (error) {
       toast(error instanceof Error ? error.message : "新建关联页面失败", "error");
     }
@@ -1182,6 +1582,10 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       onCreateLinkedPage={(targetTodo) => handleCreateLinkedPageForTodo(targetTodo)}
       onDragStartRow={(id) => { draggingIdRef.current = id; }}
       onDropOnRow={(targetId, pos) => void handleDropOnRow(targetId, pos)}
+      pageOptions={pageOptions}
+      activeSpaceId={activeSpaceId}
+      onLinkPageFromInline={handleLinkPageToTodo}
+      onCreateAndLinkFromInline={(targetTodo, title) => handleCreateLinkedPageForTodo(targetTodo, title, false)}
     />
   );
 
@@ -1227,10 +1631,17 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                     ref={composerInputRef}
                     type="text"
                     className="todo-composer__input"
+                    data-pop-group="todo-composer-mention"
                     aria-label="新建待办"
-                    placeholder="记一条待办，回车即存…"
+                    placeholder="记一条待办，输入 @ 关联页面，回车即存…"
                     value={draftTitle}
-                    onChange={(event) => setDraftTitle(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setDraftTitle(next);
+                      syncComposerMention(next, event.currentTarget.selectionStart);
+                    }}
+                    onClick={(event) => syncComposerMention(event.currentTarget.value, event.currentTarget.selectionStart)}
+                    onCompositionEnd={(event) => syncComposerMention(event.currentTarget.value, event.currentTarget.selectionStart)}
                     onKeyDown={handleComposerKeyDown}
                   />
                   <button
@@ -1239,6 +1650,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                     data-pop-group="todo-link-draft"
                     aria-label="关联页面到新待办"
                     onClick={(event) => {
+                      setComposerMention(null);
                       setPickerAnchor(rectOf(event.currentTarget));
                       setPickerState((cur) => (cur?.mode === "draft" ? null : { mode: "draft" }));
                     }}
@@ -1378,8 +1790,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
         open={pickerOpen}
         anchor={pickerAnchor}
         popGroup={pickerState?.mode === "row" ? `todo-link-${pickerState.todoId}` : "todo-link-draft"}
-        pages={pages}
-        spaces={spaces}
+        pageOptions={pageOptions}
         activeSpaceId={activeSpaceId}
         selectedIds={pickerState?.mode === "row" && pickerRowTodo ? pickerRowTodo.linkedPageIds : draftLinkedIds}
         existingRefs={pickerState?.mode === "row" && pickerRowTodo ? pickerRowTodo.linkedPages : undefined}
@@ -1415,6 +1826,22 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
           }
         }}
         onClose={() => setPickerState(null)}
+      />
+
+      <InlineMentionPopover
+        open={Boolean(composerMention && composerMentionAnchor && todoNav.kind === "active")}
+        anchor={composerMentionAnchor}
+        popGroup="todo-composer-mention"
+        items={composerMentionItems}
+        selectedIds={draftLinkedIds}
+        activeSpaceId={activeSpaceId}
+        activeIndex={composerMentionIndex}
+        onHoverIndex={setComposerMentionIndex}
+        onSelectEntry={(entry) => void selectComposerMentionEntry(entry)}
+        onClose={() => {
+          if (composerMention) setComposerMentionDismissedAt(composerMention.start);
+          setComposerMention(null);
+        }}
       />
 
       <TimeBackfillPopover

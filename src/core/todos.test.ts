@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildLocalIso,
+  extractInlineMentionTrigger,
   formatTodoCompletedSpan,
   formatTodoCreated,
   formatTodoDayFull,
@@ -10,6 +11,7 @@ import {
   localDateKey,
   localTimeHHMM,
   normalizeLinkedPageIds,
+  stripInlineMentionToken,
 } from "./todos";
 
 const TZ_UTC8 = -480;
@@ -90,5 +92,19 @@ describe("core/todos", () => {
     expect(md).toContain("## 今天 · 12月2日 周三 已完成 (1)");
     expect(md).toContain("- [x] 核对发票 @报销规范 @云盘账单（昨天 16:40 → 09:32）");
     expect(md).toContain("  > 已归档 PDF");
+  });
+
+  it("extracts inline @ mention triggers and strips chosen tokens cleanly", () => {
+    expect(extractInlineMentionTrigger("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+    expect(extractInlineMentionTrigger("联调 @方案", 6)).toEqual({ start: 3, end: 6, query: "方案" });
+    expect(extractInlineMentionTrigger("整理需求@会议", 7)).toEqual({ start: 4, end: 7, query: "会议" });
+    expect(extractInlineMentionTrigger("发给 alice@example.com", 20)).toBeNull();
+    expect(extractInlineMentionTrigger("联系 @张三 确认", 9)).toBeNull();
+    expect(extractInlineMentionTrigger("hello world", 5)).toBeNull();
+
+    expect(stripInlineMentionToken("检查接口 @方案", 5, 8)).toEqual({ value: "检查接口 ", caret: 5 });
+    expect(stripInlineMentionToken("整理 @方案 和文档", 3, 6)).toEqual({ value: "整理 和文档", caret: 3 });
+    expect(stripInlineMentionToken("@方案 顺手测下", 0, 3)).toEqual({ value: "顺手测下", caret: 0 });
+    expect(stripInlineMentionToken("整理@会议", 2, 5)).toEqual({ value: "整理", caret: 2 });
   });
 });
