@@ -2,7 +2,6 @@ import type { ClipboardEvent } from "react";
 import { pointRect, rectOf } from "../../hooks/useAnchoredPosition";
 import { clipboardFiles, isFilePaste } from "../../core/clipboard";
 import { createId } from "../../core/ids";
-import { decodeHtmlEntities } from "../../core/html-entities";
 import {
   inlineFromText,
   inlinePlainText,
@@ -31,11 +30,12 @@ import {
   updateBlockFields,
   type EditorTransaction,
 } from "./editor-commands";
-import { collapseInlineMarkdown, markdownInlineToContent, mentionQueryAt, resumeTyping, slashQueryAt } from "../../core/inline-markdown";
+import { collapseInlineMarkdown, mentionQueryAt, resumeTyping, slashQueryAt } from "../../core/inline-markdown";
 import { mentionItems, pageFromLink, type MentionItem } from "./mentions";
 import { linkTypedAddress } from "../../core/autolink";
 import { embedFromUrl } from "../../core/embeds";
-import { caretOffset, caretRect, editableWithin, placeCaretNear, selectionOffsets } from "./selection";
+import { singleLinePasteContent } from "./rich-text";
+import { caretOffset, caretRect, editableWithin, focusRange, placeCaretNear, selectionOffsets } from "./selection";
 import { slashCommands, type Command } from "./SlashMenu";
 import { newDatabaseConfig } from "../database/database-model";
 import { createBlock, orderedBlocks } from "../../core/block-tree";
@@ -65,7 +65,7 @@ function caretAt(pageId: string, blockId: string, offset: number): HistoryFocus 
  *  and the caret going on past a line into the next. */
 export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "placeFiles" | "pickMedia">) {
   const {
-    page, tree, rows, embed, blocksRef, pagesRef, caretX, slash, setSlash, setSlashIndex, slashDismissed, mention,
+    page, tree, latestTree, rows, embed, blocksRef, pagesRef, caretX, slash, setSlash, setSlashIndex, slashDismissed, mention,
     setMention, setMentionIndex, mentionDismissed, setFormat, resume, pendingTextSelection, ownerOf, createPage,
     anchorFor, checkpointHistory, annotateHistory, execute, runReplace, replaceSelection, applyMarkToBlocks, placeFiles, pickMedia,
     pastedBlocks, adoptCutPages, offerCard, pickLinkedView, openEquation,
@@ -272,8 +272,9 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
 
   /* Pasting blocks at the caret: see `pasteFragment` for where each lands. A
      selection across blocks goes first, as if deleted, and a code block takes
-     everything as its own text. One line of text is left to the browser, which
-     pastes it among the words like anything typed. */
+     everything as its own text. Single-line pastes are parsed into canonical
+     inline content (Markdown, math, links, or sanitized HTML marks), never
+     raw styled DOM. */
   const onBlockPaste = (block: Block, event: ClipboardEvent<HTMLElement>) => {
     // Code takes what is pasted as its own characters, lines and indentation
     // intact — never as blocks, and never as the markup a browser would paste.
@@ -331,34 +332,36 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
     }
     const pasted = pastedBlocks(event.clipboardData);
     if (!pasted) {
-      const plain = event.clipboardData.getData("text/plain");
-      const across = replaceSelection(markdownInlineToContent(decodeHtmlEntities(plain)));
+      const inserted = singleLinePasteContent(pastedText, pastedHtml);
+      if (!inserted.length) {
+        if (pastedText || pastedHtml) event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      const across = replaceSelection(inserted);
       if (across) {
-        event.preventDefault();
         runReplace(across);
         return;
       }
-      // One line holding inline Markdown/math (`$...$`, `\(...\)`, `**...**`),
-      // a web address, or an HTML entity (`&emsp;`) is parsed into structured
-      // inline content on paste; ordinary plain text stays with the browser.
-      const range = words ?? { start: caretOffset(event.currentTarget), end: caretOffset(event.currentTarget) };
-      const raw = plain.replace(/\r?\n$/, "");
-      const line = decodeHtmlEntities(raw);
-      const parsed = !/\n/.test(line) ? markdownInlineToContent(line) : [];
-      const hasRich = !/\n/.test(line) && !sameInlineContent(parsed, inlineFromText(line));
-      if (!/\n/.test(line) && (hasRich || line !== raw)) {
-        event.preventDefault();
-        const [head, rest] = splitInlineContent(block.content, range.start);
-        const [, tail] = splitInlineContent(rest, Math.max(0, range.end - range.start));
-        const nextContent = normalizeInlineContent([...head, ...parsed, ...tail]);
-        const insertedLen = inlinePlainText(parsed).length;
-        execute(updateBlockContent(tree, block.id, nextContent), { id: block.id, start: range.start + insertedLen, force: true });
-        // A link that makes a card, pasted onto an empty line: its card is
-        // offered, the link kept if it is not taken.
-        const href = parsed.find((run) => run.marks?.link)?.marks?.link;
-        if (href && !inlinePlainText(block.content).trim() && embedFromUrl(href) && lineIsOnlyLink({ ...block, content: nextContent }, href)) {
-          offerCard(block.id, href);
-        }
+      const currentTree = latestTree?.current ?? tree;
+      const currentBlock = currentTree.by_id[block.id] ?? block;
+      const caret = caretOffset(event.currentTarget);
+      const range = words ?? { start: caret, end: caret };
+      const [head, rest] = splitInlineContent(currentBlock.content, range.start);
+      const [, tail] = splitInlineContent(rest, Math.max(0, range.end - range.start));
+      const nextContent = normalizeInlineContent([...head, ...inserted, ...tail]);
+      const insertedLen = inlinePlainText(inserted).length;
+      const nextCaret = range.start + insertedLen;
+      if (sameInlineContent(currentBlock.content, nextContent)) {
+        focusRange(event.currentTarget, nextCaret, nextCaret);
+        return;
+      }
+      execute(updateBlockContent(currentTree, block.id, nextContent), { id: block.id, start: nextCaret, force: true });
+      // A link that makes a card, pasted onto an empty line: its card is
+      // offered, the link kept if it is not taken.
+      const href = inserted.find((run) => run.marks?.link)?.marks?.link;
+      if (href && !inlinePlainText(currentBlock.content).trim() && embedFromUrl(href) && lineIsOnlyLink({ ...currentBlock, content: nextContent }, href)) {
+        offerCard(block.id, href);
       }
       return;
     }

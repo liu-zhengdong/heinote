@@ -73,6 +73,8 @@ import {
   hasCjkItalic,
   inlineFromText,
   inlinePlainText,
+  inlineToHtml,
+  insertMention,
   mentionAt,
   MENTION_CHAR,
   mountedLink,
@@ -1199,27 +1201,34 @@ export function DocumentEditor({
   /* Text selected across blocks is copied AS blocks — each keeps its kind —
      so pasting it back makes the same headings and lists, not plain lines. */
   const copyTextSelection = useCallback((data: DataTransfer, cut: boolean): boolean => {
+    const currentTree = latestTree.current;
     const ranges = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
     if (ranges.length === 1) {
-      // Words from one block are the browser's to copy — unless a mention is
-      // among them, whose title the browser cannot see: it would copy the
-      // token's invisible character. Those go as a line of blocks, which pastes
-      // back in among the words, mention and all, and reads as titles outside.
+      // Single-block selection: preserve mentions via block payload, or write
+      // clean plain text plus semantic-only HTML (never browser computed CSS).
       const [range] = ranges;
-      const words = sliceInlineContent(tree.by_id[range.blockId]?.content ?? [], range.start, range.end);
-      if (!words.some((run) => run.mention)) return false;
-      const lineId = createId("block");
-      const payload: CopiedBlocks = { tree: { by_id: { [lineId]: createBlock(lineId, "text", { content: words }) } }, cut, source: page.id };
-      writeBlocks(data, payload, titleOf);
-      if (platform) {
-        void copySingleImageBlocks(payload, titleOf, (image) => readFileBlob(platform.files, image.file))?.catch(() => undefined);
+      const sourceBlock = currentTree.by_id[range.blockId];
+      const words = sliceInlineContent(sourceBlock?.content ?? [], range.start, range.end);
+      if (!words.length) return false;
+      if (words.some((run) => run.mention)) {
+        const lineId = createId("block");
+        const payload: CopiedBlocks = { tree: { by_id: { [lineId]: createBlock(lineId, "text", { content: words }) } }, cut, source: page.id };
+        writeBlocks(data, payload, titleOf);
+        if (platform) {
+          void copySingleImageBlocks(payload, titleOf, (image) => readFileBlob(platform.files, image.file))?.catch(() => undefined);
+        }
+        return true;
+      }
+      data.setData("text/plain", inlinePlainText(words));
+      if (sourceBlock?.kind !== "code" && words.some((run) => Boolean(run.marks))) {
+        data.setData("text/html", `<meta charset="utf-8">${inlineToHtml(words)}`);
       }
       return true;
     }
     if (ranges.length < 2) return false;
-    writeBlocks(data, { tree: selectionFragment(tree, ranges), cut, source: page.id }, titleOf);
+    writeBlocks(data, { tree: selectionFragment(currentTree, ranges), cut, source: page.id }, titleOf);
     return true;
-  }, [page.id, platform, titleOf, tree]);
+  }, [page.id, platform, titleOf]);
 
   const onCopySelection = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     if (copyTextSelection(event.clipboardData, false)) event.preventDefault();
@@ -1349,11 +1358,13 @@ export function DocumentEditor({
   }, [execute]);
 
   const onCutSelection = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const currentTree = latestTree.current;
     const ranges = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
-    const single = ranges.length === 1 ? tree.by_id[ranges[0].blockId] : undefined;
+    const single = ranges.length === 1 ? currentTree.by_id[ranges[0].blockId] : undefined;
     if (single && copyTextSelection(event.clipboardData, true)) {
       event.preventDefault();
-      execute(updateBlockContent(tree, single.id, replaceRange(single.content, ranges[0].start, ranges[0].end, "")), {
+      execute(updateBlockContent(currentTree, single.id, replaceRange(single.content, ranges[0].start, ranges[0].end, "")), {
         id: single.id, start: ranges[0].start, force: true,
       });
       return;
@@ -1363,8 +1374,8 @@ export function DocumentEditor({
     event.preventDefault();
     // What the words were in goes with them: a page's row among them keeps
     // its page, to be pasted.
-    runReplace(transaction, { cut: Object.keys(selectionFragment(tree, ranges).by_id) });
-  }, [copyTextSelection, execute, replaceSelection, runReplace, tree]);
+    runReplace(transaction, { cut: Object.keys(selectionFragment(currentTree, ranges).by_id) });
+  }, [copyTextSelection, execute, readOnly, replaceSelection, runReplace]);
 
   /* ── Blocks selected as blocks ──────────────────────────────────────── */
 
@@ -3364,22 +3375,37 @@ export function DocumentEditor({
       {format && !readOnly && !mobile ? (
         <FormatToolbar
           state={format}
+          pages={pages}
+          currentPageId={page.id}
+          newPageHint={standalone ? "In workspace" : undefined}
           onToggleMark={(mark) => applyMark(mark, !format.marks[mark])}
-          onTurnInto={(kind) => execute(convertBlock(tree, format.blockId, kind))}
-          onTurnIntoAll={(kind) => executeOnBlocks(convertBlocks(tree, format.ranges.map((range) => range.blockId), kind))}
-          onTurnIntoDatabase={databaseReady(format.ranges.map((range) => range.blockId))
-            ? () => convertToDatabase(format.ranges.map((range) => range.blockId))
-            : undefined}
-          onMakeBlock={() => makeBlock(format.ranges.map((range) => range.blockId), format.ranges)}
-          onCopyBlockLink={() => {
-            const made = makeBlock(format.ranges.map((range) => range.blockId), format.ranges);
-            if (made) copyPageLink(made);
-          }}
           onSetLink={(href) => applyMark("link", href)}
           onColor={(color) => applyMark("color", color)}
+          onLinkPage={format.ranges.length === 1 ? (item) => {
+            const range = format.ranges[0];
+            const currentTree = latestTree.current;
+            const block = currentTree.by_id[range.blockId];
+            if (!block || block.kind === "code") return;
+            let target: Mention;
+            if (item.kind === "page") {
+              target = { kind: "page", page_id: item.page.id };
+            } else if (item.kind === "new") {
+              const owner = ownerOf(block.id);
+              const parentId = pagesRef.current[owner] ? owner : null;
+              const created = createPage(parentId, "document", { select: false, title: item.title });
+              if (!created) return;
+              target = { kind: "page", page_id: created };
+            } else {
+              return;
+            }
+            const inserted = insertMention(block.content, range.start, range.end, target);
+            setFormat(null);
+            execute(updateBlockContent(currentTree, block.id, inserted.content), { id: block.id, start: inserted.caret, force: true });
+          } : undefined}
           onCreateEquation={format.ranges.length === 1 ? () => {
             const range = format.ranges[0];
-            const block = tree.by_id[range.blockId];
+            const currentTree = latestTree.current;
+            const block = currentTree.by_id[range.blockId];
             if (!block || block.kind === "code") return;
             const initial = inlinePlainText(sliceInlineContent(block.content, range.start, range.end));
             const [head, rest] = splitInlineContent(block.content, range.start);
@@ -3391,7 +3417,7 @@ export function DocumentEditor({
             ]);
             const anchorFallback = format.anchor;
             setFormat(null);
-            execute(updateBlockContent(tree, block.id, nextContent), { id: block.id, start: range.start + 1, force: true });
+            execute(updateBlockContent(currentTree, block.id, nextContent), { id: block.id, start: range.start + 1, force: true });
             requestAnimationFrame(() => {
               const rowEl = blocksRef.current?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(block.id)}"]`);
               const tokens = rowEl?.querySelectorAll<HTMLElement>('.mention[data-mention="equation"]');

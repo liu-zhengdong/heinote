@@ -1,10 +1,29 @@
 import { isContentColor } from "../../core/colors";
-import { isKeptLink, MENTION_CHAR, mentionFromAttributes, normalizeInlineContent, sharedEnds } from "../../core/inline-content";
+import { decodeHtmlEntities } from "../../core/html-entities";
+import {
+  inlineFromText,
+  inlinePlainText,
+  isKeptLink,
+  MENTION_CHAR,
+  mentionFromAttributes,
+  normalizeInlineContent,
+  sameInlineContent,
+  sharedEnds,
+  sliceInlineContent,
+} from "../../core/inline-content";
+import { markdownInlineToContent } from "../../core/inline-markdown";
 import type { InlineContent, InlineMarks } from "../../core/types";
 
 /* What says which page or date a mention is. How it looks — its label and
    icon — is drawn afresh from the workspace, never read back. */
 const MENTION_KINDS = new Set(["page", "date", "image", "equation"]);
+const SKIP_TAGS = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK", "SVG"]);
+
+/** Tags an inline block editable may contain in its Light DOM (plus `SPAN`
+ *  for colour marks and atomic mention tokens). */
+export const BLOCK_EDITABLE_TAGS: ReadonlySet<string> = new Set([
+  "A", "STRONG", "B", "EM", "I", "U", "S", "CODE", "BR", "SPAN",
+]);
 
 /** Where a caret at `offset` in `before` belongs once the text is `after`:
  *  in place when the change is past it, shifted when the change is before it,
@@ -22,11 +41,25 @@ export function keptOffset(before: string, after: string, offset: number): numbe
 function markOf(element: Element): InlineMarks | undefined {
   switch (element.tagName) {
     case "B":
-    case "STRONG": return { bold: true };
+    case "STRONG": {
+      const style = element.getAttribute("style") ?? "";
+      return /\bfont-weight\s*:\s*(?:normal|[1-4]00)\b/i.test(style) ? undefined : { bold: true };
+    }
     case "I":
-    case "EM": return { italic: true };
-    case "U": return { underline: true };
-    case "S": return { strike: true };
+    case "EM": {
+      const style = element.getAttribute("style") ?? "";
+      return /\bfont-style\s*:\s*normal\b/i.test(style) ? undefined : { italic: true };
+    }
+    case "U": {
+      const style = element.getAttribute("style") ?? "";
+      return /\btext-decoration(?:-line)?\s*:\s*none\b/i.test(style) ? undefined : { underline: true };
+    }
+    case "S":
+    case "DEL":
+    case "STRIKE": {
+      const style = element.getAttribute("style") ?? "";
+      return /\btext-decoration(?:-line)?\s*:\s*none\b/i.test(style) ? undefined : { strike: true };
+    }
     case "CODE": return { code: true };
     case "A": {
       const href = element.getAttribute("href") ?? "";
@@ -38,6 +71,33 @@ function markOf(element: Element): InlineMarks | undefined {
     }
     default: return undefined;
   }
+}
+
+/** Whether `root` holds only canonical semantic markup allowed by `tags` —
+ *  no foreign wrappers, inline `style`, or `class` attributes from pasted
+ *  HTML. Mention tokens manage their own attributes and Shadow DOM. */
+export function hasCleanEditableDom(
+  root: HTMLElement,
+  tags: ReadonlySet<string>,
+  options: { mentions?: boolean } = {},
+): boolean {
+  const clean = (parent: Element): boolean => {
+    for (const element of parent.children) {
+      if (!tags.has(element.tagName)) return false;
+      if (element.tagName === "SPAN") {
+        if (options.mentions && MENTION_KINDS.has(element.getAttribute("data-mention") ?? "")) continue;
+        if (!isContentColor(element.getAttribute("data-color")) || element.hasAttribute("style") || element.hasAttribute("class")) {
+          return false;
+        }
+      } else {
+        if (element.hasAttribute("style") || element.hasAttribute("class")) return false;
+        if (element.tagName === "A" && !isKeptLink(element.getAttribute("href") ?? "")) return false;
+      }
+      if (!clean(element)) return false;
+    }
+    return true;
+  };
+  return clean(root);
 }
 
 /** The words under a node, read in one walk of it: what an editable holds as
@@ -65,6 +125,7 @@ export function inlineFromNodes(root: Node, options: { collapse?: boolean } = {}
       }
       if (child.nodeType !== Node.ELEMENT_NODE) continue;
       const element = child as Element;
+      if (SKIP_TAGS.has(element.tagName)) continue;
       if (element.tagName === "BR") {
         if (element !== last) runs.push({ text: "\n", marks });
       } else if (element.tagName === "SPAN" && MENTION_KINDS.has(element.getAttribute("data-mention") ?? "")) {
@@ -77,4 +138,57 @@ export function inlineFromNodes(root: Node, options: { collapse?: boolean } = {}
   };
   read(root, {});
   return normalizeInlineContent(runs);
+}
+
+/** Parses pasted HTML into canonical semantic `InlineContent`, stripping all
+ *  foreign CSS styles, wrappers, and non-content elements (`<style>`, etc.). */
+export function inlineFromPastedHtml(html: string): InlineContent {
+  if (!html || typeof DOMParser === "undefined") return [];
+  const startToken = "<!--StartFragment-->";
+  const endToken = "<!--EndFragment-->";
+  const startIndex = html.indexOf(startToken);
+  const endIndex = startIndex >= 0 ? html.indexOf(endToken, startIndex + startToken.length) : -1;
+  const source = startIndex >= 0 && endIndex >= 0
+    ? html.slice(startIndex + startToken.length, endIndex)
+    : html;
+  const doc = new DOMParser().parseFromString(source, "text/html");
+  if (!doc.body) return [];
+  const words = inlineFromNodes(doc.body, { collapse: true });
+  const text = inlinePlainText(words);
+  const start = text.length - text.trimStart().length;
+  const end = text.trimEnd().length;
+  return start >= end ? [] : normalizeInlineContent(sliceInlineContent(words, start, end));
+}
+
+/** Resolves a single-line clipboard paste into sanitized `InlineContent`,
+ *  supporting inline Markdown/math/links/entities and semantic HTML marks
+ *  while stripping all foreign presentation styles. */
+export function singleLinePasteContent(plain: string, html: string): InlineContent {
+  const raw = plain.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, "");
+  if (!raw) {
+    if (!html) return [];
+    return normalizeInlineContent(inlineFromPastedHtml(html).filter((run) => !run.mention));
+  }
+  const line = decodeHtmlEntities(raw).replace(/\r\n?/g, "\n");
+  if (!/\n/.test(line)) {
+    const parsed = markdownInlineToContent(line);
+    const hasRich = !sameInlineContent(parsed, inlineFromText(line));
+    if (hasRich || line !== raw) return parsed;
+  }
+  if (html) {
+    const fromHtml = inlineFromPastedHtml(html).filter((run) => !run.mention);
+    if (
+      fromHtml.some((run) => Boolean(run.marks))
+      && inlinePlainText(fromHtml).replace(/\u00a0/g, " ") === line.trim().replace(/\u00a0/g, " ")
+    ) {
+      const leading = line.match(/^[ \t]+/)?.[0] ?? "";
+      const trailing = line.match(/[ \t]+$/)?.[0] ?? "";
+      return normalizeInlineContent([
+        ...(leading ? [{ text: leading }] : []),
+        ...fromHtml,
+        ...(trailing ? [{ text: trailing }] : []),
+      ]);
+    }
+  }
+  return inlineFromText(line);
 }

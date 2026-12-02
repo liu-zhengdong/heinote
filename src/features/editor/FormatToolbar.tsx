@@ -1,16 +1,16 @@
-import { Baseline, ChevronDown, Database, Group, Link, Link2, Sigma } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Baseline, Link2, Sigma } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "../../components/Popover";
 import { imeComposing } from "../../core/keyboard";
-import { MenuItem, MenuList } from "../../components/Menu";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { findAddresses } from "../../core/autolink";
-import type { ToggleableMark } from "../../core/inline-content";
-import type { BlockKind, ContentColor } from "../../core/types";
-import { blockDefinition, blockKeyHint } from "./block-registry";
+import { isWebLink, MENTION_CHAR, type ToggleableMark } from "../../core/inline-content";
+import type { BlockKind, ContentColor, NotePage } from "../../core/types";
+import { PageIcon } from "./block-registry";
 import { ColorMenu } from "./ColorMenu";
 import { MARKS } from "./marks";
-import { isWebLink } from "../../core/inline-content";
+import { MentionMenu } from "./MentionMenu";
+import { mentionItems, type MentionItem } from "./mentions";
 
 export interface FormatState {
   anchor: AnchorRect;
@@ -84,54 +84,45 @@ export function LinkForm({
   );
 }
 
-const TURN_INTO: BlockKind[] = [
-  "text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered",
-  "quote", "callout", "code",
-];
-
 /** The bar that meets a text selection. It never touches the DOM directly:
- *  every button hands a mark back to the editor, which rewrites the
- *  paragraph's inline runs and puts the same selection back. The last two
- *  make the paragraphs the selection touches a block — the second copying
- *  its link too, for pointing at it from another page. */
+ *  every action hands a mark, link, equation, or page mention back to the
+ *  editor, which rewrites the paragraph's inline runs and keeps selection. */
 export function FormatToolbar({
   state,
+  pages,
+  currentPageId,
+  newPageHint,
   onToggleMark,
-  onTurnInto,
-  onTurnIntoAll,
-  onTurnIntoDatabase,
   onSetLink,
   onColor,
+  onLinkPage,
   onCreateEquation,
-  onMakeBlock,
-  onCopyBlockLink,
   onClose,
   onReturn,
 }: {
   state: FormatState;
+  pages: Record<string, NotePage>;
+  currentPageId: string;
+  newPageHint?: string;
   onToggleMark(mark: ToggleableMark): void;
-  onTurnInto(kind: BlockKind): void;
-  /** Turn into, for every paragraph the selection touches. */
-  onTurnIntoAll(kind: BlockKind): void;
-  /** A list's lines turned into a database — offered only when they can be. */
-  onTurnIntoDatabase?(): void;
   onSetLink(href: string | undefined): void;
   onColor(color: ContentColor | undefined): void;
+  onLinkPage?(item: MentionItem): void;
   onCreateEquation?(): void;
-  onMakeBlock(): void;
-  onCopyBlockLink(): void;
   onClose(): void;
   /** Puts the caret back on the words the toolbar was opened for — after
-   *  the link box, which took it, is left with Escape. */
+   *  a dialog (Link, Link to page), which took focus, is left with Escape. */
   onReturn(): void;
 }) {
-  const turnRef = useRef<HTMLButtonElement | null>(null);
   const linkRef = useRef<HTMLButtonElement | null>(null);
   const colorRef = useRef<HTMLButtonElement | null>(null);
-  const [turnOpen, setTurnOpen] = useState(false);
+  const pageRef = useRef<HTMLButtonElement | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
+  const [pageOpen, setPageOpen] = useState(false);
   const [href, setHref] = useState(state.link ?? "");
+  const [pageQuery, setPageQuery] = useState("");
+  const [pageIndex, setPageIndex] = useState(0);
 
   /* ⌘K opens the Link box as pressing Link would. A frame later: a toolbar
      just shown for it is placed by then, and the box stands under its
@@ -140,15 +131,38 @@ export function FormatToolbar({
   useEffect(() => {
     if (!linkRequested) return;
     const frame = requestAnimationFrame(() => {
+      setColorOpen(false);
+      setPageOpen(false);
       setHref(link ?? selectedAddress(text) ?? "");
       setLinkOpen(true);
     });
     return () => cancelAnimationFrame(frame);
   }, [link, linkRequested, text]);
 
+  const pageItems = useMemo(
+    () => (pageOpen ? mentionItems(pageQuery, "[[", pages, currentPageId) : []),
+    [pageOpen, pageQuery, pages, currentPageId],
+  );
+  const clampedPageIndex = pageItems.length ? Math.min(pageIndex, pageItems.length - 1) : 0;
+
   const submitLink = () => {
     onSetLink(linkHref(href));
     setLinkOpen(false);
+  };
+
+  const choosePage = (item: MentionItem) => {
+    setPageOpen(false);
+    onLinkPage?.(item);
+  };
+
+  const openPagePicker = () => {
+    setLinkOpen(false);
+    setColorOpen(false);
+    if (!pageOpen) {
+      setPageQuery((state.text ?? "").replaceAll(MENTION_CHAR, "").trim());
+      setPageIndex(0);
+    }
+    setPageOpen((open) => !open);
   };
 
   return (
@@ -165,37 +179,13 @@ export function FormatToolbar({
       >
         <div className="format-bar">
           <div className="format-bar__group">
-            {state.ranges.length === 1 ? (
-              <button
-                type="button"
-                ref={turnRef}
-                className="format-bar__turn"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setTurnOpen((open) => !open)}
-              >
-                {blockDefinition(state.kind).label}
-                <ChevronDown size={13} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                ref={turnRef}
-                className="format-bar__turn format-bar__selection"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setTurnOpen((open) => !open)}
-              >
-                {state.ranges.length} paragraphs
-                <ChevronDown size={13} />
-              </button>
-            )}
-          </div>
-          <div className="format-bar__group">
             {MARKS.map(({ mark, label, icon: Icon }) => (
               <button
                 type="button"
                 key={mark}
                 className={`icon-btn ${state.marks[mark] ? "is-on" : ""}`}
                 aria-label={label}
+                title={label}
                 aria-pressed={state.marks[mark]}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onToggleMark(mark)}
@@ -203,13 +193,21 @@ export function FormatToolbar({
                 <Icon size={15} />
               </button>
             ))}
+          </div>
+          <div className="format-bar__group">
             <button
               type="button"
               ref={linkRef}
               className={`icon-btn ${state.link ? "is-on" : ""}`}
               aria-label="Link"
+              title="Link"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => { setHref(state.link ?? selectedAddress(state.text) ?? ""); setLinkOpen((open) => !open); }}
+              onClick={() => {
+                setColorOpen(false);
+                setPageOpen(false);
+                setHref(state.link ?? selectedAddress(state.text) ?? "");
+                setLinkOpen((open) => !open);
+              }}
             >
               <Link2 size={15} />
             </button>
@@ -218,47 +216,47 @@ export function FormatToolbar({
               ref={colorRef}
               className={`icon-btn format-bar__color ${state.color ? "is-on" : ""}`}
               aria-label="Text color"
+              title="Text color"
               data-color={state.color}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => setColorOpen((open) => !open)}
+              onClick={() => {
+                setLinkOpen(false);
+                setPageOpen(false);
+                setColorOpen((open) => !open);
+              }}
             >
               <Baseline size={15} />
             </button>
-            {state.ranges.length === 1 && onCreateEquation ? (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Create equation"
-                title="Create equation"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={onCreateEquation}
-              >
-                <Sigma size={15} />
-              </button>
-            ) : null}
           </div>
-          <div className="format-bar__group">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Group"
-              title="Group"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={onMakeBlock}
-            >
-              <Group size={15} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Copy link to block"
-              title="Copy link to block"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={onCopyBlockLink}
-            >
-              <Link size={15} />
-            </button>
-          </div>
+          {state.ranges.length === 1 && (onLinkPage || onCreateEquation) ? (
+            <div className="format-bar__group">
+              {onLinkPage ? (
+                <button
+                  type="button"
+                  ref={pageRef}
+                  className={`icon-btn ${pageOpen ? "is-on" : ""}`}
+                  aria-label="Link to page"
+                  title="Link or turn into page"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={openPagePicker}
+                >
+                  <PageIcon size={15} />
+                </button>
+              ) : null}
+              {onCreateEquation ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Create equation"
+                  title="Create equation"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={onCreateEquation}
+                >
+                  <Sigma size={15} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </Popover>
 
@@ -277,41 +275,51 @@ export function FormatToolbar({
       </Popover>
 
       <Popover
-        open={turnOpen}
-        anchor={turnRef.current ? rectOf(turnRef.current) : null}
+        open={pageOpen && state.ranges.length === 1 && Boolean(onLinkPage)}
+        anchor={pageRef.current ? rectOf(pageRef.current) : null}
         placement="bottom-start"
-        label="Turn into"
+        role="dialog"
+        label="Link to page"
         group="format"
-        onDismiss={() => setTurnOpen(false)}
+        onDismiss={(reason) => {
+          setPageOpen(false);
+          if (reason === "escape") onReturn();
+        }}
         closeOnScroll={false}
       >
-        <MenuList label="Turn into">
-          {TURN_INTO.map((kind) => {
-            const definition = blockDefinition(kind);
-            const Icon = definition.icon;
-            return (
-              <MenuItem
-                key={kind}
-                icon={<Icon size={16} />}
-                label={definition.label}
-                hint={blockKeyHint(kind)}
-                selected={state.ranges.length === 1 && kind === state.kind}
-                onSelect={() => {
-                  setTurnOpen(false);
-                  if (state.ranges.length === 1) onTurnInto(kind);
-                  else onTurnIntoAll(kind);
-                }}
-              />
-            );
-          })}
-          {onTurnIntoDatabase ? (
-            <MenuItem
-              icon={<Database size={16} />}
-              label="Database"
-              onSelect={() => { setTurnOpen(false); onTurnIntoDatabase(); }}
+        <div className="page-link-picker">
+          <div className="page-link-picker__head">
+            <input
+              autoFocus
+              className="move-to__search"
+              value={pageQuery}
+              placeholder="Search or create page…"
+              aria-label="Search or create page"
+              onChange={(event) => {
+                setPageQuery(event.target.value);
+                setPageIndex(0);
+              }}
+              onKeyDown={(event) => {
+                if (imeComposing(event)) return;
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const delta = event.key === "ArrowDown" ? 1 : -1;
+                  setPageIndex((index) => (index + delta + pageItems.length) % Math.max(1, pageItems.length));
+                } else if (event.key === "Enter" && pageItems.length) {
+                  event.preventDefault();
+                  choosePage(pageItems[clampedPageIndex]);
+                }
+              }}
             />
-          ) : null}
-        </MenuList>
+          </div>
+          <MentionMenu
+            trigger="[["
+            items={pageItems}
+            activeIndex={clampedPageIndex}
+            newPageHint={newPageHint}
+            onSelect={choosePage}
+          />
+        </div>
       </Popover>
 
       <Popover

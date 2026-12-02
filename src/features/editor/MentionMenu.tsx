@@ -11,11 +11,13 @@ export function MentionMenu({
   trigger,
   items,
   activeIndex,
+  newPageHint = "Inside this page",
   onSelect,
 }: {
   trigger: "@" | "[[";
   items: MentionItem[];
   activeIndex: number;
+  newPageHint?: string;
   onSelect(item: MentionItem): void;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -72,7 +74,7 @@ export function MentionMenu({
                     <span className="menu__icon"><Plus size={17} /></span>
                     <span className="menu__copy">
                       <span className="menu__label">New page “{item.title}”</span>
-                      <span className="menu__description">Inside this page</span>
+                      <span className="menu__description">{newPageHint}</span>
                     </span>
                   </>
                 )}

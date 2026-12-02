@@ -205,7 +205,7 @@ test("block-level selection converts and toggles all selected blocks", async ({ 
   await expect(blocks.nth(1)).toHaveClass(/\bblock--text\b/);
 });
 
-test("FormatToolbar and BlockMenu Turn into menus display shortcut hints and selected checkmarks", async ({ page }) => {
+test("FormatToolbar offers text-only actions while BlockMenu Turn into menu displays shortcut hints and selected checkmarks", async ({ page }) => {
   await openPage(page, "blkfmt-menus", "Block Format Menus");
   const editable = page.locator('.block__editable[contenteditable="true"]').first();
   const blockRow = page.locator(".block").first();
@@ -216,23 +216,17 @@ test("FormatToolbar and BlockMenu Turn into menus display shortcut hints and sel
   await page.keyboard.press("Meta+Alt+Digit1");
   await expect(blockRow).toHaveClass(/\bblock--heading1\b/);
 
-  // FormatToolbar -> Turn into
+  // FormatToolbar holds text-selection controls only (no block-level Turn into / Group / Copy link to block).
   await selectIn(editable, 0, 4);
   const toolbar = page.getByRole("toolbar", { name: "Text formatting", exact: true });
   await expect(toolbar).toBeVisible();
-  await toolbar.locator(".format-bar__turn").click();
+  await expect(toolbar.locator(".format-bar__turn")).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "Group", exact: true })).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "Copy link to block", exact: true })).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "Link to page", exact: true })).toBeVisible();
+  await expect(toolbar.getByRole("button", { name: "Create equation", exact: true })).toBeVisible();
 
-  const toolbarTurnMenu = page.locator('.menu[aria-label="Turn into"]');
-  await expect(toolbarTurnMenu).toBeVisible();
-  const h1Option = toolbarTurnMenu.locator('[role="menuitem"]', { hasText: "Heading 1" });
-  await expect(h1Option).toContainText("⌘⌥1");
-  await expect(h1Option).toHaveClass(/\bis-selected\b/);
-  await expect(h1Option.locator(".menu__check")).toBeVisible();
-  await expect(toolbarTurnMenu.locator('[role="menuitem"]', { hasText: "To-do list" })).toContainText("⌘⌥4");
-  await expect(toolbarTurnMenu.locator('[role="menuitem"]', { hasText: "Numbered list" })).toContainText("⌘⌥6");
-
-  // Dismiss Turn into submenu, dismiss FormatToolbar, and select the block via Escape, then open BlockMenu via ⌘/
-  await page.keyboard.press("Escape");
+  // Dismiss FormatToolbar, select the block via Escape, and open BlockMenu via ⌘/
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(blockRow).toHaveClass(/\bis-selected\b/);
