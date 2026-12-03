@@ -27,6 +27,7 @@ export function MobileDock({
     setQuickFindOpen,
     peekPageId,
     sharePageId,
+    shareImagePageId,
     adminOpen,
     focusMemoComposer,
     focusTodoComposer,
@@ -46,6 +47,7 @@ export function MobileDock({
     || Boolean(peekPageId)
     || historyOpen
     || Boolean(sharePageId)
+    || Boolean(shareImagePageId)
     || editing
     || adminOpen
     || newSheetOpen;

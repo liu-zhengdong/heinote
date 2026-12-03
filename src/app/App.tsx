@@ -30,6 +30,7 @@ import { consumePendingShare } from "../platform/pwa";
    console are loaded the first time they are opened. */
 const AccountSettings = lazy(() => import("../features/account/AccountSettings").then((module) => ({ default: module.AccountSettings })));
 const ShareDialog = lazy(() => import("../features/share/ShareDialog").then((module) => ({ default: module.ShareDialog })));
+const ShareImageDialog = lazy(() => import("../features/export/ShareImageDialog").then((module) => ({ default: module.ShareImageDialog })));
 const HistoryPanel = lazy(() => import("../features/history/HistoryPanel").then((module) => ({ default: module.HistoryPanel })));
 const AdminConsole = lazy(() => import("../features/admin/AdminConsole").then((module) => ({ default: module.AdminConsole })));
 const MemoStream = lazy(() => import("../features/memos/MemoStream").then((module) => ({ default: module.MemoStream })));
@@ -47,6 +48,8 @@ export function App() {
     setDrawerOpen,
     sharePageId,
     closeShare,
+    shareImagePageId,
+    closeShareImage,
     peekPageId,
     closePeek,
     toast,
@@ -136,10 +139,17 @@ export function App() {
     return Boolean(peeked && !inTrash(state.pages, peeked.id));
   });
   const sharePage = usePage(sharePageId);
+  const shareImagePage = usePage(shareImagePageId);
   /* Sharing follows the page it was opened for — the page, the row open
      beside it, or a page inside either, as a block drawn in it is. */
   const shareFollows = useWorkspaceState((state) => !sharePageId
     || pageAncestry(state.pages, sharePageId).some((page) => page.id === selectedPageId || page.id === peekPageId));
+
+  useEffect(() => {
+    if (shareImagePageId && (!shareImagePage || shareImagePage.kind !== "document")) {
+      closeShareImage();
+    }
+  }, [closeShareImage, shareImagePage, shareImagePageId]);
 
   const closeHistory = useCallback(() => {
     setHistoryOpen(false);
@@ -594,6 +604,11 @@ export function App() {
       {sharePage ? (
         <Suspense fallback={null}>
           <ShareDialog page={sharePage} onClose={closeShare} />
+        </Suspense>
+      ) : null}
+      {shareImagePage && shareImagePage.kind === "document" ? (
+        <Suspense fallback={null}>
+          <ShareImageDialog key={shareImagePage.id} page={shareImagePage} onClose={closeShareImage} />
         </Suspense>
       ) : null}
       <DeletePageConfirm
