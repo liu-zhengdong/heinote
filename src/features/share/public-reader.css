@@ -64,6 +64,7 @@
 }
 
 .public-reader--fullscreen .public-reader__head,
+.public-reader--fullscreen .public-reader__nav-pane,
 .public-reader--fullscreen .public-reader__nav,
 .public-reader--fullscreen .public-mobile-pill-wrap {
   display: none;
@@ -114,15 +115,56 @@
 }
 
 .public-reader__stage--with-nav {
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: var(--public-nav-w, 200px) minmax(0, 1fr);
+}
+
+.public-reader__nav-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
 }
 
 .public-reader__nav {
+  width: 100%;
   min-height: 0;
   height: 100%;
   overflow-y: auto;
   padding: 18px 12px;
   border-right: 1px solid var(--hairline);
+}
+
+.public-reader__nav-resize {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.public-reader__nav-resize:focus-visible {
+  outline: none;
+}
+
+.public-reader__nav-resize::after {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  bottom: 0;
+  width: 2px;
+  background: var(--blue);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.public-reader__nav-resize:hover::after,
+.public-reader__nav-resize:focus-visible::after,
+.public-reader__nav-resize.is-dragging::after {
+  opacity: 1;
 }
 
 .public-reader__nav a {
@@ -137,15 +179,20 @@
   text-decoration: none;
 }
 
-.public-reader__nav a svg,
-.public-reader__nav a img {
+.public-reader__nav a > :first-child {
   flex: none;
 }
 
 .public-reader__nav a span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.public-reader__nav a > span:first-child {
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .public-reader__nav a:hover {
@@ -218,14 +265,17 @@
   bottom: 8px;
 }
 
-.public-reader.is-resizing-peek {
+.public-reader.is-resizing-peek,
+.public-reader.is-resizing-nav {
   cursor: col-resize;
   -webkit-user-select: none;
   user-select: none;
 }
 
 .public-reader.is-resizing-peek .side-peek,
-.public-reader.is-resizing-peek .public-reader__surface {
+.public-reader.is-resizing-peek .public-reader__surface,
+.public-reader.is-resizing-nav .side-peek,
+.public-reader.is-resizing-nav .public-reader__surface {
   pointer-events: none;
 }
 
@@ -242,6 +292,10 @@
 
   .public-reader__stage--with-nav {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .public-reader__nav-resize {
+    display: none;
   }
 
   .public-reader--peek .public-reader__surface {
