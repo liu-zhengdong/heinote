@@ -1,5 +1,17 @@
 import { Globe, Maximize2, Menu } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { BottomSheet } from "../../components/BottomSheet";
 import { FullscreenExitPill } from "../../components/FullscreenExitPill";
 import { useLayer } from "../../components/layer-stack";
@@ -12,6 +24,18 @@ import { PageProperties, SidePeek, usePeekLayout } from "../database/SidePeek";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { pageIcon } from "../editor/page-decoration";
 import { buildTree, type PageTree } from "../sidebar/tree";
+import {
+  PUBLIC_NAV_KEY_LARGE_STEP,
+  PUBLIC_NAV_KEY_STEP,
+  PUBLIC_NAV_MIN_WIDTH,
+  clampPublicNavWidth,
+  clearPublicNavWidth,
+  measurePublicNavNaturalWidth,
+  publicNavMaxWidth,
+  readPublicNavWidth,
+  resolvePublicNavWidth,
+  writePublicNavWidth,
+} from "./public-nav-width";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
 import { ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
 import "./public-reader.css";
@@ -36,18 +60,22 @@ function fileHref(file: { path: string }, token: string): string {
  *  branch box goes away and the rows read flat, in the same order. */
 function NavBranch({ pages, tree, active, context }: { pages: NotePage[]; tree: PageTree; active: string; context: ReaderContext }) {
   return <>
-    {pages.map((page) => (
-      <div key={page.id} className="public-reader__nav-item">
-        <a href={pageHref(page.id)} aria-current={page.id === active ? "page" : undefined}>
-          <ReaderPageIcon page={page} context={context} size={15} /><span>{titleOf(page)}</span>
-        </a>
-        {(tree.children.get(page.id)?.length ?? 0) > 0 ? (
-          <div className="public-reader__nav-branch">
-            <NavBranch pages={tree.children.get(page.id)!} tree={tree} active={active} context={context} />
-          </div>
-        ) : null}
-      </div>
-    ))}
+    {pages.map((page) => {
+      const title = titleOf(page);
+      return (
+        <div key={page.id} className="public-reader__nav-item">
+          <a href={pageHref(page.id)} title={title} aria-current={page.id === active ? "page" : undefined}>
+            <ReaderPageIcon page={page} context={context} size={15} />
+            <span className="public-reader__nav-label">{title}</span>
+          </a>
+          {(tree.children.get(page.id)?.length ?? 0) > 0 ? (
+            <div className="public-reader__nav-branch">
+              <NavBranch pages={tree.children.get(page.id)!} tree={tree} active={active} context={context} />
+            </div>
+          ) : null}
+        </div>
+      );
+    })}
   </>;
 }
 
@@ -84,17 +112,143 @@ function PublicShareShell({
 }) {
   const { peekPageId } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
+  const [navEl, setNavEl] = useState<HTMLElement | null>(null);
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null);
+  const [shellWidth, setShellWidth] = useState(0);
+  const [measuredNavWidth, setMeasuredNavWidth] = useState<number | null>(null);
+  const [manualNavWidth, setManualNavWidth] = useState<number | null>(() => readPublicNavWidth(token));
+  const [resizingNav, setResizingNav] = useState(false);
+  const stopNavDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => { stopNavDragRef.current?.(); }, []);
+
+  useLayoutEffect(() => {
+    if (!shellEl) return;
+    const measure = () => setShellWidth(Math.round(shellEl.clientWidth));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(shellEl);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [shellEl]);
 
   const isApp = active.kind === "app";
   const isDatabase = active.kind === "database";
   const isDatabaseRow = Boolean(active.parent_id && pagesMap.get(active.parent_id)?.kind === "database");
   const hasNav = Boolean(tree && listedCount > 1);
   const hasDesktopNav = hasNav && !mobile && !fullscreen;
-  const navWidth = hasDesktopNav ? 200 : 0;
+
+  useLayoutEffect(() => {
+    if (!hasDesktopNav || !navEl) return;
+    const measured = measurePublicNavNaturalWidth(navEl);
+    if (measured !== null) setMeasuredNavWidth(measured);
+  }, [hasDesktopNav, navEl, tree]);
+
+  useEffect(() => {
+    if (!hasDesktopNav || !navEl) return;
+    const fonts = typeof window !== "undefined" ? window.document.fonts : undefined;
+    if (!fonts?.ready) return;
+    let cancelled = false;
+    void fonts.ready.then(() => {
+      if (cancelled) return;
+      const measured = measurePublicNavNaturalWidth(navEl);
+      if (measured !== null) setMeasuredNavWidth(measured);
+    });
+    return () => { cancelled = true; };
+  }, [hasDesktopNav, navEl, tree]);
+
+  const effectiveViewportWidth = shellWidth > 0
+    ? shellWidth
+    : (typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1280);
+  const resolvedNavWidth = resolvePublicNavWidth({
+    manualWidth: manualNavWidth,
+    measuredWidth: measuredNavWidth,
+    viewportWidth: effectiveViewportWidth,
+  });
+  const navWidth = hasDesktopNav ? resolvedNavWidth : 0;
+  const manualNavMax = publicNavMaxWidth(effectiveViewportWidth, "manual");
   const peek = usePeekLayout(shellEl, navWidth);
   const peekOpen = Boolean(peekPageId && pagesMap.has(peekPageId));
   const peekDocked = peekOpen && peek.docked;
+
+  const resetNavWidth = useCallback(() => {
+    setManualNavWidth(null);
+    clearPublicNavWidth(token);
+  }, [token]);
+
+  const onNavResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    if (!navEl || !shellEl) return;
+    stopNavDragRef.current?.();
+    const startX = event.clientX;
+    const startWidth = navEl.getBoundingClientRect().width;
+    const liveViewportWidth = shellEl.clientWidth || window.innerWidth;
+    let width = startWidth;
+    let finished = false;
+    setResizingNav(true);
+    shellEl.classList.add("is-resizing-nav");
+    const onMove = (move: PointerEvent) => {
+      width = clampPublicNavWidth(startWidth + move.clientX - startX, liveViewportWidth, "manual");
+      const rounded = Math.round(width);
+      shellEl.style.setProperty("--public-nav-w", `${rounded}px`);
+      shellEl.style.setProperty("--pane-left", `${rounded}px`);
+    };
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      shellEl.classList.remove("is-resizing-nav");
+      if (stopNavDragRef.current === onCancel) stopNavDragRef.current = null;
+      setResizingNav(false);
+    };
+    const onCancel = () => {
+      cleanup();
+      const fallback = Math.round(navWidth);
+      shellEl.style.setProperty("--public-nav-w", `${fallback}px`);
+      shellEl.style.setProperty("--pane-left", `${fallback}px`);
+    };
+    const onUp = () => {
+      cleanup();
+      const committed = Math.round(width);
+      if (Math.abs(committed - Math.round(startWidth)) >= 1) {
+        setManualNavWidth(committed);
+        writePublicNavWidth(token, committed);
+      } else {
+        const fallback = Math.round(navWidth);
+        shellEl.style.setProperty("--public-nav-w", `${fallback}px`);
+        shellEl.style.setProperty("--pane-left", `${fallback}px`);
+      }
+    };
+    stopNavDragRef.current = onCancel;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  }, [navEl, navWidth, shellEl, token]);
+
+  const onNavResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      resetNavWidth();
+      return;
+    }
+    const step = event.shiftKey ? PUBLIC_NAV_KEY_LARGE_STEP : PUBLIC_NAV_KEY_STEP;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") next = navWidth - step;
+    else if (event.key === "ArrowRight") next = navWidth + step;
+    else if (event.key === "Home") next = PUBLIC_NAV_MIN_WIDTH;
+    else if (event.key === "End") next = manualNavMax;
+    if (next === null) return;
+    event.preventDefault();
+    const committed = clampPublicNavWidth(next, effectiveViewportWidth, "manual");
+    setManualNavWidth(committed);
+    writePublicNavWidth(token, committed);
+  }, [effectiveViewportWidth, manualNavMax, navWidth, resetNavWidth, token]);
 
   useEffect(() => {
     if (surfaceEl) surfaceEl.scrollTop = 0;
@@ -103,6 +257,7 @@ function PublicShareShell({
   const shellStyle = {
     "--peek-w": `${peek.width}px`,
     "--pane-left": `${navWidth}px`,
+    "--public-nav-w": `${navWidth}px`,
   } as CSSProperties;
 
   return (
@@ -139,9 +294,24 @@ function PublicShareShell({
       {fullscreen ? <FullscreenExitPill onExit={onExitFullscreen} /> : null}
       <div className={`public-reader__stage${hasDesktopNav ? " public-reader__stage--with-nav" : ""}`}>
         {hasDesktopNav && tree ? (
-          <nav className="public-reader__nav" aria-label="公开页面">
-            <NavBranch pages={tree.roots} tree={tree} active={active.id} context={context} />
-          </nav>
+          <div className={`public-reader__nav-pane${resizingNav ? " is-resizing" : ""}`}>
+            <nav ref={setNavEl} className="public-reader__nav" aria-label="公开页面">
+              <NavBranch pages={tree.roots} tree={tree} active={active.id} context={context} />
+            </nav>
+            <div
+              className={`public-reader__nav-resize${resizingNav ? " is-dragging" : ""}`}
+              role="separator"
+              tabIndex={0}
+              aria-label="调整目录宽度"
+              aria-orientation="vertical"
+              aria-valuemin={PUBLIC_NAV_MIN_WIDTH}
+              aria-valuemax={manualNavMax}
+              aria-valuenow={Math.round(navWidth)}
+              onPointerDown={onNavResizeStart}
+              onDoubleClick={resetNavWidth}
+              onKeyDown={onNavResizeKeyDown}
+            />
+          </div>
         ) : null}
         <div ref={setSurfaceEl} className="public-reader__surface scroller">
           {isApp ? (
@@ -306,6 +476,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       onSelectPage={navigateToPage}
     >
       <PublicShareShell
+        key={token}
         token={token}
         document={document}
         pagesMap={pagesMap}
