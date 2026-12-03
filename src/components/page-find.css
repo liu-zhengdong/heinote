@@ -1,0 +1,114 @@
+/* ============================================================================
+   In-page Find Bar (shared by DocumentEditor and PublicShare)
+   ========================================================================== */
+
+.page-find {
+  position: fixed;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  height: 38px;
+  padding: 0 6px 0 10px;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-family: var(--heinote-font-body);
+}
+
+.page-find__icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.page-find__input {
+  width: 196px;
+  min-width: 80px;
+  flex: 1;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.page-find__input::placeholder {
+  color: var(--ink-4);
+}
+
+.page-find__input::-webkit-search-cancel-button,
+.page-find__input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.page-find__count {
+  flex: none;
+  min-width: 44px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.page-find__count.is-empty {
+  color: var(--danger);
+}
+
+.page-find__divider {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: var(--hairline-strong);
+}
+
+.page-find__btn {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.page-find__btn:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.page-find__btn:disabled {
+  color: var(--ink-4);
+  cursor: default;
+  opacity: 0.5;
+}
+
+@media (max-width: 559.98px) {
+  .page-find {
+    top: max(10px, env(safe-area-inset-top, 0px)) !important;
+    right: 12px !important;
+    left: 12px;
+    width: auto;
+    max-width: none;
+    height: 44px;
+    padding: 0 8px 0 12px;
+  }
+
+  .page-find__input {
+    width: auto;
+    font-size: 15px;
+  }
+
+  .page-find__btn {
+    width: 34px;
+    height: 34px;
+  }
+}

@@ -41,6 +41,8 @@
   --search-match-bg: #fdecc8;
   --search-match-ink: #402c1b;
   --search-match-underline: #cb912f;
+  --search-match-active-bg: #f6b756;
+  --search-match-active-ink: #2b1d0e;
   --marquee-fill: rgba(35, 131, 226, 0.08);
   --marquee-edge: rgba(35, 131, 226, 0.35);
 
@@ -205,6 +207,8 @@
   --search-match-bg: #6b4f1d;
   --search-match-ink: #fff7e6;
   --search-match-underline: #ffdc49;
+  --search-match-active-bg: #b87a1c;
+  --search-match-active-ink: #ffffff;
   --marquee-fill: rgba(35, 131, 226, 0.12);
   --marquee-edge: rgba(35, 131, 226, 0.45);
 

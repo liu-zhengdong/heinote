@@ -18,6 +18,8 @@ export interface SegmentMatchSpan {
 }
 
 const SEARCH_HIGHLIGHT_NAME = "search-landing";
+const PAGE_FIND_HIGHLIGHT_NAME = "page-find";
+const PAGE_FIND_CURRENT_HIGHLIGHT_NAME = "page-find-current";
 const CLUSTER_RE = /\P{M}\p{M}*|./gu;
 
 let pending: LandingTarget | null = null;
@@ -26,6 +28,15 @@ let highlightTimer: number | null = null;
 /** Dispatched on the window when a landing is asked for on the page already
  *  open, so its editor takes it at once. */
 export const LAND_EVENT = "notes:land-on-block";
+
+/** Dispatched on the window to open the active page's in-page find bar. */
+export const PAGE_FIND_EVENT = "notes:open-page-find";
+
+export function stepMatchIndex(current: number, total: number, delta: 1 | -1): number {
+  if (total <= 0) return -1;
+  if (current < 0 || current >= total) return delta > 0 ? 0 : total - 1;
+  return (current + delta + total) % total;
+}
 
 export function requestLanding(pageId: string, blockId: string, query?: string): void {
   const trimmed = query?.trim();
@@ -106,26 +117,40 @@ function textRootsOf(root: HTMLElement): HTMLElement[] {
     found = root.querySelectorAll<HTMLElement>(
       ":scope > .page-frame__head .page-frame__title, :scope > .page-frame__body .block__editable, :scope > .page-frame__body .stbl__text",
     );
+  } else if (root.matches(".doc")) {
+    found = root.querySelectorAll<HTMLElement>(
+      ".doc__title, .page-props__value, .block__editable, .stbl__text, .page-frame__title-label, .block__file-name, .embed__heading, .embed__text",
+    );
   }
-  return found && found.length > 0 ? [...found] : [root];
+  if (!found || found.length === 0) return [root];
+  const roots: HTMLElement[] = [];
+  for (const el of found) {
+    if (el.closest('.page-find, .page-outline, .doc__backlinks, [aria-hidden="true"]')) continue;
+    if (roots.some((existing) => existing.contains(el))) continue;
+    roots.push(el);
+  }
+  return roots.length > 0 ? roots : [root];
 }
 
 function isIgnoredTextNode(node: Text): boolean {
   if (!node.data) return true;
   const parent = node.parentElement;
   if (!parent) return true;
-  if (parent.closest('[aria-hidden="true"]')) return true;
+  if (parent.closest('.page-find, .page-outline, .block__code-bar, .format-bar, [aria-hidden="true"]')) return true;
   const button = parent.closest("button");
-  if (button && !parent.closest(".mention")) return true;
+  if (button && !parent.closest(".mention, .page-frame__title-label, .block__file-name")) return true;
   return false;
 }
 
-/** Collects DOM `Range`s for `query` inside `root` without mutating any DOM. */
+/** Collects DOM `Range`s for `query` inside `root` without mutating any DOM.
+ *  Matches independently per semantic content root so paragraph or table-cell
+ *  boundaries never produce false cross-block matches. */
 export function findMatchRanges(root: HTMLElement, query: string): Range[] {
   if (!query.trim() || typeof document === "undefined") return [];
   const roots = textRootsOf(root);
-  const nodes: Text[] = [];
+  const ranges: Range[] = [];
   for (const el of roots) {
+    const nodes: Text[] = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let current = walker.nextNode();
     while (current) {
@@ -133,19 +158,18 @@ export function findMatchRanges(root: HTMLElement, query: string): Range[] {
       if (!isIgnoredTextNode(textNode)) nodes.push(textNode);
       current = walker.nextNode();
     }
-  }
-  if (!nodes.length) return [];
+    if (!nodes.length) continue;
 
-  const spans = findFoldedMatchSpans(nodes.map((node) => node.data), query);
-  const ranges: Range[] = [];
-  for (const span of spans) {
-    const startNode = nodes[span.startSegment];
-    const endNode = nodes[span.endSegment];
-    if (!startNode || !endNode) continue;
-    const range = document.createRange();
-    range.setStart(startNode, span.startOffset);
-    range.setEnd(endNode, span.endOffset);
-    ranges.push(range);
+    const spans = findFoldedMatchSpans(nodes.map((node) => node.data), query);
+    for (const span of spans) {
+      const startNode = nodes[span.startSegment];
+      const endNode = nodes[span.endSegment];
+      if (!startNode || !endNode) continue;
+      const range = document.createRange();
+      range.setStart(startNode, span.startOffset);
+      range.setEnd(endNode, span.endOffset);
+      ranges.push(range);
+    }
   }
   return ranges;
 }
@@ -170,33 +194,53 @@ function findScrollAncestor(element: HTMLElement, axis: "y" | "x"): HTMLElement 
   return null;
 }
 
+/** Scrolls directly to a matched text `Range` (including tall blocks and
+ *  horizontally scrollable containers such as wide tables and code blocks),
+ *  falling back to scrolling `fallbackElement` into view. */
+export function scrollToMatchRange(range: Range, fallbackElement?: HTMLElement | null): void {
+  const startElement = range.startContainer instanceof HTMLElement
+    ? range.startContainer
+    : range.startContainer.parentElement;
+  const anchor = startElement ?? fallbackElement ?? null;
+  if (!anchor) return;
+
+  const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
+  if (rect.width > 0 || rect.height > 0) {
+    const vScroller = findScrollAncestor(anchor, "y");
+    if (vScroller) {
+      const vRect = vScroller.getBoundingClientRect();
+      const topClearance = Math.min(56, Math.max(0, (vScroller.clientHeight - rect.height) / 2));
+      const desiredTop = vRect.top + Math.max(topClearance, (vScroller.clientHeight - rect.height) * 0.38);
+      const nextTop = vScroller.scrollTop + (rect.top - desiredTop);
+      vScroller.scrollTop = Math.max(0, nextTop);
+    } else {
+      const topClearance = Math.min(56, Math.max(0, (window.innerHeight - rect.height) / 2));
+      const desiredTop = Math.max(topClearance, (window.innerHeight - rect.height) * 0.38);
+      const nextY = window.scrollY + (rect.top - desiredTop);
+      window.scrollTo(window.scrollX, Math.max(0, nextY));
+    }
+
+    const hScroller = findScrollAncestor(anchor, "x");
+    if (hScroller) {
+      const hRect = hScroller.getBoundingClientRect();
+      if (rect.left < hRect.left + 16 || rect.right > hRect.right - 16) {
+        const nextLeft = hScroller.scrollLeft + (rect.left - hRect.left) - (hScroller.clientWidth - rect.width) / 2;
+        hScroller.scrollLeft = Math.max(0, nextLeft);
+      }
+    }
+    return;
+  }
+
+  anchor.scrollIntoView({ block: anchor.offsetHeight > window.innerHeight / 2 ? "start" : "center" });
+}
+
 /** Scrolls directly to the first matched text range when available (including
  *  tall blocks and horizontally scrollable containers), falling back to the
  *  containing block row. */
 export function scrollToLandingTarget(row: HTMLElement, ranges: readonly Range[]): void {
   if (ranges.length > 0) {
-    const rect = ranges[0].getClientRects()[0] ?? ranges[0].getBoundingClientRect();
-    if (rect.width > 0 || rect.height > 0) {
-      const vScroller = findScrollAncestor(row, "y");
-      if (vScroller) {
-        const vRect = vScroller.getBoundingClientRect();
-        const nextTop = vScroller.scrollTop + (rect.top - vRect.top) - (vScroller.clientHeight - rect.height) / 2;
-        vScroller.scrollTop = Math.max(0, nextTop);
-      } else {
-        const nextY = window.scrollY + rect.top - (window.innerHeight - rect.height) / 2;
-        window.scrollTo(window.scrollX, Math.max(0, nextY));
-      }
-
-      const hScroller = findScrollAncestor(row, "x");
-      if (hScroller) {
-        const hRect = hScroller.getBoundingClientRect();
-        if (rect.left < hRect.left || rect.right > hRect.right) {
-          const nextLeft = hScroller.scrollLeft + (rect.left - hRect.left) - (hScroller.clientWidth - rect.width) / 2;
-          hScroller.scrollLeft = Math.max(0, nextLeft);
-        }
-      }
-      return;
-    }
+    scrollToMatchRange(ranges[0], row);
+    return;
   }
 
   row.scrollIntoView({ block: row.offsetHeight > window.innerHeight / 2 ? "start" : "center" });
@@ -219,6 +263,32 @@ export function clearSearchHighlight(): void {
     highlightTimer = null;
   }
   getHighlightRegistry()?.delete(SEARCH_HIGHLIGHT_NAME);
+}
+
+/** Clears active page-find CSS custom highlights. */
+export function clearPageFindHighlights(): void {
+  const registry = getHighlightRegistry();
+  if (!registry) return;
+  registry.delete(PAGE_FIND_HIGHLIGHT_NAME);
+  registry.delete(PAGE_FIND_CURRENT_HIGHLIGHT_NAME);
+}
+
+/** Paints all in-page find matches (`page-find`) and the focused match
+ *  (`page-find-current`) via CSS Custom Highlights without mutating DOM. */
+export function setPageFindHighlights(ranges: readonly Range[], activeIndex: number): void {
+  clearSearchHighlight();
+  const registry = getHighlightRegistry();
+  if (!registry) return;
+  clearPageFindHighlights();
+  if (!ranges.length) return;
+  const passive: Range[] = [];
+  let active: Range | null = null;
+  for (let i = 0; i < ranges.length; i += 1) {
+    if (i === activeIndex) active = ranges[i];
+    else passive.push(ranges[i]);
+  }
+  if (passive.length) registry.set(PAGE_FIND_HIGHLIGHT_NAME, new Highlight(...passive));
+  if (active) registry.set(PAGE_FIND_CURRENT_HIGHLIGHT_NAME, new Highlight(active));
 }
 
 /** Briefly highlights matched ranges using the CSS Custom Highlight API without

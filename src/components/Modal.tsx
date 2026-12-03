@@ -47,7 +47,7 @@ export function Modal({
 
   if (!mounted) return null;
   return createPortal(
-    <div className={`overlay ${shown ? "is-shown" : ""}`}>
+    <div className={`overlay ${open && shown ? "is-shown" : ""}`}>
       <div className="overlay__scrim" onPointerDown={onClose} />
       <div
         className={`overlay__card ${className}`}

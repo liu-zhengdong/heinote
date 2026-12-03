@@ -34,9 +34,11 @@ import {
 } from "react";
 import { ImeInput } from "../../components/ImeInput";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
+import { isActiveFindHost, type PageFindOpenDetail } from "../../components/PageFindBar";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
 import { imeComposing } from "../../core/keyboard";
+import { PAGE_FIND_EVENT } from "../editor/landing";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
@@ -226,6 +228,45 @@ export function DatabaseView({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (variant !== "page") return;
+    const focusDbSearch = () => {
+      setSearchOpen(true);
+      window.setTimeout(() => {
+        searchRef.current?.focus({ preventScroll: true });
+        searchRef.current?.select();
+      }, 60);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || imeComposing(event)) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "f") return;
+      if (!isActiveFindHost(rootRef.current, searchRef.current)) return;
+      event.preventDefault();
+      focusDbSearch();
+    };
+    const onOpenEvent = (event: Event) => {
+      const detail = event instanceof CustomEvent ? (event.detail as PageFindOpenDetail | undefined) : undefined;
+      if (!rootRef.current?.isConnected) return;
+      if (detail?.pageId) {
+        if (detail.pageId !== databaseId) return;
+        const inPeek = Boolean(rootRef.current.closest(".side-peek.is-shown"));
+        if (detail.inPeek !== undefined && detail.inPeek !== inPeek) return;
+        const pane = rootRef.current.closest(".workspace-pane");
+        if (pane && !pane.classList.contains("is-focused") && !inPeek) return;
+      } else if (!isActiveFindHost(rootRef.current, searchRef.current)) {
+        return;
+      }
+      focusDbSearch();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener(PAGE_FIND_EVENT, onOpenEvent);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(PAGE_FIND_EVENT, onOpenEvent);
+    };
+  }, [databaseId, variant]);
 
   /* The database and its rows, each redrawn only when it changes: typing in
      a page elsewhere leaves every database as it is. */
