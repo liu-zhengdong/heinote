@@ -503,6 +503,25 @@ function dispatchRemoteCaretShift(session: PageSession, ops: readonly PageOp[]):
   }));
 }
 
+function transformPendingEntries(
+  entries: ReadonlyArray<PendingOpEntry>,
+  remoteOps: readonly PageOp[],
+  predicate?: (entry: PendingOpEntry) => boolean,
+): PageOp[] {
+  let advancingRemote = remoteOps.map((op) => structuredClone(op));
+  for (const entry of entries) {
+    if (predicate && !predicate(entry)) continue;
+    const transformed = transformPageOps(entry.ops, advancingRemote);
+    let nextRemote = advancingRemote;
+    for (const localOp of entry.ops) {
+      nextRemote = nextRemote.flatMap((r) => advanceCommittedAcrossIncoming(r, localOp));
+    }
+    entry.ops = transformed;
+    advancingRemote = nextRemote;
+  }
+  return advancingRemote;
+}
+
 /**
  * Unified idempotent commit ingestion used by BOTH WebSocket `commit` frames
  * AND HTTP `/api/records/batch` `pageResults` ACKs (whichever arrives first).
@@ -585,18 +604,7 @@ function ingestCommittedSeq(
   const confirmedAfter = clonePageState(session.confirmed);
   for (const op of commit.ops) applyPageOp(confirmedAfter, op, "replay");
 
-  let advancingRemote = commit.ops.map((op) => structuredClone(op));
-  for (const entry of session.pending) {
-    const transformed = transformPageOps(entry.ops, advancingRemote);
-    let nextRemote = advancingRemote;
-    for (const localOp of entry.ops) {
-      nextRemote = nextRemote.flatMap((r) => advanceCommittedAcrossIncoming(r, localOp));
-    }
-    entry.ops = transformed;
-    advancingRemote = nextRemote;
-  }
-
-  const remoteForSelection = advancingRemote;
+  const remoteForSelection = transformPendingEntries(session.pending, commit.ops);
   session.confirmed = confirmedAfter;
   session.ackSeq = commit.seq;
   if (commit.revision) session.revision = commit.revision;
@@ -1908,13 +1916,14 @@ export async function rebasePendingPageBatch(
  * Optimistically restore a journaled `PageOpSubmission` into an open `PageSession`
  * after reload (UC-37), returning a `LocalPageChange` token bound to `session.pending`.
  */
-export function restoreJournalPageOps(submission: PageOpSubmission): LocalPageChange | null {
+export function restoreJournalPageOps(submission: PageOpSubmission, requestId?: string): LocalPageChange | null {
   const session = sessionFor(submission.scope, submission.pageId);
   if (!session || !session.canEdit || session.epoch !== submission.epoch || submission.baseSeq < session.prunedBefore) {
     return null;
   }
   const entry: PendingOpEntry = {
     token: Symbol("restored-page-op"),
+    ...(requestId ? { requestId } : {}),
     ops: submission.ops.map((op) => structuredClone(op)),
     fallbackFields: structuredClone(submission.fallbackFields ?? {}),
     external: true,
@@ -1937,6 +1946,149 @@ export function restoreJournalPageOps(submission: PageOpSubmission): LocalPageCh
     external: true,
     hasStructural: submission.ops.some((op) => op.type !== "text"),
   };
+}
+
+/**
+ * Restore journaled `pageOps` across one or more batches in order: reconcile
+ * batches whose `baseSeq` trails `session.ackSeq` against server history (evicting
+ * already-committed batches without double-applying or transforming follow-ups that
+ * were authored on top of them, while OT-transforming across concurrent peer commits).
+ */
+export async function restoreJournalPageBatches(
+  batches: ReadonlyArray<{ requestId: string; pageOps: readonly PageOpSubmission[] }>,
+): Promise<Map<PageOpSubmission, LocalPageChange>> {
+  const result = new Map<PageOpSubmission, LocalPageChange>();
+  if (!batches.length) return result;
+
+  type RestoredEntry = {
+    requestId: string;
+    submission: PageOpSubmission;
+    baseSeq: number;
+    entry: PendingOpEntry;
+  };
+
+  const groups = new Map<string, Array<{ requestId: string; submission: PageOpSubmission }>>();
+  for (const batch of batches) {
+    for (const submission of batch.pageOps) {
+      const key = documentKey(submission);
+      const list = groups.get(key) ?? groups.set(key, []).get(key)!;
+      list.push({ requestId: batch.requestId, submission });
+    }
+  }
+
+  for (const group of groups.values()) {
+    const { scope, pageId } = group[0].submission;
+    const session = sessionFor(scope, pageId);
+    if (!session || !session.canEdit) continue;
+
+    const restoredEntries: RestoredEntry[] = [];
+    const baseSeqByEntry = new WeakMap<PendingOpEntry, number>();
+    for (const { requestId, submission } of group) {
+      if (
+        submission.epoch !== session.epoch
+        || submission.baseSeq < session.prunedBefore
+        || submission.baseSeq > session.ackSeq
+        || session.appliedRequestIds.has(requestId)
+        || session.pending.some((item) => item.requestId === requestId)
+      ) {
+        continue;
+      }
+      const entry: PendingOpEntry = {
+        token: Symbol("restored-page-op"),
+        requestId,
+        ops: submission.ops.map((op) => structuredClone(op)),
+        fallbackFields: structuredClone(submission.fallbackFields ?? {}),
+        external: true,
+        settled: false,
+      };
+      baseSeqByEntry.set(entry, submission.baseSeq);
+      restoredEntries.push({ requestId, submission, baseSeq: submission.baseSeq, entry });
+    }
+
+    if (!restoredEntries.length) continue;
+
+    const minBaseSeq = Math.min(...restoredEntries.map((item) => item.baseSeq));
+    const trailingOps: OpsSinceResponse["ops"] = [];
+
+    if (minBaseSeq < session.ackSeq) {
+      let history: OpsSinceResponse;
+      try {
+        history = await request<OpsSinceResponse>(
+          `/api/collaboration/${encodeURIComponent(scope)}/${encodeURIComponent(pageId)}/ops?after=${minBaseSeq}&epoch=${encodeURIComponent(session.epoch)}`,
+        );
+      } catch {
+        continue;
+      }
+      const live = sessionFor(scope, pageId);
+      if (!live || !live.canEdit || history.reset || history.epoch !== live.epoch) continue;
+      live.prunedBefore = history.prunedBefore;
+
+      for (const item of history.ops) {
+        if (item.seq > live.ackSeq) {
+          trailingOps.push(item);
+          continue;
+        }
+        if (item.requestId) rememberRequestId(live, item.requestId);
+        const ownIdx = item.requestId
+          ? restoredEntries.findIndex((candidate) => candidate.requestId === item.requestId)
+          : -1;
+        if (ownIdx !== -1) {
+          restoredEntries.splice(ownIdx, 1);
+          continue;
+        }
+        transformPendingEntries(
+          restoredEntries.map((candidate) => candidate.entry),
+          item.ops,
+          (entry) => (baseSeqByEntry.get(entry) ?? 0) < item.seq,
+        );
+      }
+    }
+
+    const active = sessionFor(scope, pageId);
+    if (!active || !active.canEdit) continue;
+
+    if (restoredEntries.length) {
+      for (const item of restoredEntries) {
+        active.pending.push(item.entry);
+        result.set(item.submission, {
+          token: item.entry.token,
+          scope: item.submission.scope,
+          pageId: item.submission.pageId,
+          epoch: item.submission.epoch,
+          baseSeq: active.ackSeq,
+          ops: item.entry.ops,
+          fallbackFields: item.submission.fallbackFields ?? {},
+          external: true,
+          hasStructural: item.submission.ops.some((op) => op.type !== "text")
+            || item.entry.ops.some((op) => op.type !== "text"),
+        });
+      }
+      const oldOptimistic = active.optimistic;
+      active.optimistic = rebuildOptimistic(active);
+      active.localVersion += 1;
+      bumpDivergedFields(active, oldOptimistic, active.optimistic);
+      notify(active.scope, active.pageId);
+    }
+
+    for (const item of trailingOps) {
+      const outcome = ingestCommittedSeq(active, {
+        epoch: item.epoch,
+        seq: item.seq,
+        requestId: item.requestId,
+        ops: item.ops,
+      });
+      if (outcome === "gap") {
+        await syncPageGap(scope, pageId).catch(() => undefined);
+        break;
+      }
+      if (outcome === "epoch_mismatch") {
+        await refreshCollaborativePage(scope, pageId).catch(() => undefined);
+        break;
+      }
+    }
+  }
+
+  return result;
 }
 
 export async function resetRefusedPage(address: DocumentAddress): Promise<void> {

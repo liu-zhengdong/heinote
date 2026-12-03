@@ -34,6 +34,7 @@ vi.mock("../collaboration/client", () => ({
   recordLocalSemanticOps: () => null,
   recordLocalTextEdit: () => null,
   refreshCollaborativePage: async () => {},
+  restoreJournalPageBatches: async () => new Map(),
   restoreJournalPageOps: () => null,
   subscribeSpaceDelta: () => () => {},
   withStructureText: (action: () => void) => action(),

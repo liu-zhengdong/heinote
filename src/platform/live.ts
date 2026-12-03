@@ -26,7 +26,7 @@ import {
   preparePendingSubmissions,
   rebasePendingPageBatch,
   recordLocalTextEdit,
-  restoreJournalPageOps,
+  restoreJournalPageBatches,
   subscribeSpaceDelta,
   type LocalPageChange,
 } from "../collaboration/client";
@@ -70,6 +70,8 @@ interface SavedBatch {
   writes: Write[];
   pageOps: PageOpSubmission[];
   protocol: 2;
+  /** Marked until first transmission attempt so queued follow-up batches refresh against prior ACKs on reload. */
+  unsent?: true;
 }
 
 interface AccountQueue {
@@ -166,6 +168,7 @@ function loadJournal(): AccountQueue {
             writes: raw.writes as Write[],
             pageOps: raw.pageOps as PageOpSubmission[],
             protocol: 2,
+            ...(raw.unsent === true ? { unsent: true as const } : {}),
           });
         } else if (Array.isArray(raw.textUpdates) && raw.textUpdates.length) {
           // Pre-upgrade Yjs journal entry: surface safely in SaveRecovery instead of crashing (H7).
@@ -343,10 +346,11 @@ function scopes(batch: SavedBatch): string[] {
 }
 
 function preserveBatch(owner: AccountQueue, batch: SavedBatch, error: unknown, dedupe?: string): void {
+  const { unsent: _unsent, ...clean } = batch;
   publishRecovery(owner.account, {
     message: error instanceof Error ? error.message : "保存失败。内容已保留为草稿。",
-    writes: batch.writes,
-    batches: [batch],
+    writes: clean.writes,
+    batches: [clean],
     dedupe,
   });
 }
@@ -501,14 +505,24 @@ function runBatch(owner: AccountQueue, batch: SavedBatch, items: Pending[]): Pro
 
     const liveChanges = items.flatMap((item) => (item.change ? [item.change] : []));
     // Refresh live `pageOps` against the newest `ackSeq` & transformed pending ops now that earlier
-    // batches on the same scope have settled (e.g. typing in a freshly split block).
-    if (liveChanges.length && !items.some((item) => item.restoredSubmission)) {
+    // batches on the same scope have settled (e.g. typing in a freshly split block, or queued post-reload batches).
+    const shouldPrepare = liveChanges.length > 0 && (!items.some((item) => item.restoredSubmission) || batch.unsent === true);
+    let changed = false;
+    if (shouldPrepare) {
       const prepared = preparePendingSubmissions(liveChanges);
       if (prepared) {
         batch = { ...batch, pageOps: prepared };
-        owner.journal.set(batch.requestId, batch);
-        persistJournal(owner);
+        changed = true;
       }
+    }
+    if (batch.unsent) {
+      const { unsent: _unsent, ...dispatched } = batch;
+      batch = dispatched;
+      changed = true;
+    }
+    if (changed) {
+      owner.journal.set(batch.requestId, batch);
+      persistJournal(owner);
     }
 
     let delay = 250;
@@ -523,7 +537,7 @@ function runBatch(owner: AccountQueue, batch: SavedBatch, items: Pending[]): Pro
         try {
           let writeResults: Array<Value | null> = [];
           let pageResults: PageOpCommitResult[] = [];
-          if (!(replays > 0 && !batch.writes.length && !batch.pageOps.length)) {
+          if (batch.writes.length || batch.pageOps.length) {
             const wirePayload = {
               requestId: batch.requestId,
               writes: batch.writes,
@@ -540,6 +554,8 @@ function runBatch(owner: AccountQueue, batch: SavedBatch, items: Pending[]): Pro
               writeResults = raw.writes ?? [];
               pageResults = raw.pageResults ?? [];
             }
+          } else if (liveChanges.length) {
+            failPageBatch(liveChanges);
           }
           if (!isCurrent(owner)) { cancelBatch(batch, items); return; }
           if (pageResults.length) {
@@ -647,6 +663,7 @@ function drain(owner: AccountQueue): void {
       cancelBatch(batch, items);
       continue;
     }
+    batch.unsent = true;
     owner.journal.set(batch.requestId, batch);
     persistJournal(owner);
     void runBatch(owner, batch, items);
@@ -726,30 +743,36 @@ export async function restoreSavedWrites(): Promise<void> {
   const owner = loadJournal();
   if (!owner.account) return;
   if (!owner.restoration) {
-    await ensureRestoreSessions(owner);
-    const restored: Promise<void>[] = [];
-    for (const batch of owner.journal.values()) {
-      const items: Pending[] = batch.writes.map((write) => {
-        const lives = [...(collections.get(collectionKey(write.scope, write.collection)) ?? [])];
-        lives.forEach((live) => live.restoreWrite(write));
-        return {
-          write,
-          structural: false,
-          accept: (value) => lives.forEach((live) => live.acceptWrite(write, value)),
-          refuse: (reason) => lives.forEach((live) => live.refuseWrite(write, reason)),
-        };
-      });
-      for (const sub of batch.pageOps) {
-        const restoredChange = restoreJournalPageOps(sub);
-        if (restoredChange) {
-          items.push({ change: restoredChange, restoredSubmission: sub, structural: restoredChange.hasStructural, accept: () => {}, refuse: () => {} });
-        } else {
-          items.push({ restoredSubmission: sub, structural: sub.ops.some((op) => op.type !== "text"), accept: () => {}, refuse: () => {} });
+    owner.restoration = (async () => {
+      await ensureRestoreSessions(owner);
+      const restoredBatches = [...owner.journal.values()];
+      if (!isCurrent(owner)) return;
+      const restoredChanges = await restoreJournalPageBatches(restoredBatches);
+      if (!isCurrent(owner)) return;
+      const restored: Promise<void>[] = [];
+      for (const batch of restoredBatches) {
+        const items: Pending[] = batch.writes.map((write) => {
+          const lives = [...(collections.get(collectionKey(write.scope, write.collection)) ?? [])];
+          lives.forEach((live) => live.restoreWrite(write));
+          return {
+            write,
+            structural: false,
+            accept: (value) => lives.forEach((live) => live.acceptWrite(write, value)),
+            refuse: (reason) => lives.forEach((live) => live.refuseWrite(write, reason)),
+          };
+        });
+        for (const sub of batch.pageOps) {
+          const restoredChange = restoredChanges.get(sub);
+          if (restoredChange) {
+            items.push({ change: restoredChange, restoredSubmission: sub, structural: restoredChange.hasStructural, accept: () => {}, refuse: () => {} });
+          } else {
+            items.push({ restoredSubmission: sub, structural: sub.ops.some((op) => op.type !== "text"), accept: () => {}, refuse: () => {} });
+          }
         }
+        restored.push(runBatch(owner, batch, items));
       }
-      restored.push(runBatch(owner, batch, items));
-    }
-    owner.restoration = Promise.all(restored).then(() => undefined);
+      await Promise.all(restored);
+    })();
   }
   await owner.restoration;
 }

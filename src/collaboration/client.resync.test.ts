@@ -21,6 +21,7 @@ import {
   recordLocalTextEdit,
   refreshCollaborativePage,
   replayTextHistory,
+  restoreJournalPageBatches,
 } from "./client";
 
 const runs = (text: string): RichText => (text ? [{ text }] : []);
@@ -287,5 +288,144 @@ describe("semantic PageSession truth-chain, rebase, presence & selective undo", 
       database: { title_name: "任务" },
       title_content: runs("Old+"),
     });
+  });
+
+  it("evicts already-committed journal batches on reload without transforming queued follow-ups authored on top of them", async () => {
+    const snap = snapshotOf("page", "e1", [{ id: "block", text: "Web body text" }], { seq: 4 });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ops?after=3")) {
+        return new Response(JSON.stringify({
+          scope: "A",
+          pageId: "page",
+          epoch: "e1",
+          seq: 4,
+          prunedBefore: 0,
+          ops: [{
+            seq: 4,
+            epoch: "e1",
+            requestId: "req-1",
+            ops: [{ type: "text", field: key, ops: [{ insert: "Web body text" }] }],
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify(snap), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    await openCollaborativePage("A", "page");
+
+    const sub1 = { scope: "A", pageId: "page", epoch: "e1", baseSeq: 3, ops: [{ type: "text" as const, field: key, ops: [{ insert: "Web body text" }] }] };
+    const sub2 = { scope: "A", pageId: "page", epoch: "e1", baseSeq: 3, ops: [{ type: "text" as const, field: key, ops: [{ delete: 13 }] }] };
+    const sub3 = { scope: "A", pageId: "page", epoch: "e1", baseSeq: 3, ops: [{ type: "text" as const, field: key, ops: [{ insert: "Web body text" }] }] };
+
+    const restored = await restoreJournalPageBatches([
+      { requestId: "req-1", pageOps: [sub1] },
+      { requestId: "req-2", pageOps: [sub2] },
+      { requestId: "req-3", pageOps: [sub3] },
+    ]);
+
+    expect(restored.has(sub1)).toBe(false);
+    const change2 = restored.get(sub2)!;
+    const change3 = restored.get(sub3)!;
+    expect(change2).toBeDefined();
+    expect(change3).toBeDefined();
+    expect(readSessionField("page", key)).toEqual(runs("Web body text"));
+
+    const prep2 = preparePendingSubmissions([change2])!;
+    expect(prep2).toHaveLength(1);
+    expect(prep2[0].baseSeq).toBe(4);
+    expect(prep2[0].ops).toEqual([{ type: "text", field: key, ops: [{ delete: 13 }] }]);
+
+    bindPendingRequest([change2], "req-2");
+    await acknowledgePageBatch("req-2", [{
+      scope: "A",
+      pageId: "page",
+      epoch: "e1",
+      seq: 5,
+      revision: "rev-e1-5",
+      ops: prep2[0].ops,
+      orphaned: [],
+    }]);
+
+    const prep3 = preparePendingSubmissions([change3])!;
+    expect(prep3).toHaveLength(1);
+    expect(prep3[0].baseSeq).toBe(5);
+    expect(prep3[0].ops).toEqual([{ type: "text", field: key, ops: [{ insert: "Web body text" }] }]);
+  });
+
+  it("transforms trailing journal batches across remote commits while evicting own committed prefix", async () => {
+    const snap = snapshotOf("page", "e1", [{ id: "block", text: "REMOTEA" }], { seq: 5 });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ops?after=3")) {
+        return new Response(JSON.stringify({
+          scope: "A",
+          pageId: "page",
+          epoch: "e1",
+          seq: 5,
+          prunedBefore: 0,
+          ops: [
+            {
+              seq: 4,
+              epoch: "e1",
+              requestId: "alice-1",
+              actorId: "alice",
+              ops: [{ type: "text", field: key, ops: [{ insert: "REMOTE" }] }],
+            },
+            {
+              seq: 5,
+              epoch: "e1",
+              requestId: "req-1",
+              ops: [{ type: "text", field: key, ops: [{ retain: 6 }, { insert: "A" }] }],
+            },
+          ],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify(snap), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    await openCollaborativePage("A", "page");
+
+    const sub1 = { scope: "A", pageId: "page", epoch: "e1", baseSeq: 3, ops: [{ type: "text" as const, field: key, ops: [{ insert: "A" }] }] };
+    const sub2 = { scope: "A", pageId: "page", epoch: "e1", baseSeq: 3, ops: [{ type: "text" as const, field: key, ops: [{ retain: 1 }, { insert: "B" }] }] };
+
+    const restored = await restoreJournalPageBatches([
+      { requestId: "req-1", pageOps: [sub1] },
+      { requestId: "req-2", pageOps: [sub2] },
+    ]);
+
+    expect(restored.has(sub1)).toBe(false);
+    const change2 = restored.get(sub2)!;
+    expect(change2).toBeDefined();
+    expect(readSessionField("page", key)).toEqual(runs("REMOTEAB"));
+
+    const prep2 = preparePendingSubmissions([change2])!;
+    expect(prep2).toHaveLength(1);
+    expect(prep2[0].baseSeq).toBe(5);
+    expect(prep2[0].ops).toEqual([{ type: "text", field: key, ops: [{ retain: 7 }, { insert: "B" }] }]);
+  });
+
+  it("leaves session pending empty when opsSince responds with reset:true so caller falls back to rebase", async () => {
+    const snap = snapshotOf("page", "e1", [{ id: "block", text: "Remote" }], { seq: 10 });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ops?after=3")) {
+        return new Response(JSON.stringify({
+          scope: "A",
+          pageId: "page",
+          epoch: "e1",
+          seq: 10,
+          prunedBefore: 6,
+          reset: true,
+          ops: [],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify(snap), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    await openCollaborativePage("A", "page");
+
+    const sub = { scope: "A", pageId: "page", epoch: "e1", baseSeq: 3, ops: [{ type: "text" as const, field: key, ops: [{ insert: "Local" }] }] };
+    const restored = await restoreJournalPageBatches([{ requestId: "req-old", pageOps: [sub] }]);
+
+    expect(restored.size).toBe(0);
+    expect(readSessionField("page", key)).toEqual(runs("Remote"));
   });
 });

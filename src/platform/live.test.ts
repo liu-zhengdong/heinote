@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({
   bindPendingRequest: vi.fn(),
   preparePendingSubmissions: vi.fn(),
   rebasePendingPageBatch: vi.fn(),
+  restoreJournalPageBatches: vi.fn(),
   restoreJournalPageOps: vi.fn(),
   refreshCollaborativePage: vi.fn(),
   submitUndo: null as null | ((change: LocalPageChange) => Promise<unknown>),
@@ -40,6 +41,7 @@ vi.mock("../collaboration/client", () => ({
   rebasePendingPageBatch: hooks.rebasePendingPageBatch,
   recordLocalTextEdit: hooks.recordLocalTextEdit,
   refreshCollaborativePage: hooks.refreshCollaborativePage,
+  restoreJournalPageBatches: hooks.restoreJournalPageBatches,
   restoreJournalPageOps: hooks.restoreJournalPageOps,
   subscribeSpaceDelta: () => () => {},
 }));
@@ -127,6 +129,16 @@ beforeEach(async () => {
   hooks.preparePendingSubmissions.mockReturnValue(null);
   hooks.rebasePendingPageBatch.mockResolvedValue(null);
   hooks.restoreJournalPageOps.mockReturnValue(null);
+  hooks.restoreJournalPageBatches.mockImplementation(async (batches: ReadonlyArray<{ requestId: string; pageOps: PageOpSubmission[] }>) => {
+    const out = new Map<PageOpSubmission, LocalPageChange>();
+    for (const batch of batches) {
+      for (const sub of batch.pageOps) {
+        const change = hooks.restoreJournalPageOps(sub);
+        if (change) out.set(sub, change);
+      }
+    }
+    return out;
+  });
   hooks.refreshCollaborativePage.mockResolvedValue(undefined);
   storage = new Map();
   sent = [];
@@ -503,6 +515,70 @@ describe("saved transport batches, account isolation, and UC-37 recovery", () =>
     expect(await pending).toBe("accepted");
     expect(remove).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("refreshes unsent restored pageOps batches against prior ACKs without touching dispatched batches", async () => {
+    const sub1 = textSub("A", "first", "e1", 3);
+    const sub2 = textSub("A", "second", "e1", 3);
+    const sub3 = textSub("A", "third", "e1", 3);
+    storage.set("notes:pending:account-one", JSON.stringify([
+      { requestId: "req-1", writes: [], pageOps: [sub1], protocol: 2 },
+      { requestId: "req-2", writes: [], pageOps: [sub2], protocol: 2, unsent: true },
+      { requestId: "req-3", writes: [], pageOps: [sub3], protocol: 2, unsent: true },
+    ]));
+
+    const change1 = textChange("A", "first", { external: true, epoch: "e1", baseSeq: 3 });
+    const change2 = textChange("A", "second", { external: true, epoch: "e1", baseSeq: 3 });
+    const change3 = textChange("A", "third", { external: true, epoch: "e1", baseSeq: 3 });
+    hooks.restoreJournalPageBatches.mockImplementationOnce(async (batches) => new Map([
+      [batches[0].pageOps[0], change1],
+      [batches[1].pageOps[0], change2],
+      [batches[2].pageOps[0], change3],
+    ]));
+
+    let seq = 4;
+    hooks.preparePendingSubmissions.mockImplementation((changes: readonly LocalPageChange[]) => changes.map((c) => ({
+      scope: c.scope,
+      pageId: c.pageId,
+      epoch: c.epoch,
+      baseSeq: seq,
+      ops: c.ops,
+    })));
+    hooks.acknowledgePageBatch.mockImplementation(async () => {
+      seq += 1;
+    });
+
+    await live.restoreSavedWrites();
+
+    expect(sent.map(({ batch }) => ({
+      id: batch.requestId,
+      baseSeq: batch.pageOps[0]?.baseSeq,
+      hasUnsent: "unsent" in batch,
+    }))).toEqual([
+      { id: "req-1", baseSeq: 3, hasUnsent: false },
+      { id: "req-2", baseSeq: 5, hasUnsent: false },
+      { id: "req-3", baseSeq: 6, hasUnsent: false },
+    ]);
+    expect(hooks.preparePendingSubmissions).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(storage.get("notes:pending:account-one")!)).toEqual([]);
+  });
+
+  it("drops an unsent restored pageOps-only batch without POSTing when preparePendingSubmissions returns empty", async () => {
+    const sub = textSub("A", "noop", "e1", 3);
+    storage.set("notes:pending:account-one", JSON.stringify([
+      { requestId: "req-noop", writes: [], pageOps: [sub], protocol: 2, unsent: true },
+    ]));
+    const change = textChange("A", "noop", { external: true, epoch: "e1", baseSeq: 3 });
+    hooks.restoreJournalPageBatches.mockImplementationOnce(async (batches) => new Map([
+      [batches[0].pageOps[0], change],
+    ]));
+    hooks.preparePendingSubmissions.mockReturnValueOnce([]);
+
+    await live.restoreSavedWrites();
+
+    expect(sent).toHaveLength(0);
+    expect(hooks.failPageBatch).toHaveBeenCalledWith([change]);
+    expect(JSON.parse(storage.get("notes:pending:account-one")!)).toEqual([]);
   });
 });
 
