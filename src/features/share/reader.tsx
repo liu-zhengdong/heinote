@@ -26,6 +26,10 @@ export interface ReaderContext {
   unresolvedPageLabel: string;
   /** Optional click handler for opening an image in the full-size viewer. */
   onImageClick?(file: StoredFile): void;
+  /** Load media eagerly (e.g. offscreen image capture without IntersectionObserver). */
+  eagerMedia?: boolean;
+  /** Called when an async diagram or image finishes rendering or fails. */
+  onMediaReady?: () => void;
 }
 
 const COLORS = new Set(["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]);
@@ -65,12 +69,14 @@ export function ReaderInline({ content, context }: { content: InlineContent; con
         className={`public-reader__image${clickable ? " is-clickable" : ""}`}
         src={context.fileHref(mention.file)}
         alt={mention.file.name}
-        loading="lazy"
+        loading={context.eagerMedia ? "eager" : "lazy"}
         width={mention.width ?? mention.file.width}
         height={mention.width ? undefined : mention.file.height}
         style={{ maxWidth: "100%", height: "auto" }}
         tabIndex={clickable ? 0 : undefined}
         role={clickable ? "button" : undefined}
+        onLoad={context.onMediaReady}
+        onError={context.onMediaReady}
         onClick={clickable ? () => context.onImageClick!(mention.file) : undefined}
         onKeyDown={clickable ? (event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -132,7 +138,9 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
       /* A Mermaid block reads as its diagram here, the source under it —
          same shape the editor's read-only view has. */
       return <>
-        {codeLanguage(block.language).id === "mermaid" ? <MermaidDiagram text={source} /> : null}
+        {codeLanguage(block.language).id === "mermaid"
+          ? <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />
+          : null}
         <ReaderCode source={source} language={block.language} />
       </>;
     }
@@ -201,7 +209,15 @@ export function ReaderBlocks({ tree, parentId = null, context, ancestors = new S
 export function ReaderPageIcon({ page, context, size = 16 }: { page: NotePage; context: ReaderContext; size?: number }) {
   const icon = pageIcon(page);
   if (icon?.kind === "image") {
-    return <img className="public-reader__page-icon" src={context.fileHref({ ...icon.file, path: icon.file.preview ?? icon.file.path })} alt="" width={size} height={size} />;
+    return <img
+      className="public-reader__page-icon"
+      src={context.fileHref({ ...icon.file, path: icon.file.preview ?? icon.file.path })}
+      alt=""
+      width={size}
+      height={size}
+      onLoad={context.onMediaReady}
+      onError={context.onMediaReady}
+    />;
   }
   if (icon?.kind === "emoji") return <span aria-hidden="true">{icon.emoji}</span>;
   return <FileText size={size} aria-hidden="true" />;

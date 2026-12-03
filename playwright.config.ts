@@ -47,6 +47,7 @@ const FUNCTIONAL_SPECS = [
   "block-format-shortcuts-browser.test.ts",
   "save-shortcut-browser.test.ts",
   "export-browser.test.ts",
+  "share-image-browser.test.ts",
   "table-scroll-edges-browser.test.ts",
   "embed-browser.test.ts",
   "mcp-oauth-browser.test.ts",

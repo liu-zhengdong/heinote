@@ -1,4 +1,4 @@
-import { FileDown, FileText, FileCode, Table } from "lucide-react";
+import { FileDown, FileText, FileCode, Image as ImageIcon, Table } from "lucide-react";
 import { useId, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
@@ -14,29 +14,56 @@ import "./export.css";
 /* The "Export…" dialog behind the page's ··· menu: pick a format (and a
    view for a database), confirm, and the file downloads. */
 
-const FORMATS: { id: ExportFormat; label: string; hint: string; icon: typeof FileText }[] = [
+type DialogFormat = ExportFormat | "png";
+interface DialogFormatOption {
+  id: DialogFormat;
+  label: string;
+  hint: string;
+  icon: typeof FileText;
+}
+
+const FORMATS: DialogFormatOption[] = [
   { id: "markdown", label: "Markdown", hint: "纯文本笔记，子页面与附件随 zip 打包", icon: FileText },
   { id: "html", label: "HTML", hint: "只读网页文件，可直接在浏览器打开", icon: FileCode },
 ];
 
-const DATABASE_FORMATS: typeof FORMATS = [
+const SHARE_IMAGE_OPTION: DialogFormatOption = {
+  id: "png",
+  label: "分享图片（PNG）",
+  hint: "适合手机、电脑与小红书的长图或 3:4 分页组图",
+  icon: ImageIcon,
+};
+
+const DATABASE_FORMATS: DialogFormatOption[] = [
   { id: "csv", label: "CSV", hint: "按当前视图导出行，Excel 直接打开", icon: Table },
   { id: "markdown", label: "Markdown", hint: "表格说明加行页面正文，打包 zip", icon: FileText },
   { id: "html", label: "HTML", hint: "只读表格与行页面，打包 zip", icon: FileCode },
 ];
 
-export function ExportDialog({ page, onClose }: { page: NotePage; onClose(): void }) {
+export function ExportDialog({
+  page,
+  onOpenShareImage,
+  onClose,
+}: {
+  page: NotePage;
+  onOpenShareImage?: () => void;
+  onClose(): void;
+}) {
   const { document, platform, preferences } = useWorkspace();
   const { toast } = useUi();
   const isDatabase = page.kind === "database" && Boolean(page.database);
-  const formats = isDatabase ? DATABASE_FORMATS : FORMATS;
-  const [format, setFormat] = useState<ExportFormat>(formats[0].id);
+  const formats = isDatabase ? DATABASE_FORMATS : (onOpenShareImage ? [...FORMATS, SHARE_IMAGE_OPTION] : FORMATS);
+  const [format, setFormat] = useState<DialogFormat>(formats[0].id);
   const views = isDatabase ? page.database!.views : [];
   const [viewId, setViewId] = useState<string>(() => isDatabase ? activeView(page.database!, preferences.database_views[page.id]).id : "");
   const [busy, setBusy] = useState(false);
   const viewSelectId = useId();
 
   const run = async () => {
+    if (format === "png") {
+      onOpenShareImage?.();
+      return;
+    }
     if (busy || !platform) return;
     const pages = document?.state.pages;
     if (!pages) { toast("工作区还没准备好，稍后再试。", "error"); return; }
@@ -95,7 +122,8 @@ export function ExportDialog({ page, onClose }: { page: NotePage; onClose(): voi
       <div className="export-dialog__actions">
         <button type="button" className="btn btn--outline" onClick={onClose} disabled={busy}>取消</button>
         <button type="button" className="btn" onClick={() => void run()} disabled={busy}>
-          <FileDown size={16} aria-hidden="true" /> {busy ? "导出中…" : "导出"}
+          {format === "png" ? <ImageIcon size={16} aria-hidden="true" /> : <FileDown size={16} aria-hidden="true" />}
+          {format === "png" ? "预览并导出" : busy ? "导出中…" : "导出"}
         </button>
       </div>
     </Modal>

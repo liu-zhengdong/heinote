@@ -8,6 +8,7 @@ import {
   FileDown,
   FileText,
   FolderInput,
+  Image as ImageIcon,
   Link,
   Maximize2,
   Minimize2,
@@ -101,7 +102,7 @@ export function PageActions({
     ensureAllSpaces,
   } = useWorkspace();
   const fullWidth = isPageFullWidth(page, preferences.default_full_width);
-  const { toast, sharePageId, requestShare, closeShare, closePeek } = useUi();
+  const { toast, sharePageId, requestShare, closeShare, openShareImage, closePeek } = useUi();
   const mobile = useFold();
   const [moreAnchor, setMoreAnchor] = useState<AnchorRect | null>(null);
   const [moveAnchor, setMoveAnchor] = useState<AnchorRect | null>(null);
@@ -385,6 +386,9 @@ export function PageActions({
           {onHistory ? (
             <MenuItem icon={<Clock3 size={16} />} label="Page history" onSelect={() => { setMoreAnchor(null); onHistory(); }} />
           ) : null}
+          {page.kind === "document" ? (
+            <MenuItem icon={<ImageIcon size={16} />} label="生成分享图…" onSelect={() => { setMoreAnchor(null); openShareImage(page.id); }} />
+          ) : null}
           {page.kind !== "app" ? (
             <MenuItem icon={<FileDown size={16} />} label="导出…" onSelect={() => { setMoreAnchor(null); setExportOpen(true); }} />
           ) : null}
@@ -475,7 +479,15 @@ export function PageActions({
         />
       ) : null}
 
-      {exportOpen ? <Suspense fallback={null}><ExportDialog page={page} onClose={() => setExportOpen(false)} /></Suspense> : null}
+      {exportOpen ? (
+        <Suspense fallback={null}>
+          <ExportDialog
+            page={page}
+            onOpenShareImage={page.kind === "document" ? () => { setExportOpen(false); openShareImage(page.id); } : undefined}
+            onClose={() => setExportOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       <ConvertDatabaseToPageModal
         database={convertDbOpen ? page : null}
         rowCount={databaseRowCount}

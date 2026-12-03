@@ -42,15 +42,25 @@ function peleModule(): Promise<PeleLazy | null> {
    not as competing text. Pele derives every other size from this one. */
 const OPTIONS = { links: false, images: false, zoom: false, fontSize: 14 } as const;
 
-export const MermaidDiagram = memo(function MermaidDiagram({ text }: { text: string }) {
+export const MermaidDiagram = memo(function MermaidDiagram({
+  text,
+  eager = false,
+  onRendered,
+}: {
+  text: string;
+  eager?: boolean;
+  onRendered?: () => void;
+}) {
   const region = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const mounted = useRef<PeleMounted | null>(null);
   const engine = useRef<PeleLazy | null>(null);
   const latest = useRef(text);
   latest.current = text;
+  const onRenderedRef = useRef(onRendered);
+  onRenderedRef.current = onRendered;
   const [down, setDown] = useState(false);
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+  const [visible, setVisible] = useState(() => eager || typeof IntersectionObserver === "undefined");
 
   /* Off-screen Mermaid blocks wait until they approach the viewport before
      loading Pele and laying out SVG, avoiding main-thread work for diagrams
@@ -95,7 +105,12 @@ export const MermaidDiagram = memo(function MermaidDiagram({ text }: { text: str
     // text over a newer one when type changes interleave. A parse failure
     // or a thrown detect lands in the mount's own error layer — nothing
     // here may escape into React.
-    const go = () => { try { mounted.current?.update(latest.current); } catch { /* the mount's layer shows it */ } };
+    const go = () => {
+      try {
+        mounted.current?.update(latest.current);
+        onRenderedRef.current?.();
+      } catch { /* the mount's layer shows it */ }
+    };
     let type: string | null = null;
     try { type = module.detectType(value); } catch { /* undetectable */ }
     let current: string | null = null;
@@ -115,7 +130,10 @@ export const MermaidDiagram = memo(function MermaidDiagram({ text }: { text: str
     let alive = true;
     void peleModule().then((module) => {
       if (!module) {
-        if (alive) setDown(true);
+        if (alive) {
+          setDown(true);
+          onRenderedRef.current?.();
+        }
         return;
       }
       engine.current = module;
@@ -128,6 +146,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({ text }: { text: str
       }
       mounted.current = diagram;
       push(latest.current);
+      onRenderedRef.current?.();
     });
     return () => {
       alive = false;

@@ -71,6 +71,11 @@ export interface UiContextValue {
   sharePageId: string | null;
   requestShare(pageId: string): void;
   closeShare(): void;
+  /** Document page whose share-image studio is open, or null. Lives at app level
+   *  so viewport changes across the 560px breakpoint do not unmount it inside TopBar. */
+  shareImagePageId: string | null;
+  openShareImage(pageId: string): void;
+  closeShareImage(): void;
   /** The page open in the side peek, Notion's — a database row opened beside
    *  the page it is in, or a link followed (a block is a page) — or null. One
    *  at a time, for the window. */
@@ -133,6 +138,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [quickFindOpen, setQuickFindOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sharePageId, setSharePageId] = useState<string | null>(null);
+  const [shareImagePageId, setShareImagePageId] = useState<string | null>(null);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
@@ -164,14 +170,14 @@ export function UiProvider({ children }: { children: ReactNode }) {
       root.style.setProperty("--mobile-bottom-offset", "calc(var(--vv-keyboard, 0px) + 56px)");
       return;
     }
-    const overlayActive = drawerOpen || quickFindOpen || Boolean(peekPageId) || historyOpen || Boolean(sharePageId) || adminOpen || accountSettingsOpen;
+    const overlayActive = drawerOpen || quickFindOpen || Boolean(peekPageId) || historyOpen || Boolean(sharePageId) || Boolean(shareImagePageId) || adminOpen || accountSettingsOpen;
     root.style.setProperty(
       "--mobile-bottom-offset",
       overlayActive
         ? "calc(max(12px, env(safe-area-inset-bottom, 0px)) + 16px)"
         : "calc(max(12px, env(safe-area-inset-bottom, 0px)) + 68px)",
     );
-  }, [accountSettingsOpen, adminOpen, drawerOpen, historyOpen, mobile, mobileEditing, peekPageId, quickFindOpen, sharePageId]);
+  }, [accountSettingsOpen, adminOpen, drawerOpen, historyOpen, mobile, mobileEditing, peekPageId, quickFindOpen, shareImagePageId, sharePageId]);
 
   const toast = useCallback((message: string, tone: ToastTone = "info", options?: ToastOptions) => {
     setToasts((current) => [...current.slice(-2), { id: createId("toast"), message, tone, ...(options?.action ? { action: options.action } : {}) }]);
@@ -183,6 +189,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
 
   const requestShare = useCallback((pageId: string) => setSharePageId(pageId), []);
   const closeShare = useCallback(() => setSharePageId(null), []);
+  const openShareImage = useCallback((pageId: string) => setShareImagePageId(pageId), []);
+  const closeShareImage = useCallback(() => setShareImagePageId(null), []);
   const openPeek = useCallback((pageId: string) => setPeekPageId(pageId), []);
   const closePeek = useCallback(() => setPeekPageId(null), []);
   const openAccountSettings = useCallback((notice: GithubResult | null = null) => {
@@ -277,6 +285,9 @@ export function UiProvider({ children }: { children: ReactNode }) {
       sharePageId,
       requestShare,
       closeShare,
+      shareImagePageId,
+      openShareImage,
+      closeShareImage,
       peekPageId,
       openPeek,
       closePeek,
@@ -297,7 +308,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
+    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
   );
 
   return (
