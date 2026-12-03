@@ -847,3 +847,76 @@ test("UC-60 AC-05: real-time collaborator carets push over WebSocket without HTT
   expect(pair.ownerWire.received.some((message) => message.type === "presence")).toBe(true);
   expect(httpPresenceRequests).toEqual([]);
 });
+
+test("reloading mid-flight with queued undo/redo reconciles baseSeq without 400 or duplicated text", async ({ app }) => {
+  const pair = await app.pair("");
+  const pendingKey = `notes:pending:${pair.ownerId}`;
+
+  let releaseHeld!: () => void;
+  const heldDone = new Promise<void>((resolve) => { releaseHeld = resolve; });
+  let committedResolve!: () => void;
+  const b1Committed = new Promise<void>((resolve) => { committedResolve = resolve; });
+  let intercepted = false;
+  let heldRoute: Route | null = null;
+
+  const handler = async (route: Route) => {
+    const reqBody = route.request().postDataJSON();
+    const isPaste = !intercepted
+      && Array.isArray(reqBody?.pageOps)
+      && reqBody.pageOps.some(
+        (sub: Json) => sub.pageId === pair.pageId && JSON.stringify(sub.ops).includes("Web body text"),
+      );
+    if (!isPaste) {
+      await route.continue();
+      return;
+    }
+    intercepted = true;
+    heldRoute = route;
+    await route.fetch();
+    committedResolve();
+    await heldDone;
+  };
+  await pair.owner.route(batchPattern, handler);
+
+  const editor = body(pair);
+  await editor.click();
+  await editor.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Web body text");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(editor).toHaveText("Web body text");
+  await b1Committed;
+
+  // Queue undo and redo behind the still-in-flight paste response so journal holds B1 + unsent B2, B3.
+  await pair.owner.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveText("");
+  await expect.poll(async () => (await storedEntries(pair.owner, pendingKey)).length).toBe(2);
+
+  await pair.owner.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(editor).toHaveText("Web body text");
+  await expect.poll(async () => (await storedEntries(pair.owner, pendingKey)).length).toBe(3);
+
+  const beforeReload = await storedEntries(pair.owner, pendingKey);
+  expect(beforeReload.map((entry) => entry.unsent ?? false)).toEqual([false, true, true]);
+
+  const badBatchStatuses: number[] = [];
+  pair.owner.on("response", (response) => {
+    if (response.url().includes("/api/records/batch") && response.status() >= 400) {
+      badBatchStatuses.push(response.status());
+    }
+  });
+
+  await pair.owner.unroute(batchPattern, handler);
+  const reloadPromise = pair.owner.reload();
+  if (heldRoute) await (heldRoute as Route).abort("aborted").catch(() => undefined);
+  releaseHeld();
+  await reloadPromise;
+
+  await expect(pair.owner.getByRole("status", { name: "All changes saved", exact: true })).toHaveCount(1);
+  await expect.poll(() => storedEntries(pair.owner, pendingKey)).toEqual([]);
+  await expect(body(pair)).toHaveText("Web body text");
+  await persisted(pair, "Web body text");
+  expect(badBatchStatuses).toEqual([]);
+  await expectNoDraft(pair);
+});
