@@ -10,10 +10,14 @@ import {
   deleteRow,
   expandRectForSpans,
   fitColumnWidths,
+  fitTableColumns,
+  hasSqueezedColumns,
   insertRow,
   isPhantom,
+  measureTableColumns,
   mergeCells,
   newSimpleTable,
+  resolvedTableWidths,
   setAligns,
   setColors,
   splitCells,
@@ -378,5 +382,88 @@ describe("cell alignment", () => {
     const done = after(applyTableWrites(table, []), writes);
     expect(alignOf(done, 0, 0)).toEqual({ h: "right" });
     expect(done.aligns[`${done.rows[1].id}:${done.columns[1].id}`]).toBeUndefined();
+  });
+});
+
+describe("wide table sizing & auto-fit", () => {
+  const paiRows: InlineContent[][] = [
+    [
+      text("模型 / 策略"),
+      text("实际思考强度"),
+      text("PAI"),
+      text("R（成对可靠性）"),
+      text("E（探索效率）"),
+      text("T（思考选择性）"),
+      text("通过率"),
+      text("无关文件误读率"),
+      text("常规 / 偏差均值思考"),
+      text("T_wake 唤醒对数"),
+    ],
+    [
+      [{ text: "oracle_prior_guided", marks: { code: true } }, { text: "（参考上界）" }],
+      text("—"),
+      text("99.65"),
+      text("1.0000"),
+      text("0.9896"),
+      text("1.0000"),
+      text("24/24"),
+      text("7.3%"),
+      text("0.0 / 51.6 tok"),
+      text("10/10"),
+    ],
+    [
+      text("devin/swe-2-1"),
+      text("medium（网关默认）"),
+      text("79.31"),
+      text("1.0000"),
+      text("0.5962"),
+      text("0.8367"),
+      text("24/24"),
+      text("12.0%"),
+      text("52.0 / 88.4 tok"),
+      text("7/10"),
+    ],
+    [
+      text("xiaohei-4B (b17)"),
+      text("默认全开（<think><=2048）"),
+      text("18.35"),
+      text("0.2236"),
+      text("0.1058"),
+      text("0.2613"),
+      text("6/24"),
+      text("10.0%"),
+      text("187.4 / 281.3 tok"),
+      text("2/10"),
+    ],
+  ];
+
+  it("keeps wide multi-column tables readable instead of crushing every column into 48px strips", () => {
+    const metrics = measureTableColumns(paiRows, 10, { headerRow: true });
+    expect(metrics.every((m) => m.minWidth >= 64)).toBe(true);
+    const widths = fitColumnWidths(paiRows, 10, { headerRow: true });
+    const total = widths.reduce((sum, w) => sum + w, 0);
+    expect(total).toBeGreaterThan(TABLE_PAGE_WIDTH);
+    // Multi-run first column `oracle_prior_guided（参考上界）` dominates short `PAI` & `通过率` columns.
+    expect(widths[0]).toBeGreaterThan(widths[2]! + 80);
+    expect(widths[6]).toBeGreaterThanOrEqual(72);
+    expect(widths[8]).toBeGreaterThan(widths[6]!);
+  });
+
+  it("detects historically squeezed wide tables and fits them via fitTableColumns / resolvedTableWidths", () => {
+    const crushed = tableFromCells(paiRows, ids, {
+      headerRow: true,
+      widths: Array(10).fill(70),
+    });
+    const grid = tableGrid(crushed);
+    expect(hasSqueezedColumns(grid)).toBe(true);
+
+    const resolved = resolvedTableWidths(grid);
+    expect(resolved[0]).toBeGreaterThan(150);
+
+    const write = fitTableColumns(grid);
+    expect(write).not.toBeNull();
+    const fitted = after(crushed, [write!]);
+    expect(hasSqueezedColumns(fitted)).toBe(false);
+    expect(fitTableColumns(fitted)).toBeNull();
   });
 });

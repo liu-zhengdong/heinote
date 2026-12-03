@@ -55,9 +55,12 @@ const EXPORT_CSS = `
   .public-reader__todo.is-checked > span:last-child { color: rgba(55, 53, 47, 0.65); text-decoration: line-through; }
   .public-reader__file { display: inline-flex; align-items: center; gap: 7px; }
   .public-reader__table { max-width: 100%; overflow-x: auto; margin: 12px 0; white-space: normal; }
-  .public-reader__table table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.6; }
-  .public-reader__table :is(th, td) { min-width: 100px; padding: 8px 10px; border: 1px solid rgba(55, 53, 47, 0.16); text-align: left; vertical-align: top; white-space: pre-wrap; }
+  .public-reader__table table { width: max-content; min-width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+  .public-reader__table :is(th, td) { padding: 8px 10px; border: 1px solid rgba(55, 53, 47, 0.16); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: break-word; }
   .public-reader__table th { background: rgba(55, 53, 47, 0.04); font-weight: 600; }
+  .public-reader__table code { background: rgba(55, 53, 47, 0.06); color: inherit; }
+  .public-reader__table[data-sticky-first="true"] tr > :first-child { position: sticky; left: 0; z-index: 1; background-color: #ffffff; box-shadow: inset -1px 0 0 rgba(55, 53, 47, 0.16); }
+  .public-reader__table[data-sticky-first="true"] tr > th:first-child { background-color: #ffffff; background-image: linear-gradient(rgba(55, 53, 47, 0.04), rgba(55, 53, 47, 0.04)); }
   @media (max-width: 520px) {
     .public-reader__content { padding: 24px 20px; line-height: 1.7; }
     .public-reader__content h1 { margin-bottom: 16px; font-size: 26px; line-height: 1.3; }

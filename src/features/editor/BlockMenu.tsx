@@ -1,4 +1,4 @@
-import { ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, Palette, Replace, Rows3, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, Palette, Replace, Rows3, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
@@ -33,6 +33,7 @@ export function BlockMenu({
   onDownload,
   onTurnIntoDatabase,
   onTableHeader,
+  onTableFit,
   onTurnIntoLink,
 }: {
   anchor: AnchorRect;
@@ -55,6 +56,8 @@ export function BlockMenu({
   onTurnIntoDatabase?(): void;
   /** A table's header row or column switched, as Notion's table menu does. */
   onTableHeader?(block: Block, which: "header_row" | "header_column"): void;
+  /** Fits a table's columns to its content without crushing wide tables. */
+  onTableFit?(block: Block): void;
   /** A card back to the line it came from: its address, linked. */
   onTurnIntoLink?(): void;
 }) {
@@ -98,6 +101,7 @@ export function BlockMenu({
             <>
               <MenuItem icon={<Rows3 size={16} />} label="Header row" selected={headers.header_row} onSelect={() => { onClose(); onTableHeader(table, "header_row"); }} />
               <MenuItem icon={<Columns3 size={16} />} label="Header column" selected={headers.header_column} onSelect={() => { onClose(); onTableHeader(table, "header_column"); }} />
+              {onTableFit ? <MenuItem icon={<ArrowLeftRight size={16} />} label="Auto-fit columns" onSelect={() => { onClose(); onTableFit(table); }} /> : null}
               <MenuDivider />
             </>
           ) : null}

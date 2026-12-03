@@ -328,3 +328,91 @@ test("a row added inside a merge stretches it; deleting its anchor row lets it g
   await expect(table.locator("td[rowspan]")).toHaveCount(0);
   await expect(table.locator("td[colspan]")).toHaveCount(0);
 });
+
+test("ITEM-75: 宽表格桌面破框、首列实底冻结、滚动边线与一键适配列宽", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { table, cell } = await makeTable(page, "wide_table_ux");
+  const stbl = page.locator(".stbl").first();
+
+  const tsv = [
+    ["模型 / 策略", "实际思考强度", "PAI", "R（成对可靠性）", "E（探索效率）", "T（思考选择性）", "通过率", "无关文件误读率", "常规 / 偏差均值思考", "T_wake 唤醒对数"].join("\t"),
+    ["oracle_prior_guided（参考上界）", "—", "99.65", "1.0000", "0.9896", "1.0000", "24/24", "7.3%", "0.0 / 51.6 tok", "10/10"].join("\t"),
+    ["deepseek-flash", "high（显式指定）", "45.80", "1.0000", "0.2759", "0.3482", "24/24", "55.6%", "263.9 / 369.8 tok", "5/10"].join("\t"),
+  ].join("\n");
+
+  await cell(0, 0).click();
+  await page.evaluate((payload) => {
+    const active = document.activeElement as HTMLElement | null;
+    const dt = new DataTransfer();
+    dt.setData("text/plain", payload);
+    active?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, tsv);
+
+  await expect(table.locator("tr").first().locator("td")).toHaveCount(10);
+
+  // Enable header row + auto-fit columns
+  await cell(0, 0).hover();
+  await page.getByRole("button", { name: "Row 1 options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Header row", exact: true }).click();
+
+  await cell(0, 0).hover();
+  await page.getByRole("button", { name: "Column 1 options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Auto-fit columns", exact: true }).click();
+
+  // Expect readable first column and desktop wide breakout beyond 708px column
+  await expect(stbl).toHaveAttribute("data-wide", "true");
+  const stblBox = await stbl.boundingBox();
+  expect(stblBox).not.toBeNull();
+  expect(stblBox!.width).toBeGreaterThan(760);
+
+  // Wait for overflowing state (narrow window clears breakout & triggers sticky col 0)
+  await page.setViewportSize({ width: 920, height: 800 });
+  await expect(stbl).not.toHaveAttribute("data-wide", "true");
+  await expect(stbl).toHaveAttribute("data-overflowing", "true");
+  await expect(stbl).toHaveAttribute("data-sticky-first", "true");
+
+  const stickyCell = table.locator("td[data-row-index='0'][data-column-index='0']");
+  const scrolledCell = table.locator("td[data-row-index='0'][data-column-index='2']");
+  await expect(stickyCell).toHaveAttribute("data-sticky-col", "true");
+  const stickyBg = await stickyCell.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(stickyBg).not.toBe("rgba(0, 0, 0, 0)");
+
+  const beforeX = (await stickyCell.boundingBox())!.x;
+  const beforeCol2X = (await scrolledCell.boundingBox())!.x;
+  await stbl.locator(".stbl__scroll").evaluate((el) => {
+    el.scrollLeft = 180;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await expect.poll(async () => Number(await stbl.locator(".stbl__scroll").evaluate((el) => getComputedStyle(el).getPropertyValue("--name-edge")))).toBeGreaterThan(0.5);
+  const afterX = (await stickyCell.boundingBox())!.x;
+  const afterCol2X = (await scrolledCell.boundingBox())!.x;
+  expect(Math.abs(afterX - beforeX)).toBeLessThan(20);
+  expect(beforeCol2X - afterCol2X).toBeGreaterThan(100);
+
+  // Shrink col 0 manually to verify "Auto-fit columns" rescues squeezed columns and Undo reverts it
+  await stbl.locator(".stbl__scroll").evaluate((el) => {
+    el.scrollLeft = 0;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(stbl).toHaveAttribute("data-wide", "true");
+  const resizeHandle = stbl.locator(".stbl__resize").first();
+  const rhBox = await resizeHandle.boundingBox();
+  expect(rhBox).not.toBeNull();
+  await page.mouse.move(rhBox!.x + rhBox!.width / 2, rhBox!.y + rhBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rhBox!.x - 190, rhBox!.y + rhBox!.height / 2, { steps: 6 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await stickyCell.boundingBox())!.width).toBeLessThan(120);
+
+  const rescueBtn = stbl.getByRole("button", { name: "Auto-fit columns", exact: true });
+  await stbl.hover();
+  await expect(rescueBtn).toBeVisible();
+  await rescueBtn.click();
+
+  await expect.poll(async () => (await stickyCell.boundingBox())!.width).toBeGreaterThan(150);
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+z`);
+  await expect.poll(async () => (await stickyCell.boundingBox())!.width).toBeLessThan(120);
+});

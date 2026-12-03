@@ -1,4 +1,4 @@
-import { AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignLeft, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Baseline, ChevronDown, Combine, Copy, Eraser, GripHorizontal, GripVertical, Plus, Rows3, Columns3, Trash2, Ungroup } from "lucide-react";
+import { AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignLeft, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Baseline, ChevronDown, Combine, Copy, Eraser, GripHorizontal, GripVertical, Plus, Rows3, Columns3, Trash2, Ungroup } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -30,6 +30,8 @@ import {
   duplicateColumn,
   duplicateRow,
   expandRectForSpans,
+  fitTableColumns,
+  hasSqueezedColumns,
   insertColumn,
   insertRow,
   isPhantom,
@@ -39,6 +41,7 @@ import {
   moveColumn,
   moveRow,
   pasteCells,
+  resolvedTableWidths,
   setAligns,
   setColumnWidth,
   spanAnchorAt,
@@ -47,6 +50,7 @@ import {
   spansInRect,
   splitCells,
   TABLE_COLUMN_WIDTH,
+  TABLE_PAGE_WIDTH,
   type CellAlign,
   type CellColor,
   tableCells,
@@ -61,6 +65,7 @@ import type { Block, ContentColor, InlineContent } from "../../core/types";
 import { cellField } from "../../collaboration/protocol";
 import { blockRecordId } from "../../platform/record-ids";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { tableEdges } from "../database/table-edges";
 import { CELL_GRAMMAR, RichField } from "./RichField";
 import { focusRange, caretOnFirstLine, caretOnLastLine, caretOffset, placeCaretNear, selectionOffsets } from "./selection";
 import { gridFromClipboard, type ReadGrid } from "./table-clipboard";
@@ -244,7 +249,11 @@ export const SimpleTable = memo(function SimpleTable({
   const surfaceId = useId();
   const { undo, redo, canUndo, canRedo } = useWorkspace();
   const grid = useMemo(() => tableGrid(block.table), [block.table]);
+  const stblRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const [scrollClientWidth, setScrollClientWidth] = useState(0);
+  const [breakout, setBreakout] = useState<{ width: number; outset: number } | null>(null);
   const cells = useRef(new Map<string, HTMLElement>());
   const [range, setRange] = useState<CellRange | null>(null);
   const [focusedCell, setFocusedCell] = useState<CellAt | null>(null);
@@ -941,9 +950,99 @@ export const SimpleTable = memo(function SimpleTable({
     window.addEventListener("keydown", key, true);
   };
 
-  const widths = grid.columns.map((column) => (sizing?.columnId === column.id ? sizing.width : widthOf(column.width)));
+  const resolvedWidths = useMemo(() => (readOnly ? resolvedTableWidths(grid) : null), [grid, readOnly]);
+  const widths = grid.columns.map((column, index) => (
+    sizing?.columnId === column.id
+      ? sizing.width
+      : (resolvedWidths ? resolvedWidths[index] : widthOf(column.width))
+  ));
+  const widthById = new Map(grid.columns.map((column, index) => [column.id, widths[index]]));
   const lefts = widths.reduce<number[]>((edges, width, index) => [...edges, (edges[index] ?? 0) + width], [0]);
   const total = lefts.at(-1) ?? 0;
+
+  const squeezed = useMemo(() => !readOnly && hasSqueezedColumns(grid), [grid, readOnly]);
+  const canAutoFit = useMemo(() => !readOnly && fitTableColumns(grid) !== null, [grid, readOnly]);
+  const col0Id = grid.columns[0]?.id;
+  const hasCol0HorizontalSpan = Boolean(col0Id && grid.spans.some((span) => span.column === col0Id && span.columns > 1));
+  const isOverflowing = scrollClientWidth > 0 ? total > scrollClientWidth + 2 : total > TABLE_PAGE_WIDTH;
+  const stickyFirst = isOverflowing
+    && grid.columns.length >= 4
+    && !hasCol0HorizontalSpan
+    && (!scrollClientWidth || (widths[0] ?? 0) <= scrollClientWidth * 0.48);
+
+  useLayoutEffect(() => {
+    const stblEl = stblRef.current;
+    const scrollEl = scrollRef.current;
+    if (!stblEl || !scrollEl) return;
+
+    const stopEdges = tableEdges(scrollEl);
+    const blockContentEl = stblEl.closest<HTMLElement>(".block__content");
+
+    const updateScrollFade = () => {
+      const maxScroll = scrollEl.scrollWidth - scrollEl.clientWidth;
+      const fade = maxScroll > 2 ? Math.max(0, Math.min(1, (maxScroll - scrollEl.scrollLeft) / 24)) : 0;
+      stblEl.style.setProperty("--stbl-fade", String(Number(fade.toFixed(3))));
+    };
+
+    const updateLayout = () => {
+      updateScrollFade();
+      const nextScrollW = scrollEl.clientWidth;
+      if (nextScrollW > 0) setScrollClientWidth((prev) => (prev === nextScrollW ? prev : nextScrollW));
+
+      const docEl = stblEl.closest<HTMLElement>(".doc");
+      const innerEl = stblEl.closest<HTMLElement>(".doc__inner");
+      const blockEl = stblEl.closest<HTMLElement>(".block");
+      const nestedIndent = blockEl ? parseFloat(getComputedStyle(blockEl).marginLeft) > 1 : false;
+      const canBreakout = !mobile
+        && surfaceContainer === "main"
+        && Boolean(docEl && innerEl)
+        && !nestedIndent
+        && !stblEl.closest(".block--quote, .block--callout, .side-peek");
+
+      if (!canBreakout || !docEl || !innerEl) {
+        setBreakout((prev) => (prev === null ? prev : null));
+        blockContentEl?.style.removeProperty("--table-outset");
+        return;
+      }
+
+      const docRect = docEl.getBoundingClientRect();
+      const innerRect = innerEl.getBoundingClientRect();
+      const docStyle = getComputedStyle(docEl);
+      const padLeft = Math.max(52, parseFloat(docStyle.paddingLeft) || 0);
+      const padRight = Math.max(24, parseFloat(docStyle.paddingRight) || 0);
+      const roomLeft = Math.max(0, innerRect.left - (docRect.left + padLeft));
+      const roomRight = Math.max(0, (docRect.right - padRight) - innerRect.right);
+      const extraNeeded = Math.max(0, total + 36 - innerRect.width);
+      const outset = Math.floor(Math.min(roomLeft, roomRight, extraNeeded / 2));
+
+      if (outset >= 12) {
+        const next = { width: Math.round(innerRect.width + outset * 2), outset };
+        setBreakout((prev) => (prev && prev.width === next.width && prev.outset === next.outset ? prev : next));
+        blockContentEl?.style.setProperty("--table-outset", `${outset}px`);
+      } else {
+        setBreakout((prev) => (prev === null ? prev : null));
+        blockContentEl?.style.removeProperty("--table-outset");
+      }
+    };
+
+    updateLayout();
+    scrollEl.addEventListener("scroll", updateScrollFade, { passive: true });
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateLayout);
+      observer.observe(scrollEl);
+      const docEl = stblEl.closest<HTMLElement>(".doc");
+      const innerEl = stblEl.closest<HTMLElement>(".doc__inner");
+      if (docEl) observer.observe(docEl);
+      if (innerEl) observer.observe(innerEl);
+    }
+    return () => {
+      observer?.disconnect();
+      scrollEl.removeEventListener("scroll", updateScrollFade);
+      stopEdges?.();
+      blockContentEl?.style.removeProperty("--table-outset");
+    };
+  }, [mobile, surfaceContainer, total, grid.columns.length]);
 
   /* Where the hovered row is, for its grip: measured from the drawn rows. */
   const [rowBoxes, setRowBoxes] = useState<Array<{ top: number; height: number }>>([]);
@@ -963,7 +1062,7 @@ export const SimpleTable = memo(function SimpleTable({
     const observer = new ResizeObserver(measure);
     observer.observe(table);
     return () => observer.disconnect();
-  }, [grid, widths.join(",")]);
+  }, [grid, widths.join(","), breakout?.width, breakout?.outset]);
 
   const menuRowIndex = menu?.kind === "row" ? grid.rows.findIndex((row) => row.id === menu.rowId) : -1;
   const menuColumnIndex = menu?.kind === "column" ? grid.columns.findIndex((column) => column.id === menu.columnId) : -1;
@@ -1026,6 +1125,7 @@ export const SimpleTable = memo(function SimpleTable({
         <MenuItem icon={<ArrowLeft size={16} />} label="Insert left" disabled={full} onSelect={() => run(insertColumn(grid, index, newId("column")))} />
         <MenuItem icon={<ArrowRight size={16} />} label="Insert right" disabled={full} onSelect={() => run(insertColumn(grid, index + 1, newId("column")))} />
         <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={full} onSelect={() => run(duplicateColumn(grid, column.id, newId("column")))} />
+        <MenuItem icon={<ArrowLeftRight size={16} />} label="Auto-fit columns" disabled={!canAutoFit} onSelect={() => run([fitTableColumns(grid)])} />
         <MenuItem icon={<Eraser size={16} />} label="Clear contents" onSelect={() => run(clearRows(grid, grid.rows.map((row) => row.id), [column.id]))} />
         <MenuDivider />
         <MenuItem icon={<Trash2 size={16} />} label="Delete" tone="danger" disabled={grid.columns.length <= 1} onSelect={() => run(deleteColumn(grid, column.id))} />
@@ -1135,11 +1235,16 @@ export const SimpleTable = memo(function SimpleTable({
 
   return (
     <div
+      ref={stblRef}
       className={`stbl ${readOnly ? "is-readonly" : ""}`}
+      data-wide={breakout ? "true" : undefined}
+      data-overflowing={isOverflowing ? "true" : undefined}
+      data-sticky-first={stickyFirst ? "true" : undefined}
+      style={breakout ? { width: breakout.width, marginLeft: -breakout.outset } : undefined}
       contentEditable={false}
       onMouseLeave={() => { if (!menu && !movingRef.current) setHover(null); }}
     >
-      <div className="stbl__scroll" role="region" tabIndex={0} aria-label="Table">
+      <div ref={scrollRef} className="stbl__scroll" role="region" tabIndex={0} aria-label="Table">
         <div
           ref={frameRef}
           className="stbl__frame"
@@ -1178,7 +1283,7 @@ export const SimpleTable = memo(function SimpleTable({
             }}
           >
             <colgroup>
-              {shownColumns.map((column) => <col key={column.id} style={{ width: widthOf(sizing?.columnId === column.id ? sizing.width : column.width) }} />)}
+              {shownColumns.map((column) => <col key={column.id} style={{ width: widthById.get(column.id) ?? widthOf(column.width) }} />)}
             </colgroup>
             <tbody>
               {shownRows.map((row, rowIndex) => (
@@ -1201,6 +1306,7 @@ export const SimpleTable = memo(function SimpleTable({
                       data-color={fill ? `${fill}_background` : undefined}
                       data-row-index={rowIndex}
                       data-column-index={columnIndex}
+                      data-sticky-col={stickyFirst && columnIndex === 0 && !lifted ? "true" : undefined}
                       colSpan={anchored && anchored.span.columns > 1 ? anchored.span.columns : undefined}
                       rowSpan={anchored && anchored.span.rows > 1 ? anchored.span.rows : undefined}
                       style={align.h || align.v ? { textAlign: align.h ?? "left", verticalAlign: align.v === "middle" ? "middle" : align.v ?? "top" } : undefined}
@@ -1388,6 +1494,18 @@ export const SimpleTable = memo(function SimpleTable({
           )}
         </div>
       </div>
+      {isOverflowing ? <div className="stbl__fade" aria-hidden="true" /> : null}
+      {squeezed && !readOnly ? (
+        <button
+          type="button"
+          className="stbl__autofit"
+          aria-label="Auto-fit columns"
+          onClick={() => write([fitTableColumns(grid)])}
+        >
+          <ArrowLeftRight size={13} aria-hidden="true" />
+          <span>Auto-fit</span>
+        </button>
+      ) : null}
 
       <Popover
         open={menu?.kind === "row" && menuRowIndex >= 0}

@@ -320,6 +320,40 @@
   border-radius: 2px;
 }
 
+.share-studio__segments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.share-studio__segment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--e-out), border-color var(--t-fast) var(--e-out), color var(--t-fast) var(--e-out);
+}
+
+.share-studio__segment:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.share-studio__segment.is-on {
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  background: var(--blue-tint);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .share-studio__toggles {
   display: grid;
   gap: 8px;

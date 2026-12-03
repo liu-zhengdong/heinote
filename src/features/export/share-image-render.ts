@@ -275,9 +275,89 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-card__item .public-reader__image { display: inline-block; max-width: 100%; height: auto; border-radius: 6px; object-fit: contain; vertical-align: middle; }
   .share-canvas[data-mode="xhs-cards"] .share-card__item .public-reader__image { max-height: 380px; width: auto; max-width: 100%; }
   .share-card__item .public-reader__table { width: 100%; margin: 2px 0; white-space: normal; }
-  .share-card__item .public-reader__table table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.55; table-layout: fixed; }
+  .share-card__item .public-reader__table table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.55; table-layout: fixed; font-variant-numeric: tabular-nums; }
   .share-card__item .public-reader__table :is(th, td) { padding: 7px 9px; border: 1px solid var(--hairline-strong); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
   .share-card__item .public-reader__table th { background: var(--fill); font-weight: 600; }
+  .share-card__item .public-reader__table[data-compact="true"] table { font-size: 10.5px; line-height: 1.4; }
+  .share-card__item .public-reader__table[data-compact="true"] :is(th, td) { padding: 5px 4px; }
+  .share-card__item :is(.public-reader__table, .share-row-card) code {
+    color: var(--ink);
+    background: var(--fill);
+    margin-inline: 0.08em;
+    padding: 0.06em 0.3em;
+    border-radius: 3px;
+    font-size: 0.88em;
+  }
+
+  .share-row-card {
+    border: 1px solid var(--hairline-strong);
+    border-radius: 9px;
+    background: var(--paper);
+    overflow: hidden;
+  }
+  .share-row-card__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    background: var(--fill);
+    border-bottom: 1px solid var(--hairline);
+  }
+  .share-row-card__title {
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.4;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .share-row-card__index {
+    flex: none;
+    font-size: 11px;
+    line-height: 1.2;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .share-row-card__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 12px;
+    margin: 0;
+    padding: 10px 12px;
+  }
+  .share-canvas[data-mode="desktop-long"] .share-row-card__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 14px;
+  }
+  .share-row-card__field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .share-row-card__field--wide {
+    grid-column: 1 / -1;
+    padding-top: 7px;
+    border-top: 1px solid var(--hairline);
+  }
+  .share-row-card__label {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--ink-3);
+    overflow-wrap: break-word;
+  }
+  .share-row-card__value {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.48;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
   .share-card__item .public-reader__equation { padding: 4px 0; text-align: center; overflow: hidden; }
   .share-card__item .public-reader__equation .katex-display { margin: 0; }
   .share-card__item .public-reader__file { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
