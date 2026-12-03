@@ -551,6 +551,19 @@
   text-decoration-thickness: 1.5px;
 }
 
+::highlight(page-find) {
+  background-color: var(--search-match-bg);
+  color: var(--search-match-ink);
+}
+
+::highlight(page-find-current) {
+  background-color: var(--search-match-active-bg);
+  color: var(--search-match-active-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--search-match-underline);
+  text-decoration-thickness: 1.5px;
+}
+
 /* The largest space belongs at the largest boundary. Consecutive items of one
    list are one object and close up; the gap between a list and what follows it
    is the paragraph gap, and stays. */

@@ -25,6 +25,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Popover } from "../../components/Popover";
+import { PageFindBar } from "../../components/PageFindBar";
 import { PageOutline } from "../../components/PageOutline";
 import { extractOutline } from "../../core/outline";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -3918,6 +3919,15 @@ export function DocumentEditor({
           topOffset={0}
           pinnedTopOffset={24}
           onEnsureBlock={ensureAllRendered}
+          renderRevision={visibleCount}
+        />
+      ) : null}
+
+      {!embed ? (
+        <PageFindBar
+          pageId={page.id}
+          contentRoot={articleEl}
+          onEnsureAllRendered={ensureAllRendered}
           renderRevision={visibleCount}
         />
       ) : null}

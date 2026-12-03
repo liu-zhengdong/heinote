@@ -1,4 +1,4 @@
-import { Globe, Maximize2, Menu } from "lucide-react";
+import { Globe, Maximize2, Menu, Search } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -16,12 +16,14 @@ import { BottomSheet } from "../../components/BottomSheet";
 import { FullscreenExitPill } from "../../components/FullscreenExitPill";
 import { useLayer } from "../../components/layer-stack";
 import { useUi, useThemeAttribute } from "../../app/ui-context";
+import { imeComposing } from "../../core/keyboard";
 import type { NotePage } from "../../core/types";
 import { useFold } from "../../hooks/useFold";
 import { api, ApiError, errorMessage } from "../account/api";
 import { AppSurface } from "../artifact/AppSurface";
 import { PageProperties, SidePeek, usePeekLayout } from "../database/SidePeek";
 import { DocumentEditor } from "../editor/DocumentEditor";
+import { clearLanding, LAND_EVENT, requestLanding } from "../editor/landing";
 import { pageIcon } from "../editor/page-decoration";
 import { buildTree, type PageTree } from "../sidebar/tree";
 import {
@@ -36,6 +38,8 @@ import {
   resolvePublicNavWidth,
   writePublicNavWidth,
 } from "./public-nav-width";
+import { PublicSearch } from "./PublicSearch";
+import type { PublicSearchHit } from "./public-search";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
 import { ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
 import "./public-reader.css";
@@ -53,6 +57,11 @@ function tokenFromPath(): string {
 /** A stored file's bytes on the public route, keyed by its path. */
 function fileHref(file: { path: string }, token: string): string {
   return `/api/public/${encodeURIComponent(token)}/files?path=${encodeURIComponent(file.path)}`;
+}
+function searchShortcutLabel(): string {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    ? "⌘K"
+    : "Ctrl K";
 }
 
 /** One level of the public page list: each row, then the rows it holds,
@@ -94,6 +103,10 @@ function PublicShareShell({
   navOpen,
   onOpenNav,
   onCloseNav,
+  searchOpen,
+  onOpenSearch,
+  onCloseSearch,
+  onSelectSearchHit,
 }: {
   token: string;
   document: PublicDocument;
@@ -109,6 +122,10 @@ function PublicShareShell({
   navOpen: boolean;
   onOpenNav(): void;
   onCloseNav(): void;
+  searchOpen: boolean;
+  onOpenSearch(): void;
+  onCloseSearch(): void;
+  onSelectSearchHit(hit: PublicSearchHit, query: string): void;
 }) {
   const { peekPageId } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
@@ -281,6 +298,18 @@ function PublicShareShell({
           </h1>
         ) : null}
         <span className="public-reader__badge"><Globe size={14} aria-hidden="true" />公开阅读</span>
+        {hasNav ? (
+          <button
+            type="button"
+            className="public-reader__search-btn"
+            aria-label="搜索公开页面"
+            onClick={onOpenSearch}
+          >
+            <Search size={14} aria-hidden="true" />
+            <span>搜索</span>
+            <kbd aria-hidden="true">{searchShortcutLabel()}</kbd>
+          </button>
+        ) : null}
         <button
           type="button"
           className="public-reader__fullscreen-btn"
@@ -370,6 +399,16 @@ function PublicShareShell({
           </>
         ) : null}
       </div>
+      {hasNav ? (
+        <PublicSearch
+          open={searchOpen}
+          pages={document.pages}
+          tree={tree}
+          context={context}
+          onClose={onCloseSearch}
+          onSelect={onSelectSearchHit}
+        />
+      ) : null}
     </main>
   );
 }
@@ -386,15 +425,20 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [revision, setRevision] = useState(0);
   const [pageId, setPageId] = useState(selectedPage);
   const [navOpen, setNavOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const mobile = useFold();
   useEffect(() => {
     const changed = () => {
       setPageId(selectedPage());
       setNavOpen(false);
+      setSearchOpen(false);
     };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [token]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -428,6 +472,19 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     ? buildTree(Object.fromEntries(document.pages.map((page) => [page.id, page])), "name")
     : undefined), [document]);
   const listedCount = tree ? tree.roots.length + [...tree.children.values()].reduce((count, pages) => count + pages.length, 0) : 0;
+  const hasNav = Boolean(tree && listedCount > 1);
+  useEffect(() => {
+    if (!hasNav) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || imeComposing(event)) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasNav]);
   useEffect(() => {
     if (!document) return;
     const previous = window.document.title;
@@ -451,7 +508,19 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     if (window.location.hash !== nextHash) window.location.hash = nextHash;
     setPageId(targetId);
     setNavOpen(false);
+    setSearchOpen(false);
   }, []);
+
+  const handleSelectSearchHit = useCallback((hit: PublicSearchHit, query: string) => {
+    const trimmed = query.trim();
+    if (hit.blockId) requestLanding(hit.page.id, hit.blockId, trimmed || undefined);
+    else clearLanding();
+    setSearchOpen(false);
+    navigateToPage(hit.page.id);
+    if (hit.blockId) {
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+    }
+  }, [navigateToPage]);
 
   if (loading || error || !document || !active) {
     return (
@@ -491,6 +560,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         navOpen={navOpen}
         onOpenNav={() => setNavOpen(true)}
         onCloseNav={() => setNavOpen(false)}
+        searchOpen={searchOpen}
+        onOpenSearch={() => setSearchOpen(true)}
+        onCloseSearch={() => setSearchOpen(false)}
+        onSelectSearchHit={handleSelectSearchHit}
       />
     </PublicWorkspaceHost>
   );

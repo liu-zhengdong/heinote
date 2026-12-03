@@ -15,6 +15,7 @@ import { useUi } from "../../app/ui-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { pageGlyph } from "../editor/block-registry";
 import { clearLanding, foldSearchText, LAND_EVENT, requestLanding } from "../editor/landing";
+import { buildSearchExcerpt } from "../share/public-search";
 import { request } from "../../platform/http";
 
 export interface Hit {
@@ -132,7 +133,7 @@ export function quickFindBuckets(
         .find((entry) => foldSearchText(entry.text).includes(normalized));
       if (match) {
         rank = 2;
-        excerpt = match.text.slice(0, 90);
+        excerpt = buildSearchExcerpt(match.text, query, 90);
         blockId = match.blockId;
       }
     }

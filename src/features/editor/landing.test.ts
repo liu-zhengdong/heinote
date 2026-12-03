@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearLanding, findFoldedMatchSpans, foldSearchText, requestLanding, takeLanding } from "./landing";
+import { clearLanding, findFoldedMatchSpans, foldSearchText, requestLanding, stepMatchIndex, takeLanding } from "./landing";
 
 describe("landing state", () => {
   it("stores and consumes a landing target with query once", () => {
@@ -64,5 +64,30 @@ describe("findFoldedMatchSpans", () => {
     expect(findFoldedMatchSpans(["aﬁb"], "fi")).toEqual([
       { startSegment: 0, startOffset: 1, endSegment: 0, endOffset: 2 },
     ]);
+  });
+
+  it("does not bridge across separate per-block segment searches", () => {
+    expect(findFoldedMatchSpans(["prefix foo"], "foobar")).toEqual([]);
+    expect(findFoldedMatchSpans(["bar suffix"], "foobar")).toEqual([]);
+    expect(findFoldedMatchSpans(["foo", "bar"], "foobar")).toEqual([
+      { startSegment: 0, startOffset: 0, endSegment: 1, endOffset: 3 },
+    ]);
+  });
+});
+
+describe("stepMatchIndex", () => {
+  it("handles empty lists, out-of-range indices, and circular forward/backward wrapping", () => {
+    expect(stepMatchIndex(0, 0, 1)).toBe(-1);
+    expect(stepMatchIndex(-1, 0, -1)).toBe(-1);
+
+    expect(stepMatchIndex(-1, 4, 1)).toBe(0);
+    expect(stepMatchIndex(-1, 4, -1)).toBe(3);
+    expect(stepMatchIndex(9, 4, 1)).toBe(0);
+    expect(stepMatchIndex(9, 4, -1)).toBe(3);
+
+    expect(stepMatchIndex(0, 4, 1)).toBe(1);
+    expect(stepMatchIndex(3, 4, 1)).toBe(0);
+    expect(stepMatchIndex(0, 4, -1)).toBe(3);
+    expect(stepMatchIndex(2, 4, -1)).toBe(1);
   });
 });

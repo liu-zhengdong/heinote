@@ -15,6 +15,7 @@ import {
   MoreHorizontal,
   MoveHorizontal,
   Redo2,
+  Search,
   Star,
   Table2,
   Trash2,
@@ -36,7 +37,7 @@ import { ConvertDatabaseToPageModal } from "../database/ConvertDatabaseModal";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
-import { LAND_EVENT, requestLanding } from "../editor/landing";
+import { LAND_EVENT, PAGE_FIND_EVENT, requestLanding } from "../editor/landing";
 import { MoveToMenu } from "../editor/MoveToMenu";
 import { PAGE_FONTS, pageFont } from "../editor/page-decoration";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
@@ -311,6 +312,18 @@ export function PageActions({
                 </button>
               ))}
             </div>
+          ) : null}
+          {page.kind === "document" || page.kind === "database" ? (
+            <MenuItem
+              icon={<Search size={16} />}
+              label="页内查找"
+              hint={mobile ? undefined : "⌘F"}
+              onSelect={() => {
+                const inPeek = Boolean(moreRef.current?.closest(".side-peek"));
+                setMoreAnchor(null);
+                window.dispatchEvent(new CustomEvent(PAGE_FIND_EVENT, { detail: { pageId: page.id, inPeek } }));
+              }}
+            />
           ) : null}
           <MenuItem icon={<Link size={16} />} label="Copy link" onSelect={() => { setMoreAnchor(null); copyLink(); }} />
           {shownIn ? (

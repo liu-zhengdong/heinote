@@ -105,8 +105,10 @@ export function BottomSheet({
 
   const stagedClass = size === "staged" ? (expanded ? "bottom-sheet--expanded" : "bottom-sheet--mid") : "";
 
+  const isShown = open && shown;
+
   return createPortal(
-    <div ref={wrapRef} className={`bottom-sheet-wrap bottom-sheet-wrap--${size} ${shown ? "is-shown" : ""}`}>
+    <div ref={wrapRef} className={`bottom-sheet-wrap bottom-sheet-wrap--${size} ${isShown ? "is-shown" : ""}`}>
       <button
         type="button"
         tabIndex={-1}
@@ -120,7 +122,7 @@ export function BottomSheet({
         aria-modal={size === "peek" ? undefined : true}
         aria-label={label}
         tabIndex={-1}
-        className={`bottom-sheet bottom-sheet--${size} ${stagedClass} ${shown ? "is-shown" : ""} ${className}`.trim()}
+        className={`bottom-sheet bottom-sheet--${size} ${stagedClass} ${isShown ? "is-shown" : ""} ${className}`.trim()}
       >
         <div className="bottom-sheet__handle" aria-hidden="true">
           <span className="bottom-sheet__pill" />
