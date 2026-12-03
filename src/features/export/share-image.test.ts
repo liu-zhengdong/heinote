@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { tableFromCells } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent } from "../../core/types";
 import {
   buildShareFlowItems,
+  hasWideShareTable,
   packItemsIntoPages,
+  shareCardContentWidth,
   shareImageFilename,
 } from "./share-image-layout";
 
@@ -117,5 +120,131 @@ describe("share-image-layout", () => {
     expect(shareImageFilename("笔记", "xhs-cards", { pageIndex: 2, totalPages: 3 })).toBe("03-笔记.png");
     expect(shareImageFilename("笔记", "xhs-cards", { archive: true })).toBe("笔记-小红书组图.zip");
     expect(shareImageFilename("笔记", "desktop-long", { archive: true })).toBe("笔记-长图.zip");
+  });
+
+  it("auto-converts wide headered tables to row cards and keeps compact or merged tables intact", () => {
+    let tid = 0;
+    const tIds = (kind: "column" | "row") => `${kind}_${++tid}`;
+    const compact = tableFromCells(
+      [
+        [[{ text: "项" }], [{ text: "值" }], [{ text: "备注" }]],
+        [[{ text: "A" }], [{ text: "1.00" }], [{ text: "正常" }]],
+      ],
+      tIds,
+      { headerRow: true },
+    );
+    const wide = tableFromCells(
+      [
+        [
+          [{ text: "模型 / 策略" }],
+          [{ text: "实际思考强度" }],
+          [{ text: "PAI" }],
+          [{ text: "R（成对可靠性）" }],
+          [{ text: "E（探索效率）" }],
+          [{ text: "T（思考选择性）" }],
+          [{ text: "通过率" }],
+          [{ text: "无关文件误读率" }],
+          [{ text: "常规 / 偏差均值思考" }],
+          [{ text: "T_wake 唤醒对数" }],
+        ],
+        [
+          [{ text: "oracle_prior_guided", marks: { code: true } }, { text: "（参考上界）" }],
+          [{ text: "—" }],
+          [{ text: "99.65" }],
+          [{ text: "1.0000" }],
+          [{ text: "0.9896" }],
+          [{ text: "1.0000" }],
+          [{ text: "24/24" }],
+          [{ text: "7.3%" }],
+          [{ text: "0.0 / 51.6 tok" }],
+          [{ text: "10/10" }],
+        ],
+        [
+          [{ text: "deepseek-flash" }],
+          [{ text: "high（显式指定）" }],
+          [{ text: "45.80" }],
+          [{ text: "1.0000" }],
+          [{ text: "0.2759" }],
+          [{ text: "0.3482" }],
+          [{ text: "24/24" }],
+          [{ text: "55.6%" }],
+          [{ text: "263.9 / 369.8 tok" }],
+          [{ text: "5/10" }],
+        ],
+      ],
+      tIds,
+      { headerRow: true },
+    );
+    const wideWithProseAndSpan = tableFromCells(
+      [
+        [[{ text: "类型" }], [{ text: "R" }], [{ text: "E" }], [{ text: "诊断" }]],
+        [[{ text: "老手" }], [{ text: "1.00" }], [{ text: "0.98" }], [{ text: "长期运行稳定且极少误读无关文件的表现说明文本" }]],
+      ],
+      tIds,
+      { headerRow: true },
+    );
+    const wideMerged = {
+      ...wide,
+      spans: [{ row: Object.keys(wide.rows)[0], column: wide.columns[0].id, rows: 1, columns: 2 }],
+    };
+
+    const compactTree = makeTree(makeBlock({ kind: "table", table: compact }));
+    expect(hasWideShareTable(compactTree, "mobile-long", true)).toBe(false);
+
+    const mergedTree = makeTree(makeBlock({ kind: "table", table: wideMerged }));
+    expect(hasWideShareTable(mergedTree, "mobile-long", true)).toBe(false);
+
+    const paiTree = makeTree(makeBlock({ kind: "table", table: wide }));
+    expect(hasWideShareTable(paiTree, "mobile-long", true)).toBe(true);
+    expect(hasWideShareTable(paiTree, "desktop-long", true)).toBe(true);
+
+    const cardItems = buildShareFlowItems(paiTree, {
+      splitLongBlocks: false,
+      availableWidth: shareCardContentWidth("mobile-long", true),
+      tableLayout: "auto",
+    });
+    expect(cardItems).toHaveLength(2);
+    expect(cardItems[0].tableRowCard?.col0Label).toBe("模型 / 策略");
+    expect(cardItems[0].tableRowCard?.fields).toHaveLength(9);
+    expect(cardItems[0].tableRowCard?.fields[0]).toMatchObject({ label: "实际思考强度", wide: false });
+    expect(cardItems[0].tableRowCard?.isFirst).toBe(true);
+    expect(cardItems[1].tableRowCard?.isLast).toBe(true);
+
+    const tableModeItems = buildShareFlowItems(paiTree, {
+      splitLongBlocks: false,
+      availableWidth: shareCardContentWidth("mobile-long", true),
+      tableLayout: "table",
+    });
+    expect(tableModeItems).toHaveLength(1);
+    expect(tableModeItems[0].tableSlice?.compact).toBe(true);
+    const pctSum = tableModeItems[0].tableSlice!.columnWidthsPct.reduce((a, b) => a + b, 0);
+    expect(pctSum).toBeGreaterThan(99);
+    expect(pctSum).toBeLessThan(101);
+    expect(tableModeItems[0].tableSlice!.columnWidthsPct[0]).toBeGreaterThan(tableModeItems[0].tableSlice!.columnWidthsPct[2]!);
+
+    // Prose-heavy wide table marks long diagnostic text `wide: true`.
+    const proseTree = makeTree(makeBlock({ kind: "table", table: wideWithProseAndSpan }));
+    const proseCards = buildShareFlowItems(proseTree, {
+      splitLongBlocks: false,
+      availableWidth: 220,
+      tableLayout: "auto",
+    });
+    expect(proseCards[0].tableRowCard?.fields[2].wide).toBe(true);
+
+    // Tall table slices across chunks in `xhs-cards` horizontal mode while repeating header.
+    const tallRows: InlineContent[][] = [
+      [[{ text: "名次" }], [{ text: "指标" }]],
+      ...Array.from({ length: 10 }, (_, r) => [[{ text: `#${r + 1}` }], [{ text: `${90 - r}` }]]),
+    ];
+    const tall = tableFromCells(tallRows, tIds, { headerRow: true });
+    const sliced = buildShareFlowItems(makeTree(makeBlock({ kind: "table", table: tall })), {
+      splitLongBlocks: true,
+      availableWidth: shareCardContentWidth("xhs-cards", true),
+      tableLayout: "table",
+    });
+    expect(sliced).toHaveLength(2);
+    expect(sliced[0].tableSlice?.rowIndices).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(sliced[1].tableSlice?.rowIndices).toEqual([0, 7, 8, 9, 10]);
+    expect(sliced[1].tableSlice?.repeatHeader).toBe(true);
   });
 });

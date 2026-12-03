@@ -414,43 +414,122 @@ export function newSimpleTable(columns: number, rows: number, id: (kind: "column
   });
 }
 
-/** How wide a cell's longest line reads: a Latin letter about a unit, a CJK
- *  or wider glyph (code ≥ U+0300) about two, so a Chinese column is not
- *  squeezed half narrow. */
+/** How wide one plain line reads in layout units: Latin glyph = 1, CJK or wider
+ *  glyph (code >= U+0300) = 2. */
+function lineMeasure(line: string): number {
+  let units = 0;
+  for (const character of line) units += character.codePointAt(0)! >= 0x300 ? 2 : 1;
+  return units;
+}
+
+/** How wide a cell's longest full line reads (joining consecutive inline runs). */
 function cellMeasure(content: InlineContent): number {
   let widest = 0;
-  for (const run of content) {
-    for (const line of run.text.split("\n")) {
-      let units = 0;
-      for (const character of line) units += character.codePointAt(0)! >= 0x300 ? 2 : 1;
-      widest = Math.max(widest, units);
-    }
+  for (const line of inlinePlainText(content).split("\n")) {
+    widest = Math.max(widest, lineMeasure(line));
   }
   return widest;
 }
 
-/** Widths for columns that were not given one: each gets a share of the
- *  text column proportional to its widest cell — a share below the minimum
- *  is the minimum; a column wider than the whole column keeps the column
- *  wide (the table scrolls, as it did). A column's own padding and border
- *  (`24px` plus `7px` a unit) seed the weights, so an empty column still
- *  takes a fair share. */
+/** Longest unbreakable token / CJK header chunk in units so a column never
+ *  collapses into 1-character vertical strips on compact metrics or headers. */
+function cellTokenMeasure(content: InlineContent, isHeader = false): number {
+  const plain = inlinePlainText(content).trim();
+  if (!plain) return 0;
+  let widestToken = 0;
+  for (const line of plain.split("\n")) {
+    const lineUnits = lineMeasure(line);
+    const shortFloor = isHeader ? Math.min(10, lineUnits) : Math.min(8, lineUnits);
+    widestToken = Math.max(widestToken, shortFloor);
+    // Keep contiguous ASCII/numeric/identifier runs unbroken inside realistic caps.
+    for (const token of line.match(/[\x21-\x7e]+/g) ?? []) {
+      widestToken = Math.max(widestToken, Math.min(20, token.length));
+    }
+  }
+  return widestToken;
+}
+
+export interface TableColumnMetrics {
+  /** Minimum width so numbers, code identifiers, and short headers stay legible. */
+  minWidth: number;
+  /** Natural comfortable reading width before long-prose wrapping kicks in. */
+  naturalWidth: number;
+  /** True when the column holds any non-whitespace cell text. */
+  hasContent: boolean;
+}
+
+const NON_EMPTY_MIN_WIDTH = 76;
+const OVERFLOW_COL_MAX_WIDTH = 260;
+
+/** Content-aware width bounds for every column in a table. */
+export function measureTableColumns(
+  cells: readonly (readonly InlineContent[])[],
+  width: number,
+  options: { headerRow?: boolean } = {},
+): TableColumnMetrics[] {
+  const hasHeader = options.headerRow ?? false;
+  return Array.from({ length: width }, (_, column) => {
+    let maxLineUnits = 0;
+    let maxTokenUnits = 0;
+    let maxNaturalUnits = 0;
+    let hasContent = false;
+    for (let rowIndex = 0; rowIndex < cells.length; rowIndex++) {
+      const content = cells[rowIndex]?.[column] ?? [];
+      const lineUnits = cellMeasure(content);
+      if (lineUnits > 0) hasContent = true;
+      const isHeader = rowIndex === 0 && (hasHeader || cells.length >= 2);
+      const tokenUnits = cellTokenMeasure(content, isHeader);
+      maxLineUnits = Math.max(maxLineUnits, lineUnits);
+      maxTokenUnits = Math.max(maxTokenUnits, tokenUnits);
+      const cappedLine = isHeader ? Math.min(18, lineUnits) : Math.min(56, lineUnits);
+      maxNaturalUnits = Math.max(maxNaturalUnits, cappedLine, tokenUnits);
+    }
+    if (!hasContent) {
+      return {
+        minWidth: TABLE_COLUMN_WIDTH.min,
+        naturalWidth: TABLE_COLUMN_WIDTH.fallback,
+        hasContent: false,
+      };
+    }
+    const minWidth = Math.round(
+      Math.min(TABLE_COLUMN_WIDTH.max, Math.max(NON_EMPTY_MIN_WIDTH, 28 + 8.5 * maxTokenUnits)),
+    );
+    const naturalWidth = Math.round(
+      Math.min(TABLE_COLUMN_WIDTH.max, Math.max(minWidth, 28 + 7.5 * Math.max(maxNaturalUnits, maxLineUnits > 0 ? 4 : 0))),
+    );
+    return { minWidth, naturalWidth, hasContent: true };
+  });
+}
+
+/** Widths for columns that were not given one: compact tables distribute cleanly
+ *  to `TABLE_PAGE_WIDTH` while guaranteeing each column's readable floor; wide
+ *  multi-column tables whose readable floors exceed `TABLE_PAGE_WIDTH` keep
+ *  readable widths (`>= minWidth`) instead of crushing every cell into strips. */
 export function fitColumnWidths(
   cells: readonly (readonly InlineContent[])[],
   width: number,
-): (number | undefined)[] {
-  const weights = Array.from({ length: width }, (_, column) =>
-    Math.max(TABLE_COLUMN_WIDTH.min, 24 + 7 * Math.max(0, ...cells.map((row) => cellMeasure(row[column] ?? [])))));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  // Cumulative rounding keeps the shares summing to the column exactly —
-  // independently rounded shares drift a pixel off.
+  options: { headerRow?: boolean } = {},
+): number[] {
+  const metrics = measureTableColumns(cells, width, options);
+  const minSum = metrics.reduce((sum, item) => sum + item.minWidth, 0);
+  if (minSum > TABLE_PAGE_WIDTH) {
+    return metrics.map((item) => {
+      if (!item.hasContent) return item.minWidth;
+      return Math.min(OVERFLOW_COL_MAX_WIDTH, Math.max(item.minWidth, item.naturalWidth));
+    });
+  }
+  const spare = TABLE_PAGE_WIDTH - minSum;
+  const desires = metrics.map((item) => Math.max(1, item.naturalWidth - item.minWidth));
+  const totalDesire = desires.reduce((sum, d) => sum + d, 0);
+  // Cumulative rounding distributes the remaining budget cleanly so compact
+  // tables still sum to `TABLE_PAGE_WIDTH` with every column >= `minWidth`.
   let used = 0;
   let granted = 0;
-  return weights.map((weight) => {
-    used += weight;
-    const share = Math.round((used * TABLE_PAGE_WIDTH) / total) - granted;
+  return metrics.map((item, index) => {
+    used += desires[index];
+    const share = Math.round((used * spare) / totalDesire) - granted;
     granted += share;
-    return Math.round(Math.min(TABLE_COLUMN_WIDTH.max, Math.max(TABLE_COLUMN_WIDTH.min, share)));
+    return Math.round(Math.min(TABLE_COLUMN_WIDTH.max, Math.max(item.minWidth, item.minWidth + share)));
   });
 }
 
@@ -474,7 +553,7 @@ export function tableFromCells(
   } = {},
 ): SimpleTable {
   const width = Math.max(1, Math.min(MAX_TABLE_COLUMNS, ...cells.map((row) => row.length)));
-  const fitted = fitColumnWidths(cells, width);
+  const fitted = fitColumnWidths(cells, width, { headerRow: options.headerRow });
   const columns: TableColumn[] = Array.from({ length: width }, (_, index) => {
     const kept = normalizeWidth(options.widths?.[index]) ?? fitted[index];
     return { id: id("column"), ...(kept === undefined ? {} : { width: kept }) };
@@ -888,6 +967,46 @@ export function setColumnWidth(grid: TableGrid, columnId: string, width: number 
       return kept === undefined ? rest : { ...rest, width: kept };
     }),
   };
+}
+
+/** Recompute content-aware readable widths for every column in an existing
+ *  table. Returns `null` when every column already matches its fitted width. */
+export function fitTableColumns(grid: TableGrid): TableWrite | null {
+  const fitted = fitColumnWidths(tableCells(grid), grid.columns.length, { headerRow: grid.header_row });
+  let changed = false;
+  const columns = grid.columns.map((column, index) => {
+    const nextWidth = fitted[index];
+    if (column.width !== nextWidth) changed = true;
+    return { ...column, width: nextWidth };
+  });
+  return changed ? { kind: "columns", columns } : null;
+}
+
+/** True when a table's saved columns were crushed into the page column or shrunk
+ *  noticeably below readable content widths (so "Auto-fit columns" helps). */
+export function hasSqueezedColumns(grid: TableGrid): boolean {
+  const cells = tableCells(grid);
+  const metrics = measureTableColumns(cells, grid.columns.length, { headerRow: grid.header_row });
+  const minSum = metrics.reduce((sum, item) => sum + item.minWidth, 0);
+  const saved = grid.columns.map((column) => column.width);
+  const savedSum = saved.reduce<number>((sum, w) => sum + (w ?? TABLE_COLUMN_WIDTH.fallback), 0);
+  if (minSum > TABLE_PAGE_WIDTH && savedSum <= TABLE_PAGE_WIDTH + 8) return true;
+  return saved.some((width, index) => width !== undefined && metrics[index]?.hasContent && width < metrics[index].minWidth - 8);
+}
+
+/** Readable widths for read-only views (reader, HTML export, share card):
+ *  preserves intentional saved widths, fills unset columns, and rescues
+ *  historically crushed wide tables (`minSum > TABLE_PAGE_WIDTH` packed into
+ *  `<= TABLE_PAGE_WIDTH`) without mutating saved data. */
+export function resolvedTableWidths(grid: TableGrid): number[] {
+  const cells = tableCells(grid);
+  const fitted = fitColumnWidths(cells, grid.columns.length, { headerRow: grid.header_row });
+  const metrics = measureTableColumns(cells, grid.columns.length, { headerRow: grid.header_row });
+  const minSum = metrics.reduce((sum, item) => sum + item.minWidth, 0);
+  const saved = grid.columns.map((column) => column.width);
+  const savedSum = saved.reduce<number>((sum, w) => sum + (w ?? TABLE_COLUMN_WIDTH.fallback), 0);
+  if (minSum > TABLE_PAGE_WIDTH && savedSum <= TABLE_PAGE_WIDTH + 8) return fitted;
+  return saved.map((width, index) => width ?? fitted[index]);
 }
 
 /** Words pasted into the table from a cell: a grid of them laid over the

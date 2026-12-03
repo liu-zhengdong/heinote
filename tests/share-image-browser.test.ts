@@ -213,6 +213,7 @@ test("ITEM-74: 文档页可从菜单与导出框进入分享图工作台，导�
   await expect(dialog.locator(".share-preview .mermaid__host svg").first()).toBeVisible({ timeout: 10_000 });
   await expect(dialog.locator(".share-preview .public-reader__image").first()).toBeVisible();
   await expect(dialog.locator(".share-preview table").first()).toBeVisible();
+  await expect(dialog.getByRole("radiogroup", { name: "宽表排版" })).toHaveCount(0);
 
   // 1. Download mobile long image (880px wide)
   const mobileDl = page.waitForEvent("download");
@@ -336,4 +337,85 @@ test("ITEM-74: 小红书 3:4 智能分页组图打包下载、单卡导出、剪
   expect(downloadBtnBox!.x).toBeGreaterThanOrEqual(0);
   expect(downloadBtnBox!.x + downloadBtnBox!.width).toBeLessThanOrEqual(390);
   expect(downloadBtnBox!.y + downloadBtnBox!.height).toBeLessThanOrEqual(844);
+});
+
+test("ITEM-75: 宽表格自动切换行卡片与紧凑横表、并导出三端高清 PNG", async ({ page }) => {
+  await register(page, "share_widetbl");
+  const token = await createToken(page);
+
+  const markdown = [
+    "## 实测榜单（10 列）",
+    "",
+    "| 模型 / 策略 | 实际思考强度 | `PAI` | `R（成对可靠性）` | `E（探索效率）` | `T（思考选择性）` | 通过率 | 无关文件误读率 | 常规 / 偏差均值思考 | `T_wake` 唤醒对数 |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| `oracle_prior_guided`（参考上界） | — | `99.65` | `1.0000` | `0.9896` | `1.0000` | `24/24` | `7.3%` | `0.0 / 51.6 tok` | `10/10` |",
+    "| `devin/swe-2-1` | `medium`（网关默认） | `79.31` | `1.0000` | `0.5962` | `0.8367` | `24/24` | `12.0%` | `52.0 / 88.4 tok` | `7/10` |",
+    "| `deepseek-flash` | `high`（显式指定） | `45.80` | `1.0000` | `0.2759` | `0.3482` | `24/24` | `55.6%` | `263.9 / 369.8 tok` | `5/10` |",
+  ].join("\n");
+
+  const created = await agent(token, "POST", "/api/v1/pages", { title: "PAI 宽表出图评测", markdown });
+  expect(created.status).toBe(201);
+
+  await page.reload();
+  await page.locator(".tree-row__main").filter({ hasText: "PAI 宽表出图评测" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "生成分享图…", exact: true }).click();
+
+  const dialog = page.locator(".share-image-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("radiogroup", { name: "宽表排版" })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: "卡片展开", exact: true })).toBeChecked();
+  await expect(dialog.locator(".share-preview .share-row-card")).toHaveCount(3);
+  await expect(dialog.locator(".share-preview table")).toHaveCount(0);
+
+  // Switch to compact horizontal table and check weighted colgroup
+  await dialog.getByRole("radio", { name: "紧凑横表", exact: true }).click();
+  await expect(dialog.locator(".share-preview .share-row-card")).toHaveCount(0);
+  await expect(dialog.locator(".share-preview .public-reader__table[data-compact='true'] col")).toHaveCount(10);
+
+  const tableDl = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "下载 PNG", exact: true }).click();
+  const tableFile = await tableDl;
+  const tableMeta = await inspectPng(await readFile((await tableFile.path())!));
+  expect(tableMeta.width).toBe(880);
+  expect(tableMeta.distinctSamples).toBeGreaterThan(4);
+
+  // Switch back to row cards and export mobile-long, desktop-long, and xhs-cards
+  await dialog.getByRole("radio", { name: "卡片展开", exact: true }).click();
+  await expect(dialog.locator(".share-preview .share-row-card")).toHaveCount(3);
+
+  const mobileCardDl = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "下载 PNG", exact: true }).click();
+  const mobileCardMeta = await inspectPng(await readFile((await (await mobileCardDl).path())!));
+  expect(mobileCardMeta.width).toBe(880);
+  expect(mobileCardMeta.height).toBeGreaterThan(600);
+
+  await dialog.getByRole("radio", { name: /电脑长图/ }).click();
+  await expect(dialog.locator('.share-preview .share-canvas[data-mode="desktop-long"]').first()).toBeVisible();
+  const desktopCardDl = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "下载 PNG", exact: true }).click();
+  const desktopCardMeta = await inspectPng(await readFile((await (await desktopCardDl).path())!));
+  expect(desktopCardMeta.width).toBe(1440);
+  expect(desktopCardMeta.height).toBeGreaterThan(400);
+
+  await dialog.getByRole("radio", { name: /小红书 3:4/ }).click();
+  await expect.poll(() => dialog.locator('.share-preview .share-canvas[data-mode="xhs-cards"]').count()).toBeGreaterThanOrEqual(2);
+  const totalXhs = await dialog.locator('.share-preview .share-canvas[data-mode="xhs-cards"]').count();
+  const xhsDl = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: new RegExp(`打包下载（${totalXhs} 张）`) }).click();
+  const xhsFile = await xhsDl;
+  const xhsBytes = await readFile((await xhsFile.path())!);
+  const entries = readZipEntries(xhsBytes);
+  expect(entries.size).toBe(totalXhs);
+  const firstCard = entries.get("01-PAI 宽表出图评测.png");
+  expect(firstCard).toBeDefined();
+  const meta = await inspectPng(firstCard!);
+  expect(meta.width).toBe(1080);
+  expect(meta.height).toBe(1440);
+
+  // Verify 390x844 mobile viewport keeps "宽表排版" reachable with zero overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("radiogroup", { name: "宽表排版" })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflow).toBe(false);
 });

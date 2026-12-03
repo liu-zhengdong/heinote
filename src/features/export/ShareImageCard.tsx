@@ -1,6 +1,7 @@
 import { Paperclip } from "lucide-react";
 import { useMemo, type CSSProperties } from "react";
 import { lineLink } from "../../core/block-tree";
+import { alignOf, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
 import type { NotePage, StoredFile } from "../../core/types";
 import { codeLanguage, PLAIN_TEXT } from "../editor/code-highlight";
 import { MathView } from "../editor/math-render";
@@ -113,27 +114,92 @@ function ShareItemBody({ item, context }: { item: ShareFlowItem; context: Reader
         </div>
       );
     case "table": {
-      const table = block.table;
-      if (!table) return null;
-      const rows = Object.entries(table.rows).sort(
-        ([leftId, left], [rightId, right]) => left.order - right.order || leftId.localeCompare(rightId),
-      );
-      return (
-        <div className="public-reader__table">
-          <table>
-            <tbody>
-              {rows.map(([id, row], rowIndex) => (
-                <tr key={id}>
-                  {table.columns.map((column, columnIndex) => {
-                    const Cell = (rowIndex === 0 && table.header_row) || (columnIndex === 0 && table.header_column) ? "th" : "td";
-                    return (
-                      <Cell key={column.id}>
-                        <ReaderInline content={row.cells[column.id] ?? []} context={context} />
-                      </Cell>
-                    );
-                  })}
-                </tr>
+      if (!block.table) return null;
+      if (item.tableRowCard) {
+        const card = item.tableRowCard;
+        return (
+          <div
+            className="share-row-card"
+            data-first={card.isFirst ? "true" : undefined}
+            data-last={card.isLast ? "true" : undefined}
+          >
+            <div className="share-row-card__head">
+              <div className="share-row-card__title">
+                {card.title.length ? <ReaderInline content={card.title} context={context} /> : <span className="account-muted">—</span>}
+              </div>
+              <span className="share-row-card__index">{card.rowIndex + 1} / {card.totalRows}</span>
+            </div>
+            <dl className="share-row-card__grid">
+              {card.fields.map((field, fieldIndex) => (
+                <div
+                  key={fieldIndex}
+                  className={field.wide ? "share-row-card__field share-row-card__field--wide" : "share-row-card__field"}
+                >
+                  <dt className="share-row-card__label">{field.label}</dt>
+                  <dd className="share-row-card__value">
+                    {field.value.length ? <ReaderInline content={field.value} context={context} /> : <span className="account-muted">—</span>}
+                  </dd>
+                </div>
               ))}
+            </dl>
+          </div>
+        );
+      }
+
+      const grid = tableGrid(block.table);
+      const slice = item.tableSlice;
+      const pcts = slice?.columnWidthsPct ?? (() => {
+        const widths = resolvedTableWidths(grid);
+        const totalW = widths.reduce((sum, w) => sum + w, 0) || 1;
+        return widths.map((w) => Number(((w / totalW) * 100).toFixed(2)));
+      })();
+      const rowIndices = slice?.rowIndices ?? grid.rows.map((_, i) => i);
+
+      return (
+        <div
+          className="public-reader__table"
+          data-compact={slice?.compact ? "true" : undefined}
+        >
+          <table>
+            <colgroup>
+              {grid.columns.map((column, colIndex) => (
+                <col key={column.id} style={{ width: `${pcts[colIndex]}%` }} />
+              ))}
+            </colgroup>
+            <tbody>
+              {rowIndices.map((rowIndex) => {
+                const row = grid.rows[rowIndex];
+                if (!row) return null;
+                return (
+                  <tr key={`${row.id}:${rowIndex}`}>
+                    {grid.columns.map((column, columnIndex) => {
+                      if (isPhantom(grid, rowIndex, columnIndex)) return null;
+                      const anchored = spanAnchorAt(grid, rowIndex, columnIndex);
+                      const align = alignOf(grid, rowIndex, columnIndex);
+                      const fill = colorOf(grid, rowIndex, columnIndex);
+                      const isHead = (rowIndex === 0 && grid.header_row) || (columnIndex === 0 && grid.header_column);
+                      const Cell = isHead ? "th" : "td";
+                      const style: CSSProperties | undefined = (align.h || align.v || fill)
+                        ? {
+                            ...(align.h ? { textAlign: align.h } : {}),
+                            ...(align.v ? { verticalAlign: align.v === "middle" ? "middle" : align.v } : {}),
+                            ...(fill ? { backgroundColor: `var(--bg-${fill})` } : {}),
+                          }
+                        : undefined;
+                      return (
+                        <Cell
+                          key={column.id}
+                          colSpan={anchored && anchored.span.columns > 1 ? anchored.span.columns : undefined}
+                          rowSpan={anchored && anchored.span.rows > 1 ? anchored.span.rows : undefined}
+                          style={style}
+                        >
+                          <ReaderInline content={row.cells[column.id] ?? []} context={context} />
+                        </Cell>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

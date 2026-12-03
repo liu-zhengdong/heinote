@@ -14,12 +14,15 @@ import {
   buildShareFlowItems,
   getShareModeSpec,
   getShareThemeSpec,
+  hasWideShareTable,
   packItemsIntoPages,
   SHARE_IMAGE_MODES,
   SHARE_IMAGE_THEMES,
+  shareCardContentWidth,
   shareImageFilename,
   type ShareImageMode,
   type ShareImageTheme,
+  type ShareTableLayout,
 } from "./share-image-layout";
 import {
   buildPngZip,
@@ -38,6 +41,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
 
   const [mode, setMode] = useState<ShareImageMode>("mobile-long");
   const [theme, setTheme] = useState<ShareImageTheme>("white");
+  const [tableLayout, setTableLayout] = useState<ShareTableLayout>("auto");
   const [framed, setFramed] = useState(true);
   const [showFooter, setShowFooter] = useState(true);
 
@@ -118,9 +122,18 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
   }, []);
 
+  const hasWideTables = useMemo(
+    () => hasWideShareTable(livePage.block_tree, mode, framed),
+    [framed, livePage.block_tree, mode],
+  );
+  const contentWidth = shareCardContentWidth(mode, framed);
   const flowItems = useMemo(
-    () => buildShareFlowItems(livePage.block_tree, { splitLongBlocks: mode === "xhs-cards" }),
-    [livePage.block_tree, mode],
+    () => buildShareFlowItems(livePage.block_tree, {
+      splitLongBlocks: mode === "xhs-cards",
+      availableWidth: contentWidth,
+      tableLayout,
+    }),
+    [contentWidth, livePage.block_tree, mode, tableLayout],
   );
 
   const handleMediaReady = useCallback(() => {
@@ -177,7 +190,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
       cancelled = true;
       window.cancelAnimationFrame(raf);
     };
-  }, [assetsReady, bodyLoaded, flowItems, framed, mediaTick, modeSpec.maxHeight, showFooter, theme]);
+  }, [assetsReady, bodyLoaded, flowItems, framed, mediaTick, modeSpec.maxHeight, showFooter, tableLayout, theme]);
 
   useLayoutEffect(() => {
     if (modeSpec.fixedHeight !== null) {
@@ -192,7 +205,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
       setRenderedHeights((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [assetsReady, framed, mediaTick, modeSpec.fixedHeight, pageSlices, showFooter, theme]);
+  }, [assetsReady, framed, mediaTick, modeSpec.fixedHeight, pageSlices, showFooter, tableLayout, theme]);
 
   const setCardRef = useCallback((index: number, el: HTMLDivElement | null) => {
     if (el) cardEls.current.set(index, el);
@@ -314,7 +327,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
               const cardCssHeight = modeSpec.fixedHeight ?? renderedHeights[pageIndex] ?? 400;
               const isCardCopied = copyFeedback?.target === pageIndex && copyFeedback.ok;
               return (
-                <div key={`${mode}:${pageIndex}`} className="share-preview__slot">
+                <div key={`${mode}:${tableLayout}:${pageIndex}`} className="share-preview__slot">
                   {totalPages > 1 ? (
                     <div className="share-card-bar" style={{ maxWidth: `${Math.round(modeSpec.width * previewScale)}px` }}>
                       <span className="share-card-bar__label">第 {pageIndex + 1} / {totalPages} 页</span>
@@ -427,6 +440,34 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
               })}
             </div>
           </div>
+
+          {hasWideTables ? (
+            <div className="share-studio__group">
+              <span className="share-studio__label">宽表排版</span>
+              <div className="share-studio__segments" role="radiogroup" aria-label="宽表排版">
+                {(
+                  [
+                    { id: "auto", label: "卡片展开" },
+                    { id: "table", label: "紧凑横表" },
+                  ] as const
+                ).map((option) => {
+                  const selected = tableLayout === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`share-studio__segment${selected ? " is-on" : ""}`}
+                      onClick={() => setTableLayout(option.id)}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           <div className="share-studio__group">
             <span className="share-studio__label">版式细节</span>

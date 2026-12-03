@@ -1394,14 +1394,17 @@ pre.block__editable {
   }
 }
 
-/* A table's pair is level with its first row. */
+/* A table's pair is level with its first row, and shifts when a wide table
+   breaks symmetrically into desktop margins. */
 .block--table > .block__content > .block__add {
   top: calc(2px + (var(--read) * 0.875 * 1.6 + 17px) / 2 - 12px);
+  right: calc(100% + 19px + (var(--block-depth, 0) + var(--frames, 0)) * var(--indent) + var(--table-outset, 0px));
   height: 24px;
 }
 
 .block--table > .block__content > .block__handle {
   top: calc(2px + (var(--read) * 0.875 * 1.6 + 17px) / 2 - 12px);
+  right: calc(100% + 7px + (var(--block-depth, 0) + var(--frames, 0)) * var(--indent) + var(--table-outset, 0px));
 }
 
 /* A heading's pair is beside its first line, not up in the room it keeps
@@ -2323,8 +2326,13 @@ pre.block__editable {
   /* A flex item of the block's row: without this it grows to the table's
      width, and a table wider than the page runs off it, clipped, rather
      than scrolling inside the scroller. */
+  flex: 1;
   min-width: 0;
   margin: 2px 0 4px;
+}
+
+.stbl[data-wide="true"] {
+  flex: none;
 }
 
 .stbl__scroll {
@@ -2332,6 +2340,37 @@ pre.block__editable {
   overflow-y: hidden;
   padding: 12px 24px 22px 12px;
   margin: -12px -24px -18px -12px;
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .stbl[data-overflowing="true"] > .stbl__scroll {
+    animation: stbl-table-fade linear both, stbl-name-edge linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+
+@property --table-fade {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --name-edge {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@keyframes stbl-table-fade {
+  0% { --table-fade: 1; }
+  94% { --table-fade: 1; }
+  100% { --table-fade: 0; }
+}
+
+@keyframes stbl-name-edge {
+  0% { --name-edge: 0; }
+  4% { --name-edge: 1; }
+  100% { --name-edge: 1; }
 }
 
 .stbl__frame {
@@ -2373,15 +2412,16 @@ pre.block__editable {
   font-family: var(--font-page, var(--heinote-font-body));
   /* Notion's cells read a step smaller than the page: 14px beside 16px. */
   font-size: calc(var(--read) * 0.875);
+  font-variant-numeric: tabular-nums;
   line-height: 1.6;
 }
 
 .stbl__text code {
-  margin-inline: 0.14em;
-  padding: 0.12em 0.36em;
+  margin-inline: 0.1em;
+  padding: 0.08em 0.32em;
   border-radius: var(--r-xs);
-  background: var(--code-bg);
-  color: var(--code-ink);
+  background: var(--fill);
+  color: var(--ink);
   font-family: var(--heinote-font-code);
   font-size: 0.875em;
   line-height: 1.4;
@@ -2414,7 +2454,7 @@ pre.block__editable {
 
 .stbl__range {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   border-radius: 2px;
   box-shadow: inset 0 0 0 2px var(--blue);
   pointer-events: none;
@@ -2497,7 +2537,7 @@ pre.block__editable {
    carries it. */
 .stbl__grip {
   position: absolute;
-  z-index: 3;
+  z-index: 5;
   display: grid;
   border-radius: var(--r-xs);
   background: var(--paper);
@@ -2541,7 +2581,7 @@ pre.block__editable {
 
 .stbl__resize {
   position: absolute;
-  z-index: 2;
+  z-index: 6;
   top: 0;
   bottom: 0;
   width: 6px;
@@ -2603,6 +2643,96 @@ pre.block__editable {
 
 @media (hover: none) {
   .stbl__add:not(:disabled) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.stbl[data-sticky-first="true"] > .stbl__scroll {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+.stbl[data-sticky-first="true"] .stbl__grip--row {
+  left: 2px;
+}
+
+.stbl__cell[data-sticky-col="true"] {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: var(--paper);
+  box-shadow:
+    inset 1px 0 0 var(--hairline-strong),
+    inset -1px 0 0 var(--hairline-strong),
+    calc(6px * var(--name-edge, 0)) 0 calc(10px * var(--name-edge, 0)) -4px rgba(0, 0, 0, calc(0.11 * var(--name-edge, 0)));
+}
+
+.stbl__cell[data-sticky-col="true"].is-head {
+  background-color: var(--paper);
+  background-image: linear-gradient(var(--fill), var(--fill));
+}
+
+.stbl__cell[data-sticky-col="true"][data-color$="_background"] {
+  background-color: var(--paper);
+  background-image: linear-gradient(var(--tone-bg), var(--tone-bg));
+}
+
+.stbl__cell[data-sticky-col="true"]:focus-within {
+  z-index: 3;
+}
+
+.stbl__fade {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 4px;
+  z-index: 4;
+  width: 16px;
+  background: linear-gradient(to left, var(--paper), transparent);
+  opacity: calc(var(--stbl-fade, 0) * 0.85);
+  pointer-events: none;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.stbl__autofit {
+  position: absolute;
+  top: -11px;
+  right: 6px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-soft, 0 1px 3px rgba(0, 0, 0, 0.08));
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--e-out), color var(--t-tap) var(--e-out), background var(--t-tap) var(--e-out);
+}
+
+.stbl:hover .stbl__autofit,
+.stbl:focus-within .stbl__autofit,
+.stbl__autofit:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.stbl__autofit:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+@media (hover: none) {
+  .stbl__autofit {
     opacity: 1;
     pointer-events: auto;
   }
@@ -3150,6 +3280,10 @@ pre.block__editable {
     margin-inline: 0;
     padding-inline: 4px;
     max-inline-size: 100%;
+  }
+
+  .stbl[data-sticky-first="true"] > .stbl__scroll {
+    padding-left: 0;
   }
 
   .mermaid {

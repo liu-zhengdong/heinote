@@ -1,6 +1,7 @@
 import { FileText, Paperclip } from "lucide-react";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
+import { alignOf, CELL_FILLS, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
 import { pageIcon } from "../editor/page-decoration";
 import { codeHtml, codeLanguage, highlighterReady, whenHighlighterReady } from "../editor/code-highlight";
@@ -148,15 +149,61 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
       return <div className="public-reader__equation"><MathView expression={block.content.map((run) => run.text).join("")} display /></div>;
     case "file": return <div>{block.file ? <a className="public-reader__file" href={context.fileHref(block.file)} target="_blank" rel="noopener noreferrer"><Paperclip size={16} aria-hidden="true" />{block.file.name}</a> : "文件不可用"}{block.content.length ? <p>{text}</p> : null}</div>;
     case "table": {
-      const table = block.table;
-      if (!table) return null;
-      const rows = Object.entries(table.rows).sort(([leftId, left], [rightId, right]) => left.order - right.order || leftId.localeCompare(rightId));
-      return <div className="public-reader__table" tabIndex={0} role="region" aria-label="表格"><table><tbody>{rows.map(([id, row], rowIndex) => <tr key={id}>
-        {table.columns.map((column, columnIndex) => {
-          const Cell = (rowIndex === 0 && table.header_row) || (columnIndex === 0 && table.header_column) ? "th" : "td";
-          return <Cell key={column.id} scope={Cell === "th" ? rowIndex === 0 && table.header_row ? "col" : "row" : undefined}><ReaderInline content={row.cells[column.id] ?? []} context={context} /></Cell>;
-        })}
-      </tr>)}</tbody></table></div>;
+      if (!block.table) return null;
+      const grid = tableGrid(block.table);
+      const widths = resolvedTableWidths(grid);
+      const totalWidth = widths.reduce((sum, w) => sum + w, 0);
+      const col0Id = grid.columns[0]?.id;
+      const hasCol0HorizontalSpan = Boolean(col0Id && grid.spans.some((span) => span.column === col0Id && span.columns > 1));
+      const stickyFirst = grid.columns.length >= 4 && !hasCol0HorizontalSpan;
+      return (
+        <div
+          className="public-reader__table"
+          data-sticky-first={stickyFirst ? "true" : undefined}
+          tabIndex={0}
+          role="region"
+          aria-label="表格"
+        >
+          <table style={{ width: totalWidth || undefined }}>
+            <colgroup>
+              {grid.columns.map((column, columnIndex) => (
+                <col key={column.id} style={{ width: `${widths[columnIndex]}px` }} />
+              ))}
+            </colgroup>
+            <tbody>
+              {grid.rows.map((row, rowIndex) => (
+                <tr key={row.id}>
+                  {grid.columns.map((column, columnIndex) => {
+                    if (isPhantom(grid, rowIndex, columnIndex)) return null;
+                    const anchored = spanAnchorAt(grid, rowIndex, columnIndex);
+                    const align = alignOf(grid, rowIndex, columnIndex);
+                    const fill = colorOf(grid, rowIndex, columnIndex);
+                    const Cell = (rowIndex === 0 && grid.header_row) || (columnIndex === 0 && grid.header_column) ? "th" : "td";
+                    const style: CSSProperties | undefined = (align.h || align.v || fill)
+                      ? {
+                          ...(align.h ? { textAlign: align.h } : {}),
+                          ...(align.v ? { verticalAlign: align.v === "middle" ? "middle" : align.v } : {}),
+                          ...(fill ? { backgroundColor: CELL_FILLS[fill] } : {}),
+                        }
+                      : undefined;
+                    return (
+                      <Cell
+                        key={column.id}
+                        scope={Cell === "th" ? (rowIndex === 0 && grid.header_row ? "col" : "row") : undefined}
+                        colSpan={anchored && anchored.span.columns > 1 ? anchored.span.columns : undefined}
+                        rowSpan={anchored && anchored.span.rows > 1 ? anchored.span.rows : undefined}
+                        style={style}
+                      >
+                        <ReaderInline content={row.cells[column.id] ?? []} context={context} />
+                      </Cell>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
     }
     case "embed": {
       const embed = block.embed;

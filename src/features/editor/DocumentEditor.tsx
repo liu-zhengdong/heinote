@@ -56,10 +56,12 @@ import {
 import { normalizeStoredFile } from "../../core/files";
 import {
   applyTableWrites,
+  fitTableColumns,
   normalizeSimpleTable,
   TABLE_BYTE_BUDGET,
   tableBytes,
   tableFromCells,
+  tableGrid,
   newSimpleTable,
   type TableWrite,
 } from "../../core/simple-table";
@@ -3271,6 +3273,10 @@ export function DocumentEditor({
           onTableHeader={(block, which) => {
             const on = !normalizeSimpleTable(block.table)[which];
             writeTable(block, [{ kind: "header", which, on }]);
+          }}
+          onTableFit={(block) => {
+            const write = fitTableColumns(tableGrid(block.table));
+            if (write) writeTable(block, [write]);
           }}
           onColor={(color) => executeOnBlocks(colorBlocks(tree, blockMenu.ids, color))}
           onMoveTo={() => openMoveTo(blockMenu.ids)}
