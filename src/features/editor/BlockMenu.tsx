@@ -6,7 +6,7 @@ import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { soleImage } from "../../core/inline-content";
 import { normalizeSimpleTable } from "../../core/simple-table";
 import type { Block, BlockKind, ContentColor } from "../../core/types";
-import { blockDefinition, blockKeyHint } from "./block-registry";
+import { BLOCK_MENU_LABELS, blockDefinition, blockKeyHint } from "./block-registry";
 import { ColorMenu } from "./ColorMenu";
 
 const TURN_INTO: BlockKind[] = [
@@ -90,62 +90,70 @@ export function BlockMenu({
   const media = !several && blocks[0] && blocks[0].kind === "file" ? blocks[0] : undefined;
   const table = !several && blocks[0]?.kind === "table" ? blocks[0] : undefined;
   const headers = table ? normalizeSimpleTable(table.table) : undefined;
+  const hasConvertOrColor = convertible || Boolean(onTurnIntoDatabase) || colorable;
+  const hasMediaOrLink = Boolean(solePicture || media || (card && onTurnIntoLink));
 
   return (
     <>
-      <Popover open anchor={anchor} placement="bottom-start" label="Paragraph actions" group="block-menu" onDismiss={onClose}>
-        <MenuList label="Paragraph actions" autoFocus>
-          {several ? <div className="menu__section-title">{blocks.length} paragraphs</div> : null}
+      <Popover open anchor={anchor} placement="bottom-start" label="段落操作" group="block-menu" onDismiss={onClose}>
+        <MenuList label="段落操作" autoFocus>
+          {several ? <div className="menu__section-title">已选 {blocks.length} 个段落</div> : null}
           {/* A table's own switches first, as at the top of Notion's. */}
           {table && headers && onTableHeader ? (
             <>
-              <MenuItem icon={<Rows3 size={16} />} label="Header row" selected={headers.header_row} onSelect={() => { onClose(); onTableHeader(table, "header_row"); }} />
-              <MenuItem icon={<Columns3 size={16} />} label="Header column" selected={headers.header_column} onSelect={() => { onClose(); onTableHeader(table, "header_column"); }} />
-              {onTableFit ? <MenuItem icon={<ArrowLeftRight size={16} />} label="Auto-fit columns" onSelect={() => { onClose(); onTableFit(table); }} /> : null}
+              <MenuItem icon={<Rows3 size={16} />} label="标题行" selected={headers.header_row} onSelect={() => { onClose(); onTableHeader(table, "header_row"); }} />
+              <MenuItem icon={<Columns3 size={16} />} label="标题列" selected={headers.header_column} onSelect={() => { onClose(); onTableHeader(table, "header_column"); }} />
+              {onTableFit ? <MenuItem icon={<ArrowLeftRight size={16} />} label="自动适配列宽" onSelect={() => { onClose(); onTableFit(table); }} /> : null}
               <MenuDivider />
             </>
           ) : null}
-          <MenuItem icon={<Trash2 size={16} />} label="Delete" hint="Del" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
-          <MenuItem icon={<Copy size={16} />} label="Duplicate" hint="⌘D" onSelect={() => { onClose(); onDuplicate(); }} />
-          <MenuItem icon={<CornerDownRight size={16} />} label="Move to" hint="⌘⇧P" onSelect={() => { onClose(); onMoveTo(); }} />
-          <MenuItem icon={<Group size={16} />} label="Group" onSelect={() => { onClose(); onMakeBlock(); }} />
-          <MenuItem icon={<Link size={16} />} label="Copy link to block" onSelect={() => { onClose(); onCopyBlockLink(); }} />
-          {solePicture && onCopyImage ? <MenuItem icon={<ImageIcon size={16} />} label="Copy image" onSelect={() => { onClose(); onCopyImage(); }} /> : null}
-          {media || solePicture ? <MenuItem icon={<Replace size={16} />} label={solePicture ? "Replace image" : "Replace"} onSelect={() => { onClose(); onReplace(); }} /> : null}
-          {media?.file || solePicture ? <MenuItem icon={<Download size={16} />} label="Download" onSelect={() => { onClose(); onDownload(); }} /> : null}
-          {card && onTurnIntoLink ? <MenuItem icon={<Link2 size={16} />} label="Turn into link" onSelect={() => { onClose(); onTurnIntoLink(); }} /> : null}
-          {convertible || colorable || onTurnIntoDatabase ? <MenuDivider /> : null}
-          {convertible ? <button
-            type="button"
-            ref={turnRef}
-            data-menu-item
-            role="menuitem"
-            className={`menu__item ${turnOpen ? "is-active" : ""}`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => { setColorOpen(false); setTurnOpen((open) => !open); }}
-          >
-            <span className="menu__icon"><CornerUpLeft size={16} /></span>
-            <span className="menu__copy"><span className="menu__label">Turn into</span></span>
-            <span className="menu__hint"><ChevronRight size={14} /></span>
-          </button> : null}
+          {convertible ? (
+            <button
+              type="button"
+              ref={turnRef}
+              data-menu-item
+              role="menuitem"
+              className={`menu__item ${turnOpen ? "is-active" : ""}`}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => { setColorOpen(false); setTurnOpen((open) => !open); }}
+            >
+              <span className="menu__icon"><CornerUpLeft size={16} /></span>
+              <span className="menu__copy"><span className="menu__label">转换为</span></span>
+              <span className="menu__hint"><ChevronRight size={14} /></span>
+            </button>
+          ) : null}
           {/* Lines of a list, or a table: into a database, beside the kinds
               they can turn into (features/database/convert.ts). */}
           {onTurnIntoDatabase ? (
-            <MenuItem icon={<Database size={16} />} label="Turn into database" onSelect={() => { onClose(); onTurnIntoDatabase(); }} />
+            <MenuItem icon={<Database size={16} />} label="转为数据库" onSelect={() => { onClose(); onTurnIntoDatabase(); }} />
           ) : null}
-          {colorable ? <button
-            type="button"
-            ref={colorRef}
-            data-menu-item
-            role="menuitem"
-            className={`menu__item ${colorOpen ? "is-active" : ""}`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => { setTurnOpen(false); setColorOpen((open) => !open); }}
-          >
-            <span className="menu__icon"><Palette size={16} /></span>
-            <span className="menu__copy"><span className="menu__label">Color</span></span>
-            <span className="menu__hint"><ChevronRight size={14} /></span>
-          </button> : null}
+          {colorable ? (
+            <button
+              type="button"
+              ref={colorRef}
+              data-menu-item
+              role="menuitem"
+              className={`menu__item ${colorOpen ? "is-active" : ""}`}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => { setTurnOpen(false); setColorOpen((open) => !open); }}
+            >
+              <span className="menu__icon"><Palette size={16} /></span>
+              <span className="menu__copy"><span className="menu__label">颜色</span></span>
+              <span className="menu__hint"><ChevronRight size={14} /></span>
+            </button>
+          ) : null}
+          {hasConvertOrColor ? <MenuDivider /> : null}
+          {solePicture && onCopyImage ? <MenuItem icon={<ImageIcon size={16} />} label="复制图片" onSelect={() => { onClose(); onCopyImage(); }} /> : null}
+          {media || solePicture ? <MenuItem icon={<Replace size={16} />} label={solePicture ? "替换图片" : "替换文件"} onSelect={() => { onClose(); onReplace(); }} /> : null}
+          {media?.file || solePicture ? <MenuItem icon={<Download size={16} />} label="下载" onSelect={() => { onClose(); onDownload(); }} /> : null}
+          {card && onTurnIntoLink ? <MenuItem icon={<Link2 size={16} />} label="转为链接" onSelect={() => { onClose(); onTurnIntoLink(); }} /> : null}
+          {hasMediaOrLink ? <MenuDivider /> : null}
+          <MenuItem icon={<Copy size={16} />} label="创建副本" hint="⌘D" onSelect={() => { onClose(); onDuplicate(); }} />
+          <MenuItem icon={<CornerDownRight size={16} />} label="移动到…" hint="⌘⇧P" onSelect={() => { onClose(); onMoveTo(); }} />
+          <MenuItem icon={<Group size={16} />} label="组合为块" onSelect={() => { onClose(); onMakeBlock(); }} />
+          <MenuItem icon={<Link size={16} />} label="复制块链接" onSelect={() => { onClose(); onCopyBlockLink(); }} />
+          <MenuDivider />
+          <MenuItem icon={<Trash2 size={16} />} label="删除" hint="Del" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
         </MenuList>
       </Popover>
 
@@ -153,7 +161,7 @@ export function BlockMenu({
         open={colorOpen}
         anchor={colorRef.current ? rectOf(colorRef.current) : null}
         placement="right-start"
-        label="Color"
+        label="颜色"
         group="block-menu"
         onDismiss={() => setColorOpen(false)}
       >
@@ -164,11 +172,11 @@ export function BlockMenu({
         open={turnOpen}
         anchor={turnRef.current ? rectOf(turnRef.current) : null}
         placement="right-start"
-        label="Turn into"
+        label="转换为"
         group="block-menu"
         onDismiss={() => setTurnOpen(false)}
       >
-        <MenuList label="Turn into" autoFocus>
+        <MenuList label="转换为" autoFocus>
           {TURN_INTO.map((option) => {
             const definition = blockDefinition(option);
             const Icon = definition.icon;
@@ -176,7 +184,7 @@ export function BlockMenu({
               <MenuItem
                 key={option}
                 icon={<Icon size={16} />}
-                label={definition.label}
+                label={BLOCK_MENU_LABELS[option]}
                 hint={blockKeyHint(option)}
                 selected={option === kind}
                 onSelect={() => { setTurnOpen(false); onClose(); onTurnInto(option); }}

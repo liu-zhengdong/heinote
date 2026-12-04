@@ -394,7 +394,7 @@ export function MobileEditBar() {
         <ColorMenu
           current={surface.color}
           currentBackground={isCell ? surface.backgroundColor : undefined}
-          backgroundLabel={isCell ? "Cell color" : "Background color"}
+          backgroundLabel={isCell ? "单元格背景" : "背景颜色"}
           autoFocus={false}
           onPick={(color, where) => {
             closeSheet();

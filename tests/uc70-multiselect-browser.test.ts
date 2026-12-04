@@ -176,7 +176,7 @@ test("UC-70 desktop files tree: anchor sync, keyboard selection, batch trash/und
   await expect(selectionBar).toContainText("已选 2 项");
 
   await rowByTitle(page, "Delta").click({ button: "right" });
-  await expect(page.locator('.menu[role="menu"][aria-label="Page actions"]')).toBeVisible();
+  await expect(page.locator('.menu[role="menu"][aria-label="页面操作"]')).toBeVisible();
   await expect(selectionBar).toBeHidden();
   await page.keyboard.press("Escape");
 

@@ -54,10 +54,12 @@ test("AC-01：version=1 旧库按序迁移到最新版本且数据保留", async
   assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
   assert.deepEqual(["created_at", "storage_limit", "team_creation_limit"].every((c) => columnsOf(dbPath(dataDir), "users").includes(c)), true);
   assert.deepEqual(["display_name", "avatar"].every((c) => columnsOf(dbPath(dataDir), "tokens").includes(c)), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("allow_join"), true);
   const db = new DatabaseSync(dbPath(dataDir));
   try {
     assert.equal((db.prepare("SELECT handle FROM users WHERE id='u1'").get() as { handle: string }).handle, "alice");
     assert.equal((db.prepare("SELECT value FROM site_settings WHERE key='personalStorageGB'").get() as { value: string }).value, "5");
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='share_join_requests'").get());
   } finally { db.close(); }
   assert.equal(snapshots(dataDir).length, 1);
   // Migrated database opens through Store without complaint.
@@ -78,8 +80,13 @@ test("遗留库 user_version=0 且已有表：按基线迁移而非误当新库"
   await migrateDatabase(dataDir);
   assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
   assert.equal(columnsOf(dbPath(dataDir), "users").includes("created_at"), true);
+  const check = new DatabaseSync(dbPath(dataDir));
+  try {
+    assert.ok(check.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='share_join_requests'").get());
+  } finally { check.close(); }
   const store = new Store(dataDir);
   assert.ok(store.one("SELECT id FROM users WHERE id='u0'"));
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("allow_join"), true);
   assert.equal(snapshots(dataDir).length, 1);
 });
 
@@ -199,4 +206,40 @@ test("UC-60 迁移 009：清理旧 Yjs 表、建立语义操作日志表并重�
   } finally {
     check.close();
   }
+});
+
+test("ITEM-78 迁移 011：为既有 shares 补齐 allow_join=1 并创建 share_join_requests 表", async () => {
+  const dataDir = dir();
+  createOldDatabase(dataDir);
+  const db = new DatabaseSync(dbPath(dataDir));
+  try {
+    db.prepare(
+      "INSERT INTO shares(id,token,user_id,scope,page_id,created_at) VALUES(?,?,?,?,?,?)",
+    ).run("s-old", "tok-old-1", "u1", "user:u1", "p1", "2026-11-20T00:00:00.000Z");
+  } finally {
+    db.close();
+  }
+
+  await migrateDatabase(dataDir);
+  assert.equal(LATEST_VERSION >= 11, true);
+  assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("allow_join"), true);
+  assert.deepEqual(
+    ["id", "share_id", "owner_id", "page_id", "requester_id", "note", "status", "granted_role", "resolved_by", "created_at", "expires", "resolved_at"].every(
+      (col) => columnsOf(dbPath(dataDir), "share_join_requests").includes(col),
+    ),
+    true,
+  );
+
+  const check = new DatabaseSync(dbPath(dataDir));
+  try {
+    const row = check.prepare("SELECT allow_join FROM shares WHERE id='s-old'").get() as { allow_join: number };
+    assert.equal(row.allow_join, 1);
+  } finally {
+    check.close();
+  }
+
+  // Migrated database opens cleanly via Store and accepts queries on share_join_requests.
+  const store = new Store(dataDir);
+  assert.equal(store.all("SELECT id FROM share_join_requests").length, 0);
 });

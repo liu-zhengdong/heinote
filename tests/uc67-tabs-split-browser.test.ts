@@ -269,7 +269,7 @@ test("UC-67 AC-06/08: per-space persistence across reload, trash cleanup & corru
   // Trash inactive PersonalTrash -> automatically pruned from right pane tabs.
   await tabLocator(page, "right", "PersonalTwo").locator(".pane-tab__main").click();
   await rowByTitle(page, "PersonalTrash").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移入回收站", exact: true }).click();
   await expect(tabLocator(page, "right", "PersonalTrash")).toHaveCount(0);
 
   // Corrupt localStorage layout string -> reload gracefully falls back to single pane without crash.

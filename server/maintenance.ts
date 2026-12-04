@@ -361,6 +361,7 @@ export class MaintenanceManager {
   } = {}): MaintenanceSummary {
     sweepExpiredImports(this.store, options.importTtlMs);
     this.pruneOAuthExpired();
+    this.pruneShareJoinRequests();
     const files = this.sweepFiles({ graceMs: options.fileGraceMs });
     const prunedRequests = this.pruneRequests({ ttlMs: options.requestTtlMs });
     const compactedTombstones = this.compactTombstones({ maxTombstones: options.maxTombstones });
@@ -377,5 +378,13 @@ export class MaintenanceManager {
     const cutoff = Date.now() - 60 * 60_000;
     this.store.db.prepare("DELETE FROM oauth_auth_requests WHERE expires <= ?").run(cutoff);
     this.store.db.prepare("DELETE FROM oauth_codes WHERE expires <= ?").run(cutoff);
+  }
+
+  private pruneShareJoinRequests(): void {
+    if (this.stopped || !this.store.db.isOpen || this.store.inTransaction) return;
+    const resolvedCutoff = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const expiredCutoff = Date.now() - 7 * 86_400_000;
+    this.store.db.prepare("DELETE FROM share_join_requests WHERE status != 'pending' AND resolved_at IS NOT NULL AND resolved_at < ?").run(resolvedCutoff);
+    this.store.db.prepare("DELETE FROM share_join_requests WHERE status = 'pending' AND expires <= ?").run(expiredCutoff);
   }
 }

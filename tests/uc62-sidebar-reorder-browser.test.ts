@@ -134,8 +134,8 @@ test("UC-62 personal space: manual sort is default, drag reorders/nests/switches
   await toolbar.hover();
   const sortBtn = toolbar.getByRole("button", { name: "Change sort order", exact: true });
   await sortBtn.click();
-  const menu = page.locator('.menu[role="menu"][aria-label="Sort"]');
-  await menu.getByRole("menuitem", { name: "File name (A to Z)", exact: true }).click();
+  const menu = page.locator('.menu[role="menu"][aria-label="排序"]');
+  await menu.getByRole("menuitem", { name: "名称（A 到 Z）", exact: true }).click();
   await expect(rootLabels).toHaveText(["Beta", "Delta", "Gamma"]);
 
   await dragTreeRow(page, "Gamma", "Beta", "before", { assertIndicator: true });
@@ -144,8 +144,8 @@ test("UC-62 personal space: manual sort is default, drag reorders/nests/switches
   await expect(rootLabels).toHaveText(["Gamma", "Beta", "Delta"]);
   await toolbar.hover();
   await sortBtn.click();
-  await expect(menu.getByRole("menuitem", { name: "Manual", exact: true })).toHaveAttribute("aria-checked", "true").catch(async () => {
-    await expect(menu.getByRole("menuitem", { name: "Manual", exact: true })).toHaveClass(/is-selected/);
+  await expect(menu.getByRole("menuitem", { name: "手动排序", exact: true })).toHaveAttribute("aria-checked", "true").catch(async () => {
+    await expect(menu.getByRole("menuitem", { name: "手动排序", exact: true })).toHaveClass(/is-selected/);
   });
   await page.keyboard.press("Escape");
 

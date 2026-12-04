@@ -25,6 +25,7 @@ import { linkedPageId } from "../features/editor/mentions";
 import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store";
 import { WorkspacePane } from "./WorkspacePane";
 import { consumePendingShare } from "../platform/pwa";
+import { useJoinRequestNotifications } from "../features/share/useJoinRequests";
 
 /* Sharing, page history, the graph, databases, apps, settings and the admin
    console are loaded the first time they are opened. */
@@ -42,6 +43,7 @@ export function App() {
   } = useWorkspace();
   const store = useWorkspaceStore();
   const { user, githubOutcome, clearGithubOutcome } = useSession();
+  useJoinRequestNotifications();
   const {
     setQuickFindOpen,
     drawerOpen,

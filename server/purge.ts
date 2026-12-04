@@ -233,8 +233,10 @@ export class PurgeManager {
         if (target.isShareRoot) {
           this.store.db.prepare("DELETE FROM members WHERE space_id=? AND role!='owner'").run(target.scope);
           this.store.db.prepare("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(target.scope);
+          this.store.db.prepare("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)").run(timestamp, target.scope);
           this.store.db.prepare("DELETE FROM shares WHERE scope=?").run(target.scope);
         } else {
+          this.store.db.prepare("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id=?)").run(timestamp, target.scope, target.rootId);
           this.store.db.prepare("DELETE FROM shares WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
         }
         if (target.scope.startsWith("user:")) {
@@ -359,6 +361,7 @@ export class PurgeManager {
       this.store.db.prepare(`DELETE FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`).run(scope, ...batch);
       this.store.db.prepare(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
       this.store.db.prepare(`DELETE FROM collaboration_pages WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
+      this.store.db.prepare(`UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id IN (${marks}))`).run(new Date().toISOString(), scope, ...batch);
       this.store.db.prepare(`DELETE FROM shares WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
       if (includesRoot) {
         this.store.db.prepare("DELETE FROM purge_queue WHERE scope=? AND root_id=?").run(scope, rootId);

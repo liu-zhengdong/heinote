@@ -92,7 +92,27 @@
 }
 
 .rail__tab {
+  position: relative;
   color: var(--ink-3);
+}
+
+.rail__badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: inline-flex;
+  min-width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1;
+  pointer-events: none;
 }
 
 .rail__tab--trash {
@@ -351,6 +371,34 @@
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
+}
+
+.sidebar__view-badge,
+.sidebar__join-badge {
+  display: inline-flex;
+  min-width: 17px;
+  height: 17px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sidebar__join-requests {
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sidebar__join-requests .join-requests {
+  padding: 2px 8px 0;
 }
 
 .sidebar__view-dot {

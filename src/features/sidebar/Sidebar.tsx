@@ -7,6 +7,7 @@ import {
   ChevronsDownUp,
   Columns2,
   Copy,
+  CornerDownRight,
   FileText,
   Files,
   Link,
@@ -73,6 +74,8 @@ import { buildShelvedTree, buildTree, countTree, flattenTree, linkedFromOutside,
 import { sameItems, useWorkspaceState } from "../../app/workspace-store";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { usePublicLinks } from "../share/usePublicLinks";
+import { useJoinRequests } from "../share/useJoinRequests";
+import { JoinRequestList } from "../share/JoinRequestList";
 import { capitalized } from "../../core/title";
 import { EmptyTrashConfirm, TrashView } from "./TrashView";
 import { MemoSidebarPane } from "../memos/MemoSidebarPane";
@@ -200,7 +203,7 @@ export function Sidebar() {
   const [rowMenu, setRowMenu] = useState<{ pageId: string; anchor: AnchorRect } | null>(null);
   const [batchMenu, setBatchMenu] = useState<{ anchor: AnchorRect; placement?: Placement } | null>(null);
   const [copyPicker, setCopyPicker] = useState<{ pageIds: string[]; anchor: AnchorRect } | null>(null);
-  const [movePicker, setMovePicker] = useState<AnchorRect | null>(null);
+  const [movePicker, setMovePicker] = useState<{ pageIds: string[]; anchor: AnchorRect; fromBatch?: boolean } | null>(null);
   const [openTabsConfirmIds, setOpenTabsConfirmIds] = useState<string[] | null>(null);
   useEffect(() => {
     if (copyPicker) void ensureAllSpaces();
@@ -268,6 +271,7 @@ export function Sidebar() {
   /* Public read-only links: pages the member published without inviting
      anyone. Distinct pages — one page can hold several links. */
   const publicLinks = usePublicLinks();
+  const { items: pendingJoinRequests, resolve: resolveJoinRequest } = useJoinRequests(Boolean(sessionUser));
   const linkedPages = useMemo(
     () => [...new Set(publicLinks.map((link) => link.pageId))]
       .filter((pageId) => pages[pageId] && !inTrash(pages, pageId))
@@ -1510,7 +1514,11 @@ export function Sidebar() {
                 >
                   <span className={`sidebar__view-icon sidebar__view-icon--${value}`}><Icon size={15} aria-hidden="true" /></span>
                   <span className="sidebar__view-label">{MOBILE_VIEW_LABELS[value]}</span>
-                  {count !== undefined && count > 0 ? (
+                  {value === "shared" && pendingJoinRequests.length > 0 ? (
+                    <span className="sidebar__view-badge" aria-label={`${pendingJoinRequests.length} 条加入申请`}>
+                      {pendingJoinRequests.length > 99 ? "99+" : pendingJoinRequests.length}
+                    </span>
+                  ) : count !== undefined && count > 0 ? (
                     <span className="sidebar__view-count" aria-hidden="true">{count}</span>
                   ) : null}
                 </button>
@@ -1717,6 +1725,27 @@ export function Sidebar() {
 
           {view === "shared" ? (
             <>
+              {pendingJoinRequests.length ? (
+                <section className="sidebar__group sidebar__join-requests" aria-label="加入申请">
+                  <h3 className="sidebar__group-title">
+                    <span>加入申请</span>
+                    <span className="sidebar__join-badge">{pendingJoinRequests.length}</span>
+                  </h3>
+                  <JoinRequestList
+                    requests={pendingJoinRequests}
+                    variant="sidebar"
+                    onResolve={resolveJoinRequest}
+                    onOpenPage={(pageId) => {
+                      selectPage(pageId);
+                      afterNavigate();
+                    }}
+                    onResolved={(decision, req) => {
+                      if (decision === "approve") toast(`已将 ${req.requester.displayName} 加入「${req.pageTitle}」`, "success");
+                      else toast(`已拒绝 ${req.requester.displayName} 的申请`, "info");
+                    }}
+                  />
+                </section>
+              ) : null}
               {sharedWithMe.length ? (
                 <section className="sidebar__group">
                   <h3 className="sidebar__group-title">与我共享</h3>
@@ -1756,7 +1785,7 @@ export function Sidebar() {
           allVisibleSelected={
             regionVisibleOrder.length > 0 && regionVisibleOrder.every((id) => activeMultiSelected.has(id))
           }
-          moveOpen={Boolean(movePicker)}
+          moveOpen={Boolean(movePicker?.fromBatch)}
           moreOpen={Boolean(batchMenu)}
           onToggleSelectAll={() => {
             const allSelected = regionVisibleOrder.length > 0 && regionVisibleOrder.every((id) => activeMultiSelected.has(id));
@@ -1767,7 +1796,12 @@ export function Sidebar() {
               selectionAnchorRef.current = regionVisibleOrder[0] ?? null;
             }
           }}
-          onOpenMove={(anchor) => { setBatchMenu(null); setMovePicker(anchor); }}
+          onOpenMove={(anchor) => {
+            setBatchMenu(null);
+            if (batchCapabilities.movable.eligible.length) {
+              setMovePicker({ pageIds: batchCapabilities.movable.eligible, anchor, fromBatch: true });
+            }
+          }}
           onTrash={executeBatchTrash}
           onUnshelve={() => executeBatchShelve(false)}
           onOpenMore={(anchor) => { setMovePicker(null); setBatchMenu({ anchor, placement: "top-end" }); }}
@@ -1780,6 +1814,7 @@ export function Sidebar() {
   );
 
   const menuEditable = menuPage ? canEdit(menuPage.id) : false;
+  const menuMovable = menuPage ? canMovePage(menuPage.id, undefined) : false;
   const menuShelvedBy = menuPage ? shelvedRoot(pages, menuPage.id) : null;
   const menuShelveTargetId = menuShelvedBy?.id ?? menuPage?.id ?? "";
   const menuShelvable = Boolean(menuPage && canShelvePage(menuShelveTargetId));
@@ -1797,8 +1832,8 @@ export function Sidebar() {
     (left, right) => (left && right ? sameItems(left, right) : left === right),
   );
   const moveSelectionIds = useMemo(
-    () => (movePicker ? (batchCapabilities?.movable.eligible ?? orderedSelectionIds(activeMultiSelected)) : []),
-    [activeMultiSelected, batchCapabilities, movePicker, orderedSelectionIds],
+    () => (movePicker ? movePicker.pageIds : []),
+    [movePicker],
   );
   const moveTargets = useMemo(() => {
     if (!movePicker || !moveSelectionIds.length) return [];
@@ -1852,7 +1887,10 @@ export function Sidebar() {
             {visibleViews.map((value) => {
               const Icon = VIEW_ICONS[value];
               const count = viewCounts[value];
-              const tip = count !== undefined ? `${VIEW_LABELS[value]} · ${count}` : VIEW_LABELS[value];
+              const joinCount = value === "shared" ? pendingJoinRequests.length : 0;
+              const tip = joinCount > 0
+                ? `${VIEW_LABELS[value]} · ${joinCount} 条加入申请`
+                : (count !== undefined ? `${VIEW_LABELS[value]} · ${count}` : VIEW_LABELS[value]);
               const selectedTab = !adminOpen && view === value;
               return (
                 <Tooltip key={value} label={tip} placement="right-start">
@@ -1863,6 +1901,7 @@ export function Sidebar() {
                     aria-label={capitalized(value)}
                     tabIndex={view === value ? 0 : -1}
                     data-count={count}
+                    data-join-count={joinCount || undefined}
                     className={`icon-btn rail__btn rail__tab rail__tab--${value} ${selectedTab ? "is-active" : ""}`}
                     onClick={() => selectSidebarView(value)}
                     onKeyDown={(event) => {
@@ -1880,6 +1919,7 @@ export function Sidebar() {
                     }}
                   >
                     <span className={`sidebar__view-icon sidebar__view-icon--${value}`}><Icon size={16} aria-hidden="true" /></span>
+                    {joinCount > 0 ? <span className="rail__badge" aria-hidden="true">{joinCount > 9 ? "9+" : joinCount}</span> : null}
                   </button>
                 </Tooltip>
               );
@@ -1981,8 +2021,8 @@ export function Sidebar() {
         </MenuList>
       </Popover>
 
-      <Popover open={Boolean(sortMenu)} anchor={sortMenu} placement="bottom-start" label="Sort" mobileSheet={{ title: "排序" }} onDismiss={() => setSortMenu(null)}>
-        <MenuList label="Sort" autoFocus>
+      <Popover open={Boolean(sortMenu)} anchor={sortMenu} placement="bottom-start" label="排序" mobileSheet={{ title: "排序" }} onDismiss={() => setSortMenu(null)}>
+        <MenuList label="排序" autoFocus>
           {SORTS.map((sort, index) => (
             <div key={sort}>
               {index === 1 || index === 3 || index === 5 ? <MenuDivider /> : null}
@@ -2004,12 +2044,12 @@ export function Sidebar() {
         open={Boolean(rowMenu)}
         anchor={rowMenu?.anchor ?? null}
         placement="bottom-start"
-        label="Page actions"
+        label="页面操作"
         mobileSheet={{ title: menuPage ? pageName(menuPage) || "页面操作" : "页面操作" }}
         onDismiss={() => setRowMenu(null)}
       >
         {menuPage ? (
-          <MenuList label="Page actions" autoFocus>
+          <MenuList label="页面操作" autoFocus>
             {!mobile ? (
               <>
                 <MenuItem
@@ -2025,17 +2065,34 @@ export function Sidebar() {
                 <MenuDivider />
               </>
             ) : null}
+            {menuEditable ? (
+              <MenuItem icon={<FileText size={16} />} label="重命名" onSelect={() => { setRenaming(menuPage.id); setRowMenu(null); }} />
+            ) : null}
             <MenuItem
               icon={<Star size={16} />}
-              label={isFavorite(menuPage.id) ? "Remove from favorites" : "Add to favorites"}
+              label={isFavorite(menuPage.id) ? "移出收藏" : "加入收藏"}
               onSelect={() => { toggleFavorite(menuPage.id); setRowMenu(null); }}
             />
             <MenuItem
               icon={<UserPlus size={16} />}
-              label={menuInLibrary ? "成员…" : "Share…"}
+              label={menuInLibrary ? "成员…" : "分享…"}
               onSelect={() => { selectPage(menuPage.id); requestShare(menuPage.id); setRowMenu(null); }}
             />
-            <MenuItem icon={<Link size={16} />} label="Copy link" onSelect={() => { copyPageLink(menuPage.id); setRowMenu(null); }} />
+            <MenuItem icon={<Link size={16} />} label="复制链接" onSelect={() => { copyPageLink(menuPage.id); setRowMenu(null); }} />
+            <MenuDivider />
+            {menuEditable ? (
+              <MenuItem icon={<Copy size={16} />} label="创建副本" disabled={menuIsHome} onSelect={() => { if (!menuIsHome) { duplicatePage(menuPage.id); setRowMenu(null); } }} />
+            ) : null}
+            {menuMovable ? (
+              <MenuItem
+                icon={<CornerDownRight size={16} />}
+                label="移动到…"
+                onSelect={() => {
+                  if (rowMenu) setMovePicker({ pageIds: [rowMenu.pageId], anchor: rowMenu.anchor, fromBatch: false });
+                  setRowMenu(null);
+                }}
+              />
+            ) : null}
             {/* The only way content leaves a shared space or a knowledge
                 base: a copy the server makes at the destination (fresh ids,
                 attachments re-stored). */}
@@ -2047,44 +2104,38 @@ export function Sidebar() {
                 setRowMenu(null);
               }}
             />
-            {menuEditable ? (
-              <>
-                <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={menuIsHome} onSelect={() => { if (!menuIsHome) { duplicatePage(menuPage.id); setRowMenu(null); } }} />
-                <MenuItem icon={<FileText size={16} />} label="Rename" onSelect={() => { setRenaming(menuPage.id); setRowMenu(null); }} />
-                {menuPage.kind === "document" && canConvertDocumentToDatabase(pages, spaces, menuPage.id).ok ? (
-                  <MenuItem
-                    icon={<Table2 size={16} />}
-                    label="转为数据库"
-                    onSelect={() => {
-                      const targetId = menuPage.id;
-                      setRowMenu(null);
-                      void convertDocumentToDatabase(targetId).then((res) => {
-                        if ("refusal" in res) {
-                          toast(res.refusal, "error");
-                          return;
-                        }
-                        if (selectedPageId !== targetId) selectPage(targetId);
-                        toast(
-                          res.preservedBodyRowId ? "已转为数据库，原页面正文已保留为首条记录" : "已转为数据库",
-                          "success",
-                          { action: { label: "撤销", onClick: () => { undo(); } } },
-                        );
-                      });
-                    }}
-                  />
-                ) : null}
-                {menuPage.kind === "database" && canConvertDatabaseToDocument(pages, spaces, menuPage.id).ok ? (
-                  <MenuItem
-                    icon={<FileText size={16} />}
-                    label="转为普通页面"
-                    onSelect={() => {
-                      const targetId = menuPage.id;
-                      setRowMenu(null);
-                      setConvertDbTargetId(targetId);
-                    }}
-                  />
-                ) : null}
-              </>
+            {menuEditable && menuPage.kind === "document" && canConvertDocumentToDatabase(pages, spaces, menuPage.id).ok ? (
+              <MenuItem
+                icon={<Table2 size={16} />}
+                label="转为数据库"
+                onSelect={() => {
+                  const targetId = menuPage.id;
+                  setRowMenu(null);
+                  void convertDocumentToDatabase(targetId).then((res) => {
+                    if ("refusal" in res) {
+                      toast(res.refusal, "error");
+                      return;
+                    }
+                    if (selectedPageId !== targetId) selectPage(targetId);
+                    toast(
+                      res.preservedBodyRowId ? "已转为数据库，原页面正文已保留为首条记录" : "已转为数据库",
+                      "success",
+                      { action: { label: "撤销", onClick: () => { undo(); } } },
+                    );
+                  });
+                }}
+              />
+            ) : null}
+            {menuEditable && menuPage.kind === "database" && canConvertDatabaseToDocument(pages, spaces, menuPage.id).ok ? (
+              <MenuItem
+                icon={<FileText size={16} />}
+                label="转为普通页面"
+                onSelect={() => {
+                  const targetId = menuPage.id;
+                  setRowMenu(null);
+                  setConvertDbTargetId(targetId);
+                }}
+              />
             ) : null}
             {menuShelvable || menuTrashable ? (
               <>
@@ -2103,9 +2154,9 @@ export function Sidebar() {
                 {menuTrashable ? (
                   <MenuItem
                     icon={<Trash2 size={16} />}
-                    label="Move to trash"
+                    label="移入回收站"
                     tone="danger"
-                    onSelect={() => { archivePage(menuPage.id); setRowMenu(null); toast("Moved to trash", "success"); }}
+                    onSelect={() => { archivePage(menuPage.id); setRowMenu(null); toast("已移入回收站", "success"); }}
                   />
                 ) : null}
               </>
@@ -2130,7 +2181,9 @@ export function Sidebar() {
             onOpenMove={() => {
               const anchor = batchMenu?.anchor;
               setBatchMenu(null);
-              if (anchor) setMovePicker(anchor);
+              if (anchor && batchCapabilities.movable.eligible.length) {
+                setMovePicker({ pageIds: batchCapabilities.movable.eligible, anchor, fromBatch: true });
+              }
             }}
             onConvertToDatabase={() => {
               setBatchMenu(null);
@@ -2175,23 +2228,24 @@ export function Sidebar() {
         />
       ) : null}
 
-      {/* "移动到…": moves the currently multi-selected pages under a target page
-          or back to top level. */}
+      {/* "移动到…": moves the selected page(s) under a target page or back to
+          top level. */}
       {movePicker && moveSelectionIds.length > 0 ? (
         <MoveToMenu
-          anchor={movePicker}
+          anchor={movePicker.anchor}
           pages={moveTargets}
           count={moveSelectionIds.length}
           label="移动到…"
-          placeholder={`将 ${moveSelectionIds.length} 个页面移动到…`}
+          placeholder={moveSelectionIds.length > 1 ? `将 ${moveSelectionIds.length} 个页面移动到…` : "移动到…"}
           onMove={(targetId) => {
-            const skipped = batchCapabilities?.movable.skipped.length ?? 0;
+            const skipped = movePicker.fromBatch ? (batchCapabilities?.movable.skipped.length ?? 0) : 0;
             const targetDb = pages[targetId]?.kind === "database" ? pages[targetId] : null;
             const sameSpaceMove = moveSelectionIds.every((id) => spaceOfPage(pages, id) === spaceOfPage(pages, targetId));
+            const fromBatch = Boolean(movePicker.fromBatch);
             setMovePicker(null);
             movePages(moveSelectionIds, targetId);
             revealParent(targetId);
-            clearMultiSelection(true);
+            if (fromBatch) clearMultiSelection(true);
             if (targetDb) {
               const skipText = skipped > 0 ? `，跳过 ${skipped} 个不可移动项` : "";
               toast(
@@ -2204,11 +2258,12 @@ export function Sidebar() {
             }
           }}
           onMoveToTop={canMoveAllToTop ? () => {
-            const skipped = batchCapabilities?.movable.skipped.length ?? 0;
+            const skipped = movePicker.fromBatch ? (batchCapabilities?.movable.skipped.length ?? 0) : 0;
+            const fromBatch = Boolean(movePicker.fromBatch);
             setMovePicker(null);
             movePages(moveSelectionIds, topTargetId);
             revealParent(topTargetId);
-            clearMultiSelection(true);
+            if (fromBatch) clearMultiSelection(true);
             if (skipped > 0) toast(`已移动 ${moveSelectionIds.length} 个页面，跳过 ${skipped} 个不可移动项`, "info");
           } : undefined}
           onClose={() => setMovePicker(null)}

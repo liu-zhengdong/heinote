@@ -39,6 +39,35 @@ export const PROPERTY_LABELS: Record<PropertyType, string> = {
   id: "ID",
 };
 
+export const PROPERTY_TYPE_MENU_LABELS: Record<PropertyType, string> = {
+  text: "文本",
+  number: "数字",
+  status: "状态",
+  person: "人员",
+  select: "单选",
+  multi_select: "多选",
+  date: "日期",
+  image: "图片",
+  checkbox: "复选框",
+  url: "网址",
+  email: "邮箱",
+  phone: "电话",
+  relation: "关联",
+  created_time: "创建时间",
+  last_edited_time: "最后编辑时间",
+  created_by: "创建人",
+  last_edited_by: "最后编辑人",
+  id: "ID",
+};
+
+export const VIEW_KIND_MENU_LABELS: Record<DatabaseViewKind, string> = {
+  table: "表格",
+  board: "看板",
+  list: "列表",
+  gallery: "画廊",
+  calendar: "日历",
+};
+
 /** Every type a property can take, in the order Notion lists them — the
  *  one order both "Add property" and "Change type" offer (schema.ts). */
 export const PROPERTY_TYPES: readonly PropertyType[] = DECLARED_PROPERTY_TYPES;

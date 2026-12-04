@@ -3138,7 +3138,7 @@ export function DocumentEditor({
             ...(canTrashPage(page.id) ? {
               onDelete: () => {
                 archivePage(page.id);
-                toast("Moved to trash", "success");
+                toast("已移入回收站", "success");
               },
             } : {}),
           }),

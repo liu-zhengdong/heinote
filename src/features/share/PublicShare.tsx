@@ -1,4 +1,4 @@
-import { Globe, Maximize2, Menu, Search } from "lucide-react";
+import { Globe, Maximize2, Menu, Search, UserPlus } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -19,6 +19,7 @@ import { useUi, useThemeAttribute } from "../../app/ui-context";
 import { imeComposing } from "../../core/keyboard";
 import type { NotePage } from "../../core/types";
 import { useFold } from "../../hooks/useFold";
+import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, ApiError, errorMessage } from "../account/api";
 import { AppSurface } from "../artifact/AppSurface";
 import { PageProperties, SidePeek, usePeekLayout } from "../database/SidePeek";
@@ -38,6 +39,12 @@ import {
   resolvePublicNavWidth,
   writePublicNavWidth,
 } from "./public-nav-width";
+import {
+  consumeStashedJoinNote,
+  PublicJoinModal,
+  type PublicShareMeta,
+  type PublicViewerState,
+} from "./PublicJoinModal";
 import { PublicSearch } from "./PublicSearch";
 import type { PublicSearchHit } from "./public-search";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
@@ -46,7 +53,12 @@ import "./public-reader.css";
 
 const DatabaseSheet = lazy(() => import("../database/DatabasePage").then((module) => ({ default: module.DatabaseSheet })));
 
-interface PublicDocument { title: string; pages: NotePage[] }
+interface PublicDocument {
+  title: string;
+  pages: NotePage[];
+  share: PublicShareMeta;
+  viewer: PublicViewerState;
+}
 function pageHref(id: string): string { return `#page=${encodeURIComponent(id)}`; }
 function selectedPage(): string { return new URLSearchParams(window.location.hash.slice(1)).get("page") ?? ""; }
 function tokenFromPath(): string {
@@ -107,6 +119,7 @@ function PublicShareShell({
   onOpenSearch,
   onCloseSearch,
   onSelectSearchHit,
+  onOpenJoin,
 }: {
   token: string;
   document: PublicDocument;
@@ -126,6 +139,7 @@ function PublicShareShell({
   onOpenSearch(): void;
   onCloseSearch(): void;
   onSelectSearchHit(hit: PublicSearchHit, query: string): void;
+  onOpenJoin(): void;
 }) {
   const { peekPageId } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
@@ -319,6 +333,31 @@ function PublicShareShell({
           <Maximize2 size={14} aria-hidden="true" />
           <span>全屏</span>
         </button>
+        {document.viewer.membership !== "none" ? (
+          <a
+            className="public-reader__join-btn public-reader__join-btn--member"
+            href={`/?page=${encodeURIComponent(active.id)}`}
+          >
+            {document.viewer.membership === "viewer" ? "在工作区打开" : "前往编辑"}
+          </a>
+        ) : document.viewer.joinRequest?.status === "pending" ? (
+          <button
+            type="button"
+            className="public-reader__join-btn public-reader__join-btn--pending"
+            onClick={onOpenJoin}
+          >
+            已申请 · 等待批准
+          </button>
+        ) : document.share.allowJoin ? (
+          <button
+            type="button"
+            className="public-reader__join-btn"
+            onClick={onOpenJoin}
+          >
+            <UserPlus size={14} aria-hidden="true" />
+            <span>加入共建</span>
+          </button>
+        ) : null}
       </header>
       {fullscreen ? <FullscreenExitPill onExit={onExitFullscreen} /> : null}
       <div className={`public-reader__stage${hasDesktopNav ? " public-reader__stage--with-nav" : ""}`}>
@@ -426,7 +465,39 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [pageId, setPageId] = useState(selectedPage);
   const [navOpen, setNavOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [autoJoinPending, setAutoJoinPending] = useState(false);
+  const [autoJoinError, setAutoJoinError] = useState("");
+  const [githubSignupTicket, setGithubSignupTicket] = useState<string | null>(null);
+  const [githubNotice, setGithubNotice] = useState<GithubResult | null>(null);
+  const parsedQueryRef = useRef(false);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
   const mobile = useFold();
+  useEffect(() => {
+    if (parsedQueryRef.current || typeof window === "undefined") return;
+    parsedQueryRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const wantsJoin = params.get("join") === "1";
+    const ticket = params.get("github_signup");
+    const code = params.get("github");
+    if (ticket) {
+      setGithubSignupTicket(ticket);
+      setJoinOpen(true);
+    } else if (code && Object.hasOwn(githubMessages, code)) {
+      setGithubNotice(code as GithubResult);
+      setJoinOpen(true);
+    } else if (wantsJoin) {
+      setAutoJoinPending(true);
+    }
+    if (params.has("join") || params.has("github_signup") || params.has("github")) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("join");
+      url.searchParams.delete("github_signup");
+      url.searchParams.delete("github");
+      window.history.replaceState(null, "", url);
+    }
+  }, []);
   useEffect(() => {
     const changed = () => {
       setPageId(selectedPage());
@@ -438,6 +509,8 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   }, []);
   useEffect(() => {
     setSearchOpen(false);
+    setJoinOpen(false);
+    setAutoJoinError("");
   }, [token]);
   useEffect(() => {
     const controller = new AbortController();
@@ -456,6 +529,57 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [token, revision]);
+
+  const refreshDocument = useCallback(async () => {
+    if (!token) return;
+    const expectedToken = token;
+    try {
+      const next = await api<PublicDocument>(`/api/public/${encodeURIComponent(token)}`);
+      if (tokenRef.current === expectedToken) setDocument(next);
+    } catch (reason) {
+      if (tokenRef.current !== expectedToken) return;
+      if (reason instanceof ApiError && [403, 404, 410].includes(reason.status)) {
+        setUnavailable(true);
+        setError("链接已失效，或页面已停止公开。");
+      }
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!document || loading || !autoJoinPending || !token) return;
+    setAutoJoinPending(false);
+    if (!document.viewer.user || document.viewer.membership !== "none" || document.viewer.joinRequest?.status === "pending" || !document.share.allowJoin) {
+      setJoinOpen(true);
+      return;
+    }
+    const note = consumeStashedJoinNote(token);
+    void api(`/api/public/${encodeURIComponent(token)}/join-requests`, {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    })
+      .catch((reason) => {
+        setAutoJoinError(errorMessage(reason));
+      })
+      .finally(() => {
+        void refreshDocument().finally(() => setJoinOpen(true));
+      });
+  }, [autoJoinPending, document, loading, refreshDocument, token]);
+
+  const isPendingJoin = Boolean(document && document.viewer.membership === "none" && document.viewer.joinRequest?.status === "pending");
+  useEffect(() => {
+    if (!isPendingJoin || !token) return;
+    const check = () => {
+      if (window.document.visibilityState === "visible") void refreshDocument();
+    };
+    window.addEventListener("focus", check);
+    window.document.addEventListener("visibilitychange", check);
+    const timer = window.setInterval(check, 10_000);
+    return () => {
+      window.removeEventListener("focus", check);
+      window.document.removeEventListener("visibilitychange", check);
+      window.clearInterval(timer);
+    };
+  }, [isPendingJoin, refreshDocument, token]);
 
   const pagesMap = useMemo(() => new Map((document?.pages ?? []).map((page) => [page.id, page])), [document]);
   const root = document?.pages.find((page) => !page.parent_id || !pagesMap.has(page.parent_id)) ?? document?.pages[0];
@@ -564,6 +688,22 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         onOpenSearch={() => setSearchOpen(true)}
         onCloseSearch={() => setSearchOpen(false)}
         onSelectSearchHit={handleSelectSearchHit}
+        onOpenJoin={() => { setAutoJoinError(""); setJoinOpen(true); }}
+      />
+      <PublicJoinModal
+        open={joinOpen}
+        token={token}
+        pageTitle={document.title || titleOf(active)}
+        activePageId={active.id}
+        share={document.share}
+        viewer={document.viewer}
+        githubSignupTicket={githubSignupTicket}
+        githubNotice={githubNotice}
+        initialError={autoJoinError}
+        onClearGithubSignup={() => setGithubSignupTicket(null)}
+        onClearGithubNotice={() => setGithubNotice(null)}
+        onRefresh={refreshDocument}
+        onClose={() => { setAutoJoinError(""); setJoinOpen(false); }}
       />
     </PublicWorkspaceHost>
   );

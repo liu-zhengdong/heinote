@@ -50,7 +50,7 @@ async function registerApi(ctx: BrowserContext, handle: string) {
 
 async function openHistory(page: Page) {
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Page history", exact: true }).click();
+  await page.getByRole("menuitem", { name: "页面历史", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Page history", exact: true });
   await expect(panel).toBeVisible();
   return panel;

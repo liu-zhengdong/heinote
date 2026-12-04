@@ -166,6 +166,27 @@ export function blockDefinition(kind: BlockKind): BlockDefinition {
   return DEFINITIONS_BY_KIND.get(kind) ?? BLOCK_DEFINITIONS[0];
 }
 
+export const BLOCK_MENU_LABELS: Record<BlockKind, string> = {
+  text: "文本",
+  heading1: "标题 1",
+  heading2: "标题 2",
+  heading3: "标题 3",
+  heading4: "标题 4",
+  heading5: "标题 5",
+  todo: "待办清单",
+  bullet: "无序列表",
+  numbered: "有序列表",
+  quote: "引用",
+  callout: "高亮提示",
+  code: "代码块",
+  equation: "块级公式",
+  file: "文件",
+  embed: "嵌入卡片",
+  page: "内容块组",
+  table: "表格",
+  divider: "分割线",
+};
+
 export function blockShortcut(value: string): { kind: BlockKind; checked?: boolean } | null {
   const kind = SHORTCUTS.get(value);
   if (!kind) return null;

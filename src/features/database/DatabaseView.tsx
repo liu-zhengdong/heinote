@@ -86,6 +86,7 @@ import {
   moveRowOrder,
   moveStatusOption,
   PROPERTY_LABELS,
+  PROPERTY_TYPE_MENU_LABELS,
   PROPERTY_TYPES,
   propertyName,
   recolorSelectOption,
@@ -108,6 +109,7 @@ import {
   toMultiValue,
   viewFilters,
   viewGroups,
+  VIEW_KIND_MENU_LABELS,
   viewKindLabel,
   viewRows,
   viewSorts,
@@ -1073,17 +1075,17 @@ export function DatabaseView({
         open={menu?.kind === "row" && Boolean(menuRow)}
         anchor={menu?.kind === "row" ? menu.anchor : null}
         placement="bottom-start"
-        label="Row"
+        label="行操作"
         mobileSheet={{ title: menuRow ? pageName(menuRow) || "行操作" : "行操作" }}
         onDismiss={() => setMenu(null)}
       >
         {menuRow ? (
-          <MenuList label="Row" autoFocus>
-            <MenuItem icon={<Maximize2 size={16} />} label="Open" onSelect={() => { setMenu(null); openRow(menuRow.id); }} />
+          <MenuList label="行操作" autoFocus>
+            <MenuItem icon={<Maximize2 size={16} />} label="打开" onSelect={() => { setMenu(null); openRow(menuRow.id); }} />
             <MenuDivider />
             <MenuItem
               icon={<Trash2 size={16} />}
-              label="Delete"
+              label="移入回收站"
               tone="danger"
               onSelect={() => {
                 setMenu(null);
@@ -1099,168 +1101,173 @@ export function DatabaseView({
         open={menu?.kind === "view" && Boolean(menuView)}
         anchor={menu?.kind === "view" ? menu.anchor : null}
         placement="bottom-start"
-        label="View settings"
+        label="视图设置"
         mobileSheet={{ title: "视图设置" }}
         onDismiss={() => setMenu(null)}
       >
-        {menuView ? (
-          <div className="view-menu">
-            {/* One view has no tab to name: the database's name is its name. */}
-            {config.views.length > 1 ? <ImeInput
-              key={menuView.id}
-              className="view-menu__name"
-              value={menuView.name}
-              aria-label="View name"
-              data-history-field={`view:${menuView.id}`}
-              data-page-id={databaseId}
-              placeholder={viewKindLabel(menuView.kind)}
-              onValueChange={(next) => saveView({ ...menuView, name: next })}
-              onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event)) setMenu(null); }}
-            /> : null}
-            <MenuList label="View settings" autoFocus={config.views.length <= 1}>
-              <div className="menu__section-title">Layout</div>
-              {VIEW_KINDS.map((kind) => (
+        {menuView ? (() => {
+          const convertible = document ? databaseConvertible(document.state.pages, databaseId) : null;
+          const docCheck = document ? canConvertDatabaseToDocument(document.state.pages, spaces, databaseId) : null;
+          const hasTurnSection = Boolean(document && convertible && docCheck && !(convertible.table && convertible.list && (readOnly || !docCheck.ok)));
+          const hasDisplayOrConvert = menuView.kind === "table" || variant === "inline" || hasTurnSection;
+          const turn = (as: "table" | "list") => {
+            setMenu(null);
+            if (!platform || !document) return;
+            const done = databaseToBlocks(document.state.pages, databaseId, as, view, {
+              page: (kind) => createId(kind),
+              block: () => createId("block"),
+              property: () => createId("property"),
+              view: () => createId("view"),
+              column: () => createId("col"),
+              row: () => createId("row"),
+            }, { now: new Date().toISOString(), author: platform.bootstrap.user.displayName }, ordersBetween);
+            if ("refusal" in done) toast(done.refusal, "error");
+            else commitWrites(done.mutations);
+          };
+          return (
+            <div className="view-menu">
+              {/* One view has no tab to name: the database's name is its name. */}
+              {config.views.length > 1 ? <ImeInput
+                key={menuView.id}
+                className="view-menu__name"
+                value={menuView.name}
+                aria-label="View name"
+                data-history-field={`view:${menuView.id}`}
+                data-page-id={databaseId}
+                placeholder={viewKindLabel(menuView.kind)}
+                onValueChange={(next) => saveView({ ...menuView, name: next })}
+                onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event)) setMenu(null); }}
+              /> : null}
+              <MenuList label="视图设置" autoFocus={config.views.length <= 1}>
+                <div className="menu__section-title">布局</div>
+                {VIEW_KINDS.map((kind) => (
+                  <MenuItem
+                    key={kind}
+                    icon={<ViewIcon kind={kind} size={16} />}
+                    label={VIEW_KIND_MENU_LABELS[kind]}
+                    selected={menuView.kind === kind}
+                    onSelect={() => changeLayout(menuView, kind)}
+                  />
+                ))}
+                {menuView.kind === "board" && boardGroupableProperties(properties).length > 1 ? (
+                  <>
+                    <div className="menu__section-title">分组依据</div>
+                    {boardGroupableProperties(properties).map((property) => (
+                      <MenuItem
+                        key={property.id}
+                        icon={<PropertyIcon property={property} />}
+                        label={propertyName(property)}
+                        selected={boardProperty(menuView, properties)?.id === property.id}
+                        onSelect={() => saveView({ ...menuView, group_by: property.id })}
+                      />
+                    ))}
+                  </>
+                ) : null}
+                {menuView.kind === "calendar" && properties.filter((property) => property.type === "date").length > 1 ? (
+                  <>
+                    <div className="menu__section-title">日期依据</div>
+                    {properties.filter((property) => property.type === "date").map((property) => (
+                      <MenuItem
+                        key={property.id}
+                        icon={<PropertyIcon property={property} />}
+                        label={propertyName(property)}
+                        selected={calendarProperty(menuView, properties)?.id === property.id}
+                        onSelect={() => saveView({ ...menuView, date_by: property.id })}
+                      />
+                    ))}
+                  </>
+                ) : null}
+                {menuView.kind === "gallery" ? (
+                  <GallerySettings
+                    view={menuView}
+                    properties={properties}
+                    onChange={saveView}
+                  />
+                ) : null}
+                {hasDisplayOrConvert ? (
+                  <>
+                    <MenuDivider />
+                    {menuView.kind === "table" ? (
+                      <MenuItem
+                        icon={<Minimize2 size={16} />}
+                        label="精简表格"
+                        selected={Boolean(menuView.minimal)}
+                        onSelect={() => saveView({ ...menuView, minimal: !menuView.minimal })}
+                      />
+                    ) : null}
+                    {variant === "inline" ? (
+                      <MenuItem icon={<ArrowUpRight size={16} />} label="以整页打开" onSelect={() => { setMenu(null); selectPage(databaseId); }} />
+                    ) : null}
+                    {hasTurnSection && convertible && docCheck ? (
+                      <>
+                        <div className="menu__section-title">转换为</div>
+                        {convertible.table ? null : <MenuItem icon={<Table size={16} />} label="普通表格" onSelect={() => turn("table")} />}
+                        {convertible.list ? null : <MenuItem icon={<List size={16} />} label="列表" onSelect={() => turn("list")} />}
+                        {!readOnly && docCheck.ok ? (
+                          <MenuItem
+                            icon={<FileText size={16} />}
+                            label="普通页面"
+                            onSelect={() => {
+                              setMenu(null);
+                              setConvertDocOpen(true);
+                            }}
+                          />
+                        ) : null}
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+                <MenuDivider />
                 <MenuItem
-                  key={kind}
-                  icon={<ViewIcon kind={kind} size={16} />}
-                  label={viewKindLabel(kind)}
-                  selected={menuView.kind === kind}
-                  onSelect={() => changeLayout(menuView, kind)}
-                />
-              ))}
-              {menuView.kind === "board" && boardGroupableProperties(properties).length > 1 ? (
-                <>
-                  <div className="menu__section-title">Group by</div>
-                  {boardGroupableProperties(properties).map((property) => (
-                    <MenuItem
-                      key={property.id}
-                      icon={<PropertyIcon property={property} />}
-                      label={propertyName(property)}
-                      selected={boardProperty(menuView, properties)?.id === property.id}
-                      onSelect={() => saveView({ ...menuView, group_by: property.id })}
-                    />
-                  ))}
-                </>
-              ) : null}
-              {menuView.kind === "calendar" && properties.filter((property) => property.type === "date").length > 1 ? (
-                <>
-                  <div className="menu__section-title">Show by</div>
-                  {properties.filter((property) => property.type === "date").map((property) => (
-                    <MenuItem
-                      key={property.id}
-                      icon={<PropertyIcon property={property} />}
-                      label={propertyName(property)}
-                      selected={calendarProperty(menuView, properties)?.id === property.id}
-                      onSelect={() => saveView({ ...menuView, date_by: property.id })}
-                    />
-                  ))}
-                </>
-              ) : null}
-              {menuView.kind === "gallery" ? (
-                <GallerySettings
-                  view={menuView}
-                  properties={properties}
-                  onChange={saveView}
-                />
-              ) : null}
-              <MenuDivider />
-              <MenuItem
-                icon={<Copy size={16} />}
-                label="Duplicate view"
-                onSelect={() => {
-                  const copied = duplicateView(config, menuView.id, createId("view"));
-                  if (!copied) return;
-                  saveConfig(copied.config);
-                  openView(copied.view.id);
-                  setMenu(null);
-                }}
-              />
-              {config.views.length > 1 ? (
-                <MenuItem
-                  icon={<Trash2 size={16} />}
-                  label="Delete view"
-                  tone="danger"
+                  icon={<Copy size={16} />}
+                  label="复制视图"
                   onSelect={() => {
-                    const next = removeView(config, menuView.id);
-                    if (!next) return;
-                    saveConfig(next);
+                    const copied = duplicateView(config, menuView.id, createId("view"));
+                    if (!copied) return;
+                    saveConfig(copied.config);
+                    openView(copied.view.id);
                     setMenu(null);
                   }}
                 />
-              ) : (
-                <MenuItem
-                  icon={<Plus size={16} />}
-                  label="Add a view"
-                  onSelect={() => { if (menu?.anchor) setMenu({ kind: "add-view", anchor: menu.anchor }); }}
-                />
-              )}
-              {/* The database's own: drawn plain, opened whole, or turned back
-                  into a table or a list — offered only when it can be, its rows
-                  empty (convert.ts); one step of undo either way, the rows
-                  going with it. */}
-              <MenuDivider />
-              {menuView.kind === "table" ? (
-                <MenuItem
-                  icon={<Minimize2 size={16} />}
-                  label="Minimal table"
-                  selected={Boolean(menuView.minimal)}
-                  onSelect={() => saveView({ ...menuView, minimal: !menuView.minimal })}
-                />
-              ) : null}
-              {variant === "inline" ? (
-                <MenuItem icon={<ArrowUpRight size={16} />} label="Open as full page" onSelect={() => { setMenu(null); selectPage(databaseId); }} />
-              ) : null}
-              {document ? (() => {
-                const convertible = databaseConvertible(document.state.pages, databaseId);
-                const docCheck = canConvertDatabaseToDocument(document.state.pages, spaces, databaseId);
-                const turn = (as: "table" | "list") => {
-                  setMenu(null);
-                  if (!platform) return;
-                  const done = databaseToBlocks(document.state.pages, databaseId, as, view, {
-                    page: (kind) => createId(kind),
-                    block: () => createId("block"),
-                    property: () => createId("property"),
-                    view: () => createId("view"),
-                    column: () => createId("col"),
-                    row: () => createId("row"),
-                  }, { now: new Date().toISOString(), author: platform.bootstrap.user.displayName }, ordersBetween);
-                  if ("refusal" in done) toast(done.refusal, "error");
-                  else commitWrites(done.mutations);
-                };
-                if (convertible.table && convertible.list && (readOnly || !docCheck.ok)) return null;
-                return (
+                {config.views.length <= 1 ? (
+                  <MenuItem
+                    icon={<Plus size={16} />}
+                    label="新建视图"
+                    onSelect={() => { if (menu?.anchor) setMenu({ kind: "add-view", anchor: menu.anchor }); }}
+                  />
+                ) : null}
+                {config.views.length > 1 ? (
                   <>
-                    <div className="menu__section-title">Turn into</div>
-                    {convertible.table ? null : <MenuItem icon={<Table size={16} />} label="Table" onSelect={() => turn("table")} />}
-                    {convertible.list ? null : <MenuItem icon={<List size={16} />} label="List" onSelect={() => turn("list")} />}
-                    {!readOnly && docCheck.ok ? (
-                      <MenuItem
-                        icon={<FileText size={16} />}
-                        label="普通页面"
-                        onSelect={() => {
-                          setMenu(null);
-                          setConvertDocOpen(true);
-                        }}
-                      />
-                    ) : null}
+                    <MenuDivider />
+                    <MenuItem
+                      icon={<Trash2 size={16} />}
+                      label="删除视图"
+                      tone="danger"
+                      onSelect={() => {
+                        const next = removeView(config, menuView.id);
+                        if (!next) return;
+                        saveConfig(next);
+                        setMenu(null);
+                      }}
+                    />
                   </>
-                );
-              })() : null}
-            </MenuList>
-          </div>
-        ) : <div />}
+                ) : null}
+              </MenuList>
+            </div>
+          );
+        })() : <div />}
       </Popover>
 
       <Popover
         open={menu?.kind === "views"}
         anchor={menu?.kind === "views" ? menu.anchor : null}
         placement="bottom-start"
-        label="Views"
+        label="切换视图"
         mobileSheet={{ title: "切换视图" }}
         onDismiss={() => setMenu(null)}
       >
-        <MenuList label="Views" autoFocus>
-          <div className="menu__section-title">Views</div>
+        <MenuList label="切换视图" autoFocus>
+          <div className="menu__section-title">视图</div>
           {config.views.map((item) => (
             <MenuItem
               key={item.id}
@@ -1273,12 +1280,12 @@ export function DatabaseView({
           <MenuDivider />
           <MenuItem
             icon={<SlidersHorizontal size={16} />}
-            label="Edit this view"
+            label="编辑当前视图"
             onSelect={() => { if (menu?.anchor) setMenu({ kind: "view", viewId: view.id, anchor: menu.anchor }); }}
           />
           <MenuItem
             icon={<Plus size={16} />}
-            label="Add a view"
+            label="新建视图"
             onSelect={() => { if (menu?.anchor) setMenu({ kind: "add-view", anchor: menu.anchor }); }}
           />
         </MenuList>
@@ -1288,17 +1295,17 @@ export function DatabaseView({
         open={menu?.kind === "add-view"}
         anchor={menu?.kind === "add-view" ? menu.anchor : null}
         placement="bottom-start"
-        label="Add a view"
+        label="新建视图"
         mobileSheet={{ title: "新建视图" }}
         onDismiss={() => setMenu(null)}
       >
-        <MenuList label="Add a view" autoFocus>
-          <div className="menu__section-title">Add a view</div>
+        <MenuList label="新建视图" autoFocus>
+          <div className="menu__section-title">新建视图</div>
           {VIEW_KINDS.map((kind) => (
             <MenuItem
               key={kind}
               icon={<ViewIcon kind={kind} size={16} />}
-              label={viewKindLabel(kind)}
+              label={VIEW_KIND_MENU_LABELS[kind]}
               onSelect={() => addView(kind)}
             />
           ))}
@@ -1400,16 +1407,17 @@ export function DatabaseView({
         open={menu?.kind === "property"}
         anchor={menu?.kind === "property" ? menu.anchor : null}
         placement="bottom-start"
-        label="Add property"
+        label="属性类型"
         mobileSheet={{ title: "添加属性" }}
         onDismiss={() => setMenu(null)}
       >
-        <MenuList label="Property type" autoFocus>
+        <MenuList label="属性类型" autoFocus>
+          <div className="menu__section-title">属性类型</div>
           {PROPERTY_TYPES.map((type) => (
             <MenuItem
               key={type}
               icon={<TypeIcon type={type} />}
-              label={PROPERTY_LABELS[type]}
+              label={PROPERTY_TYPE_MENU_LABELS[type]}
               onSelect={() => addColumn(type, properties.length, menu?.kind === "property" ? menu.anchor : undefined)}
             />
           ))}

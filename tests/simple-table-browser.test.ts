@@ -218,7 +218,7 @@ test("a right-press on cells offers Merge and Split in a menu", async ({ page })
   await dragCells(page, cell(0, 0), cell(0, 1));
   const over = await cell(0, 0).boundingBox();
   await page.mouse.click(over!.x + over!.width / 2, over!.y + over!.height / 2, { button: "right" });
-  const item = page.getByRole("menuitem", { name: /Merge 2×1 cells/ });
+  const item = page.getByRole("menuitem", { name: /合并 2×1 单元格/ });
   await expect(item).toBeVisible();
   await item.click();
   await expect(table.locator("td")).toHaveCount(5);
@@ -253,7 +253,7 @@ test("the cell toolbar paints a text colour over the selection", async ({ page }
   const { table, cell } = await makeTable(page, "table_color");
   await dragCells(page, cell(0, 0), cell(0, 1));
   await page.getByRole("button", { name: "Color", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Red", exact: true }).click();
+  await page.getByRole("menuitem", { name: "红色", exact: true }).click();
   const text = cell(0, 0).locator("[data-color='red']");
   await expect(text).toHaveCount(1);
   // The colour must reach the painted text, in either theme — a cell's
@@ -271,7 +271,7 @@ test("a cell background fills the whole cell, in either theme", async ({ page })
   const { table, cell } = await makeTable(page, "table_fill");
   await dragCells(page, cell(0, 0), cell(0, 1));
   await page.getByRole("button", { name: "Color", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Blue background", exact: true }).click();
+  await page.getByRole("menuitem", { name: "蓝色背景", exact: true }).click();
   const filled = table.locator("td[data-row-index='0'][data-column-index='0']");
   const neighbour = table.locator("td[data-row-index='0'][data-column-index='1']");
   const plain = table.locator("td[data-row-index='1'][data-column-index='0']");
@@ -292,7 +292,7 @@ test("a cell background fills the whole cell, in either theme", async ({ page })
   // a double click, so the cell selection must still form.
   await dragCells(page, cell(0, 0), cell(0, 1));
   await page.getByRole("button", { name: "Color", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Default background", exact: true }).click();
+  await page.getByRole("menuitem", { name: "默认背景", exact: true }).click();
   await expect(table.locator("td[data-color]")).toHaveCount(0);
 });
 
@@ -319,12 +319,12 @@ test("a row added inside a merge stretches it; deleting its anchor row lets it g
   // Insert a row *inside* the span (below row 0) — the merge grows over it.
   await cell(0, 2).hover();
   await page.getByRole("button", { name: "Row 1 options", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Insert below", exact: true }).click();
+  await page.getByRole("menuitem", { name: "在下方插入行", exact: true }).click();
   await expect(anchor).toHaveAttribute("rowspan", "3");
   // Delete the anchor's row — the merge lets go entirely.
   await cell(0, 2).hover();
   await page.getByRole("button", { name: "Row 1 options", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除行", exact: true }).click();
   await expect(table.locator("td[rowspan]")).toHaveCount(0);
   await expect(table.locator("td[colspan]")).toHaveCount(0);
 });
@@ -353,11 +353,11 @@ test("ITEM-75: 宽表格桌面破框、首列实底冻结、滚动边线与一�
   // Enable header row + auto-fit columns
   await cell(0, 0).hover();
   await page.getByRole("button", { name: "Row 1 options", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Header row", exact: true }).click();
+  await page.getByRole("menuitem", { name: "标题行", exact: true }).click();
 
   await cell(0, 0).hover();
   await page.getByRole("button", { name: "Column 1 options", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Auto-fit columns", exact: true }).click();
+  await page.getByRole("menuitem", { name: "自动适配列宽", exact: true }).click();
 
   // Expect readable first column and desktop wide breakout beyond 708px column
   await expect(stbl).toHaveAttribute("data-wide", "true");

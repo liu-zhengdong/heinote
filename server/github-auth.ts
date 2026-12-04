@@ -29,8 +29,8 @@ interface BoundRequest {
   expires: number;
 }
 type Flow = BoundRequest & (
-  { stage: "authorize"; purpose: "login" | "bind"; verifier: string; redirectUri: string; authRequest?: string; oauthRequest?: string }
-  | { stage: "signup"; profile: Profile; authRequest?: string; oauthRequest?: string }
+  { stage: "authorize"; purpose: "login" | "bind"; verifier: string; redirectUri: string; authRequest?: string; oauthRequest?: string; shareJoin?: string }
+  | { stage: "signup"; profile: Profile; authRequest?: string; oauthRequest?: string; shareJoin?: string }
 );
 
 class GithubFailure extends HttpError {
@@ -120,7 +120,8 @@ export function attachGithubAuth(app: Express, ctx: Context) {
     const redirectUri = new URL("/api/auth/github/callback", origin(req)).href;
     const authRequest = /^[\w-]{8,40}$/.test(String(req.query.auth_request ?? "")) ? String(req.query.auth_request) : undefined;
     const oauthRequest = /^[\w-]{8,64}$/.test(String(req.query.oauth_request ?? "")) ? String(req.query.oauth_request) : undefined;
-    const state = remember({ stage: "authorize", purpose, verifier, redirectUri, authRequest, oauthRequest, browserHash: hash(browser), sessionKey: session.key, userId: session.user?.id, expires: now() + lifetime });
+    const shareJoin = /^[A-Za-z0-9_-]{8,128}$/.test(String(req.query.share_join ?? "")) ? String(req.query.share_join) : undefined;
+    const state = remember({ stage: "authorize", purpose, verifier, redirectUri, authRequest, oauthRequest, shareJoin, browserHash: hash(browser), sessionKey: session.key, userId: session.user?.id, expires: now() + lifetime });
     res.cookie(browserCookie, browser, { httpOnly: true, sameSite: "lax", secure: ctx.secure, maxAge: lifetime, path: "/api/auth/github" });
     const url = new URL(urls.authorize);
     url.search = new URLSearchParams({ client_id: settings.clientId, redirect_uri: redirectUri, state,
@@ -198,9 +199,11 @@ export function attachGithubAuth(app: Express, ctx: Context) {
     res.json(status(user.id));
   });
   app.get("/api/auth/github/callback", async (req, res) => {
+    let shareJoin: string | undefined;
     try {
       requireConfig();
       const flow = read(req, string(req.query.state), "authorize", true);
+      shareJoin = flow.shareJoin;
       if (req.query.error) fail(req.query.error === "access_denied" ? "cancelled" : "unavailable");
       const code = string(req.query.code);
       if (!code) fail("invalid_request");
@@ -209,20 +212,27 @@ export function attachGithubAuth(app: Express, ctx: Context) {
       if (flow.purpose === "bind") { link(flow.userId!, user); res.redirect("/?github=linked"); return; }
       const account = loginAccount(user, false);
       if (!account) {
-        const ticket = remember({ stage: "signup", profile: user, authRequest: flow.authRequest, oauthRequest: flow.oauthRequest, browserHash: flow.browserHash, sessionKey: flow.sessionKey, userId: flow.userId, expires: now() + lifetime });
+        const ticket = remember({ stage: "signup", profile: user, authRequest: flow.authRequest, oauthRequest: flow.oauthRequest, shareJoin: flow.shareJoin, browserHash: flow.browserHash, sessionKey: flow.sessionKey, userId: flow.userId, expires: now() + lifetime });
+        if (flow.shareJoin) {
+          res.redirect(`/s/${encodeURIComponent(flow.shareJoin)}?join=1&github_signup=${encodeURIComponent(ticket)}`);
+          return;
+        }
         const suffix = flow.oauthRequest ? `&oauth_request=${encodeURIComponent(flow.oauthRequest)}` : "";
         res.redirect(`/?github_signup=${ticket}${suffix}`); return;
       }
       ctx.establish(req, res, account.userId);
-      const target = flow.authRequest
-        ? `/?auth_request=${encodeURIComponent(flow.authRequest)}`
-        : flow.oauthRequest
-          ? `/?oauth_request=${encodeURIComponent(flow.oauthRequest)}`
-          : "/";
+      const target = flow.shareJoin
+        ? `/s/${encodeURIComponent(flow.shareJoin)}?join=1`
+        : flow.authRequest
+          ? `/?auth_request=${encodeURIComponent(flow.authRequest)}`
+          : flow.oauthRequest
+            ? `/?oauth_request=${encodeURIComponent(flow.oauthRequest)}`
+            : "/";
       res.redirect(target);
     } catch (error) {
       if (!(error instanceof GithubFailure)) console.error("GitHub authentication failed:", error instanceof Error ? error.message : "unknown");
-      res.redirect(`/?github=${error instanceof GithubFailure ? error.result : "unavailable"}`);
+      const code = error instanceof GithubFailure ? error.result : "unavailable";
+      res.redirect(shareJoin ? `/s/${encodeURIComponent(shareJoin)}?join=1&github=${code}` : `/?github=${code}`);
     }
   });
   app.get("/api/auth/github/signup", (req, res) => {

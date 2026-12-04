@@ -1,7 +1,18 @@
 import { MenuItem, MenuList } from "../../components/Menu";
 import { COLOR_NAMES } from "../../../schema";
-import { capitalized } from "../../core/title";
-import type { ContentColor } from "../../core/types";
+import type { ColorName, ContentColor } from "../../core/types";
+
+const COLOR_LABELS: Record<ColorName, string> = {
+  gray: "灰色",
+  brown: "棕色",
+  orange: "橙色",
+  yellow: "黄色",
+  green: "绿色",
+  blue: "蓝色",
+  purple: "紫色",
+  pink: "粉色",
+  red: "红色",
+};
 
 /** Notion's "A" swatch: the letter in a text colour, or on a background. */
 function Swatch({ color }: { color?: ContentColor | "background" }) {
@@ -17,7 +28,7 @@ function Swatch({ color }: { color?: ContentColor | "background" }) {
 export function ColorMenu({
   current,
   currentBackground,
-  backgroundLabel = "Background color",
+  backgroundLabel = "背景颜色",
   autoFocus = true,
   onPick,
 }: {
@@ -31,19 +42,19 @@ export function ColorMenu({
 }) {
   const background = currentBackground === undefined ? current : currentBackground;
   return (
-    <MenuList label="Color" autoFocus={autoFocus}>
-      <div className="menu__section-title">Text color</div>
-      <MenuItem icon={<Swatch />} label="Default" selected={!current} onSelect={() => onPick(undefined, "text")} />
+    <MenuList label="颜色" autoFocus={autoFocus}>
+      <div className="menu__section-title">文字颜色</div>
+      <MenuItem icon={<Swatch />} label="默认" selected={!current} onSelect={() => onPick(undefined, "text")} />
       {COLOR_NAMES.map((name) => (
-        <MenuItem key={name} icon={<Swatch color={name} />} label={capitalized(name)} selected={current === name} onSelect={() => onPick(name, "text")} />
+        <MenuItem key={name} icon={<Swatch color={name} />} label={COLOR_LABELS[name]} selected={current === name} onSelect={() => onPick(name, "text")} />
       ))}
       <div className="menu__section-title">{backgroundLabel}</div>
-      <MenuItem icon={<Swatch color="background" />} label="Default background" selected={!background} onSelect={() => onPick(undefined, "background")} />
+      <MenuItem icon={<Swatch color="background" />} label="默认背景" selected={!background} onSelect={() => onPick(undefined, "background")} />
       {COLOR_NAMES.map((name) => (
         <MenuItem
           key={`${name}_background`}
           icon={<Swatch color={`${name}_background`} />}
-          label={`${capitalized(name)} background`}
+          label={`${COLOR_LABELS[name]}背景`}
           selected={background === `${name}_background`}
           onSelect={() => onPick(`${name}_background`, "background")}
         />

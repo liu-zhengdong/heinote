@@ -138,9 +138,9 @@ export function GallerySettings({
   const preview = cardPreview(view, properties);
   const shown = new Set(cardProperties(view, properties).map((property) => property.id));
   const choices: Array<{ value: string; label: string; icon: ReactNode; on: boolean }> = [
-    { value: "none", label: "None", icon: <EyeOff size={16} />, on: preview.kind === "none" },
-    { value: "cover", label: "Page cover", icon: <PanelTop size={16} />, on: preview.kind === "cover" },
-    { value: "content", label: "Page content", icon: <FileText size={16} />, on: preview.kind === "content" },
+    { value: "none", label: "无", icon: <EyeOff size={16} />, on: preview.kind === "none" },
+    { value: "cover", label: "页面封面", icon: <PanelTop size={16} />, on: preview.kind === "cover" },
+    { value: "content", label: "页面正文", icon: <FileText size={16} />, on: preview.kind === "content" },
     ...properties.filter((property) => property.type === "image").map((property) => ({
       value: property.id,
       label: propertyName(property),
@@ -150,7 +150,7 @@ export function GallerySettings({
   ];
   return (
     <>
-      <div className="menu__section-title">Card preview</div>
+      <div className="menu__section-title">卡片封面</div>
       {choices.map((choice) => (
         <MenuItem
           key={choice.value}
@@ -162,7 +162,7 @@ export function GallerySettings({
       ))}
       {properties.length ? (
         <>
-          <div className="menu__section-title">Properties</div>
+          <div className="menu__section-title">显示属性</div>
           {properties.map((property) => (
             <MenuItem
               key={property.id}

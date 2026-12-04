@@ -118,7 +118,25 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       }
     };
 
+    const revokeJoinRequestsForShares = (scope: string, ids?: readonly string[]) => {
+      const resolvedAt = new Date().toISOString();
+      if (!ids) {
+        store.db.prepare(
+          "UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)",
+        ).run(resolvedAt, scope);
+        return;
+      }
+      for (let i = 0; i < ids.length; i += 400) {
+        const chunk = ids.slice(i, i + 400);
+        const marks = chunk.map(() => "?").join(",");
+        store.db.prepare(
+          `UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id IN (${marks}))`,
+        ).run(resolvedAt, scope, ...chunk);
+      }
+    };
+
     const deleteSharesFor = (scope: string, ids: readonly string[]) => {
+      revokeJoinRequestsForShares(scope, ids);
       for (let i = 0; i < ids.length; i += 400) {
         const chunk = ids.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
@@ -126,9 +144,85 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       }
     };
 
+    const migrateSharesFor = (fromScope: string, toScope: string, ids: readonly string[]) => {
+      for (let i = 0; i < ids.length; i += 400) {
+        const chunk = ids.slice(i, i + 400);
+        const marks = chunk.map(() => "?").join(",");
+        store.db.prepare(`UPDATE shares SET scope=? WHERE scope=? AND page_id IN (${marks})`).run(toScope, fromScope, ...chunk);
+      }
+    };
+
+    const migratePersonalFilesToSpace = (
+      fromScope: string,
+      toScope: string,
+      ownerId: string,
+      rootPageId: string,
+      ids: readonly string[],
+    ) => {
+      const copyFileRow = (path: string) => {
+        store.db.prepare(
+          `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
+           SELECT ?,path,type,size,hash,created_at FROM files WHERE scope=? AND path=?`,
+        ).run(toScope, fromScope, path);
+      };
+      const rewriteStoredFiles = (value: unknown): boolean => {
+        if (!value || typeof value !== "object") return false;
+        if (Array.isArray(value)) {
+          let changed = false;
+          for (const item of value) if (rewriteStoredFiles(item)) changed = true;
+          return changed;
+        }
+        const obj = value as Record<string, unknown>;
+        let changed = false;
+        if (
+          typeof obj.path === "string"
+          && typeof obj.owner === "string"
+          && typeof obj.name === "string"
+          && !obj.space
+          && obj.owner === ownerId
+          && store.one("SELECT 1 FROM files WHERE scope=? AND path=?", fromScope, obj.path)
+        ) {
+          copyFileRow(obj.path);
+          if (typeof obj.preview === "string" && obj.preview) copyFileRow(obj.preview);
+          obj.space = toScope;
+          changed = true;
+        }
+        for (const child of Object.values(obj)) {
+          if (rewriteStoredFiles(child)) changed = true;
+        }
+        return changed;
+      };
+      for (let i = 0; i < ids.length; i += 400) {
+        const chunk = ids.slice(i, i + 400);
+        const marks = chunk.map(() => "?").join(",");
+        for (const row of store.all(
+          `SELECT id, value FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`,
+          toScope,
+          ...chunk,
+        )) {
+          const targetId = String(row.id);
+          const parsed = JSON.parse(String(row.value)) as Row;
+          if (!rewriteStoredFiles(parsed)) continue;
+          store.put(toScope, "pages", targetId, parsed);
+          if (targetId === rootPageId) store.put(fromScope, "pages", targetId, parsed);
+        }
+        for (const row of store.all(
+          `SELECT id, value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
+          toScope,
+          ...chunk,
+        )) {
+          const blockId = String(row.id);
+          const parsed = JSON.parse(String(row.value)) as Row;
+          if (!rewriteStoredFiles(parsed)) continue;
+          store.put(toScope, "blocks", blockId, parsed);
+        }
+      }
+    };
+
     const revokeShareSpace = (spaceId: string) => {
       store.db.prepare("DELETE FROM members WHERE space_id=? AND role!='owner'").run(spaceId);
       store.db.prepare("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(spaceId);
+      revokeJoinRequestsForShares(spaceId);
       store.db.prepare("DELETE FROM shares WHERE scope=?").run(spaceId);
       store.collaboration.notifyPermissionChange({ scope: spaceId });
     };
@@ -165,7 +259,8 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       store.put(personalScope, "pages", pageId, sharedRoot);
       store.put(targetScope, "pages", pageId, sharedRoot);
       moveRecordsBulk(personalScope, targetScope, descendants, subtreeIds);
-      deleteSharesFor(personalScope, subtreeIds);
+      migratePersonalFilesToSpace(personalScope, targetScope, actor.user.id, pageId, subtreeIds);
+      migrateSharesFor(personalScope, targetScope, subtreeIds);
       store.collaboration.migrateScope(personalScope, targetScope, subtreeIds, pageId);
       return { ok: true, pageId, sourceScope: externalScope(sourceScope), targetScope: externalScope(targetScope), movedPages: subtreeIds.length };
     }

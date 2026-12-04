@@ -150,6 +150,8 @@ const spacePresenceListeners = new Map<string, Set<(list: CollaboratorPresence[]
 const latestSpacePresence = new Map<string, CollaboratorPresence[]>();
 const subscribedSpaces = new Set<string>();
 const authRequestListeners = new Set<(pending: unknown[]) => void>();
+const joinRequestListeners = new Set<(pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) => void>();
+const joinResolvedListeners = new Set<(detail: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string }) => void>();
 const importUpdateListeners = new Set<(scope?: string) => void>();
 const socketStateListeners = new Set<(connected: boolean) => void>();
 
@@ -203,7 +205,14 @@ function wsSend(payload: unknown): boolean {
 }
 
 function hasAnySocketInterest(): boolean {
-  return sessions.size > 0 || subscribedSpaces.size > 0 || authRequestListeners.size > 0 || importUpdateListeners.size > 0;
+  return (
+    sessions.size > 0
+    || subscribedSpaces.size > 0
+    || authRequestListeners.size > 0
+    || joinRequestListeners.size > 0
+    || joinResolvedListeners.size > 0
+    || importUpdateListeners.size > 0
+  );
 }
 
 function syncSpaceSubscriptions(): void {
@@ -868,6 +877,8 @@ function connect(): void {
       spaceId?: string;
       list?: CollaboratorPresence[];
       pending?: unknown[];
+      event?: { kind: "created" | "updated"; request?: unknown };
+      detail?: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string };
       version?: string;
       buildId?: string;
     };
@@ -910,6 +921,16 @@ function connect(): void {
 
     if (message.type === "auth_requests" && Array.isArray(message.pending)) {
       for (const listener of [...authRequestListeners]) listener(message.pending);
+      return;
+    }
+
+    if (message.type === "join_requests" && Array.isArray(message.pending)) {
+      for (const listener of [...joinRequestListeners]) listener(message.pending, message.event);
+      return;
+    }
+
+    if (message.type === "join_request_resolved" && message.detail) {
+      for (const listener of [...joinResolvedListeners]) listener(message.detail);
       return;
     }
 
@@ -1052,6 +1073,24 @@ export function subscribeAuthRequests(listener: (pending: unknown[]) => void): (
   wsSend({ type: "subscribe_auth_requests" });
   if (accountId && !suspended) connect();
   return () => { authRequestListeners.delete(listener); };
+}
+
+/** Subscribe to ITEM-78 owner join-request list updates over the shared WebSocket. */
+export function subscribeJoinRequests(
+  listener: (pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) => void,
+): () => void {
+  joinRequestListeners.add(listener);
+  if (accountId && !suspended) connect();
+  return () => { joinRequestListeners.delete(listener); };
+}
+
+/** Subscribe to ITEM-78 requester join-resolution pushes over the shared WebSocket. */
+export function subscribeJoinResolved(
+  listener: (detail: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string }) => void,
+): () => void {
+  joinResolvedListeners.add(listener);
+  if (accountId && !suspended) connect();
+  return () => { joinResolvedListeners.delete(listener); };
 }
 
 /** Subscribe to UC-66 background import status updates over the shared WebSocket. */
@@ -2248,6 +2287,8 @@ export function closeCollaboration(): void {
   latestSpacePresence.clear();
   subscribedSpaces.clear();
   authRequestListeners.clear();
+  joinRequestListeners.clear();
+  joinResolvedListeners.clear();
   collabVersion += 1;
 }
 

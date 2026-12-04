@@ -61,28 +61,33 @@ export function PageMenu({
   onDelete?(): void;
 }) {
   const act = (action: () => void) => () => { onClose(); action(); };
-  const shown = [onShow, onFold, onUngroup, onRemoveHere, onDelete].some(Boolean);
+  const hasGroup1 = Boolean(onOpen || onShow || onFold || onShare || onCopyLink || (references && onBacklinks));
+  const hasGroup2 = Boolean(onRename || onIcon || onLock);
+  const hasGroup3 = Boolean(onDuplicate || onMoveTo || onUngroup);
+  const hasGroup4 = Boolean(onRemoveHere || onDelete);
   return (
-    <Popover open anchor={anchor} placement="bottom-start" label="Page" group="page-menu" onDismiss={onClose}>
-      <MenuList label="Page" autoFocus>
+    <Popover open anchor={anchor} placement="bottom-start" label="嵌入页面操作" group="page-menu" onDismiss={onClose}>
+      <MenuList label="嵌入页面操作" autoFocus>
         <div className="menu__section-title page-menu__name">{name}</div>
-        {onOpen ? <MenuItem icon={<ExternalLink size={16} />} label="Open" onSelect={act(onOpen)} /> : null}
-        {onShare ? <MenuItem icon={<UserPlus size={16} />} label="Share…" onSelect={act(onShare)} /> : null}
-        {onRename ? <MenuItem icon={<PencilLine size={16} />} label="Name…" onSelect={act(onRename)} /> : null}
-        {onIcon ? <MenuItem icon={<Smile size={16} />} label="Icon…" onSelect={act(onIcon)} /> : null}
-        {onCopyLink ? <MenuItem icon={<Link size={16} />} label="Copy link" onSelect={act(onCopyLink)} /> : null}
+        {onOpen ? <MenuItem icon={<ExternalLink size={16} />} label="打开页面" onSelect={act(onOpen)} /> : null}
+        {onShow ? <MenuItem icon={<ChevronsUpDown size={16} />} label="在此展开" onSelect={act(onShow)} /> : null}
+        {onFold ? <MenuItem icon={<ChevronsDownUp size={16} />} label="折叠为链接" onSelect={act(onFold)} /> : null}
+        {onShare ? <MenuItem icon={<UserPlus size={16} />} label="分享…" onSelect={act(onShare)} /> : null}
+        {onCopyLink ? <MenuItem icon={<Link size={16} />} label="复制链接" onSelect={act(onCopyLink)} /> : null}
         {references && onBacklinks ? (
-          <MenuItem icon={<ArrowUpRight size={16} />} label="Backlinks" hint={String(references)} onSelect={act(onBacklinks)} />
+          <MenuItem icon={<ArrowUpRight size={16} />} label="反向链接" hint={String(references)} onSelect={act(onBacklinks)} />
         ) : null}
-        {onLock ? <MenuItem icon={<Lock size={16} />} label="Read only here" selected={locked} onSelect={act(onLock)} /> : null}
-        {onMoveTo ? <MenuItem icon={<CornerDownRight size={16} />} label="Move to…" onSelect={act(onMoveTo)} /> : null}
-        {onDuplicate ? <MenuItem icon={<Copy size={16} />} label="Duplicate" onSelect={act(onDuplicate)} /> : null}
-        {shown ? <MenuDivider /> : null}
-        {onShow ? <MenuItem icon={<ChevronsUpDown size={16} />} label="Show here" onSelect={act(onShow)} /> : null}
-        {onFold ? <MenuItem icon={<ChevronsDownUp size={16} />} label="Fold" onSelect={act(onFold)} /> : null}
-        {onUngroup ? <MenuItem icon={<Ungroup size={16} />} label="Ungroup" onSelect={act(onUngroup)} /> : null}
-        {onRemoveHere ? <MenuItem icon={<CircleMinus size={16} />} label="Remove from this page" onSelect={act(onRemoveHere)} /> : null}
-        {onDelete ? <MenuItem icon={<Trash2 size={16} />} label="Move to trash" tone="danger" onSelect={act(onDelete)} /> : null}
+        {hasGroup1 && hasGroup2 ? <MenuDivider /> : null}
+        {onRename ? <MenuItem icon={<PencilLine size={16} />} label="修改名称…" onSelect={act(onRename)} /> : null}
+        {onIcon ? <MenuItem icon={<Smile size={16} />} label="更改图标…" onSelect={act(onIcon)} /> : null}
+        {onLock ? <MenuItem icon={<Lock size={16} />} label="在此设为只读" selected={locked} onSelect={act(onLock)} /> : null}
+        {(hasGroup1 || hasGroup2) && hasGroup3 ? <MenuDivider /> : null}
+        {onDuplicate ? <MenuItem icon={<Copy size={16} />} label="创建副本" onSelect={act(onDuplicate)} /> : null}
+        {onMoveTo ? <MenuItem icon={<CornerDownRight size={16} />} label="移动到…" onSelect={act(onMoveTo)} /> : null}
+        {onUngroup ? <MenuItem icon={<Ungroup size={16} />} label="拆散为普通段落" onSelect={act(onUngroup)} /> : null}
+        {(hasGroup1 || hasGroup2 || hasGroup3) && hasGroup4 ? <MenuDivider /> : null}
+        {onRemoveHere ? <MenuItem icon={<CircleMinus size={16} />} label="从此页移除" onSelect={act(onRemoveHere)} /> : null}
+        {onDelete ? <MenuItem icon={<Trash2 size={16} />} label="移入回收站" tone="danger" onSelect={act(onDelete)} /> : null}
       </MenuList>
     </Popover>
   );

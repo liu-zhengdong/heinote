@@ -7,7 +7,7 @@ import { Select } from "../../components/Select";
 import { imeComposing } from "../../core/keyboard";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DatabaseProperty, PropertyType } from "../../core/types";
-import { PROPERTY_LABELS, PROPERTY_TYPES, sortable, TITLE_COLUMN } from "./database-model";
+import { PROPERTY_TYPE_MENU_LABELS, PROPERTY_TYPES, sortable, TITLE_COLUMN } from "./database-model";
 import { PropertyIcon, TitleIcon, TypeIcon } from "./properties";
 import { PropertyIconPicker } from "./PropertyIconPicker";
 import { OptionsEditorMenu, StatusOptionsMenu, type SelectEditing, type StatusEditing } from "./StatusOptions";
@@ -122,7 +122,7 @@ export function PropertyMenu({
 
   return (
     <>
-      <Popover open anchor={anchor} placement="bottom-start" label="Edit property" group={GROUP} mobileSheet={{ title: "编辑属性" }} onDismiss={onClose}>
+      <Popover open anchor={anchor} placement="bottom-start" label="编辑属性" group={GROUP} mobileSheet={{ title: "编辑属性" }} onDismiss={onClose}>
         <div className="prop-menu">
           <div className="prop-menu__head">
             <button
@@ -162,7 +162,7 @@ export function PropertyMenu({
               }}
             />
           </div>
-          <MenuList label="Property">
+          <MenuList label="属性操作">
             {property?.type === "status" && statusEditing ? (
               <button
                 type="button"
@@ -176,7 +176,7 @@ export function PropertyMenu({
                 onClick={() => setSide((open) => (open === "status" ? null : "status"))}
               >
                 <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">Edit property</span></span>
+                <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
                 <span className="menu__hint"><ChevronRight size={14} /></span>
               </button>
             ) : null}
@@ -193,7 +193,7 @@ export function PropertyMenu({
                 onClick={() => setSide((open) => (open === "options" ? null : "options"))}
               >
                 <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">Edit property</span></span>
+                <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
                 <span className="menu__hint"><ChevronRight size={14} /></span>
               </button>
             ) : null}
@@ -205,7 +205,7 @@ export function PropertyMenu({
               relation.mirror ? (
                 <div className="menu__item is-static">
                   <span className="menu__icon"><ArrowLeftRight size={16} /></span>
-                  <span className="menu__copy"><span className="menu__label">From {relation.targetName}</span></span>
+                  <span className="menu__copy"><span className="menu__label">来自 {relation.targetName}</span></span>
                 </div>
               ) : (
                 <button
@@ -220,55 +220,54 @@ export function PropertyMenu({
                   onClick={() => setSide((open) => (open === "relation" ? null : "relation"))}
                 >
                   <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                  <span className="menu__copy"><span className="menu__label">Edit property</span></span>
+                  <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
                   <span className="menu__hint"><ChevronRight size={14} /></span>
                 </button>
               )
             ) : null}
             {property && !relation?.mirror ? (
-              <>
-                <button
-                  type="button"
-                  ref={typeRef}
-                  data-menu-item
-                  role="menuitem"
-                  aria-haspopup="menu"
-                  aria-expanded={typeOpen}
-                  className={`menu__item ${typeOpen ? "is-active" : ""}`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setSide((open) => (open === "type" ? null : "type"))}
-                >
-                  <span className="menu__icon"><Repeat size={16} /></span>
-                  <span className="menu__copy"><span className="menu__label">Change type</span></span>
-                  <span className="menu__hint prop-menu__type">
-                    {PROPERTY_LABELS[property.type]}
-                    <ChevronRight size={14} />
-                  </span>
-                </button>
-                <MenuDivider />
-              </>
+              <button
+                type="button"
+                ref={typeRef}
+                data-menu-item
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={typeOpen}
+                className={`menu__item ${typeOpen ? "is-active" : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setSide((open) => (open === "type" ? null : "type"))}
+              >
+                <span className="menu__icon"><Repeat size={16} /></span>
+                <span className="menu__copy"><span className="menu__label">更改类型</span></span>
+                <span className="menu__hint prop-menu__type">
+                  {PROPERTY_TYPE_MENU_LABELS[property.type]}
+                  <ChevronRight size={14} />
+                </span>
+              </button>
             ) : null}
+            {property ? <MenuDivider /> : null}
             {/* Pictures have no order to sort by. */}
             {!property || sortable(property) ? (
               <>
-                <MenuItem icon={<ArrowUp size={16} />} label="Sort ascending" selected={sort === "asc"} onSelect={() => sortBy("asc")} />
-                <MenuItem icon={<ArrowDown size={16} />} label="Sort descending" selected={sort === "desc"} onSelect={() => sortBy("desc")} />
+                <MenuItem icon={<ArrowUp size={16} />} label="升序排列" selected={sort === "asc"} onSelect={() => sortBy("asc")} />
+                <MenuItem icon={<ArrowDown size={16} />} label="降序排列" selected={sort === "desc"} onSelect={() => sortBy("desc")} />
                 {/* Notion's "Wrap text": on until it is turned off. The menu
                     stays open, so the column can be seen change. */}
                 {wrap === undefined ? null : (
-                  <MenuItem icon={<TextWrap size={16} />} label="Wrap text" selected={wrap} onSelect={() => onWrap(!wrap)} />
+                  <MenuItem icon={<TextWrap size={16} />} label="文本换行" selected={wrap} onSelect={() => onWrap(!wrap)} />
                 )}
                 <MenuDivider />
               </>
             ) : null}
             {property ? (
-              <MenuItem icon={<ArrowLeftToLine size={16} />} label="Insert left" onSelect={() => onInsert("left")} />
+              <MenuItem icon={<ArrowLeftToLine size={16} />} label="在左侧插入列" onSelect={() => onInsert("left")} />
             ) : null}
-            <MenuItem icon={<ArrowRightToLine size={16} />} label="Insert right" onSelect={() => onInsert("right")} />
+            <MenuItem icon={<ArrowRightToLine size={16} />} label="在右侧插入列" onSelect={() => onInsert("right")} />
             {property ? (
               <>
-                <MenuItem icon={<Copy size={16} />} label="Duplicate property" onSelect={() => { onClose(); onDuplicate(); }} />
-                <MenuItem icon={<Trash2 size={16} />} label="Delete property" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
+                <MenuItem icon={<Copy size={16} />} label="复制属性" onSelect={() => { onClose(); onDuplicate(); }} />
+                <MenuDivider />
+                <MenuItem icon={<Trash2 size={16} />} label="删除属性" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
               </>
             ) : null}
           </MenuList>
@@ -379,20 +378,20 @@ export function PropertyMenu({
           open={typeOpen}
           anchor={typeOpen && typeRef.current ? rectOf(typeRef.current) : null}
           placement="right-start"
-          label="Change type"
+          label="更改类型"
           group={GROUP}
           mobileSheet={{ title: "属性类型" }}
           onDismiss={() => setSide(null)}
         >
-          <MenuList label="Change type" autoFocus>
-            <div className="menu__section-title">Type</div>
+          <MenuList label="更改类型" autoFocus>
+            <div className="menu__section-title">属性类型</div>
             {/* A relation is only ever made — never changed into — so the
                 list does not offer it: a type cannot pick a database. */}
             {PROPERTY_TYPES.filter((type) => type !== "relation").map((type) => (
               <MenuItem
                 key={type}
                 icon={<TypeIcon type={type} />}
-                label={PROPERTY_LABELS[type]}
+                label={PROPERTY_TYPE_MENU_LABELS[type]}
                 selected={property.type === type}
                 onSelect={() => {
                   setSide(null);

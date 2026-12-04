@@ -1079,24 +1079,24 @@ export const SimpleTable = memo(function SimpleTable({
       write(writes);
     };
     return (
-      <MenuList label="Row" autoFocus>
+      <MenuList label="行操作" autoFocus>
         {index === 0 ? (
           <>
             <MenuItem
               icon={<Rows3 size={16} />}
-              label="Header row"
+              label="标题行"
               selected={grid.header_row}
               onSelect={() => run([{ kind: "header", which: "header_row", on: !grid.header_row }])}
             />
             <MenuDivider />
           </>
         ) : null}
-        <MenuItem icon={<ArrowUp size={16} />} label="Insert above" disabled={grid.rows.length >= MAX_TABLE_ROWS} onSelect={() => { closeMenu(); addRow(index, 0); }} />
-        <MenuItem icon={<ArrowDown size={16} />} label="Insert below" disabled={grid.rows.length >= MAX_TABLE_ROWS} onSelect={() => { closeMenu(); addRow(index + 1, 0); }} />
-        <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={grid.rows.length >= MAX_TABLE_ROWS} onSelect={() => run(duplicateRow(grid, row.id, newId("row")))} />
-        <MenuItem icon={<Eraser size={16} />} label="Clear contents" onSelect={() => run(clearRows(grid, [row.id]))} />
+        <MenuItem icon={<ArrowUp size={16} />} label="在上方插入行" disabled={grid.rows.length >= MAX_TABLE_ROWS} onSelect={() => { closeMenu(); addRow(index, 0); }} />
+        <MenuItem icon={<ArrowDown size={16} />} label="在下方插入行" disabled={grid.rows.length >= MAX_TABLE_ROWS} onSelect={() => { closeMenu(); addRow(index + 1, 0); }} />
+        <MenuItem icon={<Copy size={16} />} label="创建副本" disabled={grid.rows.length >= MAX_TABLE_ROWS} onSelect={() => run(duplicateRow(grid, row.id, newId("row")))} />
         <MenuDivider />
-        <MenuItem icon={<Trash2 size={16} />} label="Delete" tone="danger" disabled={grid.rows.length <= 1} onSelect={() => run(deleteRow(grid, row.id))} />
+        <MenuItem icon={<Eraser size={16} />} label="清空内容" onSelect={() => run(clearRows(grid, [row.id]))} />
+        <MenuItem icon={<Trash2 size={16} />} label="删除行" tone="danger" disabled={grid.rows.length <= 1} onSelect={() => run(deleteRow(grid, row.id))} />
       </MenuList>
     );
   };
@@ -1110,25 +1110,25 @@ export const SimpleTable = memo(function SimpleTable({
     };
     const full = grid.columns.length >= MAX_TABLE_COLUMNS;
     return (
-      <MenuList label="Column" autoFocus>
+      <MenuList label="列操作" autoFocus>
         {index === 0 ? (
           <>
             <MenuItem
               icon={<Columns3 size={16} />}
-              label="Header column"
+              label="标题列"
               selected={grid.header_column}
               onSelect={() => run([{ kind: "header", which: "header_column", on: !grid.header_column }])}
             />
             <MenuDivider />
           </>
         ) : null}
-        <MenuItem icon={<ArrowLeft size={16} />} label="Insert left" disabled={full} onSelect={() => run(insertColumn(grid, index, newId("column")))} />
-        <MenuItem icon={<ArrowRight size={16} />} label="Insert right" disabled={full} onSelect={() => run(insertColumn(grid, index + 1, newId("column")))} />
-        <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={full} onSelect={() => run(duplicateColumn(grid, column.id, newId("column")))} />
-        <MenuItem icon={<ArrowLeftRight size={16} />} label="Auto-fit columns" disabled={!canAutoFit} onSelect={() => run([fitTableColumns(grid)])} />
-        <MenuItem icon={<Eraser size={16} />} label="Clear contents" onSelect={() => run(clearRows(grid, grid.rows.map((row) => row.id), [column.id]))} />
+        <MenuItem icon={<ArrowLeft size={16} />} label="在左侧插入列" disabled={full} onSelect={() => run(insertColumn(grid, index, newId("column")))} />
+        <MenuItem icon={<ArrowRight size={16} />} label="在右侧插入列" disabled={full} onSelect={() => run(insertColumn(grid, index + 1, newId("column")))} />
+        <MenuItem icon={<Copy size={16} />} label="创建副本" disabled={full} onSelect={() => run(duplicateColumn(grid, column.id, newId("column")))} />
+        <MenuItem icon={<ArrowLeftRight size={16} />} label="自动适配列宽" disabled={!canAutoFit} onSelect={() => run([fitTableColumns(grid)])} />
         <MenuDivider />
-        <MenuItem icon={<Trash2 size={16} />} label="Delete" tone="danger" disabled={grid.columns.length <= 1} onSelect={() => run(deleteColumn(grid, column.id))} />
+        <MenuItem icon={<Eraser size={16} />} label="清空内容" onSelect={() => run(clearRows(grid, grid.rows.map((row) => row.id), [column.id]))} />
+        <MenuItem icon={<Trash2 size={16} />} label="删除列" tone="danger" disabled={grid.columns.length <= 1} onSelect={() => run(deleteColumn(grid, column.id))} />
       </MenuList>
     );
   };
@@ -1511,7 +1511,7 @@ export const SimpleTable = memo(function SimpleTable({
         open={menu?.kind === "row" && menuRowIndex >= 0}
         anchor={menu?.kind === "row" ? menu.anchor : null}
         placement="right-start"
-        label="Row"
+        label="行操作"
         onDismiss={closeMenu}
       >
         {menuRowIndex >= 0 ? rowMenuItems(menuRowIndex) : <div />}
@@ -1520,7 +1520,7 @@ export const SimpleTable = memo(function SimpleTable({
         open={menu?.kind === "column" && menuColumnIndex >= 0}
         anchor={menu?.kind === "column" ? menu.anchor : null}
         placement="bottom-start"
-        label="Column"
+        label="列操作"
         onDismiss={closeMenu}
       >
         {menuColumnIndex >= 0 ? columnMenuItems(menuColumnIndex) : <div />}
@@ -1531,28 +1531,28 @@ export const SimpleTable = memo(function SimpleTable({
         open={menu?.kind === "cells"}
         anchor={menu?.kind === "cells" ? menu.anchor : null}
         placement="right-start"
-        label="Cells"
+        label="单元格操作"
         group="cells"
         onDismiss={closeMenu}
       >
         {menu?.kind === "cells" ? (
-          <MenuList label="Cells" autoFocus>
+          <MenuList label="单元格操作" autoFocus>
             <MenuItem
               icon={<Combine size={16} />}
-              label={selRect && selRect.rows * selRect.columns > 1 ? `Merge ${selRect.columns}×${selRect.rows} cells` : "Merge cells"}
+              label={selRect && selRect.rows * selRect.columns > 1 ? `合并 ${selRect.columns}×${selRect.rows} 单元格` : "合并单元格"}
               disabled={!selectionOps().mergeable}
               onSelect={() => { closeMenu(); mergeSelected(); }}
             />
             <MenuItem
               icon={<Ungroup size={16} />}
-              label="Split cells"
+              label="拆分单元格"
               disabled={!selectionOps().splittable}
               onSelect={() => { closeMenu(); splitSelected(); }}
             />
             <MenuDivider />
             <MenuItem
               icon={<Eraser size={16} />}
-              label="Clear contents"
+              label="清空内容"
               onSelect={() => { closeMenu(); clearSelected(); }}
             />
           </MenuList>
@@ -1674,7 +1674,7 @@ export const SimpleTable = memo(function SimpleTable({
         closeOnScroll={false}
         onDismiss={() => setColorOpen(false)}
       >
-        <ColorMenu current={selectedColor()} currentBackground={selectedFill()} backgroundLabel="Cell background" autoFocus={false} onPick={(color, where) => { applyColorToSelected(color, where); setColorOpen(false); }} />
+        <ColorMenu current={selectedColor()} currentBackground={selectedFill()} backgroundLabel="单元格背景" autoFocus={false} onPick={(color, where) => { applyColorToSelected(color, where); setColorOpen(false); }} />
       </Popover>
     </div>
   );
