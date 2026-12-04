@@ -97,9 +97,9 @@ export function randomCoverId(exclude?: string): CoverId {
  *  CJK) and Mono the code face — all three the app's own font stacks
  *  (styles/standalone.css, `platform/fonts.ts`). */
 export const PAGE_FONTS: readonly { id: PageFont; label: string }[] = [
-  { id: "default", label: "Default" },
-  { id: "serif", label: "Serif" },
-  { id: "mono", label: "Mono" },
+  { id: "default", label: "默认" },
+  { id: "serif", label: "衬线" },
+  { id: "mono", label: "等宽" },
 ];
 
 /** A page's font, read defensively: the field arrives from other members'

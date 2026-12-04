@@ -20,9 +20,9 @@ import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useFold } from "../../hooks/useFold";
 
 const ALIGNMENTS = [
-  { value: undefined, label: "Align left", Icon: AlignLeft },
-  { value: "center", label: "Align center", Icon: AlignCenter },
-  { value: "right", label: "Align right", Icon: AlignRight },
+  { value: undefined, label: "Align left", menuLabel: "左对齐", Icon: AlignLeft },
+  { value: "center", label: "Align center", menuLabel: "居中对齐", Icon: AlignCenter },
+  { value: "right", label: "Align right", menuLabel: "右对齐", Icon: AlignRight },
 ] as const;
 
 /** A picture's hover toolbar, at its top right corner while the pointer is on
@@ -184,36 +184,36 @@ export function PictureMenu({
         anchor={anchor}
         placement="bottom-start"
         role="presentation"
-        label="Image actions"
+        label="图片操作"
         group="picture-menu"
-        mobileSheet={{ title: "Image actions" }}
+        mobileSheet={{ title: "图片操作" }}
         onDismiss={onClose}
       >
-        <MenuList label="Image actions" autoFocus>
+        <MenuList label="图片操作" autoFocus>
           {onCopy ? (
-            <MenuItem icon={<Copy size={16} />} label="Copy image" onSelect={() => { onClose(); onCopy(); }} />
+            <MenuItem icon={<Copy size={16} />} label="复制图片" onSelect={() => { onClose(); onCopy(); }} />
           ) : null}
           {onView ? (
-            <MenuItem icon={<Maximize2 size={16} />} label="View full size" onSelect={() => { onClose(); onView(); }} />
+            <MenuItem icon={<Maximize2 size={16} />} label="查看大图" onSelect={() => { onClose(); onView(); }} />
           ) : null}
           {onDownload ? (
-            <MenuItem icon={<Download size={16} />} label="Download" onSelect={() => { onClose(); onDownload(); }} />
+            <MenuItem icon={<Download size={16} />} label="下载" onSelect={() => { onClose(); onDownload(); }} />
           ) : null}
           {hasReadActions && hasEditActions ? <MenuDivider /> : null}
           {!readOnly && onReplace ? (
-            <MenuItem icon={<Replace size={16} />} label="Replace image" onSelect={() => { onClose(); onReplace(); }} />
+            <MenuItem icon={<Replace size={16} />} label="替换图片" onSelect={() => { onClose(); onReplace(); }} />
           ) : null}
           {!readOnly && resized && onResetSize ? (
-            <MenuItem icon={<RotateCcw size={16} />} label="Reset original size" onSelect={() => { onClose(); onResetSize(); }} />
+            <MenuItem icon={<RotateCcw size={16} />} label="恢复原始尺寸" onSelect={() => { onClose(); onResetSize(); }} />
           ) : null}
           {!readOnly && onAlign ? (
             mobile ? (
               <>
-                {ALIGNMENTS.map(({ value, label, Icon }) => (
+                {ALIGNMENTS.map(({ value, menuLabel, Icon }) => (
                   <MenuItem
-                    key={label}
+                    key={menuLabel}
                     icon={<Icon size={16} />}
-                    label={label}
+                    label={menuLabel}
                     selected={align === value}
                     onSelect={() => { onClose(); onAlign(value); }}
                   />
@@ -230,7 +230,7 @@ export function PictureMenu({
                 onClick={() => setAlignOpen((open) => !open)}
               >
                 <span className="menu__icon"><AlignLeft size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">Align</span></span>
+                <span className="menu__copy"><span className="menu__label">对齐方式</span></span>
                 <span className="menu__hint"><ChevronRight size={14} /></span>
               </button>
             )
@@ -238,7 +238,7 @@ export function PictureMenu({
           {!readOnly && onDelete ? (
             <>
               {(onReplace || (resized && onResetSize) || onAlign) ? <MenuDivider /> : null}
-              <MenuItem icon={<Trash2 size={16} />} label="Delete image" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
+              <MenuItem icon={<Trash2 size={16} />} label="删除图片" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
             </>
           ) : null}
         </MenuList>
@@ -250,16 +250,16 @@ export function PictureMenu({
           anchor={alignRef.current ? rectOf(alignRef.current) : null}
           placement="right-start"
           role="presentation"
-          label="Align"
+          label="对齐方式"
           group="picture-menu"
           onDismiss={() => setAlignOpen(false)}
         >
-          <MenuList label="Align" autoFocus>
-            {ALIGNMENTS.map(({ value, label, Icon }) => (
+          <MenuList label="对齐方式" autoFocus>
+            {ALIGNMENTS.map(({ value, menuLabel, Icon }) => (
               <MenuItem
-                key={label}
+                key={menuLabel}
                 icon={<Icon size={16} />}
-                label={label}
+                label={menuLabel}
                 selected={align === value}
                 onSelect={() => { setAlignOpen(false); onClose(); onAlign(value); }}
               />

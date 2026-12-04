@@ -2,6 +2,7 @@ import {
   Archive,
   ArchiveRestore,
   Copy,
+  CornerDownRight,
   FolderInput,
   MoreHorizontal,
   Plus,
@@ -189,18 +190,23 @@ export function BatchActionMenu({
       {region === "active" ? (
         <>
           <MenuItem
-            icon={<FolderInput size={16} />}
+            icon={<Star size={16} />}
+            label={allFavorited ? "全部移出收藏" : "全部加入收藏"}
+            onSelect={onToggleFavorites}
+          />
+          <MenuDivider />
+          <MenuItem
+            icon={<Copy size={16} />}
+            label={countLabel("创建副本", duplicableCount, rootCount)}
+            disabled={duplicableCount === 0}
+            onSelect={onDuplicate}
+          />
+          <MenuItem
+            icon={<CornerDownRight size={16} />}
             label={countLabel("移动到…", movable.eligible.length, rootCount)}
             disabled={movable.eligible.length === 0}
             description={movable.eligible.length === 0 ? "所选页面不可移动" : undefined}
             onSelect={onOpenMove}
-          />
-          <MenuItem
-            icon={<Table2 size={16} />}
-            label={countLabel("转为数据库", convertibleToDb.eligible.length, rootCount)}
-            disabled={convertibleToDb.eligible.length === 0}
-            description={convertibleToDb.eligible.length === 0 ? "仅支持将普通页面转为数据库" : undefined}
-            onSelect={onConvertToDatabase}
           />
           <MenuItem
             icon={<FolderInput size={16} />}
@@ -208,15 +214,11 @@ export function BatchActionMenu({
             onSelect={onOpenCopy}
           />
           <MenuItem
-            icon={<Copy size={16} />}
-            label={countLabel("复制", duplicableCount, rootCount)}
-            disabled={duplicableCount === 0}
-            onSelect={onDuplicate}
-          />
-          <MenuItem
-            icon={<Star size={16} />}
-            label={allFavorited ? "全部移出收藏" : "全部加入收藏"}
-            onSelect={onToggleFavorites}
+            icon={<Table2 size={16} />}
+            label={countLabel("转为数据库", convertibleToDb.eligible.length, rootCount)}
+            disabled={convertibleToDb.eligible.length === 0}
+            description={convertibleToDb.eligible.length === 0 ? "仅支持将普通页面转为数据库" : undefined}
+            onSelect={onConvertToDatabase}
           />
           <MenuDivider />
           <MenuItem

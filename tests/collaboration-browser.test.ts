@@ -686,7 +686,7 @@ test("a peer's edit lands on the page timeline and locating it flashes where it 
   await expect.poll(async () => (await api(pair.ownerContext, pair.url, `/api/v1/pages/${pair.pageId}/events`)).length).toBeGreaterThan(0);
 
   await pair.owner.getByRole("button", { name: "More page actions" }).click();
-  await pair.owner.getByRole("menuitem", { name: "Page history" }).click();
+  await pair.owner.getByRole("menuitem", { name: "页面历史" }).click();
   const panel = pair.owner.getByRole("complementary", { name: "Page history" });
   await expect(panel).toBeVisible();
   const event = panel.getByRole("button", { name: /peer/ });
@@ -713,7 +713,7 @@ test("a database page's checkpoint previews its definition, not an empty documen
   await pair.owner.keyboard.insertText("改名");
   await expect.poll(async () => (await api(pair.ownerContext, pair.url, `/api/v1/pages/${database.id}`, { token: pair.token })).title).toContain("改名");
   await pair.owner.getByRole("button", { name: "More page actions" }).click();
-  await pair.owner.getByRole("menuitem", { name: "Page history" }).click();
+  await pair.owner.getByRole("menuitem", { name: "页面历史" }).click();
   const panel = pair.owner.getByRole("complementary", { name: "Page history" });
   await panel.getByRole("option", { name: /结构调整前/ }).click();
   // The snapshot surface names the stored definition — its views at least —
@@ -745,7 +745,7 @@ test("a row's side peek offers Page history, which opens the row as a page with 
   await rowTr.locator(".db__open").click();
   const peek = pair.owner.locator("aside.side-peek");
   await peek.getByRole("button", { name: "More page actions" }).click();
-  await pair.owner.getByRole("menuitem", { name: "Page history" }).click();
+  await pair.owner.getByRole("menuitem", { name: "页面历史" }).click();
   // History belongs to the row as a page: it selects, the peek leaves, and
   // the panel shows what happened to the row itself.
   const panel = pair.owner.getByRole("complementary", { name: "Page history" });

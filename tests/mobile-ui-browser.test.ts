@@ -332,8 +332,8 @@ test("UC-55 AC-04: 公开分享底部目录胶囊、历史 peek 抽屉与全屏�
   // PageActions -> BottomSheet -> Version history (45dvh peek sheet).
   await page.getByRole("button", { name: "More page actions", exact: true }).tap();
   const actionsSheet = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
-  await expect(actionsSheet.getByRole("menuitem", { name: "Share", exact: true })).toBeVisible();
-  await actionsSheet.getByRole("menuitem", { name: "Page history", exact: true }).tap();
+  await expect(actionsSheet.getByRole("menuitem", { name: "分享…", exact: true })).toBeVisible();
+  await actionsSheet.getByRole("menuitem", { name: "页面历史", exact: true }).tap();
   const historySheet = await waitSheetReady(page, ".bottom-sheet--peek.is-shown");
   await expect(historySheet).toBeVisible();
   await page.keyboard.press("Escape");

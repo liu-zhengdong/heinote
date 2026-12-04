@@ -203,7 +203,7 @@ test("UC-22: new property types, relation, views and linked view render and are 
 
   /* ── The property-type chooser (one screen) ────────────────────────── */
   await table.locator("thead").getByRole("button", { name: "Add property", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "Relation", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "关联", exact: true })).toBeVisible();
   await shot(page, join(evidence, "uc22-property-types@2x.png"));
   await page.keyboard.press("Escape");
 
@@ -312,7 +312,7 @@ test("Windows Chinese IME composition does not duplicate pinyin when naming data
 
   // Open as full page (active PageSession) and test column name + view name + text cell
   await page.getByRole("button", { name: "View and database settings" }).first().click();
-  await page.locator(".menu__item").filter({ hasText: "Open as full page" }).first().click();
+  await page.locator(".menu__item").filter({ hasText: "以整页打开" }).first().click();
   await expect(page.locator(".db--page")).toBeVisible();
   await page.waitForTimeout(300);
 
@@ -326,8 +326,8 @@ test("Windows Chinese IME composition does not duplicate pinyin when naming data
 
   // Add second view and rename view (DatabaseView)
   await page.getByRole("button", { name: "View and database settings" }).click();
-  await page.locator(".menu__item").filter({ hasText: "Add a view" }).first().click();
-  await page.locator(".menu__item").filter({ hasText: "Board" }).first().click();
+  await page.locator(".menu__item").filter({ hasText: "新建视图" }).first().click();
+  await page.locator(".menu__item").filter({ hasText: "看板" }).first().click();
   await page.waitForTimeout(300);
   await page.getByRole("button", { name: "View and database settings" }).click();
   const viewInput = page.locator("input.view-menu__name").first();

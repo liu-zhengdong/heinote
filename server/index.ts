@@ -34,6 +34,7 @@ import {
 import { attachMemos } from "./memos.ts";
 import { attachTodos } from "./todos.ts";
 import { attachAgentAuthRequests, pendingAuthRequests } from "./agent-auth-requests.ts";
+import { attachShareJoinRequests, pendingJoinRequestsForOwner, viewerStateForPublicShare } from "./share-join-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
 import { attachPublicApp } from "./public-app.ts";
 import { attachMcpOAuth, type CimdFetcher } from "./mcp-oauth.ts";
@@ -666,12 +667,18 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.post("/api/pages/:id/purge", (req, res) => {
     const who = actor(req);
     const input = parse(z.object({ scope: z.string().min(1).max(256).optional() }).strict(), req.body ?? {});
-    res.status(202).json(store.purge.enqueue(who, input.scope, text(req.params.id)));
+    const queued = store.purge.enqueue(who, input.scope, text(req.params.id));
+    collaborationSocket?.notifyJoinRequests(who.user.id, pendingJoinRequestsForOwner(store, who.user.id), { kind: "updated" });
+    res.status(202).json(queued);
   });
   app.post("/api/pages/:id/transfer", (req, res) => {
     const who = actor(req);
     const input = parse(transferSchema, req.body ?? {});
-    res.json(transferPageTree(store, who, text(req.params.id), input));
+    const transferred = transferPageTree(store, who, text(req.params.id), input);
+    if (input.action !== "share") {
+      collaborationSocket?.notifyJoinRequests(who.user.id, pendingJoinRequestsForOwner(store, who.user.id), { kind: "updated" });
+    }
+    res.json(transferred);
   });
   const fileInput = (req: Request, write = false) => {
     const who = actor(req); const scope = store.scope(who, text(req.params.scope), write); const path = parse(z.string().min(1).max(2048), req.query.path);
@@ -826,7 +833,13 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     });
     res.json({ ok: true });
   });
-  const shareDto = (row: Row) => ({ id: row.id, url: `/s/${row.token}`, pageId: row.page_id, createdAt: row.created_at });
+  const shareDto = (row: Row) => ({
+    id: row.id,
+    url: `/s/${row.token}`,
+    pageId: row.page_id,
+    createdAt: row.created_at,
+    allowJoin: Number(row.allow_join ?? 1) !== 0,
+  });
   app.get("/api/shares", (req, res) => {
     const who = actor(req);
     const pageId = req.query.pageId ? text(req.query.pageId) : "";
@@ -837,17 +850,63 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       : store.all("SELECT * FROM shares WHERE user_id=?", who.user.id)).map(shareDto));
   });
   app.post("/api/shares", (req, res) => {
-    const who = actor(req); const { pageId } = parse(z.object({ pageId: z.string() }), req.body); const { scope, page } = store.page(who, pageId);
+    const who = actor(req); const { pageId, allowJoin } = parse(z.object({ pageId: z.string(), allowJoin: z.boolean().optional() }), req.body); const { scope, page } = store.page(who, pageId);
     if (page.kind === "memo") fail(400, "闪念需先转为正式页面后再公开分享。", "bad_request");
     if (page.kind === "todo") fail(400, "待办不支持公开分享。", "bad_request");
     if (store.knowledgeBases.get(scope)) fail(403, "团队知识库页面不能公开分享。", "forbidden");
     if (!scope.startsWith("user:") && store.role(who, scope) !== "owner") fail(403, "只有所有者可以公开分享。");
-    const row = { id: id(), token: secret(), created_at: currentTime() };
-    store.db.prepare("INSERT INTO shares VALUES(?,?,?,?,?,?)").run(row.id, row.token, who.user.id, scope, pageId, row.created_at);
+    const row = { id: id(), token: secret(), created_at: currentTime(), allow_join: allowJoin === false ? 0 : 1 };
+    store.db.prepare("INSERT INTO shares(id,token,user_id,scope,page_id,created_at,allow_join) VALUES(?,?,?,?,?,?,?)")
+      .run(row.id, row.token, who.user.id, scope, pageId, row.created_at, row.allow_join);
     res.status(201).json(shareDto(row));
   });
-  app.delete("/api/shares/:id", (req, res) => { const who = actor(req); store.db.prepare("DELETE FROM shares WHERE id=? AND user_id=?").run(text(req.params.id), who.user.id); res.json({ ok: true }); });
-  app.get("/api/public/:token", (req, res) => { const { title, pages } = store.published(text(req.params.token)); res.json({ title, pages }); });
+  app.patch("/api/shares/:id", (req, res) => {
+    const who = actor(req);
+    if (who.tokenAccess !== undefined) fail(403, "公开分享设置使用浏览器登录会话。", "forbidden");
+    const shareId = text(req.params.id);
+    const { allowJoin } = parse(z.object({ allowJoin: z.boolean() }).strict(), req.body);
+    const existing = store.one("SELECT * FROM shares WHERE id=? AND user_id=?", shareId, who.user.id);
+    if (!existing) fail(404, "公开链接不存在。", "not_found");
+    store.db.prepare("UPDATE shares SET allow_join=? WHERE id=? AND user_id=?").run(allowJoin ? 1 : 0, shareId, who.user.id);
+    res.json(shareDto(store.one("SELECT * FROM shares WHERE id=?", shareId)!));
+  });
+  app.delete("/api/shares/:id", (req, res) => {
+    const who = actor(req);
+    const shareId = text(req.params.id);
+    const revoked = store.transaction(() => {
+      const info = store.db.prepare(
+        "UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE share_id=? AND owner_id=? AND status='pending'",
+      ).run(currentTime(), shareId, who.user.id);
+      store.db.prepare("DELETE FROM shares WHERE id=? AND user_id=?").run(shareId, who.user.id);
+      return Number(info.changes) > 0;
+    });
+    if (revoked) collaborationSocket?.notifyJoinRequests(who.user.id, pendingJoinRequestsForOwner(store, who.user.id), { kind: "updated" });
+    res.json({ ok: true });
+  });
+  app.get("/api/public/:token", (req, res) => {
+    const token = text(req.params.token);
+    const published = store.published(token);
+    const share = store.one("SELECT * FROM shares WHERE token=?", token);
+    if (!share) fail(404, "分享链接已失效。", "not_found");
+    const owner = store.userById(String(share.user_id));
+    if (!owner) fail(404, "分享链接已失效。", "not_found");
+    res.json({
+      title: published.title,
+      pages: published.pages,
+      share: {
+        pageId: String(share.page_id),
+        allowJoin: Number(share.allow_join ?? 1) !== 0,
+        owner: {
+          displayName: owner.displayName,
+          handle: owner.handle,
+          avatarUrl: owner.avatarUrl?.startsWith("http") ? owner.avatarUrl : null,
+        },
+        registrationOpen: registrationAllowed(),
+        githubEnabled: github.enabled,
+      },
+      viewer: viewerStateForPublicShare(store, share, published.scope, sessionUser(req)),
+    });
+  });
   app.get("/api/public/:token/files", (req, res) => {
     const { pages, scope: publishedScope } = store.published(text(req.params.token)); const path = text(req.query.path);
     const refs: StoredFile[] = [];
@@ -965,6 +1024,17 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentAuthRequests(app, store, actor, (userId) => {
     collaborationSocket?.notifyAuthRequests(userId, pendingAuthRequests(store, userId));
   }, options.authRequestTtlMs);
+  attachShareJoinRequests(app, {
+    store,
+    actor,
+    sessionUser,
+    notifyOwner: (userId, event) => {
+      collaborationSocket?.notifyJoinRequests(userId, pendingJoinRequestsForOwner(store, userId), event);
+    },
+    notifyRequester: (userId, detail) => {
+      collaborationSocket?.notifyJoinResolved(userId, detail);
+    },
+  });
   attachAgentOperations(app, store, actor);
   attachAgentCopy(app, { store, actor });
   attachAgentOrganize(app, { store, actor });

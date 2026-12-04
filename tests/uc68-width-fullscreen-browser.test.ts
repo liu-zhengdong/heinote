@@ -125,7 +125,7 @@ test("UC-68 AC-01: global default full-width preference + per-page TopBar overri
   expect(fullInnerWidth).toBeGreaterThan(900);
 
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
+  await page.getByRole("menuitem", { name: "全宽显示", exact: true }).click();
   await expect(page.getByRole("main").locator("article.doc")).not.toHaveClass(/doc--full/);
   const standardInnerWidth = await page.getByRole("main").locator(".doc__inner").evaluate((el) => el.getBoundingClientRect().width);
   expect(standardInnerWidth).toBeLessThanOrEqual(720);
@@ -177,7 +177,7 @@ test("UC-68 AC-02/03/04: App full-width unlocks 920px cap, App & Page fullscreen
   expect(narrowBox!.width).toBeLessThanOrEqual(922);
 
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
+  await page.getByRole("menuitem", { name: "全宽显示", exact: true }).click();
   await expect(page.locator(".app-page")).toHaveClass(/app-page--full/);
   await expect.poll(async () => (await page.locator(".app-surface--grow").boundingBox())!.width).toBeGreaterThan(1000);
   await captureShot(page, "app-fullwidth-light.png");

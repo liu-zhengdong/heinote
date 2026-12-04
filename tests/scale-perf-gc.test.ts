@@ -274,8 +274,8 @@ test("UC-59 AC-02: server-side POST /api/pages/:id/transfer shares, moves, and s
   const shareMs = performance.now() - tShareStart;
   assert.equal(sharedRes.movedPages, 1200);
 
-  // Old personal public link revoked; bob sees all 1,200 pages in spaceId.
-  assert.equal((await f.browser().request(`/api/public/${oldToken}`)).status, 404);
+  // Old personal public link stays valid on the promoted shared space; bob sees all 1,200 pages in spaceId.
+  assert.equal((await f.browser().request(`/api/public/${oldToken}`)).status, 200);
   const spacePages = ok(await bob.request(`/api/records/${spaceId}/pages`), 200);
   assert.equal(spacePages.length, 1200);
 

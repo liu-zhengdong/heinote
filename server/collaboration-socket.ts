@@ -402,6 +402,23 @@ export function attachCollaborationSocket(
         if (client.authRequestsUser === userId) send(client, { type: "auth_requests", pending });
       }
     },
+    notifyJoinRequests(userId: string, pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) {
+      for (const client of clients) {
+        if (!client.creds.embedHash && client.creds.userId === userId) {
+          send(client, { type: "join_requests", pending, ...(event ? { event } : {}) });
+        }
+      }
+    },
+    notifyJoinResolved(
+      userId: string,
+      detail: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string },
+    ) {
+      for (const client of clients) {
+        if (!client.creds.embedHash && client.creds.userId === userId) {
+          send(client, { type: "join_request_resolved", detail });
+        }
+      }
+    },
     notifyImportUpdate(targetScope: string, userId: string) {
       const external = targetScope.startsWith("user:") ? "personal" : targetScope;
       for (const client of clients) {

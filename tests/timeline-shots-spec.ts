@@ -51,7 +51,7 @@ try {
   throw error;
 }
 await p.getByRole("button", { name: "More page actions" }).click();
-await p.getByRole("menuitem", { name: "Page history" }).click();
+await p.getByRole("menuitem", { name: "页面历史" }).click();
 await p.getByRole("complementary", { name: "Page history" }).getByRole("button", { name: /Peer/ }).waitFor();
 await p.screenshot({ path: ".evidence/history-timeline/timeline-panel@2x.png" });
 // Click an event: the live block flashes where it landed.
@@ -65,7 +65,7 @@ await req(`/api/records/${space.spaceId}/pages/${dbPage.id}`, { m: "POST", b: { 
 await p.goto(`${server.url}/?page=${dbPage.id}`);
 await p.locator(`article[data-page-id="${dbPage.id}"]`).waitFor();
 await p.getByRole("button", { name: "More page actions" }).click();
-await p.getByRole("menuitem", { name: "Page history" }).click();
+await p.getByRole("menuitem", { name: "页面历史" }).click();
 await p.getByRole("complementary", { name: "Page history" }).getByRole("option", { name: /结构调整前/ }).click();
 await p.getByLabel("Version preview").waitFor();
 await p.screenshot({ path: ".evidence/history-timeline/snapshot-preview-db@2x.png" });

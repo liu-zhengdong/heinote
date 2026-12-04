@@ -28,6 +28,8 @@ import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { PublicLinks } from "./PublicLinks";
 import { usePublicLinks } from "./usePublicLinks";
+import { JoinRequestList } from "./JoinRequestList";
+import { useJoinRequests } from "./useJoinRequests";
 
 type InviteRole = "admin" | "editor" | "viewer";
 
@@ -122,6 +124,11 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
   const canLeave = Boolean(spaceId) && myRole !== "owner" && (space?.canLeave ?? true);
   const canStop = !library && Boolean(spaceId) && !inherited && myRole === "owner";
   const canRevoke = (invitation: SpaceInvitation) => manager && (myRole === "owner" || invitation.role !== "admin");
+  const { items: allJoinRequests, resolve: resolveJoinRequest } = useJoinRequests(myRole === "owner" && !library);
+  const pageJoinRequests = useMemo(
+    () => allJoinRequests.filter((req) => req.pageId === page.id || (root && req.pageId === root.id)),
+    [allJoinRequests, page.id, root],
+  );
 
   useEffect(() => {
     if (myRole !== "owner") setRole((value) => value === "admin" ? "editor" : value);
@@ -358,6 +365,21 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
                 </span>
               </div>
             ))}
+          </section>
+        ) : null}
+
+        {myRole === "owner" && !library && pageJoinRequests.length ? (
+          <section className="share__section" aria-label="加入申请">
+            <h2>加入申请</h2>
+            <JoinRequestList
+              requests={pageJoinRequests}
+              variant="dialog"
+              onResolve={resolveJoinRequest}
+              onResolved={(decision, req) => {
+                if (decision === "approve") toast(`已将 ${personName(req.requester)} 加入共建`, "success");
+                else toast(`已拒绝 ${personName(req.requester)} 的申请`, "info");
+              }}
+            />
           </section>
         ) : null}
 

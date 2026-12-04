@@ -232,16 +232,16 @@ test("FormatToolbar offers text-only actions while BlockMenu Turn into menu disp
   await expect(blockRow).toHaveClass(/\bis-selected\b/);
   await page.keyboard.press("Meta+/");
 
-  const blockMenu = page.locator('.menu[aria-label="Paragraph actions"]');
+  const blockMenu = page.locator('.menu[aria-label="段落操作"]');
   await expect(blockMenu).toBeVisible();
-  await blockMenu.getByRole("menuitem", { name: "Turn into", exact: true }).click();
+  await blockMenu.getByRole("menuitem", { name: "转换为", exact: true }).click();
 
-  const blockTurnMenu = page.locator('.menu[aria-label="Turn into"]');
+  const blockTurnMenu = page.locator('.menu[aria-label="转换为"]');
   await expect(blockTurnMenu).toBeVisible();
-  const blockH1Option = blockTurnMenu.locator('[role="menuitem"]', { hasText: "Heading 1" });
+  const blockH1Option = blockTurnMenu.locator('[role="menuitem"]', { hasText: "标题 1" });
   await expect(blockH1Option).toContainText("⌘⌥1");
   await expect(blockH1Option).toHaveClass(/\bis-selected\b/);
   await expect(blockH1Option.locator(".menu__check")).toBeVisible();
-  await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "Bulleted list" })).toContainText("⌘⌥5");
-  await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "Code" })).toContainText("⌘⌥8");
+  await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "无序列表" })).toContainText("⌘⌥5");
+  await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "代码块" })).toContainText("⌘⌥8");
 });

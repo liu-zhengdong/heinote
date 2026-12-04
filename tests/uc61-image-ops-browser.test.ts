@@ -203,10 +203,10 @@ test("copies images from toolbar, context menu, single-image ⌘C, and viewer (o
 
   // AC-01: right-click context menu on JPEG converts cleanly to image/png.
   await secondImg.click({ button: "right" });
-  const menu = page.getByRole("menu", { name: "Image actions", exact: true });
+  const menu = page.getByRole("menu", { name: "图片操作", exact: true });
   await expect(menu).toBeVisible();
   await saveShot(page, "02-picture-context-menu.png");
-  await menu.getByRole("menuitem", { name: "Copy image", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "复制图片", exact: true }).click();
   await expect.poll(async () => {
     const snap = await readClipboardSnapshot(page);
     if (!snap.pngBase64) return 0;
@@ -290,15 +290,15 @@ test("handles Finder filename pastes, items-only pastes, replace, resize reset, 
   await dispatchPaste(page, ".block:last-child .block__editable", { file: imgC, itemsOnly: true });
   await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(2);
 
-  // AC-03: BlockMenu for standalone image block exposes Copy image / Replace image / Download and hides Turn into.
+  // AC-03: BlockMenu for standalone image block exposes 复制图片 / 替换图片 / 下载 and hides 转换为.
   const firstBlock = page.locator(".block[data-block-id]").first();
   await firstBlock.hover();
   await firstBlock.locator(".block__handle").click();
-  const blockMenu = page.getByRole("menu", { name: "Paragraph actions", exact: true });
-  await expect(blockMenu.getByRole("menuitem", { name: "Copy image", exact: true })).toBeVisible();
-  await expect(blockMenu.getByRole("menuitem", { name: "Replace image", exact: true })).toBeVisible();
-  await expect(blockMenu.getByRole("menuitem", { name: "Download", exact: true })).toBeVisible();
-  await expect(blockMenu.getByRole("menuitem", { name: "Turn into", exact: true })).toHaveCount(0);
+  const blockMenu = page.getByRole("menu", { name: "段落操作", exact: true });
+  await expect(blockMenu.getByRole("menuitem", { name: "复制图片", exact: true })).toBeVisible();
+  await expect(blockMenu.getByRole("menuitem", { name: "替换图片", exact: true })).toBeVisible();
+  await expect(blockMenu.getByRole("menuitem", { name: "下载", exact: true })).toBeVisible();
+  await expect(blockMenu.getByRole("menuitem", { name: "转换为", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   // AC-03: Replace image in place via hover toolbar More menu, then undo.
@@ -307,7 +307,7 @@ test("handles Finder filename pastes, items-only pastes, replace, resize reset, 
   await page.locator(".picture-tools").getByRole("button", { name: "More image actions", exact: true }).click();
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    page.getByRole("menuitem", { name: "Replace image", exact: true }).click(),
+    page.getByRole("menuitem", { name: "替换图片", exact: true }).click(),
   ]);
   await chooser.setFiles(imgB);
   await expect(firstImg).toHaveAttribute("data-label", "replacement.png");
@@ -327,7 +327,7 @@ test("handles Finder filename pastes, items-only pastes, replace, resize reset, 
 
   // Reset via context menu.
   await firstImg.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Reset original size", exact: true }).click();
+  await page.getByRole("menuitem", { name: "恢复原始尺寸", exact: true }).click();
   await expect(firstImg).not.toHaveAttribute("data-width", /.+/);
 
   // Resize again, then double-click the right edge bar to reset without opening ImageViewer.
@@ -347,12 +347,12 @@ test("handles Finder filename pastes, items-only pastes, replace, resize reset, 
   // AC-03 (2d): Deleting an inline image keeps sibling text; deleting standalone image removes it cleanly.
   const secondImg = page.locator('.mention[data-mention="image"]').nth(1);
   await secondImg.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Delete image", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除图片", exact: true }).click();
   await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(1);
   await expect(page.locator(".doc")).toContainText("同行保留文字");
 
   await firstImg.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Delete image", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除图片", exact: true }).click();
   await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -481,9 +481,9 @@ test("supports Database image copy, PublicShare lightbox with stepping & copy, a
   await mobileImg.click();
   await expect(mobilePage.locator(".viewer__stage")).toBeVisible();
   await mobilePage.getByRole("button", { name: "More image actions", exact: true }).click();
-  await expect(mobilePage.getByRole("menuitem", { name: "Align center", exact: true })).toBeVisible();
+  await expect(mobilePage.getByRole("menuitem", { name: "居中对齐", exact: true })).toBeVisible();
   await saveShot(mobilePage, "07-mobile-viewer-actions.png");
-  await mobilePage.getByRole("menuitem", { name: "Align center", exact: true }).click();
+  await mobilePage.getByRole("menuitem", { name: "居中对齐", exact: true }).click();
   await mobilePage.getByRole("button", { name: "Close", exact: true }).click();
   await expect(mobilePage.locator(".block[data-align=\"center\"]")).toHaveCount(1);
 

@@ -7,6 +7,7 @@ export interface PublicLinkItem {
   url: string;
   pageId: string;
   createdAt: string;
+  allowJoin: boolean;
 }
 
 /** Sidebar listens for this to re-read the list after create/revoke. */

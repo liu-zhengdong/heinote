@@ -384,7 +384,7 @@ test("vertical navigation keeps live counts, keyboard selection, and search", as
   await expect(filesToolbar(page).locator(".sidebar__section-count")).toHaveText("2");
   await page.getByRole("tree", { name: "Files", exact: true }).getByRole("button", { name: "Alpha reference", exact: true }).hover();
   await page.getByRole("button", { name: "Actions for Alpha reference", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Add to favorites", exact: true }).click();
+  await page.getByRole("menuitem", { name: "加入收藏", exact: true }).click();
   await expect(favorites).toHaveAttribute("data-count", "1");
   await expectNavigationLayout(page);
   const rowHeights = await page.locator(".sidebar .tree-row").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
@@ -521,17 +521,17 @@ test("tree tools reveal on hover, focus, and open menu; sorting and collapse cha
   await page.mouse.move(900, 500);
   await expect.poll(() => effectiveOpacity(sort)).toBe(1);
   await sort.press("Enter");
-  const menu = page.locator('.menu[role="menu"][aria-label="Sort"]');
+  const menu = page.locator('.menu[role="menu"][aria-label="排序"]');
   await expect(menu).toBeFocused();
   await expect.poll(() => effectiveOpacity(sort)).toBe(1);
-  await menu.getByRole("menuitem", { name: "File name (Z to A)", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "名称（Z 到 A）", exact: true }).click();
   await expect(menu).toBeHidden();
   const rootLabels = tree.locator(":scope > .tree-branch > .tree-row .tree-row__label");
   await expect(rootLabels).toHaveText(["Zulu parent", "Alpha sibling"]);
   await page.reload();
   await expect(rootLabels).toHaveText(["Zulu parent", "Alpha sibling"]);
   await sort.click();
-  await menu.getByRole("menuitem", { name: "File name (A to Z)", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "名称（A 到 Z）", exact: true }).click();
   await expect(rootLabels).toHaveText(["Alpha sibling", "Zulu parent"]);
   await toolbar.getByRole("button", { name: "Collapse all", exact: true }).click();
   await expect(tree.getByRole("button", { name: "Nested child", exact: true })).toHaveCount(0);
@@ -641,7 +641,7 @@ test("trash tab lists archived pages and asks before deleting permanently", asyn
 
   await files.getByRole("button", { name: "Disposable note", exact: true }).hover();
   await page.getByRole("button", { name: "Actions for Disposable note", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移入回收站", exact: true }).click();
   await expect(trashTab).toHaveAttribute("data-count", "1");
   await expect(files.getByRole("button", { name: "Disposable note", exact: true })).toHaveCount(0);
 
@@ -666,7 +666,7 @@ test("trash tab lists archived pages and asks before deleting permanently", asyn
   await page.getByRole("tab", { name: "Files", exact: true }).click();
   await files.getByRole("button", { name: "Disposable note", exact: true }).hover();
   await page.getByRole("button", { name: "Actions for Disposable note", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移入回收站", exact: true }).click();
   await trashTab.click();
   await list.getByRole("option", { name: /Disposable note/ }).hover();
   await list.getByRole("button", { name: "Delete Disposable note permanently", exact: true }).click();
@@ -689,7 +689,7 @@ test("the trash banner asks before deleting permanently too", async ({ page }) =
   const files = page.getByRole("tree", { name: "Files", exact: true });
   await files.getByRole("button", { name: "Banner victim", exact: true }).hover();
   await page.getByRole("button", { name: "Actions for Banner victim", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移入回收站", exact: true }).click();
   await page.getByRole("tab", { name: "Trash", exact: true }).click();
   await page.getByRole("listbox", { name: "Pages in the trash", exact: true }).getByRole("option", { name: /Banner victim/ }).click();
   await expect(page.getByText("In the trash", { exact: true })).toBeVisible();
@@ -734,7 +734,7 @@ test("UC-57: multi-level trashed subpages are excluded from page count and purge
   // Move Parent folder to trash: All pages drops immediately to 1 (no ghost descendants).
   await files.locator(".tree-row", { hasText: "Parent folder" }).hover();
   await page.getByRole("button", { name: "Actions for Parent folder", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移入回收站", exact: true }).click();
 
   await expect(filesTab).toHaveAttribute("data-count", "1");
   await expect(trashTab).toHaveAttribute("data-count", "1");
@@ -766,7 +766,7 @@ test("UC-57: multi-level trashed subpages are excluded from page count and purge
   await page.getByLabel("Page title", { exact: true }).fill("Empty child");
   await files.locator(".tree-row", { hasText: "Empty root" }).hover();
   await page.getByRole("button", { name: "Actions for Empty root", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移入回收站", exact: true }).click();
   await expect(filesTab).toHaveAttribute("data-count", "1");
 
   await trashTab.click();
@@ -819,7 +819,7 @@ test("copy to… lands a copy under the chosen page and at the top level", async
   // A copy under another page, from the row menu's picker.
   await tree.getByRole("button", { name: "Source notes", exact: true }).first().hover();
   await tree.getByRole("button", { name: "Actions for Source notes", exact: true }).click();
-  const rowMenu = page.locator('.menu[role="menu"][aria-label="Page actions"]');
+  const rowMenu = page.locator('.menu[role="menu"][aria-label="页面操作"]');
   await expect(rowMenu.getByRole("menuitem", { name: "拷贝到…", exact: true })).toBeVisible();
   await rowMenu.getByRole("menuitem", { name: "拷贝到…", exact: true }).click();
   await expect(rowMenu).toBeHidden();
@@ -907,8 +907,8 @@ test("collaborator cannot drag or move a personal page into someone else's share
     // "Move to" on Bob's personal note also omits Alice's shared page.
     await bobNoteBtn.click();
     await bob.getByRole("button", { name: "More page actions", exact: true }).click();
-    await bob.getByRole("menuitem", { name: /^Move to(?! trash)/ }).click();
-    const moveDialog = bob.getByRole("dialog", { name: "Move to", exact: true });
+    await bob.getByRole("menuitem", { name: /^移动到/ }).click();
+    const moveDialog = bob.getByRole("dialog", { name: "移动到…", exact: true });
     await expect(moveDialog).toBeVisible();
     await expect(moveDialog.getByRole("option", { name: /Alice shared page/ })).toHaveCount(0);
     await bob.keyboard.press("Escape");
@@ -986,8 +986,8 @@ test("owner moving an ordinary shared root under a private child page persists a
     // Owner opens "Shared Doc" -> "Move to" -> chooses "Subfolder".
     await sharedBtn.click();
     await alice.getByRole("button", { name: "More page actions", exact: true }).click();
-    await alice.getByRole("menuitem", { name: /^Move to(?! trash)/ }).click();
-    const moveDialog = alice.getByRole("dialog", { name: "Move to", exact: true });
+    await alice.getByRole("menuitem", { name: /^移动到/ }).click();
+    const moveDialog = alice.getByRole("dialog", { name: "移动到…", exact: true });
     await expect(moveDialog).toBeVisible();
     await moveDialog.getByRole("option", { name: /Subfolder/ }).click();
 

@@ -148,6 +148,8 @@ export function PageActions({
   const library = spaces[spaceId ?? ""]?.knowledgeBase;
   const isLibraryHome = library?.homePageId === page.id;
   const shareLabel = library ? "成员" : "Share";
+  const mobileShareLabel = library ? "成员…" : "分享…";
+  const hasStyleOrView = (editable && page.kind === "document") || (widthOption && editable) || Boolean(onToggleFullscreen);
   // Where to, the picker asks the one move rule.
   const movable = canMovePage(page.id, undefined);
   const font = pageFont(page);
@@ -281,21 +283,21 @@ export function PageActions({
         open={Boolean(moreAnchor)}
         anchor={moreAnchor}
         placement="bottom-end"
-        label="Page actions"
+        label="页面操作"
         mobileSheet={{ title: pageName(page) || "页面操作" }}
         onDismiss={() => setMoreAnchor(null)}
       >
-        <MenuList label="Page actions" className="menu--page" autoFocus>
+        <MenuList label="页面操作" className="menu--page" autoFocus>
           {mobile ? (
             <>
-              <MenuItem icon={<UserPlus size={16} />} label={shareLabel} onSelect={() => { setMoreAnchor(null); toggleShare(); }} />
+              <MenuItem icon={<UserPlus size={16} />} label={mobileShareLabel} onSelect={() => { setMoreAnchor(null); toggleShare(); }} />
               <MenuDivider />
             </>
           ) : null}
           {/* Notion opens this menu on the page's font. A pick leaves the
               menu open, so the page can be seen changing behind it. */}
           {editable && page.kind === "document" ? (
-            <div className="font-row" role="group" aria-label="Page font">
+            <div className="font-row" role="group" aria-label="页面字体">
               {PAGE_FONTS.map((option) => (
                 <button
                   key={option.id}
@@ -313,6 +315,23 @@ export function PageActions({
               ))}
             </div>
           ) : null}
+          {widthOption && editable ? (
+            <MenuItem
+              icon={<MoveHorizontal size={16} />}
+              label="全宽显示"
+              selected={fullWidth}
+              onSelect={() => { updatePage(page.id, { full_width: !fullWidth }); setMoreAnchor(null); }}
+            />
+          ) : null}
+          {onToggleFullscreen ? (
+            <MenuItem
+              icon={fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              label={fullscreen ? "退出全屏" : "全屏视图"}
+              selected={fullscreen}
+              onSelect={() => { setMoreAnchor(null); onToggleFullscreen(); }}
+            />
+          ) : null}
+          {hasStyleOrView ? <MenuDivider /> : null}
           {page.kind === "document" || page.kind === "database" ? (
             <MenuItem
               icon={<Search size={16} />}
@@ -325,17 +344,43 @@ export function PageActions({
               }}
             />
           ) : null}
-          <MenuItem icon={<Link size={16} />} label="Copy link" onSelect={() => { setMoreAnchor(null); copyLink(); }} />
+          <MenuItem icon={<Link size={16} />} label="复制链接" onSelect={() => { setMoreAnchor(null); copyLink(); }} />
           {shownIn ? (
             <MenuItem
               icon={<CornerUpLeft size={16} />}
-              label={`Open in ${pageName(shownIn)}`}
+              label={`在「${pageName(shownIn)}」中定位`}
               onSelect={() => { setMoreAnchor(null); openInPage(); }}
             />
           ) : null}
-          {editable ? (
-            <MenuItem icon={<Copy size={16} />} label="Duplicate" disabled={isLibraryHome} onSelect={() => { if (!isLibraryHome) { setMoreAnchor(null); duplicatePage(page.id); } }} />
+          {onHistory ? (
+            <MenuItem icon={<Clock3 size={16} />} label="页面历史" onSelect={() => { setMoreAnchor(null); onHistory(); }} />
           ) : null}
+          {page.kind === "document" ? (
+            <MenuItem icon={<ImageIcon size={16} />} label="生成分享图…" onSelect={() => { setMoreAnchor(null); openShareImage(page.id); }} />
+          ) : null}
+          {page.kind !== "app" ? (
+            <MenuItem icon={<FileDown size={16} />} label="导出…" onSelect={() => { setMoreAnchor(null); setExportOpen(true); }} />
+          ) : null}
+          <MenuDivider />
+          {editable ? (
+            <MenuItem icon={<Copy size={16} />} label="创建副本" disabled={isLibraryHome} onSelect={() => { if (!isLibraryHome) { setMoreAnchor(null); duplicatePage(page.id); } }} />
+          ) : null}
+          {movable ? (
+            <MenuItem
+              icon={<CornerDownRight size={16} />}
+              label="移动到…"
+              hint={moveShortcut ? "⌘⇧P" : undefined}
+              onSelect={() => { setMoveAnchor(moreAnchor); setMoreAnchor(null); }}
+            />
+          ) : null}
+          {/* The only way a page leaves a shared space or a knowledge base:
+              a copy the server makes there (fresh ids, attachments re-stored
+              under the destination). */}
+          <MenuItem
+            icon={<FolderInput size={16} />}
+            label="拷贝到…"
+            onSelect={() => { setCopyAnchor(moreAnchor); setMoreAnchor(null); }}
+          />
           {!pageInTrash && convertDocOk ? (
             <MenuItem
               icon={<Table2 size={16} />}
@@ -363,53 +408,11 @@ export function PageActions({
               onSelect={() => { setMoreAnchor(null); setConvertDbOpen(true); }}
             />
           ) : null}
-          {/* The only way a page leaves a shared space or a knowledge base:
-              a copy the server makes there (fresh ids, attachments re-stored
-              under the destination). */}
-          <MenuItem
-            icon={<FolderInput size={16} />}
-            label="拷贝到…"
-            onSelect={() => { setCopyAnchor(moreAnchor); setMoreAnchor(null); }}
-          />
-          {movable ? (
-            <MenuItem
-              icon={<CornerDownRight size={16} />}
-              label="Move to"
-              hint={moveShortcut ? "⌘⇧P" : undefined}
-              onSelect={() => { setMoveAnchor(moreAnchor); setMoreAnchor(null); }}
-            />
-          ) : null}
-          {(widthOption && editable) || onToggleFullscreen || onHistory ? <MenuDivider /> : null}
-          {widthOption && editable ? (
-            <MenuItem
-              icon={<MoveHorizontal size={16} />}
-              label="Full width"
-              selected={fullWidth}
-              onSelect={() => { updatePage(page.id, { full_width: !fullWidth }); setMoreAnchor(null); }}
-            />
-          ) : null}
-          {onToggleFullscreen ? (
-            <MenuItem
-              icon={fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-              label={fullscreen ? "退出全屏" : "全屏视图"}
-              selected={fullscreen}
-              onSelect={() => { setMoreAnchor(null); onToggleFullscreen(); }}
-            />
-          ) : null}
-          {onHistory ? (
-            <MenuItem icon={<Clock3 size={16} />} label="Page history" onSelect={() => { setMoreAnchor(null); onHistory(); }} />
-          ) : null}
-          {page.kind === "document" ? (
-            <MenuItem icon={<ImageIcon size={16} />} label="生成分享图…" onSelect={() => { setMoreAnchor(null); openShareImage(page.id); }} />
-          ) : null}
-          {page.kind !== "app" ? (
-            <MenuItem icon={<FileDown size={16} />} label="导出…" onSelect={() => { setMoreAnchor(null); setExportOpen(true); }} />
-          ) : null}
           <MenuDivider />
           {/* Where Notion keeps Undo too: in the page's own menu, with the
               shortcut that does the same thing from anywhere. */}
-          <MenuItem icon={<Undo2 size={16} />} label="Undo" hint="⌘Z" disabled={!canUndo()} onSelect={() => { setMoreAnchor(null); undo(); }} />
-          <MenuItem icon={<Redo2 size={16} />} label="Redo" hint="⌘⇧Z" disabled={!canRedo()} onSelect={() => { setMoreAnchor(null); redo(); }} />
+          <MenuItem icon={<Undo2 size={16} />} label="撤销" hint="⌘Z" disabled={!canUndo()} onSelect={() => { setMoreAnchor(null); undo(); }} />
+          <MenuItem icon={<Redo2 size={16} />} label="重做" hint="⌘⇧Z" disabled={!canRedo()} onSelect={() => { setMoreAnchor(null); redo(); }} />
           {shelvable || trashable ? (
             <>
               <MenuDivider />
@@ -427,9 +430,9 @@ export function PageActions({
               {trashable ? (
                 <MenuItem
                   icon={<Trash2 size={16} />}
-                  label="Move to trash"
+                  label="移入回收站"
                   tone="danger"
-                  onSelect={() => { setMoreAnchor(null); archivePage(page.id); toast("Moved to trash", "success"); }}
+                  onSelect={() => { setMoreAnchor(null); archivePage(page.id); toast("已移入回收站", "success"); }}
                 />
               ) : null}
             </>
@@ -444,7 +447,8 @@ export function PageActions({
           anchor={moveAnchor}
           pages={moveTargets ?? []}
           count={1}
-          placeholder="Move page to…"
+          label="移动到…"
+          placeholder="移动到…"
           onMove={(targetId) => {
             setMoveAnchor(null);
             const target = moveTargets?.find((candidate) => candidate.id === targetId);

@@ -65,6 +65,50 @@
   color: var(--ink);
 }
 
+.public-reader__join-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  background: var(--blue);
+  color: var(--blue-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.public-reader__join-btn:hover {
+  background: var(--blue-press);
+}
+
+.public-reader__join-btn--pending {
+  border: 1px solid var(--hairline-strong);
+  background: var(--fill);
+  color: var(--ink-2);
+}
+
+.public-reader__join-btn--pending:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.public-reader__join-btn--member {
+  border: 1px solid var(--hairline-strong);
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.public-reader__join-btn--member:hover {
+  background: var(--fill-hover);
+}
+
 .public-reader__search-btn kbd {
   margin-left: 2px;
   padding: 1px 4px;
@@ -302,9 +346,31 @@
 
 @media (max-width: 559.98px) {
   .public-reader__head {
-    gap: 10px;
-    padding-inline: 18px;
+    gap: 8px;
+    padding-inline: 14px;
     padding-top: max(12px, env(safe-area-inset-top, 0px));
+  }
+
+  .public-reader__head > .public-reader__badge {
+    display: none;
+  }
+
+  .public-reader__brand {
+    margin-inline-end: auto;
+  }
+
+  .public-reader--app .public-reader__brand {
+    margin-inline-end: 0;
+  }
+
+  .public-reader--app .public-reader__head-title {
+    flex: 1;
+    margin-inline-end: auto;
+  }
+
+  .public-reader__join-btn {
+    padding: 0 9px;
+    font-size: 12px;
   }
 
   .public-reader__search-btn {
@@ -391,5 +457,167 @@
 @media (prefers-reduced-motion: reduce) {
   .public-reader__document {
     animation: none;
+  }
+}
+
+/* PublicJoinModal renders via Modal portal inside document.body, outside
+   .public-reader, so its styles remain top-level and unscoped. */
+.public-join-modal {
+  width: min(440px, calc(100vw - 32px));
+  margin-top: min(10vh, 44px);
+}
+
+.public-join-modal__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.public-join-modal__head-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: var(--blue);
+}
+
+.public-join-modal__head h2 {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.public-join-modal__body {
+  padding: 16px;
+}
+
+.public-join-modal__desc {
+  margin: 0 0 14px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.public-join-modal__desc strong {
+  color: var(--ink);
+}
+
+.public-join-modal .account-password input {
+  padding-right: 44px;
+}
+
+.public-join-modal__submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 38px;
+  text-decoration: none;
+}
+
+.public-join-modal__switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 14px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.public-join-modal__switch button {
+  padding: 2px 4px;
+  color: var(--blue);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.public-join-modal__switch button:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.public-join-modal__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+}
+
+.public-join-modal__identity > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.public-join-modal__identity strong {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.public-join-modal__identity small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.public-join-modal__state {
+  display: flex;
+  flex-direction: column;
+}
+
+.public-join-modal__quote {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.public-join-modal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.public-join-modal__actions .public-join-modal__submit {
+  flex: 1 1 160px;
+}
+
+.public-join-modal__actions .btn:not(.public-join-modal__submit) {
+  min-height: 38px;
+  padding-inline: 14px;
+}
+
+.public-join-modal__withdraw {
+  align-self: center;
+  margin-top: 12px;
+  padding: 4px 8px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.public-join-modal__withdraw:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+@media (max-width: 559.98px) {
+  .public-join-modal {
+    width: 100%;
+    margin-top: 0;
   }
 }

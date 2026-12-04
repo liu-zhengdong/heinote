@@ -103,7 +103,7 @@ test("UC-63: archive project subtree into collapsible sidebar group, keep editab
   const oldProjectRow = rowByTitle(page, "历史项目 Alpha");
   await oldProjectRow.hover();
   await oldProjectRow.getByRole("button", { name: "Actions for 历史项目 Alpha", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="Page actions"]').getByRole("menuitem", { name: "归档", exact: true }).click();
+  await page.locator('.menu[role="menu"][aria-label="页面操作"]').getByRole("menuitem", { name: "归档", exact: true }).click();
 
   // Active sidebar drops the archived subtree; bottom collapsed "已归档" section appears with count 1.
   await expect(activeRoots).toHaveText(["活跃项目 认证方案"]);

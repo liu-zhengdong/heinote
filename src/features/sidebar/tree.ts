@@ -311,11 +311,11 @@ export function sameListing(left: Record<string, NotePage>, right: Record<string
 }
 
 export const SORT_LABELS: Record<SidebarSort, string> = {
-  manual: "Manual",
-  name: "File name (A to Z)",
-  "name-desc": "File name (Z to A)",
-  modified: "Modified time (new to old)",
-  "modified-asc": "Modified time (old to new)",
-  created: "Created time (new to old)",
-  "created-asc": "Created time (old to new)",
+  manual: "手动排序",
+  name: "名称（A 到 Z）",
+  "name-desc": "名称（Z 到 A）",
+  modified: "修改时间（新到旧）",
+  "modified-asc": "修改时间（旧到新）",
+  created: "创建时间（新到旧）",
+  "created-asc": "创建时间（旧到新）",
 };

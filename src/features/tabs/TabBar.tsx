@@ -339,6 +339,16 @@ export function TabBar({
             )}
             <MenuDivider />
             <MenuItem
+              icon={<X size={15} />}
+              label="关闭页签"
+              hint={contextTab.pinned ? "已保护" : "⌘W"}
+              disabled={!canCloseContext}
+              onSelect={() => {
+                handleClose(contextTab.pageId);
+                setContextMenu(null);
+              }}
+            />
+            <MenuItem
               label="关闭其他页签"
               hint="保留已钉住"
               onSelect={() => {
@@ -351,16 +361,6 @@ export function TabBar({
               hint="保留已钉住"
               onSelect={() => {
                 closeRightTabs(paneId, contextTab.pageId);
-                setContextMenu(null);
-              }}
-            />
-            <MenuItem
-              icon={<X size={15} />}
-              label="关闭页签"
-              hint={contextTab.pinned ? "已保护" : "⌘W"}
-              disabled={!canCloseContext}
-              onSelect={() => {
-                handleClose(contextTab.pageId);
                 setContextMenu(null);
               }}
             />

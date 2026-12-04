@@ -85,57 +85,64 @@ export class Quotas {
     return [];
   }
 
-  /** Persisted content bytes for one scope: trigger-maintained records plus deduplicated files. */
-  private scopeBytes(scope: string): number {
-    const tracked = Number(this.store.one(
-      "SELECT COALESCE(records_bytes, 0) AS n FROM scope_usage WHERE scope=?",
-      scope,
-    )?.n ?? 0);
-    // Same content hash under one subject counts once (attachments + avatars).
-    const files = Number(this.store.one("SELECT COALESCE(SUM(n),0) AS n FROM (SELECT MIN(size) AS n FROM files WHERE scope=? GROUP BY hash)", scope)?.n ?? 0);
-    return tracked + files;
-  }
-
-  /** O(scopes) aggregate across every scope in two SQL queries instead of
-   *  scanning `records` once per user/KB on every transaction. */
-  private allScopeBytes(): Map<string, number> {
-    const totals = new Map<string, number>();
-    for (const row of this.store.all("SELECT scope, records_bytes AS n FROM scope_usage")) {
-      const n = Number(row.n ?? 0);
-      if (n > 0) totals.set(String(row.scope), n);
-    }
-    for (const row of this.store.all("SELECT scope, SUM(n) AS n FROM (SELECT scope, MIN(size) AS n FROM files GROUP BY scope, hash) GROUP BY scope")) {
-      const scope = String(row.scope);
-      totals.set(scope, (totals.get(scope) ?? 0) + Number(row.n ?? 0));
-    }
-    return totals;
-  }
-
+  /** Persisted content bytes for one subject: trigger-maintained records plus
+   *  content-hash deduplicated files across all of the subject's scopes. */
   usage(subject: string): number {
-    return this.scopesOf(subject).reduce((sum, scope) => sum + this.scopeBytes(scope), 0);
+    const scopes = this.scopesOf(subject);
+    if (!scopes.length) return 0;
+    const marks = scopes.map(() => "?").join(",");
+    const tracked = Number(this.store.one(
+      `SELECT COALESCE(SUM(records_bytes), 0) AS n FROM scope_usage WHERE scope IN (${marks})`,
+      ...scopes,
+    )?.n ?? 0);
+    // Same content hash under one subject counts once (attachments + avatars + promoted shares).
+    const files = Number(this.store.one(
+      `SELECT COALESCE(SUM(n), 0) AS n FROM (SELECT MIN(size) AS n FROM files WHERE scope IN (${marks}) GROUP BY hash)`,
+      ...scopes,
+    )?.n ?? 0);
+    return tracked + files;
   }
 
   /** Subject → usage for every subject that stores data or has an account. */
   usageAll(): Map<string, number> {
-    const byScope = this.allScopeBytes();
     const map = new Map<string, number>();
-    const ownedShares = new Map<string, string[]>();
-    for (const row of this.store.all("SELECT s.id, s.owner_id FROM spaces s LEFT JOIN knowledge_bases k ON k.space_id=s.id WHERE k.space_id IS NULL")) {
-      const ownerId = String(row.owner_id);
-      const list = ownedShares.get(ownerId);
-      if (list) list.push(String(row.id));
-      else ownedShares.set(ownerId, [String(row.id)]);
-    }
+    const scopeToSubject = new Map<string, string>();
     for (const row of this.store.all("SELECT id FROM users")) {
       const userId = String(row.id);
       const subject = `user:${userId}`;
-      let total = (byScope.get(subject) ?? 0) + (byScope.get(`avatar:${userId}`) ?? 0);
-      for (const shareId of ownedShares.get(userId) ?? []) total += byScope.get(shareId) ?? 0;
-      map.set(subject, total);
+      map.set(subject, 0);
+      scopeToSubject.set(subject, subject);
+      scopeToSubject.set(`avatar:${userId}`, subject);
+    }
+    for (const row of this.store.all("SELECT s.id, s.owner_id FROM spaces s LEFT JOIN knowledge_bases k ON k.space_id=s.id WHERE k.space_id IS NULL")) {
+      scopeToSubject.set(String(row.id), `user:${String(row.owner_id)}`);
     }
     for (const row of this.store.all("SELECT space_id FROM knowledge_bases")) {
       const spaceId = String(row.space_id);
-      map.set(`kb:${spaceId}`, byScope.get(spaceId) ?? 0);
+      const subject = `kb:${spaceId}`;
+      map.set(subject, 0);
+      scopeToSubject.set(spaceId, subject);
+    }
+    for (const row of this.store.all("SELECT scope, records_bytes AS n FROM scope_usage")) {
+      const subject = scopeToSubject.get(String(row.scope));
+      if (!subject) continue;
+      map.set(subject, (map.get(subject) ?? 0) + Number(row.n ?? 0));
+    }
+    const filesBySubject = new Map<string, Map<string, number>>();
+    for (const row of this.store.all("SELECT scope, hash, MIN(size) AS n FROM files GROUP BY scope, hash")) {
+      const subject = scopeToSubject.get(String(row.scope));
+      if (!subject) continue;
+      let hashes = filesBySubject.get(subject);
+      if (!hashes) filesBySubject.set(subject, hashes = new Map());
+      const hashKey = String(row.hash);
+      const size = Number(row.n ?? 0);
+      const prev = hashes.get(hashKey);
+      if (prev === undefined || size < prev) hashes.set(hashKey, size);
+    }
+    for (const [subject, hashes] of filesBySubject) {
+      let fileBytes = 0;
+      for (const size of hashes.values()) fileBytes += size;
+      map.set(subject, (map.get(subject) ?? 0) + fileBytes);
     }
     return map;
   }

@@ -144,8 +144,8 @@ test("UC-71 AC-01: drag & batch MoveTo into database, block db-into-db, and move
   await rowButton(page, "页面B").click();
   await expect(page.locator(".doc")).toContainText("页面B正文内容");
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: /^Move to(?! trash)/ }).click();
-  const singleMoveDialog = page.getByRole("dialog", { name: "Move to", exact: true });
+  await page.getByRole("menuitem", { name: /^移动到/ }).click();
+  const singleMoveDialog = page.getByRole("dialog", { name: "移动到…", exact: true });
   await expect(singleMoveDialog).toBeVisible();
   await singleMoveDialog.getByRole("option", { name: /Top level/ }).click();
 
@@ -221,7 +221,7 @@ test("UC-71 AC-03 & AC-05: single parent page <-> database conversion preserves 
 
   // Add a custom Text column and fill a cell value before converting back.
   await page.getByRole("button", { name: "Add property", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="Property type"]').getByRole("menuitem", { name: "Text", exact: true }).click();
+  await page.locator('.menu[role="menu"][aria-label="属性类型"]').getByRole("menuitem", { name: "文本", exact: true }).click();
   await page.keyboard.press("Escape");
 
   const textInput = table.getByLabel("Text", { exact: true }).first();
