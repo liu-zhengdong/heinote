@@ -436,6 +436,29 @@ export function attachCollaborationSocket(
         }
       }
     },
+    notifyChat(canonicalScope: string, event: unknown, ownerUserId?: string) {
+      const isPersonal = canonicalScope.startsWith("user:");
+      const personalOwnerId = isPersonal ? canonicalScope.slice("user:".length) : ownerUserId;
+      for (const client of clients) {
+        if (isPersonal) {
+          if (client.creds.userId === personalOwnerId) send(client, event);
+          continue;
+        }
+        if (ownerUserId && client.creds.userId === ownerUserId) {
+          send(client, event);
+          continue;
+        }
+        const watchingScope = client.spaces.has(canonicalScope)
+          || [...client.subscriptions.values()].some((sub) => sub.scope === canonicalScope);
+        if (watchingScope) {
+          send(client, event);
+          continue;
+        }
+        if (store.one("SELECT 1 FROM members WHERE space_id=? AND user_id=?", canonicalScope, client.creds.userId)) {
+          send(client, event);
+        }
+      }
+    },
     close() {
       clearInterval(heartbeat);
       clearInterval(safetyTimer);

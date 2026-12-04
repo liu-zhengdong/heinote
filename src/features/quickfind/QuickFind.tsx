@@ -1,4 +1,4 @@
-import { Archive, ChevronRight, Search } from "lucide-react";
+import { Archive, ChevronRight, MessageSquare, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal } from "../../components/Modal";
 import { imeComposing } from "../../core/keyboard";
@@ -23,6 +23,8 @@ export interface Hit {
   crumb: string;
   excerpt?: string;
   blockId?: string;
+  chatMessageId?: string;
+  chatMatch?: boolean;
   spaceId?: string;
   archived?: boolean;
   memoParentId?: string;
@@ -46,6 +48,8 @@ type RemoteHit = {
   crumb: string;
   excerpt?: string;
   blockId?: string;
+  chatMessageId?: string;
+  chatMatch?: boolean;
   space: string;
   archived?: boolean;
   memoParentId?: string;
@@ -173,7 +177,7 @@ export function quickFind(allPages: Record<string, NotePage>, query: string): Hi
  *  bottom until expanded, or expand automatically when active hits are empty. */
 export function QuickFind() {
   const { selectPage, openInNewTab, openInRightSplit, activateSpace, activeSpaceId, activeSpace, spaces, preferences, setPreference } = useWorkspace();
-  const { quickFindOpen, setQuickFindOpen, openMemo, openTodo } = useUi();
+  const { quickFindOpen, setQuickFindOpen, openMemo, openTodo, openChat } = useUi();
   // Closed, it reads nothing — and is not redrawn as pages change.
   const allPages = useWorkspaceState((state) => (quickFindOpen ? state.pages : null));
   const [query, setQuery] = useState("");
@@ -310,6 +314,7 @@ export function QuickFind() {
             page,
             excerpt: hit.excerpt,
             ...(resolvedBlockId ? { blockId: resolvedBlockId } : {}),
+            ...(hit.chatMessageId ? { chatMessageId: hit.chatMessageId, chatMatch: true } : {}),
             crumb,
             spaceId: targetSpace,
             ...(expectArchived ? { archived: true } : {}),
@@ -334,6 +339,7 @@ export function QuickFind() {
           page: placeholder,
           excerpt: hit.excerpt,
           ...(hit.blockId ? { blockId: hit.blockId } : {}),
+          ...(hit.chatMessageId ? { chatMessageId: hit.chatMessageId, chatMatch: true } : {}),
           crumb,
           spaceId: targetSpace,
           ...(expectArchived ? { archived: true } : {}),
@@ -427,7 +433,9 @@ export function QuickFind() {
       else if (mode === "split-right") openInRightSplit(hit.page.id);
       else selectPage(hit.page.id);
       setQuickFindOpen(false);
-      if (hit.blockId) {
+      if (hit.chatMessageId) {
+        openChat({ pageId: hit.page.id, messageId: hit.chatMessageId });
+      } else if (hit.blockId) {
         window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
       }
     };
@@ -469,6 +477,7 @@ export function QuickFind() {
         {hit.excerpt ? <span className="menu__description">{markText(hit.excerpt, query)}</span> : null}
       </span>
       {hit.crumb ? <span className="quickfind__crumb">{hit.crumb}</span> : null}
+      {hit.chatMatch ? <span className="quickfind__badge"><MessageSquare size={10} aria-hidden="true" /> 讨论</span> : null}
       {hit.page.kind === "memo" ? <span className="quickfind__badge">{hit.memoComment ? "批注" : "闪念"}</span> : null}
       {hit.page.kind === "todo" ? <span className="quickfind__badge">{hit.completed ? "已完成待办" : "待办"}</span> : null}
       {hit.archived ? <span className="quickfind__badge">已归档</span> : null}

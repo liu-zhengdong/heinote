@@ -1,0 +1,152 @@
+import { useCallback, useMemo } from "react";
+import { useUi } from "../../app/ui-context";
+import { useWorkspace } from "../../app/workspace-context";
+import { usePage, useWorkspaceState } from "../../app/workspace-store";
+import { pageName } from "../../core/block-tree";
+import { createId } from "../../core/ids";
+import { inTrash, isPurging, pageAncestry } from "../../core/page-tree";
+import { supportsPageChat, type ChatMessageDto } from "../../core/page-chat";
+import type { StoredFile } from "../../core/types";
+import { LAND_EVENT, requestLanding } from "../editor/landing";
+import { PageChatDrawer, type ChatMemberCandidate, type ChatPageCandidate } from "./PageChatDrawer";
+import { uploadChatAttachment, useWorkspacePageChat } from "./usePageChat";
+
+export function WorkspaceChatHost({
+  pageId,
+  open,
+  onClose,
+}: {
+  pageId: string;
+  open: boolean;
+  onClose(): void;
+}) {
+  const {
+    platform,
+    rosters,
+    spaceOf,
+    selectPage,
+    openInNewTab,
+    canEdit,
+    applyBlockMutations,
+  } = useWorkspace();
+  const { chatTarget, clearChatTarget, toast } = useUi();
+
+  const page = usePage(pageId);
+  const supported = Boolean(page && supportsPageChat(page.kind));
+  const activeOpen = open && supported;
+
+  const isTrashed = useWorkspaceState((state) => (
+    !pageId || isPurging(state.pages, pageId)
+      ? false
+      : pageAncestry(state.pages, pageId).some((item) => item.archived)
+  ));
+
+  const controller = useWorkspacePageChat(pageId, activeOpen);
+
+  const pageCandidates = useWorkspaceState<ChatPageCandidate[]>((state) => {
+    if (!activeOpen) return [];
+    const list: ChatPageCandidate[] = [];
+    for (const candidate of Object.values(state.pages)) {
+      if (!supportsPageChat(candidate.kind)) continue;
+      if (inTrash(state.pages, candidate.id) || isPurging(state.pages, candidate.id)) continue;
+      const crumb = pageAncestry(state.pages, candidate.id)
+        .slice(0, -1)
+        .map((p) => pageName(p))
+        .join(" / ");
+      list.push({
+        id: candidate.id,
+        title: pageName(candidate) || "Untitled",
+        icon: candidate.icon || "",
+        crumb,
+      });
+    }
+    return list;
+  });
+
+  const currentSpaceId = spaceOf(pageId);
+  const members = useMemo<ChatMemberCandidate[]>(() => {
+    if (!currentSpaceId) return [];
+    const roster = rosters[currentSpaceId]?.members ?? [];
+    return roster.map((m) => ({
+      id: m.id,
+      displayName: m.displayName || m.handle,
+      handle: m.handle,
+      avatarUrl: m.avatarUrl ?? null,
+    }));
+  }, [currentSpaceId, rosters]);
+
+  const ownerId = platform?.bootstrap.user.id ?? "";
+
+  const handleUploadFile = useCallback(async (file: File): Promise<StoredFile> => {
+    return uploadChatAttachment(file, controller.scope, ownerId);
+  }, [controller.scope, ownerId]);
+
+  const resolveFileUrl = useCallback((file: StoredFile): string => {
+    const scope = file.space ?? (controller.scope || "personal");
+    return `/api/files/${encodeURIComponent(scope)}?path=${encodeURIComponent(file.path)}`;
+  }, [controller.scope]);
+
+  const handleNavigatePage = useCallback((targetId: string, newTab?: boolean) => {
+    if (newTab) openInNewTab(targetId);
+    else selectPage(targetId);
+  }, [openInNewTab, selectPage]);
+
+  const handleLocateBlock = useCallback((blockId: string) => {
+    requestLanding(pageId, blockId);
+    window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+  }, [pageId]);
+
+  const editableDoc = Boolean(page && page.kind === "document" && !isTrashed && canEdit(page.id));
+  const handleInsertToPage = useCallback((message: ChatMessageDto) => {
+    if (!editableDoc || !page) return;
+    const text = message.plainText.trim();
+    if (!text) return;
+    const newId = createId("blk");
+    applyBlockMutations(page.id, [{
+      action: "put",
+      block: {
+        id: newId,
+        kind: "text",
+        parent_id: null,
+        order: Date.now(),
+        content: [{ text: `${message.author.name}：${text}` }],
+      },
+    }]);
+    toast("已插入到当前页面正文末尾", "success");
+  }, [applyBlockMutations, editableDoc, page, toast]);
+
+  const initialQuote = useMemo(() => {
+    if (!chatTarget?.quoteBlockId) return null;
+    if (chatTarget.pageId && chatTarget.pageId !== pageId) return null;
+    return {
+      blockId: chatTarget.quoteBlockId,
+      preview: chatTarget.quotePreview || "正文段落",
+    };
+  }, [chatTarget, pageId]);
+
+  const targetMessageId = chatTarget && (!chatTarget.pageId || chatTarget.pageId === pageId)
+    ? (chatTarget.messageId ?? null)
+    : null;
+
+  return (
+    <PageChatDrawer
+      open={activeOpen}
+      mode="workspace"
+      pageTitle={page ? (pageName(page) || "Untitled") : ""}
+      controller={controller}
+      pages={pageCandidates}
+      members={members}
+      targetMessageId={targetMessageId}
+      initialQuote={initialQuote}
+      onClearTarget={clearChatTarget}
+      onClose={onClose}
+      onNavigatePage={handleNavigatePage}
+      onLocateBlock={handleLocateBlock}
+      onInsertToPage={editableDoc ? handleInsertToPage : undefined}
+      onUploadFile={handleUploadFile}
+      resolveFileUrl={resolveFileUrl}
+      isTrashed={isTrashed}
+      onToast={toast}
+    />
+  );
+}

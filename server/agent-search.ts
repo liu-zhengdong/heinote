@@ -8,6 +8,7 @@ import { inlinePlainText, inlineReadableText } from "../src/core/inline-content.
 import { memoSummaryTitle } from "../src/core/memos.ts";
 import { tableCells, tableGrid } from "../src/core/simple-table.ts";
 import { readableDescriber } from "../src/core/export-markdown.ts";
+import { searchWorkspaceChatMessages } from "./page-chat.ts";
 
 /** Comparison form for search text: NFKC folds width and composition — full-width
  *  ＡＢＣ compares as ABC, half-width katakana as full width, and か + U+3099 as
@@ -65,6 +66,9 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
   type ScoredHit = { hit: Record<string, unknown>; rank: number; updated: string };
   const activeScored: ScoredHit[] = [];
   const archivedScored: ScoredHit[] = [];
+  const chatHitsByKey = new Map(
+    searchWorkspaceChatMessages(store, who, q, wanted).map((m) => [`${m.scope}\0${m.pageId}`, m]),
+  );
   for (const page of Object.values(pages)) {
     if (inTrash(pages, page.id)) continue;
     const scope = scopeOf(page);
@@ -162,6 +166,7 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
     let rank: number;
     let excerpt: string | undefined;
     let blockId: string | undefined;
+    let chatMessageId: string | undefined;
     if (title.startsWith(q)) rank = 0;
     else if (title.includes(q)) rank = 1;
     else {
@@ -174,9 +179,16 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
             : inlineReadableText(block.content, readable),
         }))
         .find((entry) => fold(entry.line).includes(q));
-      if (!match) continue;
-      excerpt = match.line.slice(0, 90);
-      blockId = match.blockId;
+      if (match) {
+        excerpt = match.line.slice(0, 90);
+        blockId = match.blockId;
+      } else {
+        const chatMatch = chatHitsByKey.get(`${scope}\0${page.id}`);
+        if (!chatMatch) continue;
+        rank = 3;
+        excerpt = `${chatMatch.authorName}: ${chatMatch.excerpt}`.slice(0, 90);
+        chatMessageId = chatMatch.messageId;
+      }
     }
     const library = store.knowledgeBases.get(scope);
     const spaceId = scope.startsWith("user:") ? "personal" : (library ? scope : "personal");
@@ -193,6 +205,7 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
         crumb: crumb(page),
         ...(excerpt !== undefined ? { excerpt } : {}),
         ...(blockId !== undefined ? { blockId } : {}),
+        ...(chatMessageId !== undefined ? { chatMessageId, chatMatch: true } : {}),
         ...(archived ? { archived: true } : {}),
       },
       rank,

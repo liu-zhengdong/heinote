@@ -7,8 +7,15 @@ import { api, errorMessage } from "../account/api";
 import { ListStatus } from "../account/ListStatus";
 import { formatDate, useAccountList } from "../account/useAccountList";
 import { notifyPublicLinksChanged } from "./usePublicLinks";
+import type { ChatMode } from "../../core/page-chat";
 
-interface PublicLink { id: string; url: string; createdAt: string; allowJoin: boolean }
+interface PublicLink { id: string; url: string; createdAt: string; allowJoin: boolean; chatMode: ChatMode }
+
+const CHAT_MODE_OPTIONS: Array<{ value: ChatMode; label: string }> = [
+  { value: "open", label: "公开讨论（登录可发言）" },
+  { value: "readonly", label: "仅公开查看" },
+  { value: "hidden", label: "隐藏聊天室" },
+];
 
 export function PublicLinks({ pageId }: { pageId: string }) {
   const { items, setItems, loading, error, setError, retry } = useAccountList<PublicLink>(`/api/shares?pageId=${encodeURIComponent(pageId)}`);
@@ -43,6 +50,31 @@ export function PublicLinks({ pageId }: { pageId: string }) {
       toast(next ? "已开启读者申请加入共建" : "已关闭读者申请加入共建", "info");
     } catch (reason) {
       setItems((current) => current.map((item) => (item.id === link.id ? { ...item, allowJoin: link.allowJoin } : item)));
+      setError(errorMessage(reason));
+    } finally {
+      setPending("");
+    }
+  };
+  const updateChatMode = async (link: PublicLink, next: ChatMode) => {
+    if (pending || link.chatMode === next) return;
+    setPending(`chat:${link.id}`);
+    setError("");
+    setItems((current) => current.map((item) => (item.id === link.id ? { ...item, chatMode: next } : item)));
+    try {
+      const updated = await api<PublicLink>(`/api/shares/${encodeURIComponent(link.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ chatMode: next }),
+      });
+      setItems((current) => current.map((item) => (item.id === link.id ? updated : item)));
+      notifyPublicLinksChanged();
+      const labels: Record<ChatMode, string> = {
+        open: "已设为公开讨论（读者登录后可发言）",
+        readonly: "已设为仅公开查看聊天记录",
+        hidden: "已在该公开链接隐藏聊天室",
+      };
+      toast(labels[next], "info");
+    } catch (reason) {
+      setItems((current) => current.map((item) => (item.id === link.id ? { ...item, chatMode: link.chatMode } : item)));
       setError(errorMessage(reason));
     } finally {
       setPending("");
@@ -96,6 +128,19 @@ export function PublicLinks({ pageId }: { pageId: string }) {
             />
             <span>允许读者申请加入共建</span>
           </label>
+          <div className="public-links__chat-mode">
+            <span className="public-links__chat-label">页面聊天室</span>
+            <select
+              value={item.chatMode ?? "open"}
+              disabled={Boolean(pending)}
+              aria-label={`公开链接 ${item.url} 的聊天室权限`}
+              onChange={(event) => void updateChatMode(item, event.target.value as ChatMode)}
+            >
+              {CHAT_MODE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
           <div className="public-links__meta">
             <small>创建于 {formatDate(item.createdAt)}</small>
             {confirming !== item.id ? <button type="button" className="btn public-links__revoke" disabled={Boolean(pending)} aria-label={`撤销公开链接 ${item.url}`} onClick={() => setConfirming(item.id)}>撤销</button> : null}

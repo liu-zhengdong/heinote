@@ -1,4 +1,4 @@
-import { Globe, Maximize2, Menu, Search, UserPlus } from "lucide-react";
+import { Globe, Maximize2, Menu, MessageSquare, Search, UserPlus } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -45,10 +45,12 @@ import {
   type PublicShareMeta,
   type PublicViewerState,
 } from "./PublicJoinModal";
-import { PublicSearch } from "./PublicSearch";
-import type { PublicSearchHit } from "./public-search";
+import { PublicSearch, type PublicSearchSelection } from "./PublicSearch";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
 import { ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
+import { normalizeChatMode, supportsPageChat } from "../../core/page-chat";
+import { PageChatDrawer, type ChatPageCandidate } from "../chat/PageChatDrawer";
+import { usePublicPageChat } from "../chat/usePageChat";
 import "./public-reader.css";
 
 const DatabaseSheet = lazy(() => import("../database/DatabasePage").then((module) => ({ default: module.DatabaseSheet })));
@@ -120,6 +122,10 @@ function PublicShareShell({
   onCloseSearch,
   onSelectSearchHit,
   onOpenJoin,
+  chatVisible,
+  chatOpen,
+  chatCount,
+  onToggleChat,
 }: {
   token: string;
   document: PublicDocument;
@@ -138,8 +144,12 @@ function PublicShareShell({
   searchOpen: boolean;
   onOpenSearch(): void;
   onCloseSearch(): void;
-  onSelectSearchHit(hit: PublicSearchHit, query: string): void;
+  onSelectSearchHit(hit: PublicSearchSelection, query: string): void;
   onOpenJoin(): void;
+  chatVisible: boolean;
+  chatOpen: boolean;
+  chatCount: number;
+  onToggleChat(): void;
 }) {
   const { peekPageId } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
@@ -333,6 +343,18 @@ function PublicShareShell({
           <Maximize2 size={14} aria-hidden="true" />
           <span>全屏</span>
         </button>
+        {chatVisible ? (
+          <button
+            type="button"
+            className={`public-reader__chat-btn ${chatOpen ? "is-active" : ""}`}
+            aria-label="页面讨论"
+            aria-pressed={chatOpen}
+            onClick={onToggleChat}
+          >
+            <MessageSquare size={14} aria-hidden="true" />
+            <span>讨论{chatCount > 0 ? ` (${chatCount})` : ""}</span>
+          </button>
+        ) : null}
         {document.viewer.membership !== "none" ? (
           <a
             className="public-reader__join-btn public-reader__join-btn--member"
@@ -441,6 +463,8 @@ function PublicShareShell({
       {hasNav ? (
         <PublicSearch
           open={searchOpen}
+          token={token}
+          chatEnabled={normalizeChatMode(document.share.chatMode) !== "hidden"}
           pages={document.pages}
           tree={tree}
           context={context}
@@ -466,6 +490,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [navOpen, setNavOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [joinPurpose, setJoinPurpose] = useState<"join" | "chat">("join");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatTargetMsgId, setChatTargetMsgId] = useState<string | null>(null);
+  const [viewerVersion, setViewerVersion] = useState(0);
   const [autoJoinPending, setAutoJoinPending] = useState(false);
   const [autoJoinError, setAutoJoinError] = useState("");
   const [githubSignupTicket, setGithubSignupTicket] = useState<string | null>(null);
@@ -535,7 +563,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     const expectedToken = token;
     try {
       const next = await api<PublicDocument>(`/api/public/${encodeURIComponent(token)}`);
-      if (tokenRef.current === expectedToken) setDocument(next);
+      if (tokenRef.current === expectedToken) {
+        setDocument(next);
+        setViewerVersion((v) => v + 1);
+      }
     } catch (reason) {
       if (tokenRef.current !== expectedToken) return;
       if (reason instanceof ApiError && [403, 404, 410].includes(reason.status)) {
@@ -635,8 +666,16 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     setSearchOpen(false);
   }, []);
 
-  const handleSelectSearchHit = useCallback((hit: PublicSearchHit, query: string) => {
+  const handleSelectSearchHit = useCallback((hit: PublicSearchSelection, query: string) => {
     const trimmed = query.trim();
+    if (hit.chatMessageId) {
+      clearLanding();
+      setSearchOpen(false);
+      navigateToPage(hit.page.id);
+      setChatTargetMsgId(hit.chatMessageId);
+      setChatOpen(true);
+      return;
+    }
     if (hit.blockId) requestLanding(hit.page.id, hit.blockId, trimmed || undefined);
     else clearLanding();
     setSearchOpen(false);
@@ -645,6 +684,19 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
     }
   }, [navigateToPage]);
+
+  const publicChatMode = normalizeChatMode(document?.share.chatMode);
+  const chatVisible = Boolean(active && supportsPageChat(active.kind) && publicChatMode !== "hidden");
+  const publicChat = usePublicPageChat(token, active?.id ?? "", chatOpen, chatVisible, viewerVersion);
+  const publicPageCandidates = useMemo<ChatPageCandidate[]>(
+    () => (document?.pages ?? [])
+      .filter((p) => supportsPageChat(p.kind))
+      .map((p) => ({ id: p.id, title: titleOf(p), icon: p.icon || "" })),
+    [document?.pages],
+  );
+  const activeChatCount = chatOpen && !publicChat.loading
+    ? publicChat.totalCount
+    : (document?.share.chatCounts?.[active?.id ?? ""] ?? 0);
 
   if (loading || error || !document || !active) {
     return (
@@ -688,10 +740,35 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         onOpenSearch={() => setSearchOpen(true)}
         onCloseSearch={() => setSearchOpen(false)}
         onSelectSearchHit={handleSelectSearchHit}
-        onOpenJoin={() => { setAutoJoinError(""); setJoinOpen(true); }}
+        onOpenJoin={() => { setAutoJoinError(""); setJoinPurpose("join"); setJoinOpen(true); }}
+        chatVisible={chatVisible}
+        chatOpen={chatOpen}
+        chatCount={activeChatCount}
+        onToggleChat={() => setChatOpen((v) => !v)}
       />
+      {chatVisible ? (
+        <PageChatDrawer
+          open={chatOpen}
+          mode="public"
+          chatMode={publicChatMode}
+          pageTitle={titleOf(active)}
+          controller={publicChat}
+          pages={publicPageCandidates}
+          targetMessageId={chatTargetMsgId}
+          onClearTarget={() => setChatTargetMsgId(null)}
+          onClose={() => setChatOpen(false)}
+          onNavigatePage={(targetId) => navigateToPage(targetId)}
+          onLocateBlock={(blockId) => {
+            requestLanding(active.id, blockId);
+            window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+          }}
+          resolveFileUrl={(file) => fileHref(file, token)}
+          onRequestLogin={() => { setAutoJoinError(""); setJoinPurpose("chat"); setJoinOpen(true); }}
+        />
+      ) : null}
       <PublicJoinModal
         open={joinOpen}
+        purpose={joinPurpose}
         token={token}
         pageTitle={document.title || titleOf(active)}
         activePageId={active.id}

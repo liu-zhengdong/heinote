@@ -712,18 +712,33 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 ### 收敛工具列表
 
-`read` 令牌仅在 `tools/list` 暴露以下前 6 个只读工具，`write` 令牌返回全部 11 个工具：
+`read` 令牌仅在 `tools/list` 暴露以下前 7 个只读工具，`write` 令牌返回全部 13 个工具：
 
 | 工具名 | 权限 | 用途 |
 | --- | --- | --- |
-| `search` | 只读 | 在个人空间与可见知识库中搜索页面、数据库、闪念与待办 |
+| `search` | 只读 | 在个人空间与可见知识库中搜索页面、数据库、闪念、待办与页面聊天记录 |
 | `list_pages` | 只读 | 列出可见空间及页面目录树摘要 |
 | `read_page` | 只读 | 读取文档 Markdown 与子页、数据库字段与视图、闪念或待办详情 |
 | `query_database` | 只读 | 按视图、筛选与排序查询数据库条目摘要 |
 | `list_memos` | 只读 | 列出或搜索个人空间闪念流与标签树 |
 | `list_todos` | 只读 | 列出或筛选个人空间极简待办与完成日志日期树 |
+| `list_page_chat` | 只读 | 读取页面聊天室历史消息或全局未读讨论汇总 |
 | `create_page` | 读写 | 使用 Markdown 新建文档页面 |
 | `edit_page` | 读写 | 追加 Markdown、整页替换（自动检查点）或重命名 |
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
 | `save_todo` | 读写 | 新建极简待办，或更新待办标题、备注、关联页、置顶、排序与完成时间 |
 | `save_database_row` | 读写 | 新增或更新数据库条目与属性值 |
+| `post_page_chat` | 读写 | 在页面聊天室发言、编辑、删除、置顶、切换表情回应或标记已读 |
+
+## 页面聊天室（ITEM-80）
+
+每个普通文档（`document`）、数据库（`database`，含数据库行）与内嵌 HTML 小应用（`app`）均拥有独立聊天室（`memo` 与 `todo` 不支持）。Agent 发言自动携带令牌配置的独立名称与头像。
+
+- `GET /api/v1/chat/unread`：获取当前账号在个人空间与所有可见共享空间中的未读聊天室汇总（`totalUnread`、`totalMentions` 与按最新发言排序的 `pages` 列表）。
+- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount` 与当前权限标记。
+- `POST /api/v1/pages/:id/messages`：向页面聊天室发送消息。请求体：`{ body, attachments?, replyToId?, quoteBlockId?, quotePreview? }`。正文支持使用 `[[page:<id>]]` 提及页面、`@[user:<id>]` 提及空间成员；附件须先经 `PUT /api/v1/files/:scope` 上传至页面所属空间。
+- `PATCH /api/v1/pages/:id/messages/:messageId`：编辑自己发的消息（`body`）或置顶/取消置顶（`pinned: boolean`，需编辑权限）。
+- `DELETE /api/v1/pages/:id/messages/:messageId`：删除自己发的消息（拥有者/管理员可删除任意消息）。
+- `POST /api/v1/pages/:id/messages/:messageId/reactions`：切换指定表情回应（`{ emoji }`，重复调用取消）。
+- `POST /api/v1/pages/:id/chat/read`：将指定页面聊天室标记为已读（可选 `{ messageId }`，缺省标记至最新一条）。
+

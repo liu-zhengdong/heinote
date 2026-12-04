@@ -145,6 +145,23 @@ export class MaintenanceManager {
       }
     }
 
+    // Include attachments referenced in per-page chat room messages.
+    const hasChatMessages = Boolean(this.store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_messages'"));
+    if (hasChatMessages) {
+      let lastChatRowId = 0;
+      while (true) {
+        const chunk = this.store.all(
+          "SELECT rowid, attachments_json FROM page_messages WHERE rowid > ? AND attachments_json != '[]' ORDER BY rowid ASC LIMIT 500",
+          lastChatRowId,
+        );
+        if (!chunk.length) break;
+        for (const row of chunk) {
+          lastChatRowId = Number(row.rowid);
+          extractFilePaths(String(row.attachments_json), referencedPaths);
+        }
+      }
+    }
+
     // Reassemble multi-part version payloads in PK order so even paths spanning
     // a 12KB part boundary or escaped inside `payload` are captured accurately.
     const versionGroups = new Map<string, Array<{ part: number; payload: string }>>();

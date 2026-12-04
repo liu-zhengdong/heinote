@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Link,
   Maximize2,
+  MessageSquare,
   Minimize2,
   MoreHorizontal,
   MoveHorizontal,
@@ -42,6 +43,8 @@ import { MoveToMenu } from "../editor/MoveToMenu";
 import { PAGE_FONTS, pageFont } from "../editor/page-decoration";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { sameItems, usePage, useWorkspaceState } from "../../app/workspace-store";
+import { supportsPageChat } from "../../core/page-chat";
+import { useChatUnread } from "../chat/usePageChat";
 
 const ExportDialog = lazy(() => import("../export/ExportDialog").then((module) => ({ default: module.ExportDialog })));
 
@@ -103,7 +106,18 @@ export function PageActions({
     ensureAllSpaces,
   } = useWorkspace();
   const fullWidth = isPageFullWidth(page, preferences.default_full_width);
-  const { toast, sharePageId, requestShare, closeShare, openShareImage, closePeek } = useUi();
+  const { toast, sharePageId, requestShare, closeShare, openShareImage, closePeek, chatOpen, setChatOpen, openChat } = useUi();
+  const { unreadByPage } = useChatUnread();
+  const pageChatSupported = supportsPageChat(page.kind);
+  const pageUnread = pageChatSupported ? unreadByPage.get(page.id) : undefined;
+  const toggleChat = () => {
+    if (page.id !== selectedPageId) {
+      selectPage(page.id);
+      openChat({ pageId: page.id });
+    } else {
+      setChatOpen(!chatOpen);
+    }
+  };
   const mobile = useFold();
   const [moreAnchor, setMoreAnchor] = useState<AnchorRect | null>(null);
   const [moveAnchor, setMoveAnchor] = useState<AnchorRect | null>(null);
@@ -253,6 +267,22 @@ export function PageActions({
           >
             <Minimize2 size={14} aria-hidden="true" />
             退出全屏
+          </button>
+        </Tooltip>
+      ) : null}
+      {pageChatSupported ? (
+        <Tooltip label={pageUnread ? `讨论（${pageUnread.unreadCount} 条未读）` : "页面讨论"}>
+          <button
+            type="button"
+            className={`icon-btn topbar__chat-btn ${chatOpen && page.id === selectedPageId ? "is-on" : ""}`}
+            aria-label="页面讨论"
+            aria-pressed={chatOpen && page.id === selectedPageId}
+            onClick={toggleChat}
+          >
+            <MessageSquare size={16} />
+            {pageUnread && pageUnread.unreadCount > 0 ? (
+              <span className={`topbar__chat-dot ${pageUnread.mentionCount > 0 ? "is-mention" : ""}`} aria-hidden="true" />
+            ) : null}
           </button>
         </Tooltip>
       ) : null}

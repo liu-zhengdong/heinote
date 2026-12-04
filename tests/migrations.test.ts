@@ -243,3 +243,29 @@ test("ITEM-78 迁移 011：为既有 shares 补齐 allow_join=1 并创建 share_
   const store = new Store(dataDir);
   assert.equal(store.all("SELECT id FROM share_join_requests").length, 0);
 });
+
+test("ITEM-80 迁移 012：为 shares 补齐 chat_mode='open' 并创建页面聊天室三张表", async () => {
+  const dataDir = dir();
+  createOldDatabase(dataDir);
+  const db = new DatabaseSync(dbPath(dataDir));
+  try {
+    db.prepare(
+      "INSERT INTO shares(id,token,user_id,scope,page_id,created_at) VALUES(?,?,?,?,?,?)",
+    ).run("s-chat-old", "tok-chat-1", "u1", "user:u1", "p1", "2026-11-25T00:00:00.000Z");
+  } finally {
+    db.close();
+  }
+
+  await migrateDatabase(dataDir);
+  assert.equal(LATEST_VERSION >= 12, true);
+  assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("chat_mode"), true);
+  assert.ok(columnsOf(dbPath(dataDir), "page_messages").includes("body"));
+  assert.ok(columnsOf(dbPath(dataDir), "page_messages").includes("attachments_json"));
+  assert.ok(columnsOf(dbPath(dataDir), "page_message_reactions").includes("emoji"));
+  assert.ok(columnsOf(dbPath(dataDir), "page_chat_reads").includes("last_read_at"));
+
+  const store = new Store(dataDir);
+  const share = store.one("SELECT chat_mode FROM shares WHERE id='s-chat-old'");
+  assert.equal(share?.chat_mode, "open");
+});

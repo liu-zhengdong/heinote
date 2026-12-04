@@ -615,6 +615,27 @@
   color: var(--danger);
 }
 
+.public-reader__chat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--elevated);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.public-reader__chat-btn:hover,
+.public-reader__chat-btn.is-active {
+  background: var(--fill-hover);
+  border-color: var(--ink-3);
+}
+
 @media (max-width: 559.98px) {
   .public-join-modal {
     width: 100%;

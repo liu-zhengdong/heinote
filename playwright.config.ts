@@ -41,6 +41,7 @@ const FUNCTIONAL_SPECS = [
   "public-search-browser.test.ts",
   "public-reader-browser.test.ts",
   "public-join-browser.test.ts",
+  "item80-page-chat-browser.test.ts",
   "page-find-browser.test.ts",
   "context-menus-browser.test.ts",
   "outline-browser.test.ts",

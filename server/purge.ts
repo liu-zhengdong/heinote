@@ -361,6 +361,8 @@ export class PurgeManager {
       this.store.db.prepare(`DELETE FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`).run(scope, ...batch);
       this.store.db.prepare(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
       this.store.db.prepare(`DELETE FROM collaboration_pages WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
+      this.store.db.prepare(`DELETE FROM page_messages WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
+      this.store.db.prepare(`DELETE FROM page_chat_reads WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
       this.store.db.prepare(`UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id IN (${marks}))`).run(new Date().toISOString(), scope, ...batch);
       this.store.db.prepare(`DELETE FROM shares WHERE scope=? AND page_id IN (${marks})`).run(scope, ...batch);
       if (includesRoot) {

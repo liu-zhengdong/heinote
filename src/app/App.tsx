@@ -26,6 +26,7 @@ import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store
 import { WorkspacePane } from "./WorkspacePane";
 import { consumePendingShare } from "../platform/pwa";
 import { useJoinRequestNotifications } from "../features/share/useJoinRequests";
+import { useChatNotifications } from "../features/chat/usePageChat";
 
 /* Sharing, page history, the graph, databases, apps, settings and the admin
    console are loaded the first time they are opened. */
@@ -33,6 +34,7 @@ const AccountSettings = lazy(() => import("../features/account/AccountSettings")
 const ShareDialog = lazy(() => import("../features/share/ShareDialog").then((module) => ({ default: module.ShareDialog })));
 const ShareImageDialog = lazy(() => import("../features/export/ShareImageDialog").then((module) => ({ default: module.ShareImageDialog })));
 const HistoryPanel = lazy(() => import("../features/history/HistoryPanel").then((module) => ({ default: module.HistoryPanel })));
+const WorkspaceChatHost = lazy(() => import("../features/chat/WorkspaceChatHost").then((module) => ({ default: module.WorkspaceChatHost })));
 const AdminConsole = lazy(() => import("../features/admin/AdminConsole").then((module) => ({ default: module.AdminConsole })));
 const MemoStream = lazy(() => import("../features/memos/MemoStream").then((module) => ({ default: module.MemoStream })));
 const TodoWorkspace = lazy(() => import("../features/todos/TodoWorkspace").then((module) => ({ default: module.TodoWorkspace })));
@@ -44,6 +46,7 @@ export function App() {
   const store = useWorkspaceStore();
   const { user, githubOutcome, clearGithubOutcome } = useSession();
   useJoinRequestNotifications();
+  useChatNotifications();
   const {
     setQuickFindOpen,
     drawerOpen,
@@ -60,6 +63,8 @@ export function App() {
     closeAdmin,
     historyOpen,
     setHistoryOpen,
+    chatOpen,
+    setChatOpen,
     accountSettingsOpen,
     accountSettingsNotice,
     openAccountSettings,
@@ -92,6 +97,10 @@ export function App() {
   }, [clearGithubOutcome, githubOutcome, openAccountSettings, user]);
   /* Opened once, the panel stays mounted, so it can slide out as it closes. */
   const [historyUsed, setHistoryUsed] = useState(false);
+  const [chatUsed, setChatUsed] = useState(false);
+  useEffect(() => {
+    if (chatOpen) setChatUsed(true);
+  }, [chatOpen]);
   const [historyPreview, setHistoryPreview] = useState<NotePage | null>(null);
   const [surfaceEl, setSurfaceEl] = useState<HTMLElement | null>(null);
   const mobile = useFold();
@@ -603,6 +612,15 @@ export function App() {
           />
         </Suspense>
       ) : null}
+      {chatUsed && selectedPageId ? (
+        <Suspense fallback={null}>
+          <WorkspaceChatHost
+            pageId={selectedPageId}
+            open={chatOpen}
+            onClose={() => setChatOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       {sharePage ? (
         <Suspense fallback={null}>
           <ShareDialog page={sharePage} onClose={closeShare} />
@@ -622,7 +640,7 @@ export function App() {
       />
       <QuickFind />
       <DelegatedTooltip />
-      {mobile ? <MobileDock surface={surfaceEl} historyOpen={historyOpen} /> : null}
+      {mobile ? <MobileDock surface={surfaceEl} historyOpen={historyOpen || chatOpen} /> : null}
       {mobile ? <MobileEditBar /> : null}
       {user && accountSettingsOpen ? (
         <Suspense fallback={null}>

@@ -115,6 +115,7 @@ export const TreeRow = memo(function TreeRow({
   dropPosition,
   dropDepth,
   linked,
+  chatUnread,
   people,
   me,
   actions,
@@ -138,6 +139,7 @@ export const TreeRow = memo(function TreeRow({
   dropDepth: number;
   /** Something outside it links to it: a link mark follows its name. */
   linked: boolean;
+  chatUnread?: { count: number; mention: boolean };
   /** Who the page is shared with — given for the page that is shared, not
    *  for the pages inside it, which are shared with it. */
   people?: SpaceMember[];
@@ -292,6 +294,13 @@ export const TreeRow = memo(function TreeRow({
           }}
         >
           <span className="tree-row__label">{label}</span>
+          {chatUnread && chatUnread.count > 0 ? (
+            <span
+              className={`tree-row__chat-dot ${chatUnread.mention ? "is-mention" : ""}`}
+              title={`${chatUnread.count} 条未读讨论`}
+              aria-label={`${chatUnread.count} 条未读讨论`}
+            />
+          ) : null}
           {pinned ? <Pin className="tree-row__pinned" size={11} aria-label="已钉住页签" /> : null}
           {linked ? <Link className="tree-row__linked" size={11} aria-label="Has backlinks" /> : null}
         </button>

@@ -33,6 +33,8 @@ import {
 } from "./agent-pages.ts";
 import { attachMemos } from "./memos.ts";
 import { attachTodos } from "./todos.ts";
+import { attachPageChat, chatCountsForPages, publicChatFileRefs } from "./page-chat.ts";
+import { normalizeChatMode } from "../src/core/page-chat.ts";
 import { attachAgentAuthRequests, pendingAuthRequests } from "./agent-auth-requests.ts";
 import { attachShareJoinRequests, pendingJoinRequestsForOwner, viewerStateForPublicShare } from "./share-join-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
@@ -839,6 +841,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     pageId: row.page_id,
     createdAt: row.created_at,
     allowJoin: Number(row.allow_join ?? 1) !== 0,
+    chatMode: normalizeChatMode(row.chat_mode),
   });
   app.get("/api/shares", (req, res) => {
     const who = actor(req);
@@ -850,24 +853,29 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       : store.all("SELECT * FROM shares WHERE user_id=?", who.user.id)).map(shareDto));
   });
   app.post("/api/shares", (req, res) => {
-    const who = actor(req); const { pageId, allowJoin } = parse(z.object({ pageId: z.string(), allowJoin: z.boolean().optional() }), req.body); const { scope, page } = store.page(who, pageId);
+    const who = actor(req); const { pageId, allowJoin, chatMode } = parse(z.object({ pageId: z.string(), allowJoin: z.boolean().optional(), chatMode: z.enum(["open", "readonly", "hidden"]).optional() }), req.body); const { scope, page } = store.page(who, pageId);
     if (page.kind === "memo") fail(400, "闪念需先转为正式页面后再公开分享。", "bad_request");
     if (page.kind === "todo") fail(400, "待办不支持公开分享。", "bad_request");
     if (store.knowledgeBases.get(scope)) fail(403, "团队知识库页面不能公开分享。", "forbidden");
     if (!scope.startsWith("user:") && store.role(who, scope) !== "owner") fail(403, "只有所有者可以公开分享。");
-    const row = { id: id(), token: secret(), created_at: currentTime(), allow_join: allowJoin === false ? 0 : 1 };
-    store.db.prepare("INSERT INTO shares(id,token,user_id,scope,page_id,created_at,allow_join) VALUES(?,?,?,?,?,?,?)")
-      .run(row.id, row.token, who.user.id, scope, pageId, row.created_at, row.allow_join);
+    const row = { id: id(), token: secret(), created_at: currentTime(), allow_join: allowJoin === false ? 0 : 1, chat_mode: chatMode ?? "open" };
+    store.db.prepare("INSERT INTO shares(id,token,user_id,scope,page_id,created_at,allow_join,chat_mode) VALUES(?,?,?,?,?,?,?,?)")
+      .run(row.id, row.token, who.user.id, scope, pageId, row.created_at, row.allow_join, row.chat_mode);
     res.status(201).json(shareDto(row));
   });
   app.patch("/api/shares/:id", (req, res) => {
     const who = actor(req);
     if (who.tokenAccess !== undefined) fail(403, "公开分享设置使用浏览器登录会话。", "forbidden");
     const shareId = text(req.params.id);
-    const { allowJoin } = parse(z.object({ allowJoin: z.boolean() }).strict(), req.body);
+    const patch = parse(z.object({
+      allowJoin: z.boolean().optional(),
+      chatMode: z.enum(["open", "readonly", "hidden"]).optional(),
+    }).strict().refine((v) => v.allowJoin !== undefined || v.chatMode !== undefined, { message: "请提供要更新的设置。" }), req.body);
     const existing = store.one("SELECT * FROM shares WHERE id=? AND user_id=?", shareId, who.user.id);
     if (!existing) fail(404, "公开链接不存在。", "not_found");
-    store.db.prepare("UPDATE shares SET allow_join=? WHERE id=? AND user_id=?").run(allowJoin ? 1 : 0, shareId, who.user.id);
+    const nextAllowJoin = patch.allowJoin !== undefined ? (patch.allowJoin ? 1 : 0) : Number(existing.allow_join ?? 1);
+    const nextChatMode = patch.chatMode ?? normalizeChatMode(existing.chat_mode);
+    store.db.prepare("UPDATE shares SET allow_join=?, chat_mode=? WHERE id=? AND user_id=?").run(nextAllowJoin, nextChatMode, shareId, who.user.id);
     res.json(shareDto(store.one("SELECT * FROM shares WHERE id=?", shareId)!));
   });
   app.delete("/api/shares/:id", (req, res) => {
@@ -890,12 +898,18 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (!share) fail(404, "分享链接已失效。", "not_found");
     const owner = store.userById(String(share.user_id));
     if (!owner) fail(404, "分享链接已失效。", "not_found");
+    const chatMode = normalizeChatMode(share.chat_mode);
+    const chatCounts = chatMode === "hidden"
+      ? {}
+      : chatCountsForPages(store, published.scope, published.pages.map((p) => p.id));
     res.json({
       title: published.title,
       pages: published.pages,
       share: {
         pageId: String(share.page_id),
         allowJoin: Number(share.allow_join ?? 1) !== 0,
+        chatMode,
+        chatCounts,
         owner: {
           displayName: owner.displayName,
           handle: owner.handle,
@@ -908,16 +922,21 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     });
   });
   app.get("/api/public/:token/files", (req, res) => {
-    const { pages, scope: publishedScope } = store.published(text(req.params.token)); const path = text(req.query.path);
+    const token = text(req.params.token);
+    const { pages, scope: publishedScope } = store.published(token); const path = text(req.query.path);
     const refs: StoredFile[] = [];
     const collect = (value: unknown): void => {
       if (!value || typeof value !== "object") return;
       if ("path" in value && "owner" in value && "name" in value) refs.push(value as StoredFile);
       for (const child of Object.values(value)) collect(child);
     };
-    pages.forEach(collect); const file = refs.find((file) => file.path === path || file.preview === path);
+    pages.forEach(collect);
+    const share = store.one("SELECT user_id, chat_mode FROM shares WHERE token=?", token);
+    if (share && normalizeChatMode(share.chat_mode) !== "hidden") {
+      refs.push(...publicChatFileRefs(store, publishedScope, pages.map((p) => p.id)));
+    }
+    const file = refs.find((file) => file.path === path || file.preview === path);
     if (!file) fail(404, "附件不属于此分享。");
-    const share = store.one("SELECT user_id FROM shares WHERE token=?", text(req.params.token));
     const publisher = share && store.userById(String(share.user_id));
     if (!publisher) fail(404, "分享链接已失效。");
     if (!file.space && file.owner !== publisher.id) fail(403, "此附件未移入分享空间。");
@@ -1020,6 +1039,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentDatabases(app, store, actor);
   attachMemos(app, store, actor);
   attachTodos(app, store, actor);
+  attachPageChat(app, {
+    store,
+    actor,
+    sessionUser,
+    notifyChat: (scope, event, ownerUserId) => {
+      collaborationSocket?.notifyChat(scope, event, ownerUserId);
+    },
+  });
   attachAgentSearch(app, store, actor);
   attachAgentAuthRequests(app, store, actor, (userId) => {
     collaborationSocket?.notifyAuthRequests(userId, pendingAuthRequests(store, userId));
@@ -1042,7 +1069,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentImports(app, store, actor);
   attachPublicApp(app, store);
   const mcpOAuth = attachMcpOAuth(app, { store, sessionUser, publicUrl, cimdFetcher: options.cimdFetcher });
-  attachMcp(app, { store, authenticateMcp: mcpOAuth.authenticateMcp, packageMeta });
+  attachMcp(app, {
+    store,
+    authenticateMcp: mcpOAuth.authenticateMcp,
+    packageMeta,
+    notifyChat: (scope, event, ownerUserId) => {
+      collaborationSocket?.notifyChat(scope, event, ownerUserId);
+    },
+  });
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "接口不存在。", "not_found")));
 
   const redirectShareTarget = (source: Record<string, unknown>, res: Response) => {

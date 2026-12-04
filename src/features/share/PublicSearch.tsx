@@ -1,13 +1,18 @@
-import { Search, X } from "lucide-react";
+import { MessageSquare, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal } from "../../components/Modal";
 import { imeComposing } from "../../core/keyboard";
 import { findFoldedMatchSpans } from "../editor/landing";
 import type { NotePage } from "../../core/types";
 import type { PageTree } from "../sidebar/tree";
+import { api } from "../account/api";
 import { ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
 import { searchPublicPages, type PublicSearchHit } from "./public-search";
 import "../quickfind/quickfind.css";
+
+export interface PublicSearchSelection extends PublicSearchHit {
+  chatMessageId?: string;
+}
 
 function markText(content: string, query: string): ReactNode {
   const spans = findFoldedMatchSpans([content], query);
@@ -25,6 +30,8 @@ function markText(content: string, query: string): ReactNode {
 
 export function PublicSearch({
   open,
+  token,
+  chatEnabled = false,
   pages,
   tree,
   context,
@@ -32,14 +39,17 @@ export function PublicSearch({
   onSelect,
 }: {
   open: boolean;
+  token?: string;
+  chatEnabled?: boolean;
   pages: readonly NotePage[];
   tree: PageTree | undefined;
   context: ReaderContext;
   onClose(): void;
-  onSelect(hit: PublicSearchHit, query: string): void;
+  onSelect(hit: PublicSearchSelection, query: string): void;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [chatHits, setChatHits] = useState<Array<{ pageId: string; messageId: string; authorName: string; excerpt: string }>>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
 
@@ -47,10 +57,52 @@ export function PublicSearch({
     if (!open) return;
     setQuery("");
     setActive(0);
+    setChatHits([]);
     window.requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
-  const hits = useMemo(() => (open ? searchPublicPages(pages, tree, query) : []), [open, pages, query, tree]);
+  useEffect(() => {
+    const trimmedQuery = query.trim();
+    if (!open || !token || !chatEnabled || !trimmedQuery) {
+      setChatHits([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void api<{ hits: Array<{ pageId: string; messageId: string; authorName: string; excerpt: string }> }>(
+        `/api/public/${encodeURIComponent(token)}/messages/search?q=${encodeURIComponent(trimmedQuery)}`,
+        { signal: controller.signal },
+      )
+        .then((res) => { if (!controller.signal.aborted) setChatHits(res.hits ?? []); })
+        .catch(() => { if (!controller.signal.aborted) setChatHits([]); });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [chatEnabled, open, query, token]);
+
+  const hits = useMemo<PublicSearchSelection[]>(() => {
+    if (!open) return [];
+    const base: PublicSearchSelection[] = searchPublicPages(pages, tree, query);
+    if (!query.trim() || !chatHits.length) return base;
+    const byId = new Map(pages.map((p) => [p.id, p]));
+    const existingIds = new Set(base.map((h) => h.page.id));
+    const merged = [...base];
+    for (const ch of chatHits) {
+      const page = byId.get(ch.pageId);
+      if (!page || existingIds.has(page.id)) continue;
+      existingIds.add(page.id);
+      merged.push({
+        page,
+        crumb: "",
+        excerpt: `${ch.authorName}: ${ch.excerpt}`,
+        matchCount: 1,
+        chatMessageId: ch.messageId,
+      });
+    }
+    return merged;
+  }, [chatHits, open, pages, query, tree]);
   const activeIndex = hits.length ? Math.min(active, hits.length - 1) : 0;
 
   useEffect(() => {
@@ -128,7 +180,9 @@ export function PublicSearch({
                 ) : null}
               </span>
               {hit.crumb ? <span className="quickfind__crumb">{hit.crumb}</span> : null}
-              {hit.matchCount > 1 ? (
+              {hit.chatMessageId ? (
+                <span className="quickfind__badge"><MessageSquare size={10} aria-hidden="true" /> 讨论</span>
+              ) : hit.matchCount > 1 ? (
                 <span className="quickfind__badge">{hit.matchCount} 处</span>
               ) : null}
             </button>

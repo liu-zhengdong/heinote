@@ -1,4 +1,5 @@
 import type { CollaboratorPresence, PresenceState } from "../core/types";
+import type { ChatRealtimeEvent } from "../core/page-chat";
 import { nextHistoryOrder } from "../core/history-clock";
 import { ApiError, request } from "../platform/http";
 import { reportServerVersion } from "../platform/app-update";
@@ -153,6 +154,7 @@ const authRequestListeners = new Set<(pending: unknown[]) => void>();
 const joinRequestListeners = new Set<(pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) => void>();
 const joinResolvedListeners = new Set<(detail: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string }) => void>();
 const importUpdateListeners = new Set<(scope?: string) => void>();
+const chatEventListeners = new Set<(event: ChatRealtimeEvent) => void>();
 const socketStateListeners = new Set<(connected: boolean) => void>();
 
 let readRecords: (scope: string, collection: string) => Array<{ id: string; value: JsonRecord }> = () => [];
@@ -212,6 +214,7 @@ function hasAnySocketInterest(): boolean {
     || joinRequestListeners.size > 0
     || joinResolvedListeners.size > 0
     || importUpdateListeners.size > 0
+    || chatEventListeners.size > 0
   );
 }
 
@@ -939,6 +942,11 @@ function connect(): void {
       return;
     }
 
+    if (message.type === "chat_event") {
+      for (const listener of [...chatEventListeners]) listener(message as unknown as ChatRealtimeEvent);
+      return;
+    }
+
     if (message.snapshot) {
       receiveSnapshot(message.snapshot, message.type === "reset");
       return;
@@ -1098,6 +1106,13 @@ export function subscribeImportUpdates(listener: (scope?: string) => void): () =
   importUpdateListeners.add(listener);
   if (accountId && !suspended) connect();
   return () => { importUpdateListeners.delete(listener); };
+}
+
+/** Subscribe to ITEM-80 per-page chat room realtime pushes over the shared WebSocket. */
+export function subscribeChatEvents(listener: (event: ChatRealtimeEvent) => void): () => void {
+  chatEventListeners.add(listener);
+  if (accountId && !suspended) connect();
+  return () => { chatEventListeners.delete(listener); };
 }
 
 /**
@@ -2289,6 +2304,7 @@ export function closeCollaboration(): void {
   authRequestListeners.clear();
   joinRequestListeners.clear();
   joinResolvedListeners.clear();
+  chatEventListeners.clear();
   collabVersion += 1;
 }
 

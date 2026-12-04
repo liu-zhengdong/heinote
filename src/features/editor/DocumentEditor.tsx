@@ -358,7 +358,7 @@ export function DocumentEditor({
     canRedo,
     shareToken,
   } = useWorkspace();
-  const { sharePageId, toast, openPeek, closePeek, requestShare, openTodo, todoRefreshNonce } = useUi();
+  const { sharePageId, toast, openPeek, closePeek, requestShare, openTodo, todoRefreshNonce, openChat } = useUi();
   const mobile = useFold();
   const surfaceId = useId();
   /* Mentions read the workspace as it is at the moment they are drawn: a
@@ -3290,6 +3290,13 @@ export function DocumentEditor({
             setBlockSelection(null);
             if (made) copyPageLink(made);
           }}
+          onDiscussInChat={!shareToken && blockMenu.ids.length === 1 ? () => {
+            const block = tree.by_id[blockMenu.ids[0]];
+            if (!block) return;
+            const preview = inlinePlainText(block.content).trim().slice(0, 140) || "正文段落";
+            setBlockSelection(null);
+            openChat({ pageId: page.id, quoteBlockId: block.id, quotePreview: preview });
+          } : undefined}
           onCopyImage={() => {
             const block = tree.by_id[blockMenu.ids[0]];
             const found = block ? soleImage(block.content) : null;
