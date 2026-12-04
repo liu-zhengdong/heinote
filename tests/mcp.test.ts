@@ -302,7 +302,7 @@ test("AC-02: /oauth/authorize 安全拦截、拒绝跳转、降级只读、PKCE 
   // Confirm minted token works right now
   const listBefore = await rpc(f.server, tokens.access_token, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.equal(listBefore.status, 200);
-  assert.equal((listBefore.body.result.tools as Array<{ name: string }>).length, 6);
+  assert.equal((listBefore.body.result.tools as Array<{ name: string }>).length, 7);
 
   // Replaying the same authorization code fails AND revokes the issued token
   const replayRes = await fetch(`${f.server.url}/oauth/token`, {
@@ -414,7 +414,7 @@ test("AC-03 & AC-04: Refresh 轮换保持 token_id、设置页撤销与 /oauth/r
   assert.equal((await fetch(`${f.server.url}/api/v1/pages`, { headers: { Authorization: `Bearer ${staticToken}` } })).status, 200);
   const staticMcp = await rpc(f.server, staticToken, { jsonrpc: "2.0", id: 4, method: "tools/list" });
   assert.equal(staticMcp.status, 200);
-  assert.equal((staticMcp.body.result.tools as Array<Json>).length, 11);
+  assert.equal((staticMcp.body.result.tools as Array<Json>).length, 13);
   void redirectUri;
 });
 
@@ -458,17 +458,17 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
   assert.equal(batchRes.status, 200);
   assert.equal(batchRes.body.length, 2);
   assert.deepEqual(batchRes.body[0].result, {});
-  assert.equal(batchRes.body[1].result.tools.length, 11);
+  assert.equal(batchRes.body[1].result.tools.length, 13);
 
   const getRes = await fetch(`${f.server.url}/mcp`, { headers: { Authorization: `Bearer ${writeTokens.access_token}` } });
   assert.equal(getRes.status, 405);
   const delRes = await fetch(`${f.server.url}/mcp`, { method: "DELETE", headers: { Authorization: `Bearer ${writeTokens.access_token}` } });
   assert.equal(delRes.status, 204);
 
-  // Read-only token only sees 6 tools and is blocked when calling a write tool
+  // Read-only token only sees 7 tools and is blocked when calling a write tool
   const readList = await rpc(f.server, readTokens.access_token, { jsonrpc: "2.0", id: 10, method: "tools/list" });
   const readNames = (readList.body.result.tools as Array<{ name: string }>).map((x) => x.name);
-  assert.deepEqual(readNames, ["search", "list_pages", "read_page", "query_database", "list_memos", "list_todos"]);
+  assert.deepEqual(readNames, ["search", "list_pages", "read_page", "query_database", "list_memos", "list_todos", "list_page_chat"]);
   const readWriteAttempt = await rpc(f.server, readTokens.access_token, {
     jsonrpc: "2.0",
     id: 11,

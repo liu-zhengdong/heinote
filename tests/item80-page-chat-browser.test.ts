@@ -1,0 +1,213 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { startServer } from "../server/index.ts";
+
+type App = Awaited<ReturnType<typeof startServer>>;
+const password = "Chat-browser-acceptance-2026!";
+
+const test = base.extend<{ app: App }>({
+  app: async ({}, use) => {
+    const directory = await mkdtemp(join(tmpdir(), "notes-item80-chat-browser-"));
+    let server: App | undefined;
+    try {
+      server = await startServer({
+        dataDir: directory,
+        port: 0,
+        host: "127.0.0.1",
+        github: null,
+        dev: process.env.HEINOTE_TEST_DEV === "1",
+      });
+      await use(server);
+    } finally {
+      await server?.close();
+      const target = resolve(directory);
+      expect(dirname(target)).toBe(resolve(tmpdir()));
+      expect(basename(target)).toMatch(/^notes-item80-chat-browser-/);
+      await rm(target, { recursive: true, force: true });
+    }
+  },
+});
+
+async function register(page: Page, app: App, handle: string, displayName = handle) {
+  await page.goto(app.url);
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
+  await page.locator('input[name="handle"]').fill(handle);
+  await page.locator('input[name="displayName"]').fill(displayName);
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "切换空间", exact: true })
+      .or(page.getByRole("navigation", { name: "移动端命令坞", exact: true })),
+  ).toBeVisible();
+}
+
+test("ITEM-80 desktop: workspace chat room (send, [[page]] mention, reaction, pin, insert to page) + public share view, redaction, register-to-chat & hide toggle", async ({ page, browser, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "owner_chat", "作者小黑");
+
+  // Seed main public doc, public child doc, and a private doc
+  const mainRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "路线图主页", markdown: "这是公开路线图正文段落。" },
+  });
+  expect(mainRes.status()).toBe(201);
+  const mainDoc = await mainRes.json();
+
+  const childRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "公开里程碑", parentId: mainDoc.id },
+  });
+  expect(childRes.status()).toBe(201);
+  const childDoc = await childRes.json();
+
+  const secretRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "绝密内部财务" },
+  });
+  expect(secretRes.status()).toBe(201);
+  const secretDoc = await secretRes.json();
+
+  await page.goto(`${app.url}/?page=${encodeURIComponent(mainDoc.id)}`);
+  await expect(page.getByRole("button", { name: "页面讨论", exact: true })).toBeVisible();
+
+  // Open chat drawer from topbar
+  await page.getByRole("button", { name: "页面讨论", exact: true }).click();
+  const drawer = page.getByRole("complementary", { name: /页面讨论：路线图主页/ });
+  await expect(drawer).toBeVisible();
+
+  // Type message with [[page]] autocomplete picker
+  const input = drawer.getByLabel("输入讨论消息", { exact: true });
+  await input.click();
+  await input.pressSequentially("请先看 [[公开");
+  const picker = drawer.getByRole("listbox", { name: "提及页面", exact: true });
+  await expect(picker).toBeVisible();
+  await expect(picker).toContainText("公开里程碑");
+  await picker.getByRole("option", { name: /公开里程碑/ }).click();
+  await input.pressSequentially("还有内部参考 [[绝密");
+  await expect(picker).toBeVisible();
+  await picker.getByRole("option", { name: /绝密内部财务/ }).click();
+  await input.press("Enter");
+
+  // Message appears with clickable page mention pills
+  const firstMsg = drawer.locator("article.chat-msg").first();
+  await expect(firstMsg).toBeVisible();
+  await expect(firstMsg).toContainText("公开里程碑");
+  await expect(firstMsg).toContainText("绝密内部财务");
+
+  // Add emoji reaction & pin & insert to page body
+  await firstMsg.hover();
+  await firstMsg.getByRole("button", { name: "添加表情回应", exact: true }).click();
+  await firstMsg.getByRole("button", { name: "👍" }).click();
+  await expect(firstMsg.locator(".chat-reaction")).toContainText("👍");
+
+  await firstMsg.hover();
+  await firstMsg.getByRole("button", { name: "置顶", exact: true }).click();
+  await expect(drawer.locator(".page-chat__pinned")).toContainText("置顶讨论 (1)");
+
+  await firstMsg.hover();
+  await firstMsg.getByRole("button", { name: "插入页面正文末尾", exact: true }).click();
+  await expect(page.getByText("已插入到当前页面正文末尾")).toBeVisible();
+
+  // Create public share link (default chatMode='open')
+  const shareRes = await page.request.post(`${app.url}/api/shares`, {
+    headers: { Origin: app.url },
+    data: { pageId: mainDoc.id },
+  });
+  expect(shareRes.status()).toBe(201);
+  const share = await shareRes.json();
+
+  // Anonymous reader visits public share in an isolated context
+  const guestCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const guestPage = await guestCtx.newPage();
+  guestPage.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await guestPage.goto(`${app.url}${share.url}`);
+    const chatBtn = guestPage.getByRole("button", { name: "页面讨论", exact: true });
+    await expect(chatBtn).toBeVisible();
+    await expect(chatBtn).toContainText("讨论 (1)");
+    await chatBtn.click();
+
+    const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：路线图主页/ });
+    await expect(pubDrawer).toBeVisible();
+    // Public child page mention is visible, private secret doc title is redacted
+    await expect(pubDrawer).toContainText("公开里程碑");
+    await expect(pubDrawer).toContainText("未公开页面");
+    await expect(pubDrawer).not.toContainText("绝密内部财务");
+
+    // Anonymous guest sees register/login CTA -> registers inline and posts immediately without join approval
+    await pubDrawer.getByRole("button", { name: "登录 / 注册参与讨论", exact: true }).click();
+    const authDialog = guestPage.getByRole("dialog", { name: /注册并参与讨论/ });
+    await expect(authDialog).toBeVisible();
+    await authDialog.locator('input[name="handle"]').fill("reader_fresh");
+    await authDialog.locator('input[name="displayName"]').fill("新读者小王");
+    await authDialog.locator('input[name="password"]').fill(password);
+    await authDialog.getByRole("button", { name: "注册并参与讨论", exact: true }).click();
+    await expect(authDialog).toBeHidden();
+
+    // Immediately able to type and post in the public chat drawer
+    const pubInput = pubDrawer.getByLabel("输入讨论消息", { exact: true });
+    await expect(pubInput).toBeVisible();
+    await pubInput.fill("这个路线图非常清楚，点赞！");
+    await pubInput.press("Enter");
+    await expect(pubDrawer).toContainText("这个路线图非常清楚，点赞！");
+    await expect(pubDrawer).toContainText("新读者小王");
+    await expect(pubDrawer).toContainText("外部");
+
+    // Owner receives the message in real time via WebSocket in workspace drawer
+    await expect(drawer).toContainText("这个路线图非常清楚，点赞！", { timeout: 8000 });
+
+    // Owner switches public link chatMode to 'hidden' -> public share hides chat button completely
+    const patchRes = await page.request.patch(`${app.url}/api/shares/${share.id}`, {
+      headers: { Origin: app.url },
+      data: { chatMode: "hidden" },
+    });
+    expect(patchRes.status()).toBe(200);
+
+    await guestPage.reload();
+    await expect(guestPage.getByRole("textbox", { name: "Page title" })).toContainText("路线图主页");
+    await expect(guestPage.getByRole("button", { name: "页面讨论", exact: true })).toHaveCount(0);
+  } finally {
+    await guestCtx.close();
+  }
+
+  expect(errors).toEqual([]);
+  void childDoc;
+  void secretDoc;
+});
+
+test("ITEM-80 mobile (390px): chat drawer opens cleanly with zero horizontal overflow", async ({ page, app }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "mobile_chat", "移动读者");
+  const docRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "移动端讨论页", markdown: "手机端测试内容" },
+  });
+  expect(docRes.status()).toBe(201);
+  const doc = await docRes.json();
+
+  await page.goto(`${app.url}/?page=${encodeURIComponent(doc.id)}`);
+  await page.getByRole("button", { name: "页面讨论", exact: true }).click();
+  const drawer = page.getByRole("complementary", { name: /页面讨论：移动端讨论页/ });
+  await expect(drawer).toBeVisible();
+
+  const box = await drawer.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeLessThanOrEqual(390);
+  expect(box!.width).toBeGreaterThanOrEqual(360);
+
+  const input = drawer.getByLabel("输入讨论消息", { exact: true });
+  await input.fill("手机端发一条讨论");
+  await drawer.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(drawer).toContainText("手机端发一条讨论");
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  expect(errors).toEqual([]);
+});

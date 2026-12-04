@@ -116,6 +116,53 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
           ).run(fromScope, collection, ...chunk);
         }
       }
+      for (let i = 0; i < allIds.length; i += 400) {
+        const chunk = allIds.slice(i, i + 400);
+        const marks = chunk.map(() => "?").join(",");
+        const chatRows = store.all(
+          `SELECT id, attachments_json FROM page_messages WHERE scope=? AND page_id IN (${marks}) AND attachments_json != '[]'`,
+          fromScope,
+          ...chunk,
+        );
+        for (const row of chatRows) {
+          let files: Array<Record<string, unknown>>;
+          try { files = JSON.parse(String(row.attachments_json)) as Array<Record<string, unknown>>; }
+          catch { continue; }
+          let changed = false;
+          for (const file of files) {
+            if (typeof file.path === "string" && file.path) {
+              store.db.prepare(
+                `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
+                 SELECT ?,path,type,size,hash,created_at FROM files WHERE scope=? AND path=?`,
+              ).run(toScope, fromScope, file.path);
+              if (typeof file.preview === "string" && file.preview) {
+                store.db.prepare(
+                  `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
+                   SELECT ?,path,type,size,hash,created_at FROM files WHERE scope=? AND path=?`,
+                ).run(toScope, fromScope, file.preview);
+              }
+              if (toScope.startsWith("user:")) {
+                if ("space" in file) { delete file.space; changed = true; }
+              } else if (file.space !== toScope) {
+                file.space = toScope;
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
+            store.db.prepare("UPDATE page_messages SET attachments_json=? WHERE id=?").run(JSON.stringify(files), String(row.id));
+          }
+        }
+        store.db.prepare(`UPDATE page_messages SET scope=? WHERE scope=? AND page_id IN (${marks})`).run(toScope, fromScope, ...chunk);
+        store.db.prepare(
+          `INSERT INTO page_chat_reads(user_id, scope, page_id, last_read_at, last_read_message_id)
+           SELECT user_id, ?, page_id, last_read_at, last_read_message_id FROM page_chat_reads WHERE scope=? AND page_id IN (${marks})
+           ON CONFLICT(user_id, scope, page_id) DO UPDATE SET
+             last_read_at = CASE WHEN excluded.last_read_at > page_chat_reads.last_read_at THEN excluded.last_read_at ELSE page_chat_reads.last_read_at END,
+             last_read_message_id = COALESCE(excluded.last_read_message_id, page_chat_reads.last_read_message_id)`,
+        ).run(toScope, fromScope, ...chunk);
+        store.db.prepare(`DELETE FROM page_chat_reads WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
+      }
     };
 
     const revokeJoinRequestsForShares = (scope: string, ids?: readonly string[]) => {

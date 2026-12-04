@@ -11,6 +11,7 @@ import migration008 from "./008-scale-perf-gc.ts";
 import migration009 from "./009-semantic-collaboration.ts";
 import migration010 from "./010-mcp-oauth.ts";
 import migration011 from "./011-share-join-requests.ts";
+import migration012 from "./012-page-chat.ts";
 
 /** A migration mutates the open database inside the runner's transaction. */
 export interface Migration {
@@ -23,7 +24,7 @@ export interface Migration {
  * The ordered migration chain. Versions must be contiguous starting at 2;
  * version 1 is the baseline every pre-migration database already carries.
  */
-export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011];
+export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012];
 export const LATEST_VERSION = MIGRATIONS.length ? Math.max(...MIGRATIONS.map((m) => m.version)) : 1;
 
 const SNAPSHOTS_KEPT = 3;

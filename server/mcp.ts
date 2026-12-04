@@ -10,6 +10,16 @@ import { searchPages } from "./agent-search.ts";
 import { importCommitting } from "./import.ts";
 import { createPersonalMemo, getPersonalMemoTags, listPersonalMemos, readPersonalMemo, updatePersonalMemo } from "./memos.ts";
 import { createPersonalTodo, listPersonalTodos, readPersonalTodo, updatePersonalTodo } from "./todos.ts";
+import {
+  deleteWorkspaceMessage,
+  getChatUnreadSummary,
+  listPageMessages,
+  markPageChatRead,
+  postWorkspaceMessage,
+  toggleWorkspaceReaction,
+  updateWorkspaceMessage,
+} from "./page-chat.ts";
+import type { ChatRealtimeEvent } from "../src/core/page-chat.ts";
 import { activePage, externalScope } from "./mutation.ts";
 import { HttpError, fail, id, type Actor, type Store } from "./store.ts";
 
@@ -59,7 +69,11 @@ type ToolDefinition = {
     openWorldHint: boolean;
   };
   inputSchema: Record<string, unknown>;
-  execute: (store: Store, who: Actor, args: Record<string, unknown>) => unknown;
+  execute: (store: Store, who: Actor, args: Record<string, unknown>, context?: McpToolContext) => unknown;
+};
+
+type McpToolContext = {
+  notifyChat?: (canonicalScope: string, event: ChatRealtimeEvent, ownerUserId?: string) => void;
 };
 
 const readOnlyAnnotations = {
@@ -120,6 +134,27 @@ const editPageArgsSchema = z.object({
   markdown: z.string().max(100000).optional(),
   title: z.string().max(500).optional(),
   baseRevision: z.string().min(1).max(100).optional(),
+}).strict();
+
+const listPageChatArgsSchema = z.object({
+  pageId: z.string().min(1).max(256).optional(),
+  unreadOnly: z.boolean().optional(),
+  query: z.string().max(500).optional(),
+  pinnedOnly: z.boolean().optional(),
+  before: z.string().min(1).max(128).optional(),
+  limit: z.number().int().min(1).max(100).default(50),
+}).strict();
+
+const postPageChatArgsSchema = z.object({
+  pageId: z.string().min(1).max(256),
+  action: z.enum(["send", "edit", "delete", "pin", "react", "read"]).default("send"),
+  messageId: z.string().min(1).max(128).optional(),
+  body: z.string().max(8000).optional(),
+  replyToId: z.string().min(1).max(128).optional(),
+  quoteBlockId: z.string().min(1).max(128).optional(),
+  quotePreview: z.string().max(400).optional(),
+  pinned: z.boolean().optional(),
+  emoji: z.string().trim().min(1).max(32).optional(),
 }).strict();
 
 const listTodosArgsSchema = z.object({
@@ -717,6 +752,82 @@ const TOOLS: ToolDefinition[] = [
       });
     },
   },
+  {
+    name: "list_page_chat",
+    description: "读取指定页面的聊天室历史消息（支持分页、搜索与置顶筛选），或在 unreadOnly=true / 不传 pageId 时返回全局未读讨论汇总。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: { type: "string", description: "目标页面 ID；省略或传 unreadOnly=true 时返回未读讨论汇总" },
+        unreadOnly: { type: "boolean", description: "true 时返回当前账号的未读聊天室汇总" },
+        query: { type: "string", description: "可选：在本页聊天记录中搜索关键词" },
+        pinnedOnly: { type: "boolean", description: "可选：仅返回置顶消息" },
+        before: { type: "string", description: "可选：向前翻页的消息 ID 游标" },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "返回条数（1-100，默认 50）" },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = listPageChatArgsSchema.parse(rawArgs);
+      if (input.unreadOnly || !input.pageId) {
+        return getChatUnreadSummary(store, who);
+      }
+      return listPageMessages(store, who, input.pageId, {
+        limit: input.limit,
+        before: input.before,
+        q: input.query,
+        pinnedOnly: input.pinnedOnly,
+      });
+    },
+  },
+  {
+    name: "post_page_chat",
+    description: "在页面聊天室发言（支持 [[page:<id>]] 提及页面、@[user:<id>] 提及成员、回复与引用段落），或编辑、删除、置顶、添加表情回应与标记已读。",
+    readOnly: false,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      required: ["pageId"],
+      properties: {
+        pageId: { type: "string", description: "目标页面 ID" },
+        action: { type: "string", enum: ["send", "edit", "delete", "pin", "react", "read"], description: "操作类型，默认 send" },
+        messageId: { type: "string", description: "edit / delete / pin / react 时必填；read 时可选" },
+        body: { type: "string", description: "send / edit 时的消息文本（可用 [[page:<id>]] 提及页面）" },
+        replyToId: { type: "string", description: "可选：回复指定消息 ID" },
+        quoteBlockId: { type: "string", description: "可选：引用正文的段落 ID" },
+        quotePreview: { type: "string", description: "可选：引用段落的摘要文本" },
+        pinned: { type: "boolean", description: "pin 操作时必填：true 置顶，false 取消置顶" },
+        emoji: { type: "string", description: "react 操作时必填：切换的表情符号" },
+      },
+    },
+    execute(store, who, rawArgs, context) {
+      const input = postPageChatArgsSchema.parse(rawArgs);
+      if (input.action === "send") {
+        return postWorkspaceMessage(store, who, input.pageId, {
+          body: input.body ?? "",
+          replyToId: input.replyToId,
+          quoteBlockId: input.quoteBlockId,
+          quotePreview: input.quotePreview,
+        }, context?.notifyChat);
+      }
+      if (input.action === "read") {
+        return markPageChatRead(store, who, input.pageId, input.messageId ? { messageId: input.messageId } : {});
+      }
+      if (!input.messageId) fail(400, `${input.action} 操作必须提供 messageId。`, "bad_request");
+      if (input.action === "edit") {
+        return updateWorkspaceMessage(store, who, input.pageId, input.messageId, { body: input.body ?? "" }, context?.notifyChat);
+      }
+      if (input.action === "pin") {
+        return updateWorkspaceMessage(store, who, input.pageId, input.messageId, { pinned: Boolean(input.pinned) }, context?.notifyChat);
+      }
+      if (input.action === "delete") {
+        return deleteWorkspaceMessage(store, who, input.pageId, input.messageId, context?.notifyChat);
+      }
+      if (!input.emoji) fail(400, "react 操作必须提供 emoji。", "bad_request");
+      return toggleWorkspaceReaction(store, who, input.pageId, input.messageId, { emoji: input.emoji }, context?.notifyChat);
+    },
+  },
 ];
 
 const TOOL_MAP = new Map<string, ToolDefinition>(TOOLS.map((tool) => [tool.name, tool]));
@@ -725,6 +836,7 @@ export interface AttachMcpOptions {
   store: Store;
   authenticateMcp: (req: Request, res: Response) => Actor | null;
   packageMeta: { name: string; version: string };
+  notifyChat?: (canonicalScope: string, event: ChatRealtimeEvent, ownerUserId?: string) => void;
 }
 
 export function attachMcp(app: Express, options: AttachMcpOptions): void {
@@ -819,7 +931,7 @@ export function attachMcp(app: Express, options: AttachMcpOptions): void {
       }
 
       try {
-        const output = tool.execute(store, who, args);
+        const output = tool.execute(store, who, args, { notifyChat: options.notifyChat });
         return rpcResult(reqId, toolTextResult(output, false));
       } catch (error) {
         if (error instanceof z.ZodError) {

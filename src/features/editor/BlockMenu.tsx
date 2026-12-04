@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, Palette, Replace, Rows3, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, MessageSquare, Palette, Replace, Rows3, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
@@ -28,6 +28,7 @@ export function BlockMenu({
   onMoveTo,
   onMakeBlock,
   onCopyBlockLink,
+  onDiscussInChat,
   onCopyImage,
   onReplace,
   onDownload,
@@ -48,6 +49,7 @@ export function BlockMenu({
   onMakeBlock(): void;
   /** Groups them into a block (unless they are one already) and copies its link. */
   onCopyBlockLink(): void;
+  onDiscussInChat?(): void;
   onCopyImage?(): void;
   onReplace(): void;
   onDownload(): void;
@@ -152,6 +154,9 @@ export function BlockMenu({
           <MenuItem icon={<CornerDownRight size={16} />} label="移动到…" hint="⌘⇧P" onSelect={() => { onClose(); onMoveTo(); }} />
           <MenuItem icon={<Group size={16} />} label="组合为块" onSelect={() => { onClose(); onMakeBlock(); }} />
           <MenuItem icon={<Link size={16} />} label="复制块链接" onSelect={() => { onClose(); onCopyBlockLink(); }} />
+          {!several && onDiscussInChat ? (
+            <MenuItem icon={<MessageSquare size={16} />} label="在聊天室讨论" onSelect={() => { onClose(); onDiscussInChat(); }} />
+          ) : null}
           <MenuDivider />
           <MenuItem icon={<Trash2 size={16} />} label="删除" hint="Del" tone="danger" onSelect={() => { onClose(); onDelete(); }} />
         </MenuList>

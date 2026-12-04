@@ -1,8 +1,9 @@
-import { CheckCircle2, Eye, EyeOff, LoaderCircle, UserPlus, X } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, LoaderCircle, MessageSquare, UserPlus, X } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
+import type { ChatMode } from "../../core/page-chat";
 import { api, errorMessage } from "../account/api";
 import { GithubMark, GithubSignupChoice } from "../account/Github";
 import "../account/account.css";
@@ -10,6 +11,8 @@ import "../account/account.css";
 export interface PublicShareMeta {
   pageId: string;
   allowJoin: boolean;
+  chatMode?: ChatMode;
+  chatCounts?: Record<string, number>;
   owner: {
     displayName: string;
     handle: string;
@@ -67,6 +70,7 @@ const ROLE_LABELS: Record<Exclude<PublicViewerState["membership"], "none">, stri
 
 export function PublicJoinModal({
   open,
+  purpose = "join",
   token,
   pageTitle,
   activePageId,
@@ -81,6 +85,7 @@ export function PublicJoinModal({
   onClose,
 }: {
   open: boolean;
+  purpose?: "join" | "chat";
   token: string;
   pageTitle: string;
   activePageId: string;
@@ -111,6 +116,7 @@ export function PublicJoinModal({
   }, [initialError, open, share.registrationOpen]);
 
   const registering = mode === "register" && share.registrationOpen;
+  const chatOnly = purpose === "chat";
   const ownerName = share.owner.displayName || share.owner.handle;
 
   const submitAuthAndJoin = async (event: FormEvent<HTMLFormElement>) => {
@@ -130,6 +136,11 @@ export function PublicJoinModal({
       });
       setPassword("");
       setPasswordVisible(false);
+      if (chatOnly) {
+        await onRefresh();
+        onClose();
+        return;
+      }
       let joinError: unknown = null;
       try {
         await api(`/api/public/${encodeURIComponent(token)}/join-requests`, {
@@ -207,19 +218,21 @@ export function PublicJoinModal({
   const isPending = !isMember && viewer.joinRequest?.status === "pending";
   const titleText = githubSignupTicket
     ? "完成 GitHub 注册"
-    : isMember
-      ? "你已加入此页面协作"
-      : isPending
-        ? "加入申请已发送"
-        : !viewer.user
-          ? (registering ? "注册并申请加入共建" : "登录并申请加入共建")
-          : "申请加入共建";
+    : chatOnly
+      ? (registering ? "注册并参与讨论" : "登录并参与讨论")
+      : isMember
+        ? "你已加入此页面协作"
+        : isPending
+          ? "加入申请已发送"
+          : !viewer.user
+            ? (registering ? "注册并申请加入共建" : "登录并申请加入共建")
+            : "申请加入共建";
 
   return (
     <Modal open={open} label={titleText} className="public-join-modal" onClose={() => { if (!busy) onClose(); }}>
       <header className="public-join-modal__head">
         <span className="public-join-modal__head-icon" aria-hidden="true">
-          {isPending || isMember ? <CheckCircle2 size={17} /> : <UserPlus size={17} />}
+          {chatOnly ? <MessageSquare size={17} /> : (isPending || isMember ? <CheckCircle2 size={17} /> : <UserPlus size={17} />)}
         </span>
         <h2>{titleText}</h2>
         <button type="button" className="icon-btn" aria-label="关闭弹窗" disabled={busy} onClick={onClose}>
@@ -272,7 +285,9 @@ export function PublicJoinModal({
         ) : !viewer.user ? (
           <>
             <p className="public-join-modal__desc">
-              注册或登录后将自动向 <strong>{ownerName}</strong> 发送《{pageTitle}》的加入共建申请。
+              {chatOnly
+                ? <>注册或登录小黑笔记账号，即可立即在《{pageTitle}》聊天室中发言交流。</>
+                : <>注册或登录后将自动向 <strong>{ownerName}</strong> 发送《{pageTitle}》的加入共建申请。</>}
             </p>
             {githubNotice ? <p className="account-error" role="alert">{githubMessages[githubNotice]}</p> : null}
             <form className="account-form" onSubmit={(event) => void submitAuthAndJoin(event)}>
@@ -338,21 +353,25 @@ export function PublicJoinModal({
                 </div>
                 {registering ? <small id={`${fieldId}-password-hint`} className="account-hint">至少 10 位</small> : null}
               </div>
-              <label className="account-field">
-                给拥有者留句话（可选）
-                <input
-                  name="note"
-                  value={note}
-                  maxLength={200}
-                  placeholder="例如：我是设计组小王，想一起补充这一节"
-                  onChange={(event) => setNote(event.target.value)}
-                  disabled={busy}
-                />
-              </label>
+              {!chatOnly ? (
+                <label className="account-field">
+                  给拥有者留句话（可选）
+                  <input
+                    name="note"
+                    value={note}
+                    maxLength={200}
+                    placeholder="例如：我是设计组小王，想一起补充这一节"
+                    onChange={(event) => setNote(event.target.value)}
+                    disabled={busy}
+                  />
+                </label>
+              ) : null}
               {error ? <p className="account-error" role="alert">{error}</p> : null}
-              <button type="submit" className="btn btn--primary public-join-modal__submit" disabled={busy || !share.allowJoin}>
+              <button type="submit" className="btn btn--primary public-join-modal__submit" disabled={busy || (!chatOnly && !share.allowJoin)}>
                 {busy ? (
                   <><LoaderCircle size={15} className="account-gate__progress" aria-hidden="true" />提交中…</>
+                ) : chatOnly ? (
+                  registering ? "注册并参与讨论" : "登录并参与讨论"
                 ) : (
                   registering ? "注册并发送申请" : "登录并发送申请"
                 )}

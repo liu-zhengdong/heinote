@@ -1172,6 +1172,90 @@ def cmd_todo_restore(client, a):
     emit(status, payload)
 
 
+def cmd_chat_unread(client, _a):
+    status, payload = client.request("GET", "/api/v1/chat/unread")
+    emit(status, payload)
+
+
+def cmd_chat_list(client, a):
+    params = {}
+    if a.limit is not None:
+        params["limit"] = str(a.limit)
+    if a.before:
+        params["before"] = a.before
+    if a.after:
+        params["after"] = a.after
+    if a.q:
+        params["q"] = a.q
+    if a.pinned:
+        params["pinned"] = "1"
+    qs = ("?" + urllib.parse.urlencode(params)) if params else ""
+    status, payload = client.request("GET", f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/messages{qs}")
+    emit(status, payload)
+
+
+def cmd_chat_send(client, a):
+    text = read_value(a.body) if a.body is not None else ""
+    payload_body = {"body": text}
+    if a.reply_to:
+        payload_body["replyToId"] = a.reply_to
+    if a.quote_block:
+        payload_body["quoteBlockId"] = a.quote_block
+    if a.quote_preview:
+        payload_body["quotePreview"] = a.quote_preview
+    if a.attachments:
+        payload_body["attachments"] = read_json(a.attachments)
+    status, payload = client.request("POST", f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/messages", payload_body)
+    emit(status, payload)
+
+
+def cmd_chat_edit(client, a):
+    if a.pin and a.unpin:
+        die("--pin 与 --unpin 不能同时指定。")
+    body = {}
+    if a.body is not None:
+        body["body"] = read_value(a.body)
+    if a.pin:
+        body["pinned"] = True
+    elif a.unpin:
+        body["pinned"] = False
+    if not body:
+        die("至少需要 --body、--pin 或 --unpin。")
+    status, payload = client.request(
+        "PATCH",
+        f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/messages/{urllib.parse.quote(a.message_id, safe='')}",
+        body,
+    )
+    emit(status, payload)
+
+
+def cmd_chat_delete(client, a):
+    status, payload = client.request(
+        "DELETE",
+        f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/messages/{urllib.parse.quote(a.message_id, safe='')}",
+    )
+    emit(status, payload)
+
+
+def cmd_chat_react(client, a):
+    status, payload = client.request(
+        "POST",
+        f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/messages/{urllib.parse.quote(a.message_id, safe='')}/reactions",
+        {"emoji": a.emoji},
+    )
+    emit(status, payload)
+
+
+def cmd_chat_read(client, a):
+    body = {"messageId": a.message_id} if a.message_id else {}
+    status, payload = client.request(
+        "POST",
+        f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/chat/read",
+        body,
+    )
+    emit(status, payload)
+
+
 def cmd_req(client, a):
     path = a.path if a.path.startswith("/api/v1") else "/api/v1" + (a.path if a.path.startswith("/") else "/" + a.path)
     body = read_json(a.data) if a.data else None
@@ -1763,6 +1847,51 @@ def build_parser():
     sp = sub.add_parser("todo-restore", help="从回收站恢复极简待办")
     sp.add_argument("id")
     sp.set_defaults(fn=cmd_todo_restore)
+
+    sp = sub.add_parser("chat-unread", help="获取全局页面聊天室未读讨论汇总")
+    sp.set_defaults(fn=cmd_chat_unread)
+
+    sp = sub.add_parser("chat-list", help="读取指定页面聊天室历史消息")
+    sp.add_argument("page_id")
+    sp.add_argument("--limit", type=int, help="最多返回条数（1-100）")
+    sp.add_argument("--before", help="向前翻页的消息 ID 游标")
+    sp.add_argument("--after", help="向后翻页的消息 ID 游标")
+    sp.add_argument("--q", help="搜索本页聊天关键词")
+    sp.add_argument("--pinned", action="store_true", help="仅返回置顶消息")
+    sp.set_defaults(fn=cmd_chat_list)
+
+    sp = sub.add_parser("chat-send", help="在指定页面聊天室发送消息")
+    sp.add_argument("page_id")
+    sp.add_argument("body", nargs="?", help="消息正文（支持 [[page:<id>]]、文件路径或 -）")
+    sp.add_argument("--reply-to", help="可选：回复指定消息 ID")
+    sp.add_argument("--quote-block", help="可选：引用正文段落 ID")
+    sp.add_argument("--quote-preview", help="可选：引用段落摘要文本")
+    sp.add_argument("--attachments", help="可选：已上传附件 JSON 数组（字符串、文件或 -）")
+    sp.set_defaults(fn=cmd_chat_send)
+
+    sp = sub.add_parser("chat-edit", help="编辑或置顶/取消置顶页面聊天消息")
+    sp.add_argument("page_id")
+    sp.add_argument("message_id")
+    sp.add_argument("--body", help="新正文文本、文件路径或 -")
+    sp.add_argument("--pin", action="store_true", help="置顶消息")
+    sp.add_argument("--unpin", action="store_true", help="取消置顶消息")
+    sp.set_defaults(fn=cmd_chat_edit)
+
+    sp = sub.add_parser("chat-delete", help="删除页面聊天消息")
+    sp.add_argument("page_id")
+    sp.add_argument("message_id")
+    sp.set_defaults(fn=cmd_chat_delete)
+
+    sp = sub.add_parser("chat-react", help="为页面聊天消息切换表情回应")
+    sp.add_argument("page_id")
+    sp.add_argument("message_id")
+    sp.add_argument("emoji", help="表情符号，如 👍")
+    sp.set_defaults(fn=cmd_chat_react)
+
+    sp = sub.add_parser("chat-read", help="将指定页面聊天室标记为已读")
+    sp.add_argument("page_id")
+    sp.add_argument("--message-id", help="可选：标记已读到的指定消息 ID")
+    sp.set_defaults(fn=cmd_chat_read)
 
     sp = sub.add_parser("import", help="分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传与指定父页）")
     sp.add_argument("source", choices=["obsidian", "notion"], help="导入来源")

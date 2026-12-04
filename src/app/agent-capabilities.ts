@@ -282,6 +282,15 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "DELETE /api/v1/todos/:id": { cli: "todo-delete", docPath: "/todos/:id" },
   "POST /api/v1/todos/:id/restore": { cli: "todo-restore", docPath: "/todos/:id/restore" },
 
+  // ── Page Chat Room (ITEM-80) ──
+  "GET /api/v1/chat/unread": { cli: "chat-unread", mcp: "list_page_chat", docPath: "/chat/unread" },
+  "GET /api/v1/pages/:id/messages": { cli: "chat-list", mcp: "list_page_chat", docPath: "/pages/:id/messages" },
+  "POST /api/v1/pages/:id/messages": { cli: "chat-send", mcp: "post_page_chat", docPath: "/pages/:id/messages" },
+  "PATCH /api/v1/pages/:id/messages/:messageId": { cli: "chat-edit", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId" },
+  "DELETE /api/v1/pages/:id/messages/:messageId": { cli: "chat-delete", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId" },
+  "POST /api/v1/pages/:id/messages/:messageId/reactions": { cli: "chat-react", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId/reactions" },
+  "POST /api/v1/pages/:id/chat/read": { cli: "chat-read", mcp: "post_page_chat", docPath: "/pages/:id/chat/read" },
+
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
     cli: null,

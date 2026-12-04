@@ -35,6 +35,14 @@ export interface TodoJumpTarget {
   nonce: number;
 }
 
+export interface ChatOpenTarget {
+  pageId?: string;
+  messageId?: string;
+  quoteBlockId?: string;
+  quotePreview?: string;
+  nonce: number;
+}
+
 export interface ToastOptions {
   action?: ToastAction;
 }
@@ -90,6 +98,12 @@ export interface UiContextValue {
   /** Whether the page history sheet/panel is open. */
   historyOpen: boolean;
   setHistoryOpen(open: boolean): void;
+  /** Whether the page chat room drawer is open, plus optional target message or block quote. */
+  chatOpen: boolean;
+  setChatOpen(open: boolean): void;
+  chatTarget: ChatOpenTarget | null;
+  openChat(options?: { pageId?: string; messageId?: string; quoteBlockId?: string; quotePreview?: string }): void;
+  clearChatTarget(): void;
   /** Account settings dialog state lives at app level so viewport changes across
    *  the 560px breakpoint do not unmount open settings inside Sidebar. */
   accountSettingsOpen: boolean;
@@ -140,7 +154,25 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [sharePageId, setSharePageId] = useState<string | null>(null);
   const [shareImagePageId, setShareImagePageId] = useState<string | null>(null);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpenRaw] = useState(false);
+  const [chatOpen, setChatOpenRaw] = useState(false);
+  const [chatTarget, setChatTarget] = useState<ChatOpenTarget | null>(null);
+  const setHistoryOpen = useCallback((open: boolean) => {
+    setHistoryOpenRaw(open);
+    if (open) setChatOpenRaw(false);
+  }, []);
+  const setChatOpen = useCallback((open: boolean) => {
+    setChatOpenRaw(open);
+    if (open) setHistoryOpenRaw(false);
+  }, []);
+  const openChat = useCallback((options?: { pageId?: string; messageId?: string; quoteBlockId?: string; quotePreview?: string }) => {
+    setHistoryOpenRaw(false);
+    setChatOpenRaw(true);
+    if (options && (options.pageId || options.messageId || options.quoteBlockId || options.quotePreview)) {
+      setChatTarget({ ...options, nonce: Date.now() + Math.random() });
+    }
+  }, []);
+  const clearChatTarget = useCallback(() => setChatTarget(null), []);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [accountSettingsNotice, setAccountSettingsNotice] = useState<GithubResult | null>(null);
   const [memoQuickFilter, setMemoQuickFilter] = useState<MemoQuickFilter>("all");
@@ -297,6 +329,11 @@ export function UiProvider({ children }: { children: ReactNode }) {
       closeAdmin,
       historyOpen,
       setHistoryOpen,
+      chatOpen,
+      setChatOpen,
+      chatTarget,
+      openChat,
+      clearChatTarget,
       accountSettingsOpen,
       accountSettingsNotice,
       openAccountSettings,
@@ -308,7 +345,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
+    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, chatOpen, chatTarget, clearChatTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openChat, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
   );
 
   return (

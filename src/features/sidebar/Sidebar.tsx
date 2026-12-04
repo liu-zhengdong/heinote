@@ -12,6 +12,7 @@ import {
   Files,
   Link,
   FolderInput,
+  MessageSquare,
   PanelLeft,
   Plus,
   Search,
@@ -84,6 +85,8 @@ import { MoveToMenu } from "../editor/MoveToMenu";
 import { AccountSettingsButton } from "../account/AccountMenu";
 import { useSession } from "../account/AuthGate";
 import type { ImportJobDto } from "../account/useImports";
+import { ChatUnreadPopover } from "../chat/ChatUnreadPopover";
+import { useChatUnread } from "../chat/usePageChat";
 import { SpaceSwitcher } from "../knowledge/SpaceSwitcher";
 import {
   ImportTreeRow,
@@ -152,6 +155,7 @@ export function Sidebar() {
     spaces,
     activeSpaceId,
     activeSpace,
+    activateSpace,
     sidebarSort,
     setSidebarSort,
     rosters,
@@ -189,8 +193,10 @@ export function Sidebar() {
     ensureAllSpaces,
     directoryLoading,
   } = useWorkspace();
-  const { drawerOpen, setDrawerOpen, setQuickFindOpen, requestShare, toast, adminOpen, openAdmin, closeAdmin, importJobs, selectedImportId, selectImport } = useUi();
+  const { drawerOpen, setDrawerOpen, setQuickFindOpen, requestShare, toast, adminOpen, openAdmin, closeAdmin, importJobs, selectedImportId, selectImport, openChat } = useUi();
   const { user: sessionUser } = useSession();
+  const { summary: chatUnreadSummary, unreadByPage: chatUnreadByPage } = useChatUnread(Boolean(sessionUser));
+  const [unreadChatAnchor, setUnreadChatAnchor] = useState<AnchorRect | null>(null);
   const isAdmin = sessionUser?.siteRole === "admin";
   const folded = useFold();
 
@@ -1376,6 +1382,7 @@ export function Sidebar() {
           dropPosition={dropIndicator?.pageId === page.id ? dropIndicator.position : null}
           dropDepth={dropIndicator?.pageId === page.id ? dropIndicator.depth : depth}
           linked={linkedPage(page)}
+          chatUnread={chatUnreadByPage.get(page.id) ? { count: chatUnreadByPage.get(page.id)!.unreadCount, mention: chatUnreadByPage.get(page.id)!.mentionCount > 0 } : undefined}
           people={page.share_space_id ? rosters[page.share_space_id]?.members : undefined}
           me={me}
           actions={actions}
@@ -1444,6 +1451,7 @@ export function Sidebar() {
         dropPosition={null}
         dropDepth={0}
         linked={linkedPage(page)}
+        chatUnread={chatUnreadByPage.get(page.id) ? { count: chatUnreadByPage.get(page.id)!.unreadCount, mention: chatUnreadByPage.get(page.id)!.mentionCount > 0 } : undefined}
         people={page.share_space_id ? rosters[page.share_space_id]?.members : undefined}
         me={me}
         actions={actions}
@@ -1468,6 +1476,19 @@ export function Sidebar() {
               <Search size={15} aria-hidden="true" />
               <span>搜索或跳转…</span>
             </button>
+            <Tooltip label={chatUnreadSummary.totalUnread > 0 ? `未读讨论 · ${chatUnreadSummary.totalUnread}` : "未读讨论"}>
+              <button
+                type="button"
+                className={`icon-btn topbar__chat-btn ${unreadChatAnchor ? "is-active" : ""}`}
+                aria-label="未读讨论"
+                onClick={(event) => setUnreadChatAnchor(unreadChatAnchor ? null : rectOf(event.currentTarget))}
+              >
+                <MessageSquare size={15} aria-hidden="true" />
+                {chatUnreadSummary.totalUnread > 0 ? (
+                  <span className={`topbar__chat-dot ${chatUnreadSummary.totalMentions > 0 ? "is-mention" : ""}`} aria-hidden="true" />
+                ) : null}
+              </button>
+            </Tooltip>
             <Tooltip label="新建页面或数据库">
               <button
                 type="button"
@@ -1881,6 +1902,21 @@ export function Sidebar() {
                 <Search size={16} aria-hidden="true" />
               </button>
             </Tooltip>
+            <Tooltip label={chatUnreadSummary.totalUnread > 0 ? `未读讨论 · ${chatUnreadSummary.totalUnread}` : "未读讨论"} placement="right-start">
+              <button
+                type="button"
+                className={`icon-btn rail__btn ${unreadChatAnchor ? "is-active" : ""}`}
+                aria-label="未读讨论"
+                onClick={(event) => setUnreadChatAnchor(unreadChatAnchor ? null : rectOf(event.currentTarget))}
+              >
+                <MessageSquare size={16} aria-hidden="true" />
+                {chatUnreadSummary.totalUnread > 0 ? (
+                  <span className="rail__badge" aria-hidden="true">
+                    {chatUnreadSummary.totalUnread > 9 ? "9+" : chatUnreadSummary.totalUnread}
+                  </span>
+                ) : null}
+              </button>
+            </Tooltip>
           </div>
 
           <div className="rail__group rail__group--views" role="tablist" aria-label="Page list" aria-orientation="vertical">
@@ -2287,6 +2323,28 @@ export function Sidebar() {
         totalCount={deletableTrash.totalCount}
         onCancel={() => setEmptyTrashConfirm(false)}
         onConfirm={() => void emptyTrash()}
+      />
+
+      <ChatUnreadPopover
+        open={Boolean(unreadChatAnchor)}
+        anchor={unreadChatAnchor}
+        summary={chatUnreadSummary}
+        onClose={() => setUnreadChatAnchor(null)}
+        onSelectPage={(pageId, spaceId, messageId) => {
+          const finish = () => {
+            if (preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos") {
+              setPreference("sidebar_view", "files");
+            }
+            selectPage(pageId);
+            openChat({ pageId, messageId });
+            afterNavigate();
+          };
+          if (pages[pageId] || !spaceId || spaceId === activeSpaceId) {
+            finish();
+            return;
+          }
+          void activateSpace(spaceId, { seedPageId: pageId }).then(finish).catch(() => finish());
+        }}
       />
 
       <ConvertDatabaseToPageModal

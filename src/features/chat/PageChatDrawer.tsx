@@ -1,0 +1,1047 @@
+import {
+  AtSign,
+  Download,
+  FilePlus2,
+  FileText,
+  Lock,
+  MessageSquare,
+  Paperclip,
+  Pencil,
+  Pin,
+  PinOff,
+  Quote,
+  Reply,
+  Search,
+  SendHorizontal,
+  Smile,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { ProfileAvatar } from "../../components/ProfileAvatar";
+import { useLayer } from "../../components/layer-stack";
+import { imeComposing } from "../../core/keyboard";
+import {
+  CHAT_COMPOSER_EMOJIS,
+  CHAT_QUICK_EMOJIS,
+  parseChatBodySegments,
+  type ChatMessageDto,
+  type ChatMode,
+} from "../../core/page-chat";
+import type { StoredFile } from "../../core/types";
+import { errorMessage } from "../account/api";
+import type { PageChatController } from "./usePageChat";
+import "./page-chat.css";
+
+export interface ChatPageCandidate {
+  id: string;
+  title: string;
+  icon: string;
+  crumb?: string;
+}
+
+export interface ChatMemberCandidate {
+  id: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string | null;
+}
+
+export interface ChatQuoteDraft {
+  blockId: string;
+  preview: string;
+}
+
+function formatChatTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const diff = Date.now() - ts;
+  if (diff < 45_000) return "刚刚";
+  if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  const d = new Date(ts);
+  const now = new Date();
+  const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (d.toDateString() === now.toDateString()) return hhmm;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return `昨天 ${hhmm}`;
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderTextWithLinks(text: string, keyPrefix: string): ReactNode[] {
+  const urlRe = /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'")\]])/g;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(urlRe)) {
+    const idx = match.index ?? 0;
+    if (idx > cursor) parts.push(text.slice(cursor, idx));
+    const url = match[0];
+    parts.push(
+      <a key={`${keyPrefix}-${idx}`} href={url} target="_blank" rel="noopener noreferrer" className="chat-msg__link">
+        {url}
+      </a>,
+    );
+    cursor = idx + url.length;
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
+
+export function PageChatDrawer({
+  open,
+  mode,
+  pageTitle,
+  controller,
+  pages,
+  members = [],
+  targetMessageId,
+  initialQuote,
+  onClearTarget,
+  onClose,
+  onNavigatePage,
+  onLocateBlock,
+  onInsertToPage,
+  onUploadFile,
+  resolveFileUrl,
+  onRequestLogin,
+  chatMode,
+  isTrashed = false,
+  onToast,
+}: {
+  open: boolean;
+  mode: "workspace" | "public";
+  pageTitle: string;
+  controller: PageChatController;
+  pages: ChatPageCandidate[];
+  members?: ChatMemberCandidate[];
+  targetMessageId?: string | null;
+  initialQuote?: ChatQuoteDraft | null;
+  onClearTarget?: () => void;
+  onClose(): void;
+  onNavigatePage(pageId: string, newTab?: boolean): void;
+  onLocateBlock?(blockId: string): void;
+  onInsertToPage?(message: ChatMessageDto): void;
+  onUploadFile?(file: File): Promise<StoredFile>;
+  resolveFileUrl(file: StoredFile): string;
+  onRequestLogin?(): void;
+  chatMode?: ChatMode;
+  isTrashed?: boolean;
+  onToast?(message: string, tone?: "info" | "success" | "error"): void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [pageTokenMap, setPageTokenMap] = useState<Record<string, string>>({});
+  const [userTokenMap, setUserTokenMap] = useState<Record<string, { id: string; name: string }>>({});
+  const [attachments, setAttachments] = useState<StoredFile[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [replyTo, setReplyTo] = useState<ChatMessageDto | null>(null);
+  const [quote, setQuote] = useState<ChatQuoteDraft | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
+  const [mentionPicker, setMentionPicker] = useState<{ kind: "page" | "user"; query: string; startIndex: number } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
+  const [localError, setLocalError] = useState("");
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const prevMsgCountRef = useRef(0);
+
+  useLayer(open, () => {
+    if (lightbox) { setLightbox(null); return; }
+    if (mentionPicker) { setMentionPicker(null); return; }
+    if (emojiPickerOpen) { setEmojiPickerOpen(false); return; }
+    if (reactPickerMsgId) { setReactPickerMsgId(null); return; }
+    onClose();
+  });
+
+  // Apply external quote draft (e.g., from BlockMenu "在聊天室讨论")
+  useEffect(() => {
+    if (open && initialQuote) {
+      setQuote(initialQuote);
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  }, [initialQuote, open]);
+
+  // Scroll & highlight target message (from search / unread / toast / reply click)
+  const scrollToMessage = useCallback((messageId: string) => {
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-chat-msg="${CSS.escape(messageId)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedId(messageId);
+    window.setTimeout(() => {
+      setHighlightedId((curr) => (curr === messageId ? null : curr));
+    }, 2200);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !targetMessageId || controller.loading) return;
+    const exists = controller.messages.some((m) => m.id === targetMessageId);
+    if (exists) {
+      window.requestAnimationFrame(() => scrollToMessage(targetMessageId));
+      onClearTarget?.();
+    }
+  }, [controller.loading, controller.messages, onClearTarget, open, scrollToMessage, targetMessageId]);
+
+  // Auto-scroll to bottom when opening or receiving new message
+  useEffect(() => {
+    if (!open) {
+      prevMsgCountRef.current = 0;
+      return;
+    }
+    const count = controller.messages.length;
+    if (count > prevMsgCountRef.current && !targetMessageId) {
+      window.requestAnimationFrame(() => {
+        const el = listRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    }
+    prevMsgCountRef.current = count;
+  }, [controller.messages.length, open, targetMessageId]);
+
+  // Reset transient pickers when closing
+  useEffect(() => {
+    if (!open) {
+      setEmojiPickerOpen(false);
+      setMentionPicker(null);
+      setReactPickerMsgId(null);
+      setEditingId(null);
+      setLocalError("");
+    }
+  }, [open]);
+
+  const filteredPages = useMemo(() => {
+    if (!mentionPicker || mentionPicker.kind !== "page") return [];
+    const q = mentionPicker.query.trim().toLowerCase();
+    return pages
+      .filter((p) => !q || p.title.toLowerCase().includes(q) || (p.crumb?.toLowerCase().includes(q) ?? false))
+      .slice(0, 8);
+  }, [mentionPicker, pages]);
+
+  const filteredMembers = useMemo(() => {
+    if (!mentionPicker || mentionPicker.kind !== "user") return [];
+    const q = mentionPicker.query.trim().toLowerCase();
+    return members
+      .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.handle.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [members, mentionPicker]);
+
+  const mentionItemsCount = mentionPicker?.kind === "page" ? filteredPages.length : filteredMembers.length;
+
+  const updateMentionTrigger = useCallback((value: string, caret: number) => {
+    const before = value.slice(0, caret);
+    const pageMatch = before.match(/\[\[([^[\]\n]{0,40})$/);
+    if (pageMatch) {
+      setMentionPicker({ kind: "page", query: pageMatch[1], startIndex: caret - pageMatch[0].length });
+      setMentionIndex(0);
+      return;
+    }
+    if (controller.canMentionMembers && members.length > 0) {
+      const userMatch = before.match(/(?:^|\s)@([^\s@\n]{0,30})$/);
+      if (userMatch) {
+        const atIndex = before.lastIndexOf("@");
+        setMentionPicker({ kind: "user", query: userMatch[1], startIndex: atIndex });
+        setMentionIndex(0);
+        return;
+      }
+    }
+    setMentionPicker(null);
+  }, [controller.canMentionMembers, members.length]);
+
+  const insertPageMention = useCallback((candidate: ChatPageCandidate) => {
+    const ta = textareaRef.current;
+    const label = candidate.title || "Untitled";
+    const visible = `[[${label}]] `;
+    setPageTokenMap((prev) => ({ ...prev, [label]: candidate.id }));
+    setDraft((prev) => {
+      if (mentionPicker && mentionPicker.kind === "page") {
+        const caret = ta?.selectionStart ?? prev.length;
+        return prev.slice(0, mentionPicker.startIndex) + visible + prev.slice(caret);
+      }
+      const caret = ta?.selectionStart ?? prev.length;
+      return prev.slice(0, caret) + visible + prev.slice(caret);
+    });
+    setMentionPicker(null);
+    window.requestAnimationFrame(() => ta?.focus());
+  }, [mentionPicker]);
+
+  const insertUserMention = useCallback((member: ChatMemberCandidate) => {
+    const ta = textareaRef.current;
+    const label = member.displayName || member.handle;
+    const visible = `@${label} `;
+    setUserTokenMap((prev) => ({ ...prev, [label]: { id: member.id, name: label } }));
+    setDraft((prev) => {
+      if (mentionPicker && mentionPicker.kind === "user") {
+        const caret = ta?.selectionStart ?? prev.length;
+        return prev.slice(0, mentionPicker.startIndex) + visible + prev.slice(caret);
+      }
+      const caret = ta?.selectionStart ?? prev.length;
+      return prev.slice(0, caret) + visible + prev.slice(caret);
+    });
+    setMentionPicker(null);
+    window.requestAnimationFrame(() => ta?.focus());
+  }, [mentionPicker]);
+
+  const insertEmoji = useCallback((emoji: string) => {
+    const ta = textareaRef.current;
+    setDraft((prev) => {
+      const caret = ta?.selectionStart ?? prev.length;
+      return prev.slice(0, caret) + emoji + prev.slice(caret);
+    });
+    setEmojiPickerOpen(false);
+    window.requestAnimationFrame(() => ta?.focus());
+  }, []);
+
+  const encodeDraftForServer = useCallback((raw: string): string => {
+    let encoded = raw;
+    // Replace [[Label]] -> [[page:id]] using remembered map (longest label first)
+    const pageLabels = Object.keys(pageTokenMap).sort((a, b) => b.length - a.length);
+    for (const label of pageLabels) {
+      const pid = pageTokenMap[label];
+      encoded = encoded.split(`[[${label}]]`).join(`[[page:${pid}]]`);
+    }
+    // Replace @Label -> @[user:id:Label]
+    const userLabels = Object.keys(userTokenMap).sort((a, b) => b.length - a.length);
+    for (const label of userLabels) {
+      const target = userTokenMap[label];
+      encoded = encoded.split(`@${label}`).join(`@[user:${target.id}:${target.name}]`);
+    }
+    return encoded;
+  }, [pageTokenMap, userTokenMap]);
+
+  const handleFiles = useCallback(async (files: FileList | File[]) => {
+    if (!controller.canUpload || !onUploadFile) return;
+    const list = Array.from(files);
+    if (!list.length) return;
+    if (attachments.length + list.length > 8) {
+      setLocalError("单条消息最多附带 8 个附件。");
+      return;
+    }
+    setUploading(true);
+    setLocalError("");
+    try {
+      const uploaded: StoredFile[] = [];
+      for (const file of list) {
+        uploaded.push(await onUploadFile(file));
+      }
+      setAttachments((prev) => [...prev, ...uploaded]);
+    } catch (reason) {
+      setLocalError(errorMessage(reason));
+    } finally {
+      setUploading(false);
+    }
+  }, [attachments.length, controller.canUpload, onUploadFile]);
+
+  const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!controller.canUpload || !onUploadFile) return;
+    const items = event.clipboardData?.files;
+    if (items && items.length > 0) {
+      event.preventDefault();
+      void handleFiles(items);
+    }
+  }, [controller.canUpload, handleFiles, onUploadFile]);
+
+  const handleFileInputChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files?.length) {
+      void handleFiles(event.target.files);
+      event.target.value = "";
+    }
+  }, [handleFiles]);
+
+  const submitMessage = useCallback(async () => {
+    if (sending || uploading || !controller.canPost) return;
+    const encodedBody = encodeDraftForServer(draft).trim();
+    if (!encodedBody && !attachments.length) return;
+    setSending(true);
+    setLocalError("");
+    try {
+      await controller.send({
+        body: encodedBody,
+        ...(attachments.length ? { attachments } : {}),
+        replyToId: replyTo?.id ?? null,
+        quoteBlockId: quote?.blockId ?? null,
+        quotePreview: quote?.preview ?? null,
+      });
+      setDraft("");
+      setAttachments([]);
+      setReplyTo(null);
+      setQuote(null);
+      setPageTokenMap({});
+      setUserTokenMap({});
+      setMentionPicker(null);
+      setEmojiPickerOpen(false);
+    } catch (reason) {
+      setLocalError(errorMessage(reason));
+    } finally {
+      setSending(false);
+    }
+  }, [attachments, controller, draft, encodeDraftForServer, quote, replyTo, sending, uploading]);
+
+  const handleComposerKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (imeComposing(event)) return;
+    if (mentionPicker && mentionItemsCount > 0) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        setMentionIndex((i) => (i + delta + mentionItemsCount) % mentionItemsCount);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        if (mentionPicker.kind === "page" && filteredPages[mentionIndex]) {
+          insertPageMention(filteredPages[mentionIndex]);
+        } else if (mentionPicker.kind === "user" && filteredMembers[mentionIndex]) {
+          insertUserMention(filteredMembers[mentionIndex]);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMentionPicker(null);
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitMessage();
+    }
+  }, [filteredMembers, filteredPages, insertPageMention, insertUserMention, mentionIndex, mentionItemsCount, mentionPicker, submitMessage]);
+
+  const saveEdit = useCallback(async (messageId: string) => {
+    const trimmed = editingDraft.trim();
+    if (!trimmed) return;
+    setLocalError("");
+    try {
+      await controller.edit(messageId, trimmed);
+      setEditingId(null);
+      setEditingDraft("");
+    } catch (reason) {
+      setLocalError(errorMessage(reason));
+    }
+  }, [controller, editingDraft]);
+
+  const renderMessageBody = useCallback((msg: ChatMessageDto) => {
+    const segments = parseChatBodySegments(msg.body);
+    return segments.map((seg, idx) => {
+      if (seg.kind === "text") {
+        return <span key={idx}>{renderTextWithLinks(seg.text, `${msg.id}-${idx}`)}</span>;
+      }
+      if (seg.kind === "private-page") {
+        return (
+          <span key={idx} className="chat-mention chat-mention--private" title="该页面未在当前公开分享范围内">
+            <Lock size={11} aria-hidden="true" />
+            未公开页面
+          </span>
+        );
+      }
+      if (seg.kind === "page") {
+        const resolved = msg.resolvedPages[seg.pageId];
+        if (!resolved || !resolved.accessible) {
+          return (
+            <span key={idx} className="chat-mention chat-mention--private">
+              <Lock size={11} aria-hidden="true" />
+              {resolved?.title || "未公开页面"}
+            </span>
+          );
+        }
+        return (
+          <button
+            key={idx}
+            type="button"
+            className="chat-mention chat-mention--page"
+            onClick={(event) => onNavigatePage(seg.pageId, event.metaKey || event.ctrlKey)}
+          >
+            {resolved.icon ? <span className="chat-mention__icon" aria-hidden="true">{resolved.icon}</span> : <FileText size={11} aria-hidden="true" />}
+            <span>{resolved.title}</span>
+          </button>
+        );
+      }
+      const user = msg.resolvedUsers[seg.userId];
+      return (
+        <span key={idx} className="chat-mention chat-mention--user">
+          @{user?.displayName || seg.fallbackName || "成员"}
+        </span>
+      );
+    });
+  }, [onNavigatePage]);
+
+  const effectiveChatMode = chatMode ?? controller.chatMode;
+
+  return (
+    <>
+      {open ? <button type="button" className="panel__scrim" aria-label="关闭聊天室" onClick={onClose} /> : null}
+      <aside
+        className={`panel page-chat ${open ? "is-shown" : ""}`}
+        aria-label={`页面讨论：${pageTitle}`}
+        aria-hidden={!open}
+      >
+        <div className="panel__head page-chat__head">
+          <MessageSquare size={15} className="page-chat__head-icon" aria-hidden="true" />
+          <h2>
+            讨论
+            {controller.totalCount > 0 ? <span className="page-chat__count">{controller.totalCount}</span> : null}
+          </h2>
+          <button
+            type="button"
+            className={`icon-btn ${searchOpen ? "is-active" : ""}`}
+            aria-label="搜索本页讨论"
+            title="搜索本页讨论"
+            onClick={() => {
+              setSearchOpen((v) => {
+                if (v) controller.setSearchQuery("");
+                return !v;
+              });
+            }}
+          >
+            <Search size={15} />
+          </button>
+          <button type="button" className="icon-btn" aria-label="关闭讨论" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        {searchOpen ? (
+          <div className="page-chat__search">
+            <Search size={13} aria-hidden="true" />
+            <input
+              type="search"
+              value={controller.searchQuery}
+              placeholder="搜索本页聊天记录…"
+              aria-label="搜索本页聊天记录"
+              autoFocus
+              onChange={(event) => controller.setSearchQuery(event.target.value)}
+            />
+            {controller.searchQuery ? (
+              <button type="button" className="icon-btn" aria-label="清空搜索" onClick={() => controller.setSearchQuery("")}>
+                <X size={13} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {controller.pinnedMessages.length > 0 && !controller.searchQuery ? (
+          <div className="page-chat__pinned">
+            <div className="page-chat__pinned-head">
+              <Pin size={12} aria-hidden="true" />
+              <span>置顶讨论 ({controller.pinnedMessages.length})</span>
+              {controller.pinnedMessages.length > 1 ? (
+                <button type="button" className="page-chat__link-btn" onClick={() => setPinnedExpanded((v) => !v)}>
+                  {pinnedExpanded ? "收起" : "展开全部"}
+                </button>
+              ) : null}
+            </div>
+            {(pinnedExpanded ? controller.pinnedMessages : controller.pinnedMessages.slice(0, 1)).map((pm) => (
+              <button
+                key={pm.id}
+                type="button"
+                className="page-chat__pinned-item"
+                onClick={() => scrollToMessage(pm.id)}
+              >
+                <strong>{pm.author.name}：</strong>
+                <span>{pm.plainText || (pm.attachments[0] ? `[附件] ${pm.attachments[0].name}` : "")}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <div ref={listRef} className="panel__body page-chat__list scroller">
+          {controller.hasMore && !controller.searchQuery ? (
+            <div className="page-chat__more">
+              <button type="button" className="btn page-chat__more-btn" disabled={controller.loadingMore} onClick={() => void controller.loadMore()}>
+                {controller.loadingMore ? "加载中…" : "加载更早的讨论"}
+              </button>
+            </div>
+          ) : null}
+
+          {controller.error ? (
+            <div className="page-chat__state page-chat__state--error">
+              <p>{controller.error}</p>
+              <button type="button" className="btn" onClick={() => void controller.reload()}>重试</button>
+            </div>
+          ) : controller.loading && controller.messages.length === 0 ? (
+            <div className="page-chat__state">加载讨论记录…</div>
+          ) : controller.messages.length === 0 ? (
+            <div className="page-chat__empty">
+              <MessageSquare size={26} strokeWidth={1.5} aria-hidden="true" />
+              <p>{controller.searchQuery ? `没有找到包含「${controller.searchQuery}」的讨论` : "还没有讨论记录"}</p>
+              <small>
+                {controller.searchQuery
+                  ? "换个关键词试试"
+                  : mode === "public" && effectiveChatMode === "open"
+                    ? "成为第一个围绕这页发表想法的人"
+                    : "可以在这里记备注、讨论方案，或用 [[ 提及关联页面"}
+              </small>
+            </div>
+          ) : (
+            controller.messages.map((msg) => {
+              const isHighlighted = highlightedId === msg.id;
+              const isEditing = editingId === msg.id;
+              return (
+                <article
+                  key={msg.id}
+                  data-chat-msg={msg.id}
+                  className={`chat-msg ${isHighlighted ? "is-highlighted" : ""} ${msg.pinned ? "is-pinned" : ""}`}
+                >
+                  <div className="chat-msg__avatar">
+                    <ProfileAvatar src={msg.author.avatarUrl ?? undefined} name={msg.author.name} size={26} />
+                  </div>
+                  <div className="chat-msg__main">
+                    <header className="chat-msg__meta">
+                      <span className="chat-msg__author">{msg.author.name}</span>
+                      {msg.author.isAgent ? <span className="chat-msg__badge chat-msg__badge--agent">Agent</span> : null}
+                      {msg.source === "public" ? <span className="chat-msg__badge chat-msg__badge--public">外部</span> : null}
+                      <time className="chat-msg__time" dateTime={msg.createdAt} title={new Date(msg.createdAt).toLocaleString()}>
+                        {formatChatTime(msg.createdAt)}
+                      </time>
+                      {msg.editedAt ? <span className="chat-msg__edited">已编辑</span> : null}
+                      {msg.pinned ? <Pin size={11} className="chat-msg__pin-mark" aria-label="已置顶" /> : null}
+                    </header>
+
+                    {msg.quoteBlockId && msg.quotePreview ? (
+                      <button
+                        type="button"
+                        className="chat-msg__quote"
+                        onClick={() => onLocateBlock?.(msg.quoteBlockId!)}
+                        title="点击定位到正文段落"
+                      >
+                        <Quote size={11} aria-hidden="true" />
+                        <span>{msg.quotePreview}</span>
+                      </button>
+                    ) : null}
+
+                    {msg.replyTo ? (
+                      <button
+                        type="button"
+                        className={`chat-msg__reply ${msg.replyTo.deleted ? "is-deleted" : ""}`}
+                        disabled={msg.replyTo.deleted}
+                        onClick={() => { if (!msg.replyTo?.deleted) scrollToMessage(msg.replyTo!.id); }}
+                      >
+                        <Reply size={11} aria-hidden="true" />
+                        {msg.replyTo.deleted
+                          ? <span>原消息已删除</span>
+                          : <span><strong>{msg.replyTo.authorName}</strong>：{msg.replyTo.excerpt}</span>}
+                      </button>
+                    ) : null}
+
+                    {isEditing ? (
+                      <div className="chat-msg__editor">
+                        <textarea
+                          value={editingDraft}
+                          rows={2}
+                          autoFocus
+                          aria-label="编辑消息"
+                          onChange={(event) => setEditingDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (imeComposing(event)) return;
+                            if (event.key === "Enter" && !event.shiftKey) {
+                              event.preventDefault();
+                              void saveEdit(msg.id);
+                            } else if (event.key === "Escape") {
+                              setEditingId(null);
+                            }
+                          }}
+                        />
+                        <div className="chat-msg__editor-actions">
+                          <button type="button" className="btn" onClick={() => setEditingId(null)}>取消</button>
+                          <button type="button" className="btn btn--primary" onClick={() => void saveEdit(msg.id)}>保存</button>
+                        </div>
+                      </div>
+                    ) : msg.body ? (
+                      <div className="chat-msg__body">{renderMessageBody(msg)}</div>
+                    ) : null}
+
+                    {msg.attachments.length > 0 ? (
+                      <div className="chat-msg__attachments">
+                        {msg.attachments.map((file) => {
+                          const url = resolveFileUrl(file);
+                          const isImage = file.type.startsWith("image/");
+                          return isImage ? (
+                            <button
+                              key={file.path}
+                              type="button"
+                              className="chat-msg__img-btn"
+                              onClick={() => setLightbox({ src: url, name: file.name })}
+                              title={`查看大图：${file.name}`}
+                            >
+                              <img src={url} alt={file.name} loading="lazy" />
+                            </button>
+                          ) : (
+                            <a
+                              key={file.path}
+                              href={url}
+                              download={file.name}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="chat-msg__file"
+                            >
+                              <Paperclip size={13} aria-hidden="true" />
+                              <span className="chat-msg__file-name">{file.name}</span>
+                              <span className="chat-msg__file-size">{formatBytes(file.size)}</span>
+                              <Download size={12} aria-hidden="true" />
+                            </a>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    {msg.reactions.length > 0 ? (
+                      <div className="chat-msg__reactions">
+                        {msg.reactions.map((r) => (
+                          <button
+                            key={r.emoji}
+                            type="button"
+                            className={`chat-reaction ${r.reacted ? "is-reacted" : ""}`}
+                            disabled={!controller.canPost}
+                            title={r.users.map((u) => u.name).join("、")}
+                            onClick={() => void controller.react(msg.id, r.emoji).catch((e) => setLocalError(errorMessage(e)))}
+                          >
+                            <span>{r.emoji}</span>
+                            <span className="chat-reaction__count">{r.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="chat-msg__actions" role="toolbar" aria-label="消息操作">
+                      {controller.canPost ? (
+                        <>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="添加表情回应"
+                            aria-label="添加表情回应"
+                            onClick={() => setReactPickerMsgId((curr) => (curr === msg.id ? null : msg.id))}
+                          >
+                            <Smile size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="回复"
+                            aria-label="回复"
+                            onClick={() => { setReplyTo(msg); textareaRef.current?.focus(); }}
+                          >
+                            <Reply size={13} />
+                          </button>
+                        </>
+                      ) : null}
+                      {msg.canPin ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={msg.pinned ? "取消置顶" : "置顶"}
+                          aria-label={msg.pinned ? "取消置顶" : "置顶"}
+                          onClick={() => void controller.togglePin(msg.id, !msg.pinned).catch((e) => setLocalError(errorMessage(e)))}
+                        >
+                          {msg.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                        </button>
+                      ) : null}
+                      {onInsertToPage && msg.plainText ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="插入页面正文末尾"
+                          aria-label="插入页面正文末尾"
+                          onClick={() => onInsertToPage(msg)}
+                        >
+                          <FilePlus2 size={13} />
+                        </button>
+                      ) : null}
+                      {msg.canEdit ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="编辑"
+                          aria-label="编辑"
+                          onClick={() => { setEditingId(msg.id); setEditingDraft(msg.body); }}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      ) : null}
+                      {msg.canDelete ? (
+                        <button
+                          type="button"
+                          className="icon-btn chat-msg__delete"
+                          title="删除"
+                          aria-label="删除"
+                          onClick={() => void controller.remove(msg.id).then(() => onToast?.("已删除消息", "info")).catch((e) => setLocalError(errorMessage(e)))}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {reactPickerMsgId === msg.id ? (
+                      <div className="chat-emoji-pop" role="group" aria-label="快捷表情回应">
+                        {CHAT_QUICK_EMOJIS.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              setReactPickerMsgId(null);
+                              void controller.react(msg.id, emoji).catch((e) => setLocalError(errorMessage(e)));
+                            }}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        <footer className="page-chat__foot">
+          {localError ? <div className="page-chat__error" role="alert">{localError}</div> : null}
+
+          {controller.canPost ? (
+            <div className="chat-composer">
+              {quote ? (
+                <div className="chat-composer__context">
+                  <Quote size={12} aria-hidden="true" />
+                  <span>引用段落：{quote.preview}</span>
+                  <button type="button" className="icon-btn" aria-label="取消引用" onClick={() => setQuote(null)}>
+                    <X size={12} />
+                  </button>
+                </div>
+              ) : null}
+
+              {replyTo ? (
+                <div className="chat-composer__context">
+                  <Reply size={12} aria-hidden="true" />
+                  <span>回复 {replyTo.author.name}：{replyTo.plainText.slice(0, 60) || "[附件]"}</span>
+                  <button type="button" className="icon-btn" aria-label="取消回复" onClick={() => setReplyTo(null)}>
+                    <X size={12} />
+                  </button>
+                </div>
+              ) : null}
+
+              {attachments.length > 0 ? (
+                <div className="chat-composer__files">
+                  {attachments.map((file) => (
+                    <span key={file.path} className="chat-composer__file-chip">
+                      <Paperclip size={11} aria-hidden="true" />
+                      <span>{file.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`移除 ${file.name}`}
+                        onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              {mentionPicker && mentionItemsCount > 0 ? (
+                <div className="chat-mention-picker scroller" role="listbox" aria-label={mentionPicker.kind === "page" ? "提及页面" : "提及成员"}>
+                  {mentionPicker.kind === "page"
+                    ? filteredPages.map((p, index) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="option"
+                        aria-selected={index === mentionIndex}
+                        className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertPageMention(p)}
+                      >
+                        <span className="chat-mention-picker__icon">{p.icon || "📄"}</span>
+                        <span className="chat-mention-picker__label">{p.title}</span>
+                        {p.crumb ? <span className="chat-mention-picker__sub">{p.crumb}</span> : null}
+                      </button>
+                    ))
+                    : filteredMembers.map((m, index) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="option"
+                        aria-selected={index === mentionIndex}
+                        className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertUserMention(m)}
+                      >
+                        <ProfileAvatar src={m.avatarUrl ?? undefined} name={m.displayName} size={18} />
+                        <span className="chat-mention-picker__label">{m.displayName}</span>
+                        <span className="chat-mention-picker__sub">@{m.handle}</span>
+                      </button>
+                    ))}
+                </div>
+              ) : null}
+
+              {emojiPickerOpen ? (
+                <div className="chat-emoji-grid" role="group" aria-label="选择表情">
+                  {CHAT_COMPOSER_EMOJIS.map((emoji) => (
+                    <button key={emoji} type="button" onClick={() => insertEmoji(emoji)}>{emoji}</button>
+                  ))}
+                </div>
+              ) : null}
+
+              <textarea
+                ref={textareaRef}
+                className="chat-composer__input"
+                rows={2}
+                value={draft}
+                placeholder={
+                  mode === "public"
+                    ? "发表讨论（Enter 发送，输入 [[ 提及公开页面）…"
+                    : controller.canMentionMembers
+                      ? "说点什么（Enter 发送，[[ 提及页面，@ 提及成员，可粘贴图片）…"
+                      : "说点什么（Enter 发送，[[ 提及页面）…"
+                }
+                aria-label="输入讨论消息"
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  updateMentionTrigger(event.target.value, event.target.selectionStart ?? event.target.value.length);
+                }}
+                onKeyDown={handleComposerKeyDown}
+                onPaste={handlePaste}
+              />
+
+              <div className="chat-composer__bar">
+                <div className="chat-composer__tools">
+                  <button
+                    type="button"
+                    className={`icon-btn ${emojiPickerOpen ? "is-active" : ""}`}
+                    title="插入表情"
+                    aria-label="插入表情"
+                    onClick={() => setEmojiPickerOpen((v) => !v)}
+                  >
+                    <Smile size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="提及页面 ([[)"
+                    aria-label="提及页面"
+                    onClick={() => {
+                      const ta = textareaRef.current;
+                      const pos = ta?.selectionStart ?? draft.length;
+                      const next = draft.slice(0, pos) + "[[" + draft.slice(pos);
+                      setDraft(next);
+                      setMentionPicker({ kind: "page", query: "", startIndex: pos });
+                      setMentionIndex(0);
+                      window.requestAnimationFrame(() => {
+                        ta?.focus();
+                        ta?.setSelectionRange(pos + 2, pos + 2);
+                      });
+                    }}
+                  >
+                    <FileText size={15} />
+                  </button>
+                  {controller.canMentionMembers && members.length > 0 ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="提及成员 (@)"
+                      aria-label="提及成员"
+                      onClick={() => {
+                        const ta = textareaRef.current;
+                        const pos = ta?.selectionStart ?? draft.length;
+                        const next = draft.slice(0, pos) + "@" + draft.slice(pos);
+                        setDraft(next);
+                        setMentionPicker({ kind: "user", query: "", startIndex: pos });
+                        setMentionIndex(0);
+                        window.requestAnimationFrame(() => {
+                          ta?.focus();
+                          ta?.setSelectionRange(pos + 1, pos + 1);
+                        });
+                      }}
+                    >
+                      <AtSign size={15} />
+                    </button>
+                  ) : null}
+                  {controller.canUpload && onUploadFile ? (
+                    <>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        hidden
+                        onChange={handleFileInputChange}
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="上传图片或文件"
+                        aria-label="上传图片或文件"
+                        disabled={uploading}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Paperclip size={15} />
+                      </button>
+                    </>
+                  ) : null}
+                  {uploading ? <span className="chat-composer__status">上传中…</span> : null}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--primary chat-composer__send"
+                  disabled={sending || uploading || (!draft.trim() && attachments.length === 0)}
+                  onClick={() => void submitMessage()}
+                >
+                  <SendHorizontal size={14} aria-hidden="true" />
+                  <span>{sending ? "发送中" : "发送"}</span>
+                </button>
+              </div>
+            </div>
+          ) : mode === "public" && effectiveChatMode === "open" && onRequestLogin ? (
+            <div className="page-chat__cta">
+              <p>登录或注册小黑笔记账号，即可直接参与本页讨论</p>
+              <button type="button" className="btn btn--primary" onClick={onRequestLogin}>
+                登录 / 注册参与讨论
+              </button>
+            </div>
+          ) : (
+            <div className="page-chat__readonly">
+              <Lock size={13} aria-hidden="true" />
+              <span>
+                {isTrashed
+                  ? "页面在回收站中，恢复后可继续讨论"
+                  : mode === "public"
+                    ? "此公开链接的聊天室仅开放查看"
+                    : "当前权限为仅查看，无法发送讨论"}
+              </span>
+            </div>
+          )}
+        </footer>
+      </aside>
+
+      {lightbox ? (
+        <div className="chat-lightbox" role="dialog" aria-label={lightbox.name} onClick={() => setLightbox(null)}>
+          <button type="button" className="icon-btn chat-lightbox__close" aria-label="关闭大图" onClick={() => setLightbox(null)}>
+            <X size={18} />
+          </button>
+          <img src={lightbox.src} alt={lightbox.name} onClick={(e) => e.stopPropagation()} />
+        </div>
+      ) : null}
+    </>
+  );
+}
