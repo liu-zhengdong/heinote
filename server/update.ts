@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync } from "node:fs";
 import { fail } from "./store.ts";
-import { readState, writeState, updateLogDir, cleanStaging, type UpdateState } from "./update-core.ts";
+import { readState, writeState, updateLogDir, cleanStaging, pruneOldVersions, prunePreUpdateBackups, type UpdateState } from "./update-core.ts";
 
 /** Options the server injects; tests override apiBase and spawnRunner. */
 export interface UpdateConfig {
@@ -95,6 +95,7 @@ const backupDatabase = async (dataDir: string): Promise<void> => {
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try { await backup(db, join(dir, `notes-pre-update-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`)); }
   finally { db.close(); }
+  prunePreUpdateBackups(dataDir);
 };
 
 const inContainer = (): boolean =>
@@ -165,7 +166,19 @@ export const updateStatus = (config: UpdateConfig): UpdateState => {
     && state.version?.replace(/^v/i, "") === config.version.replace(/^v/i, "")) {
     const applied: UpdateState = { ...state, status: "applied", step: "check", finishedAt: new Date().toISOString() };
     writeState(config.dataDir, applied);
+    pruneOldVersions(config.dataDir);
+    prunePreUpdateBackups(config.dataDir);
     return applied;
+  }
+  return state;
+};
+
+/** Finishes any pending container restart hand-off and reclaims stale update artifacts. */
+export const reconcileUpdateOnBoot = (config: UpdateConfig): UpdateState => {
+  const state = updateStatus(config);
+  if (state.status !== "running") {
+    pruneOldVersions(config.dataDir);
+    prunePreUpdateBackups(config.dataDir);
   }
   return state;
 };

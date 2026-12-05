@@ -199,9 +199,23 @@ export function attachCollaborationSocket(
     if (filter.scope && filter.userId && !filter.scope.startsWith("user:")) {
       presenceHub.removeUserFromSpace(filter.scope, filter.userId);
     }
+    const targetSpace = filter.scope && !filter.scope.startsWith("user:") ? filter.scope : undefined;
+    const notifySpaceChange = Boolean((targetSpace || filter.userId) && !filter.sessionHash && !filter.tokenId);
     for (const client of [...clients]) {
-      if (Object.keys(filter).length && !matchesFilter(client, filter)) continue;
-      refreshClient(client);
+      if (!Object.keys(filter).length || matchesFilter(client, filter)) {
+        refreshClient(client);
+      }
+      if (!notifySpaceChange) continue;
+      if (
+        (filter.userId && client.creds.userId === filter.userId)
+        || (targetSpace && (
+          client.spaces.has(targetSpace)
+          || [...client.subscriptions.values()].some((sub) => sub.scope === targetSpace)
+          || Boolean(store.one("SELECT 1 FROM members WHERE space_id=? AND user_id=?", targetSpace, client.creds.userId))
+        ))
+      ) {
+        send(client, targetSpace ? { type: "spaces_changed", spaceId: targetSpace } : { type: "spaces_changed" });
+      }
     }
   };
 

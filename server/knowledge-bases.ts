@@ -115,6 +115,7 @@ export function attachKnowledgeBases(app: Express, { store, actor }: { store: St
       store.savePage(spaceId, home, who, "创建了知识库首页");
       return summary(who, spaceId);
     });
+    store.collaboration.notifyPermissionChange({ scope: result.spaceId, userId: who.user.id });
     res.status(201).json(result);
   });
 
@@ -128,6 +129,7 @@ export function attachKnowledgeBases(app: Express, { store, actor }: { store: St
       store.db.prepare("UPDATE knowledge_bases SET description=?,sort=?,revision=revision+1 WHERE space_id=?").run(input.description ?? metadata.description, input.sort ?? metadata.sort, spaceId);
       return summary(who, spaceId);
     });
+    store.collaboration.notifyPermissionChange({ scope: spaceId });
     res.json(result);
   });
 

@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { startServer } from "../server/index.ts";
 import { newerVersion } from "../server/update.ts";
-import { readState, switchCurrent, versionsDir, writeState, type UpdateState } from "../server/update-core.ts";
+import { PRE_UPDATE_BACKUPS_KEPT, pruneOldVersions, prunePreUpdateBackups, readState, switchCurrent, updateLogDir, versionsDir, writeState, type UpdateState } from "../server/update-core.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // UC-32 acceptance uses real HTTP plus the real detached runner (test mode).
@@ -215,4 +215,77 @@ test("switchCurrent moves the link and keeps the previous version for rollback",
   }
   assert.ok(existsSync(join(versionsDir(directory), "v1")), "previous version kept");
   assert.ok(existsSync(join(versionsDir(directory), "v2")));
+});
+
+test("prunePreUpdateBackups retains only the newest backups and spares other files", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "heinote-prune-backups-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const logDir = updateLogDir(directory);
+  mkdirSync(logDir, { recursive: true });
+  const stamps = [
+    "2026-11-20T01-00-00-000Z",
+    "2026-11-21T01-00-00-000Z",
+    "2026-11-22T01-00-00-000Z",
+    "2026-11-23T01-00-00-000Z",
+    "2026-11-24T01-00-00-000Z",
+  ];
+  for (const s of stamps) writeFileSync(join(logDir, `notes-pre-update-${s}.sqlite`), s);
+  writeFileSync(join(logDir, "notes-pre-migration-9-2026-11-20T00-00-00-000Z.sqlite"), "mig");
+  writeFileSync(join(logDir, "update-v0.1.1-2026-11-20T00-00-00-000Z.log"), "log");
+
+  const removed = prunePreUpdateBackups(directory);
+  assert.equal(removed, stamps.length - PRE_UPDATE_BACKUPS_KEPT);
+  const remaining = readdirSync(logDir).filter((n) => n.startsWith("notes-pre-update-")).sort();
+  assert.deepEqual(remaining, stamps.slice(-PRE_UPDATE_BACKUPS_KEPT).map((s) => `notes-pre-update-${s}.sqlite`));
+  assert.ok(existsSync(join(logDir, "notes-pre-migration-9-2026-11-20T00-00-00-000Z.sqlite")));
+  assert.ok(existsSync(join(logDir, "update-v0.1.1-2026-11-20T00-00-00-000Z.log")));
+});
+
+test("pruneOldVersions spares running updates, active current, and staging dirs", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "heinote-prune-versions-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const tag of ["v0.1.1", "v0.1.2", "v0.1.3", ".stage-active"]) {
+    mkdirSync(join(versionsDir(directory), tag), { recursive: true });
+    writeFileSync(join(versionsDir(directory), tag, "package.json"), "{}");
+  }
+  switchCurrent(directory, "v0.1.3");
+  writeState(directory, { status: "running", step: "restart", version: "v0.1.3" });
+  assert.equal(pruneOldVersions(directory), 0, "must not delete versions while an update is running");
+  assert.ok(existsSync(join(versionsDir(directory), "v0.1.1")));
+  assert.ok(existsSync(join(versionsDir(directory), "v0.1.2")));
+
+  writeState(directory, { status: "applied", step: "check", version: "v0.1.3" });
+  assert.equal(pruneOldVersions(directory), 2);
+  assert.equal(existsSync(join(versionsDir(directory), "v0.1.1")), false);
+  assert.equal(existsSync(join(versionsDir(directory), "v0.1.2")), false);
+  assert.ok(existsSync(join(versionsDir(directory), "v0.1.3")), "active current version kept");
+  assert.ok(existsSync(join(versionsDir(directory), ".stage-active")), "hidden staging dir untouched");
+});
+
+test("server boot completes container restart hand-off and reclaims stale versions and backups", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "heinote-boot-reconcile-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const tag of ["v0.1.1", "v0.1.2", "v0.1.3"]) {
+    mkdirSync(join(versionsDir(directory), tag), { recursive: true });
+    writeFileSync(join(versionsDir(directory), tag, "package.json"), "{}");
+  }
+  switchCurrent(directory, "v0.1.3");
+  const logDir = updateLogDir(directory);
+  mkdirSync(logDir, { recursive: true });
+  for (let i = 1; i <= 5; i++) {
+    writeFileSync(join(logDir, `notes-pre-update-2026-11-2${i}T00-00-00-000Z.sqlite`), String(i));
+  }
+  writeState(directory, { status: "running", step: "restart", version: "v0.1.3", startedAt: "2026-11-25T00:00:00.000Z" });
+
+  const server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1", serveStatic: false, appVersion: "0.1.3" });
+  t.after(() => server.close());
+
+  const state = readState(directory);
+  assert.equal(state.status, "applied");
+  assert.equal(state.step, "check");
+  assert.ok(existsSync(join(versionsDir(directory), "v0.1.3")));
+  assert.equal(existsSync(join(versionsDir(directory), "v0.1.1")), false);
+  assert.equal(existsSync(join(versionsDir(directory), "v0.1.2")), false);
+  const backups = readdirSync(logDir).filter((n) => n.startsWith("notes-pre-update-")).sort();
+  assert.equal(backups.length, PRE_UPDATE_BACKUPS_KEPT);
 });

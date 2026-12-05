@@ -51,7 +51,7 @@ import { clearEmbedCookie, createEmbed } from "./embed.ts";
 import { writeExport } from "./export.ts";
 import { cancelImport, importActive, importCommitting, importJob, initializeImports, setImportUpdateListener, shutdownImports, startImport, toImportDto } from "./import.ts";
 import { migrateDatabase } from "./migrations/index.ts";
-import { applyUpdate, checkUpdate, updateStatus, type UpdateConfig } from "./update.ts";
+import { applyUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, type UpdateConfig } from "./update.ts";
 import { attachAdminBackupRoutes, Backups } from "./backups.ts";
 
 const derive = promisify(scrypt);
@@ -503,6 +503,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.post("/api/spaces", (req, res) => {
     const who = actor(req); const { name } = parse(z.object({ name: z.string().trim().min(1).max(200) }), req.body); const spaceId = id();
     store.transaction(() => { store.db.prepare("INSERT INTO spaces VALUES(?,?,?)").run(spaceId, name, who.user.id); store.db.prepare("INSERT INTO members VALUES(?,?,?)").run(spaceId, who.user.id, "owner"); });
+    store.collaboration.notifyPermissionChange({ scope: spaceId, userId: who.user.id });
     res.status(201).json({ spaceId, name });
   });
   app.get("/api/spaces/:id/roster", (req, res) => {
@@ -528,6 +529,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       store.db.prepare("INSERT INTO invitations VALUES(?,?,?,?,?,?,?)").run(id(), spaceId, userId, who.user.id, input.role, "pending", Date.now() + 7 * 86400000);
       return { created: true };
     });
+    if (result.created) store.collaboration.notifyPermissionChange({ scope: spaceId });
     res.json(result);
   });
   app.delete("/api/spaces/:id/invitations/:invitationId", (req, res) => {
@@ -541,19 +543,23 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       if (invitation.status !== "pending") fail(409, "邀请已处理，不能撤销。", "conflict");
       store.db.prepare("UPDATE invitations SET status='revoked' WHERE id=?").run(String(invitation.id));
     });
+    store.collaboration.notifyPermissionChange({ scope: spaceId });
     res.json({ ok: true });
   });
   app.get("/api/invitations", (req, res) => { const who = actor(req); res.json(store.all("SELECT i.*,s.name,u.display_name FROM invitations i JOIN spaces s ON i.space_id=s.id JOIN users u ON u.id=i.inviter_id WHERE i.user_id=? AND i.status='pending' AND i.expires>?", who.user.id, Date.now()).map((row) => ({ id: row.id, spaceId: row.space_id, spaceName: row.name, role: row.role, inviter: row.display_name, expiresAt: new Date(Number(row.expires)).toISOString() }))); });
   app.post("/api/invitations/:id", (req, res) => {
     const who = actor(req); const input = parse(z.object({ accept: z.boolean() }), req.body);
-    store.transaction(() => {
+    const spaceId = store.transaction(() => {
       const invitation = store.one("SELECT * FROM invitations WHERE id=? AND user_id=?", text(req.params.id), who.user.id);
       if (!invitation) fail(404, "邀请不存在。");
       if (invitation.status !== "pending" || Number(invitation.expires) < Date.now()) fail(409, "邀请已处理或过期。");
       if (input.accept && store.knowledgeBases.get(String(invitation.space_id))?.archived) fail(409, "知识库已归档，此邀请不能接受。", "conflict");
       if (input.accept) store.db.prepare("INSERT INTO members VALUES(?,?,?) ON CONFLICT DO NOTHING").run(String(invitation.space_id), who.user.id, String(invitation.role));
       store.db.prepare("UPDATE invitations SET status=? WHERE id=?").run(input.accept ? "accepted" : "declined", String(invitation.id));
-    }); res.json({ ok: true });
+      return String(invitation.space_id);
+    });
+    store.collaboration.notifyPermissionChange({ scope: spaceId, userId: who.user.id });
+    res.json({ ok: true });
   });
   const managedMember = (req: Request) => {
     const who = actor(req); const spaceId = text(req.params.id); const myRole = store.manage(who, spaceId);
@@ -1201,6 +1207,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     collaborationSocket?.notifyImportUpdate(targetScope, userId);
   });
   await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+  reconcileUpdateOnBoot(updateConfig);
   const address = server.address();
   const url = `http://${options.host && options.host !== "0.0.0.0" ? options.host : "127.0.0.1"}:${typeof address === "object" && address ? address.port : 3000}`;
   return { url, async close() { setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
