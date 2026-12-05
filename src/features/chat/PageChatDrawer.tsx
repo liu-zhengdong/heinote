@@ -28,8 +28,11 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import "../../styles/panel.css";
+import "./page-chat.css";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { useLayer } from "../../components/layer-stack";
+import { useMountTransition } from "../../hooks/useMountTransition";
 import { imeComposing } from "../../core/keyboard";
 import {
   CHAT_COMPOSER_EMOJIS,
@@ -41,7 +44,6 @@ import {
 import type { StoredFile } from "../../core/types";
 import { errorMessage } from "../account/api";
 import type { PageChatController } from "./usePageChat";
-import "./page-chat.css";
 
 export interface ChatPageCandidate {
   id: string;
@@ -489,14 +491,15 @@ export function PageChatDrawer({
   }, [onNavigatePage]);
 
   const effectiveChatMode = chatMode ?? controller.chatMode;
+  const { mounted, shown } = useMountTransition(open, 320);
+  if (!mounted) return null;
 
   return (
     <>
       {open ? <button type="button" className="panel__scrim" aria-label="关闭聊天室" onClick={onClose} /> : null}
       <aside
-        className={`panel page-chat ${open ? "is-shown" : ""}`}
+        className={`panel page-chat ${shown ? "is-shown" : ""}`}
         aria-label={`页面讨论：${pageTitle}`}
-        aria-hidden={!open}
       >
         <div className="panel__head page-chat__head">
           <MessageSquare size={15} className="page-chat__head-icon" aria-hidden="true" />
