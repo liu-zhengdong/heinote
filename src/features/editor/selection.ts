@@ -151,7 +151,11 @@ export function selectedBlockRanges(root: HTMLElement): BlockTextRange[] {
   const selection = window.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return [];
   const range = selection.getRangeAt(0);
-  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return [];
+  const surface = root.closest<HTMLElement>(".doc") ?? root;
+  if (!surface.contains(range.startContainer) || !surface.contains(range.endContainer)) return [];
+  const startEditable = editableFromNode(range.startContainer);
+  const endEditable = editableFromNode(range.endContainer);
+  const crossBlock = !(startEditable && startEditable === endEditable);
   const ranges: BlockTextRange[] = [];
   for (const editable of root.querySelectorAll<HTMLElement>(".block__editable")) {
     if (!ownedBy(root, editable)) continue;
@@ -170,7 +174,9 @@ export function selectedBlockRanges(root: HTMLElement): BlockTextRange[] {
     const end = editable.contains(range.endContainer)
       ? rangeToOffset(editable, range.endContainer, range.endOffset)
       : textLength(editable);
-    if (start !== end) ranges.push({ blockId, start: Math.min(start, end), end: Math.max(start, end) });
+    if (crossBlock || start !== end) {
+      ranges.push({ blockId, start: Math.min(start, end), end: Math.max(start, end) });
+    }
   }
   return ranges;
 }
@@ -272,6 +278,10 @@ export function caretPointNear(root: HTMLElement, x: number, y: number): DomCare
 
 /** Extends a DOM selection across independent editing hosts. */
 export function selectBetweenPoints(start: DomCaretPoint, end: DomCaretPoint): void {
+  const startEditable = editableFromNode(start.node);
+  if (startEditable && document.activeElement !== startEditable) {
+    startEditable.focus({ preventScroll: true });
+  }
   const selection = window.getSelection();
   if (!selection) return;
   selection.removeAllRanges();

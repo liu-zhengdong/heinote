@@ -263,14 +263,13 @@ export function FormatToolbar({
             <div className="format-bar__group">
               <button
                 type="button"
-                className="format-bar__turn"
+                className="icon-btn"
                 aria-label="引用到讨论"
                 title="引用选中内容到页面讨论"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={onQuoteInChat}
               >
-                <MessageSquareQuote size={14} aria-hidden="true" />
-                <span>引用</span>
+                <MessageSquareQuote size={15} aria-hidden="true" />
               </button>
             </div>
           ) : null}

@@ -460,7 +460,15 @@ export function DocumentEditor({
   /* A drag from a press in the page: across words from `start`, until it
      reaches a line with none, and from then on across whole lines, from
      `from` to the line it last reached (`blocks`). */
-  const pointerSelection = useRef<{ start: DomCaretPoint | null; from: string; crossed: boolean; blocks: string | null } | null>(null);
+  const pointerSelection = useRef<{
+    start: DomCaretPoint | null;
+    from: string;
+    crossed: boolean;
+    blocks: string | null;
+    inEditable: boolean;
+    originX: number;
+    originY: number;
+  } | null>(null);
   /* True from a press in the text until its release. The format toolbar waits
      for the release, as Notion's does — shown mid-drag it jumps about under the
      pointer and covers the very lines being selected. */
@@ -1257,27 +1265,42 @@ export function DocumentEditor({
 
   /* Native dragging cannot cross independent contenteditable roots. Preserve
      the browser's ordinary selection within one block, then bridge the range
-     ourselves as soon as the pointer enters another block. */
+     ourselves as soon as the pointer enters another block (or starts in a
+     heading margin / block gap and drags across text). */
   const beginPointerSelection = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     // Shift+click selects blocks (below), rather than starting a text drag.
     if (event.button !== 0 || event.shiftKey) return;
     const root = blocksRef.current;
     const target = event.target as Element | null;
-    const row = target?.closest<HTMLElement>("[data-block-id]");
+    if (!root || !target) return;
+    if (target.closest("button, a, input, textarea, select, .block__gutter, .block__check, .block__toggle, .block__code-bar, .stbl, .db-frame, .mount, .block__media")) {
+      return;
+    }
+    const row = target.closest<HTMLElement>("[data-block-id]");
     // A block shown in place has its own editor, and its own selection; a
     // press on selected blocks drags them, or is a click into one.
-    if (!root || !row || row.closest(".blocks") !== root || selectedSet.has(row.dataset.blockId ?? "")) return;
-    const editable = target?.closest(".block__editable");
+    if (row && (row.closest(".blocks") !== root || selectedSet.has(row.dataset.blockId ?? ""))) return;
+    const editable = target.closest(".block__editable");
     // A line with no words of its own — a divider — is selected whole, from
     // the first move onto another line. A page's row is moved by its name.
-    const whole = !editable && Boolean(target?.closest(".block__rule"));
-    if (!editable && !whole) return;
+    const whole = !editable && Boolean(target.closest(".block__rule"));
+    const start = editable
+      ? (caretPointFromViewport(root, event.clientX, event.clientY) ?? caretPointNear(root, event.clientX, event.clientY))
+      : (!whole ? caretPointNear(root, event.clientX, event.clientY) : null);
+    if (!start && !whole) return;
     pointerDown.current = true;
     // Block handles stay out of the way while text is being selected; shown,
     // the hovered block's handle chases the pointer down the page.
     root.classList.add("is-selecting");
-    const start = editable ? caretPointFromViewport(root, event.clientX, event.clientY) : null;
-    if (start || whole) pointerSelection.current = { start, from: start?.blockId ?? row.dataset.blockId ?? "", crossed: false, blocks: null };
+    pointerSelection.current = {
+      start,
+      from: start?.blockId ?? row?.dataset.blockId ?? "",
+      crossed: false,
+      blocks: null,
+      inEditable: Boolean(editable),
+      originX: event.clientX,
+      originY: event.clientY,
+    };
   }, [selectedSet]);
 
   useEffect(() => {
@@ -1294,6 +1317,9 @@ export function DocumentEditor({
       const root = blocksRef.current;
       if (!drag || !root) return;
       if (!(event.buttons & 1)) return;
+      if (!drag.inEditable && !drag.crossed && Math.hypot(event.clientX - drag.originX, event.clientY - drag.originY) < 4) {
+        return;
+      }
       /* Words can be selected only between lines of words. Over a line with
          none — a page's row, a divider — the selection becomes the lines
          themselves, as Notion's does, from the line the press began on. */
@@ -1312,7 +1338,7 @@ export function DocumentEditor({
       }
       const end = caretPointNear(root, event.clientX, event.clientY);
       if (!end) return;
-      if (!drag.crossed && end.blockId === drag.start.blockId) return;
+      if (drag.inEditable && !drag.crossed && end.blockId === drag.start.blockId) return;
       drag.crossed = true;
       event.preventDefault();
       selectBetweenPoints(drag.start, end);
@@ -1354,8 +1380,8 @@ export function DocumentEditor({
     const root = blocksRef.current;
     const ranges = root ? selectedBlockRanges(root) : [];
     if (ranges.length < 2) return null;
-    return deleteAcrossBlocks(tree, ranges, insert, (block: Block) => blockDefinition(block.kind).canHaveChildren);
-  }, [tree]);
+    return deleteAcrossBlocks(latestTree.current, ranges, insert, (block: Block) => blockDefinition(block.kind).canHaveChildren);
+  }, []);
 
   const runReplace = useCallback((transaction: EditorTransaction | null, options: { cut?: readonly string[] } = {}): boolean => {
     if (!transaction?.focus) return false;
@@ -1363,6 +1389,25 @@ export function DocumentEditor({
     execute(transaction, { id: transaction.focus.id, start: transaction.focus.offset, force: true }, options);
     return true;
   }, [execute]);
+
+  /* Safety net: if a cross-block text selection stands inside this editor while
+     focus is outside any `.block__editable` (e.g. `document.body` after a drag),
+     Backspace/Delete still deletes the entire highlighted text like Word. */
+  useEffect(() => {
+    if (readOnly || blockSelection) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || imeComposing(event)) return;
+      if (event.key !== "Backspace" && event.key !== "Delete") return;
+      const target = event.target as HTMLElement | null;
+      if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "") || target?.closest?.(".pop")) return;
+      const across = replaceSelection([]);
+      if (!across?.focus) return;
+      event.preventDefault();
+      runReplace(across);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [blockSelection, readOnly, replaceSelection, runReplace]);
 
   const onCutSelection = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
