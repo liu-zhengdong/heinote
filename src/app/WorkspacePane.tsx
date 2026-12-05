@@ -1,5 +1,5 @@
 import { Archive, Clock3, Eye, FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties, type DragEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { FullscreenExitPill } from "../components/FullscreenExitPill";
 import { isPurging, pageAncestry, shelvedRoot } from "../core/page-tree";
 import { pageName } from "../core/block-tree";
@@ -50,6 +50,7 @@ export function WorkspacePane({
   historyPreview,
   selectedImportJob,
   style,
+  chatPanel,
   onHistory,
   onSurfaceRef,
   onConfirmPermanentDelete,
@@ -65,6 +66,7 @@ export function WorkspacePane({
   historyPreview: NotePage | null;
   selectedImportJob: ImportJobDto | null;
   style?: CSSProperties;
+  chatPanel?: ReactNode;
   onHistory(): void;
   onSurfaceRef?(element: HTMLElement | null): void;
   onConfirmPermanentDelete(trashedAt: string): void;
@@ -180,17 +182,18 @@ export function WorkspacePane({
       ) : null}
 
       <div className="pane-island">
-        <TopBar
-          pageId={pageId}
-          paneId={paneId}
-          isFocusedPane={isFocused}
-          showSaveStatus={showSaveStatus}
-          splitActive={splitActive}
-          fullscreen={fullscreen}
-          onToggleFullscreen={onToggleFullscreen}
-          onHistory={onHistory}
-        />
-        <div className="app-workspace">
+        <div className="pane-island__body">
+          <TopBar
+            pageId={pageId}
+            paneId={paneId}
+            isFocusedPane={isFocused}
+            showSaveStatus={showSaveStatus}
+            splitActive={splitActive}
+            fullscreen={fullscreen}
+            onToggleFullscreen={onToggleFullscreen}
+            onHistory={onHistory}
+          />
+          <div className="app-workspace">
           {showGraph ? (
             <main
               ref={setSurfaceEl}
@@ -292,7 +295,9 @@ export function WorkspacePane({
               )}
             </main>
           )}
+          </div>
         </div>
+        {chatPanel}
       </div>
 
       {fullscreen && isAppPane && onToggleFullscreen ? (

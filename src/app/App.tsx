@@ -102,6 +102,17 @@ export function App() {
   useEffect(() => {
     if (chatOpen) setChatUsed(true);
   }, [chatOpen]);
+  const [canDockChatWidth, setCanDockChatWidth] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 860,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(min-width: 860px)");
+    const sync = () => setCanDockChatWidth(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const [historyPreview, setHistoryPreview] = useState<NotePage | null>(null);
   const [surfaceEl, setSurfaceEl] = useState<HTMLElement | null>(null);
   const mobile = useFold();
@@ -594,6 +605,16 @@ export function App() {
             historyPreview={historyPreview}
             selectedImportJob={selectedImportJob}
             style={{ flex: "1 1 0%" }}
+            chatPanel={chatUsed && selectedPageId && !mobile && canDockChatWidth ? (
+              <Suspense fallback={null}>
+                <WorkspaceChatHost
+                  pageId={selectedPageId}
+                  open={chatOpen}
+                  docked
+                  onClose={() => setChatOpen(false)}
+                />
+              </Suspense>
+            ) : undefined}
             onHistory={toggleHistoryPanel}
             onSurfaceRef={setSurfaceEl}
             onConfirmPermanentDelete={setDeleteTargetId}
@@ -628,7 +649,7 @@ export function App() {
           />
         </Suspense>
       ) : null}
-      {chatUsed && selectedPageId ? (
+      {chatUsed && selectedPageId && (mobile || splitVisible || !canDockChatWidth || inPersonalFeed) ? (
         <Suspense fallback={null}>
           <WorkspaceChatHost
             pageId={selectedPageId}

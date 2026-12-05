@@ -15,10 +15,12 @@ import { uploadChatAttachment, useWorkspacePageChat } from "./usePageChat";
 export function WorkspaceChatHost({
   pageId,
   open,
+  docked = false,
   onClose,
 }: {
   pageId: string;
   open: boolean;
+  docked?: boolean;
   onClose(): void;
 }) {
   const {
@@ -139,6 +141,7 @@ export function WorkspaceChatHost({
     <PageChatDrawer
       open={activeOpen}
       mode="workspace"
+      docked={docked}
       pageId={pageId}
       pageTitle={page ? (pageName(page) || "Untitled") : ""}
       controller={controller}

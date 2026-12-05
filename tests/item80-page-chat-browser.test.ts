@@ -75,37 +75,42 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   await page.goto(`${app.url}/?page=${encodeURIComponent(mainDoc.id)}`);
   await expect(page.getByRole("button", { name: "页面讨论", exact: true })).toBeVisible();
 
-  // Open chat drawer from topbar (without ever opening HistoryPanel)
+  // Open chat pane from topbar (without ever opening HistoryPanel): Option B docked inside .pane-island below TabBar
   await page.getByRole("button", { name: "页面讨论", exact: true }).click();
   const drawer = page.getByRole("complementary", { name: /页面讨论：路线图主页/ });
   await expect(drawer).toBeVisible();
-  // Wait for slide-in transition to settle at right edge
-  await expect.poll(async () => {
-    const b = await drawer.boundingBox();
-    return b ? Math.round(b.x + b.width) : 0;
-  }).toBeGreaterThanOrEqual(1278);
+  const tabbarBox = await page.locator(".tabbar").first().boundingBox();
+  const bodyBox = await page.locator(".pane-island__body").first().boundingBox();
   const drawerBox = await drawer.boundingBox();
+  expect(tabbarBox).not.toBeNull();
+  expect(bodyBox).not.toBeNull();
   expect(drawerBox).not.toBeNull();
-  expect(drawerBox!.y).toBeLessThanOrEqual(1);
-  expect(drawerBox!.height).toBeGreaterThanOrEqual(898);
-  expect(drawerBox!.width).toBeGreaterThanOrEqual(300);
-  expect(drawerBox!.width).toBeLessThanOrEqual(400);
+  // Docked cleanly below TabBar and to the right of page body (zero overlap on TabBar or document)
+  expect(drawerBox!.y).toBeGreaterThanOrEqual(tabbarBox!.y + tabbarBox!.height - 1);
+  expect(bodyBox!.x + bodyBox!.width).toBeLessThanOrEqual(drawerBox!.x + 1);
+  expect(drawerBox!.height).toBeGreaterThanOrEqual(840);
+  expect(drawerBox!.width).toBeGreaterThanOrEqual(280);
+  expect(drawerBox!.width).toBeLessThanOrEqual(380);
   const headBox = await drawer.locator(".page-chat__head").boundingBox();
   expect(headBox).not.toBeNull();
-  expect(headBox!.height).toBeLessThanOrEqual(52);
+  expect(headBox!.height).toBeLessThanOrEqual(48);
   const styles = await drawer.evaluate((el) => {
     const cs = getComputedStyle(el);
+    const head = el.querySelector(".page-chat__head");
+    const hcs = head ? getComputedStyle(head) : null;
     const comp = el.querySelector(".chat-composer");
     const ccs = comp ? getComputedStyle(comp) : null;
     return {
       position: cs.position,
       bg: cs.backgroundColor,
-      composerBorder: ccs?.borderTopColor ?? "",
+      headBorderBottom: hcs?.borderBottomWidth ?? "",
+      composerBg: ccs?.backgroundColor ?? "",
     };
   });
-  expect(styles.position).toBe("fixed");
+  expect(styles.position).toBe("relative");
   expect(styles.bg).not.toBe("rgba(0, 0, 0, 0)");
-  expect(styles.composerBorder).not.toBe("rgba(0, 0, 0, 0)");
+  expect(styles.headBorderBottom).toBe("0px");
+  expect(styles.composerBg).not.toBe("rgba(0, 0, 0, 0)");
 
   // Verify adaptive composer: compact single-line capsule when empty, full-width multi-line when long
   const input = drawer.getByLabel("输入讨论消息", { exact: true });
@@ -258,13 +263,16 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
 
     const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：路线图主页/ });
     await expect(pubDrawer).toBeVisible();
-    await expect.poll(async () => {
-      const b = await pubDrawer.boundingBox();
-      return b ? Math.round(b.x + b.width) : 0;
-    }).toBeGreaterThanOrEqual(1278);
+    const pubHeadBox = await guestPage.locator(".public-reader__head").boundingBox();
+    const pubSurfaceBox = await guestPage.locator(".public-reader__surface").boundingBox();
     const pubBox = await pubDrawer.boundingBox();
-    expect(pubBox!.y).toBeLessThanOrEqual(1);
-    expect(pubBox!.height).toBeGreaterThanOrEqual(898);
+    expect(pubHeadBox).not.toBeNull();
+    expect(pubSurfaceBox).not.toBeNull();
+    expect(pubBox).not.toBeNull();
+    // Docked cleanly below public header and to the right of article surface
+    expect(pubBox!.y).toBeGreaterThanOrEqual(pubHeadBox!.y + pubHeadBox!.height - 1);
+    expect(pubSurfaceBox!.x + pubSurfaceBox!.width).toBeLessThanOrEqual(pubBox!.x + 1);
+    expect(pubBox!.height).toBeGreaterThanOrEqual(840);
     // Public child page mention is visible, private secret doc title is redacted
     await expect(pubDrawer).toContainText("公开里程碑");
     await expect(pubDrawer).toContainText("未公开页面");
