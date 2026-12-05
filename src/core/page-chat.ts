@@ -1,4 +1,6 @@
-import type { NotePage, StoredFile } from "./types";
+import { blocksInOrder } from "./block-tree";
+import { inlinePlainText } from "./inline-content";
+import type { BlockKind, NotePage, StoredFile } from "./types";
 
 export type ChatMode = "open" | "readonly" | "hidden";
 
@@ -223,6 +225,39 @@ export function redactPrivatePagesInBody(body: string, allowedPageIds: ReadonlyS
 
 export function normalizeChatMode(raw: unknown): ChatMode {
   return raw === "readonly" || raw === "hidden" ? raw : "open";
+}
+
+export interface ChatBlockCandidate {
+  id: string;
+  kind: BlockKind;
+  preview: string;
+}
+
+const SKIP_QUOTE_KINDS = new Set<BlockKind>(["divider", "page", "embed"]);
+
+/** Extracts non-empty quotable paragraphs of a document page in reading order. */
+export function extractQuotableBlocks(page: NotePage | null | undefined): ChatBlockCandidate[] {
+  if (!page || !page.block_tree) return [];
+  const out: ChatBlockCandidate[] = [];
+  for (const block of blocksInOrder(page.block_tree)) {
+    if (SKIP_QUOTE_KINDS.has(block.kind)) continue;
+    let text = inlinePlainText(block.content).replace(/\s+/g, " ").trim();
+    if (!text && block.kind === "table" && block.table?.rows) {
+      text = Object.values(block.table.rows)
+        .sort((a, b) => a.order - b.order)
+        .flatMap((row) => Object.values(row.cells).map((cell) => inlinePlainText(cell).trim()))
+        .filter(Boolean)
+        .slice(0, 4)
+        .join(" · ");
+    }
+    if (!text) continue;
+    out.push({
+      id: block.id,
+      kind: block.kind,
+      preview: text.slice(0, 140),
+    });
+  }
+  return out;
 }
 
 /** Build a structured clipboard snippet carrying page/message IDs, deep link,

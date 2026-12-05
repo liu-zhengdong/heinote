@@ -1,4 +1,4 @@
-import { Baseline, Link2, Sigma } from "lucide-react";
+import { Baseline, Link2, MessageSquareQuote, Sigma } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "../../components/Popover";
 import { imeComposing } from "../../core/keyboard";
@@ -97,6 +97,7 @@ export function FormatToolbar({
   onColor,
   onLinkPage,
   onCreateEquation,
+  onQuoteInChat,
   onClose,
   onReturn,
 }: {
@@ -109,6 +110,7 @@ export function FormatToolbar({
   onColor(color: ContentColor | undefined): void;
   onLinkPage?(item: MentionItem): void;
   onCreateEquation?(): void;
+  onQuoteInChat?(): void;
   onClose(): void;
   /** Puts the caret back on the words the toolbar was opened for — after
    *  a dialog (Link, Link to page), which took focus, is left with Escape. */
@@ -255,6 +257,21 @@ export function FormatToolbar({
                   <Sigma size={15} />
                 </button>
               ) : null}
+            </div>
+          ) : null}
+          {onQuoteInChat ? (
+            <div className="format-bar__group">
+              <button
+                type="button"
+                className="format-bar__turn"
+                aria-label="引用到讨论"
+                title="引用选中内容到页面讨论"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onQuoteInChat}
+              >
+                <MessageSquareQuote size={14} aria-hidden="true" />
+                <span>引用</span>
+              </button>
             </div>
           ) : null}
         </div>

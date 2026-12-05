@@ -5,7 +5,8 @@ import { usePage, useWorkspaceState } from "../../app/workspace-store";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { inTrash, isPurging, pageAncestry } from "../../core/page-tree";
-import { supportsPageChat, type ChatMessageDto } from "../../core/page-chat";
+import { extractQuotableBlocks, supportsPageChat, type ChatMessageDto } from "../../core/page-chat";
+import { useFold } from "../../hooks/useFold";
 import type { StoredFile } from "../../core/types";
 import { LAND_EVENT, requestLanding } from "../editor/landing";
 import { PageChatDrawer, type ChatMemberCandidate, type ChatPageCandidate } from "./PageChatDrawer";
@@ -31,9 +32,14 @@ export function WorkspaceChatHost({
   } = useWorkspace();
   const { chatTarget, clearChatTarget, toast } = useUi();
 
+  const mobile = useFold();
   const page = usePage(pageId);
   const supported = Boolean(page && supportsPageChat(page.kind));
   const activeOpen = open && supported;
+  const pageBlocks = useMemo(
+    () => (activeOpen ? extractQuotableBlocks(page) : []),
+    [activeOpen, page],
+  );
 
   const isTrashed = useWorkspaceState((state) => (
     !pageId || isPurging(state.pages, pageId)
@@ -91,10 +97,11 @@ export function WorkspaceChatHost({
     else selectPage(targetId);
   }, [openInNewTab, selectPage]);
 
-  const handleLocateBlock = useCallback((blockId: string) => {
-    requestLanding(pageId, blockId);
+  const handleLocateBlock = useCallback((blockId: string, quotePreview?: string) => {
+    requestLanding(pageId, blockId, quotePreview);
     window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
-  }, [pageId]);
+    if (mobile) onClose();
+  }, [mobile, onClose, pageId]);
 
   const editableDoc = Boolean(page && page.kind === "document" && !isTrashed && canEdit(page.id));
   const handleInsertToPage = useCallback((message: ChatMessageDto) => {
@@ -137,6 +144,7 @@ export function WorkspaceChatHost({
       controller={controller}
       pages={pageCandidates}
       members={members}
+      pageBlocks={pageBlocks}
       targetMessageId={targetMessageId}
       initialQuote={initialQuote}
       onClearTarget={clearChatTarget}

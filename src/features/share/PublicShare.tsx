@@ -48,8 +48,8 @@ import {
 import { PublicSearch, type PublicSearchSelection } from "./PublicSearch";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
 import { ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
-import { normalizeChatMode, supportsPageChat } from "../../core/page-chat";
-import { PageChatDrawer, type ChatPageCandidate } from "../chat/PageChatDrawer";
+import { extractQuotableBlocks, normalizeChatMode, supportsPageChat } from "../../core/page-chat";
+import { PageChatDrawer, type ChatPageCandidate, type ChatQuoteDraft } from "../chat/PageChatDrawer";
 import { usePublicPageChat } from "../chat/usePageChat";
 import "./public-reader.css";
 
@@ -127,6 +127,7 @@ function PublicShareShell({
   chatOpen,
   chatCount,
   onToggleChat,
+  onQuoteInChat,
 }: {
   token: string;
   document: PublicDocument;
@@ -151,6 +152,7 @@ function PublicShareShell({
   chatOpen: boolean;
   chatCount: number;
   onToggleChat(): void;
+  onQuoteInChat?(quote: ChatQuoteDraft): void;
 }) {
   const { peekPageId } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
@@ -434,6 +436,7 @@ function PublicShareShell({
                 page={active}
                 readOnly
                 properties={isDatabaseRow ? <PageProperties page={active} /> : undefined}
+                onQuoteInChat={onQuoteInChat}
               />
             </div>
           )}
@@ -494,6 +497,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [joinPurpose, setJoinPurpose] = useState<"join" | "chat">("join");
   const [chatOpen, setChatOpen] = useState(() => Boolean(selectedChatMessage()));
   const [chatTargetMsgId, setChatTargetMsgId] = useState<string | null>(selectedChatMessage);
+  const [chatInitialQuote, setChatInitialQuote] = useState<ChatQuoteDraft | null>(null);
   const [viewerVersion, setViewerVersion] = useState(0);
   const [autoJoinPending, setAutoJoinPending] = useState(false);
   const [autoJoinError, setAutoJoinError] = useState("");
@@ -700,6 +704,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       .map((p) => ({ id: p.id, title: titleOf(p), icon: p.icon || "" })),
     [document?.pages],
   );
+  const publicPageBlocks = useMemo(
+    () => (chatOpen ? extractQuotableBlocks(active) : []),
+    [active, chatOpen],
+  );
   const activeChatCount = chatOpen && !publicChat.loading
     ? publicChat.totalCount
     : (document?.share.chatCounts?.[active?.id ?? ""] ?? 0);
@@ -751,6 +759,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         chatOpen={chatOpen}
         chatCount={activeChatCount}
         onToggleChat={() => setChatOpen((v) => !v)}
+        onQuoteInChat={chatVisible && publicChatMode === "open" ? (quote) => {
+          setChatInitialQuote(quote);
+          setChatOpen(true);
+        } : undefined}
       />
       {chatVisible ? (
         <PageChatDrawer
@@ -762,13 +774,16 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
           publicShareUrl={`/s/${encodeURIComponent(token)}#page=${encodeURIComponent(active.id)}`}
           controller={publicChat}
           pages={publicPageCandidates}
+          pageBlocks={publicPageBlocks}
           targetMessageId={chatTargetMsgId}
+          initialQuote={chatInitialQuote}
           onClearTarget={() => setChatTargetMsgId(null)}
-          onClose={() => setChatOpen(false)}
+          onClose={() => { setChatOpen(false); setChatInitialQuote(null); }}
           onNavigatePage={(targetId) => navigateToPage(targetId)}
-          onLocateBlock={(blockId) => {
-            requestLanding(active.id, blockId);
+          onLocateBlock={(blockId, quotePreview) => {
+            requestLanding(active.id, blockId, quotePreview);
             window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+            if (mobile) setChatOpen(false);
           }}
           resolveFileUrl={(file) => fileHref(file, token)}
           onRequestLogin={() => { setAutoJoinError(""); setJoinPurpose("chat"); setJoinOpen(true); }}
