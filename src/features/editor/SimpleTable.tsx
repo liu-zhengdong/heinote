@@ -986,7 +986,7 @@ export const SimpleTable = memo(function SimpleTable({
 
     const updateLayout = () => {
       updateScrollFade();
-      const nextScrollW = scrollEl.clientWidth;
+      const nextScrollW = Math.round(stblEl.clientWidth);
       if (nextScrollW > 0) setScrollClientWidth((prev) => (prev === nextScrollW ? prev : nextScrollW));
 
       const docEl = stblEl.closest<HTMLElement>(".doc");

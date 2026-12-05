@@ -279,6 +279,7 @@
 
 .db__table-wrap {
   overflow-x: auto;
+  padding-bottom: 4px;
   mask-image: linear-gradient(to left, transparent, #000 var(--table-fade));
   transition: --name-edge 150ms var(--e-out);
 }

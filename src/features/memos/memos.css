@@ -585,6 +585,7 @@
 .memo-table-wrap {
   overflow-x: auto;
   margin: 4px 0;
+  padding-bottom: 4px;
 }
 
 .memo-table {
