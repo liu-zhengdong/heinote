@@ -1,4 +1,4 @@
-import { AppWindow, ArrowUpRight, ImageIcon, Link2, ListTodo, MoreHorizontal, RefreshCw, Smile, X } from "lucide-react";
+import { AppWindow, ArrowUpRight, ImageIcon, Link2, ListTodo, MessageSquareQuote, MoreHorizontal, RefreshCw, Smile, X } from "lucide-react";
 import "./editor.css";
 import "./picker.css";
 import {
@@ -38,6 +38,7 @@ import { useUi } from "../../app/ui-context";
 import { useFold } from "../../hooks/useFold";
 import { createId } from "../../core/ids";
 import { copyText } from "../../core/clipboard";
+import { supportsPageChat } from "../../core/page-chat";
 import { pageTitleContent, titleFields } from "../../core/title";
 import { stopTextHistory } from "../../collaboration/client";
 import { transformSelection } from "../../collaboration/ot/page";
@@ -306,6 +307,7 @@ export function DocumentEditor({
   embed,
   standalone,
   surfaceContainer = "main",
+  onQuoteInChat,
 }: {
   page: NotePage;
   readOnly?: boolean;
@@ -326,6 +328,8 @@ export function DocumentEditor({
    *  without chrome, title fields, or workspace OT side effects. */
   standalone?: StandaloneEditorOptions;
   surfaceContainer?: "main" | "peek";
+  /** Optional hook for read-only/public surfaces to quote a selected paragraph into chat. */
+  onQuoteInChat?(quote: { blockId: string; preview: string }): void;
 }) {
   const {
     annotateHistory,
@@ -2144,6 +2148,59 @@ export function DocumentEditor({
     return () => window.removeEventListener(LAND_EVENT, land);
   }, [composite.rows, embed, page.id, tree]);
 
+  const canQuoteChat = Boolean(!standalone && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
+  const [readOnlyQuote, setReadOnlyQuote] = useState<{ blockId: string; preview: string; anchor: AnchorRect } | null>(null);
+
+  useEffect(() => {
+    if (!readOnly || !canQuoteChat) {
+      setReadOnlyQuote(null);
+      return;
+    }
+    const syncSelection = () => {
+      const root = blocksRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setReadOnlyQuote(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startEl = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+      const endEl = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+      if (!startEl || !endEl || !root.contains(startEl) || !root.contains(endEl)) {
+        setReadOnlyQuote(null);
+        return;
+      }
+      const blockEl = startEl.closest<HTMLElement>("[data-block-id]");
+      const blockId = blockEl?.dataset.blockId;
+      const preview = sel.toString().replace(/\s+/g, " ").trim().slice(0, 140);
+      if (!blockId || !preview) {
+        setReadOnlyQuote(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setReadOnlyQuote(null);
+        return;
+      }
+      setReadOnlyQuote({
+        blockId,
+        preview,
+        anchor: { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right, width: rect.width, height: rect.height },
+      });
+    };
+    const onMouseUp = () => window.requestAnimationFrame(syncSelection);
+    const onSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) setReadOnlyQuote(null);
+    };
+    document.addEventListener("mouseup", onMouseUp);
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      document.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [canQuoteChat, readOnly]);
+
   /* Undo and redo close the menus opened on the text as it was: a slash menu
      left open over text that undo took away would strip the wrong letters. */
   useEffect(() => {
@@ -3455,9 +3512,60 @@ export function DocumentEditor({
               });
             });
           } : undefined}
+          onQuoteInChat={canQuoteChat ? () => {
+            const currentTree = latestTree.current;
+            const selected = (format.text ?? "").replace(/\s+/g, " ").trim()
+              || format.ranges
+                .map((r) => {
+                  const blk = currentTree.by_id[r.blockId];
+                  return blk ? inlinePlainText(sliceInlineContent(blk.content, r.start, r.end)) : "";
+                })
+                .join(" ")
+                .replace(/\s+/g, " ")
+                .trim();
+            const fallbackBlock = currentTree.by_id[format.blockId];
+            const preview = (selected || (fallbackBlock ? inlinePlainText(fallbackBlock.content).trim() : "") || "正文段落").slice(0, 140);
+            setFormat(null);
+            if (onQuoteInChat) onQuoteInChat({ blockId: format.blockId, preview });
+            else openChat({ pageId: page.id, quoteBlockId: format.blockId, quotePreview: preview });
+          } : undefined}
           onClose={() => setFormat(null)}
           onReturn={() => selectRanges(blocksRef.current, format.ranges)}
         />
+      ) : null}
+
+      {readOnlyQuote && readOnly && canQuoteChat ? (
+        <Popover
+          open
+          anchor={readOnlyQuote.anchor}
+          placement="top-start"
+          gap={8}
+          role="toolbar"
+          label="引用到讨论"
+          onDismiss={() => setReadOnlyQuote(null)}
+        >
+          <div className="format-bar">
+            <div className="format-bar__group">
+              <button
+                type="button"
+                className="format-bar__turn"
+                aria-label="引用到讨论"
+                title="引用选中内容到页面讨论"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const quote = { blockId: readOnlyQuote.blockId, preview: readOnlyQuote.preview };
+                  setReadOnlyQuote(null);
+                  window.getSelection()?.removeAllRanges();
+                  if (onQuoteInChat) onQuoteInChat(quote);
+                  else openChat({ pageId: page.id, quoteBlockId: quote.blockId, quotePreview: quote.preview });
+                }}
+              >
+                <MessageSquareQuote size={14} aria-hidden="true" />
+                <span>引用到讨论</span>
+              </button>
+            </div>
+          </div>
+        </Popover>
       ) : null}
 
       {equationEdit && !readOnly ? (

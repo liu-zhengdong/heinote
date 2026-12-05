@@ -147,6 +147,13 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   await expect(pendingFiles).toHaveCount(0);
   await expect(composer).not.toHaveClass(/is-expanded/);
 
+  // Quote a paragraph directly from inside the chat drawer, send it, then click the quote to locate & flash the block
+  await drawer.getByRole("button", { name: "引用本页段落", exact: true }).click();
+  const quotePicker = drawer.getByRole("dialog", { name: "选择要引用的段落", exact: true });
+  await expect(quotePicker).toBeVisible();
+  await quotePicker.getByRole("button", { name: /这是公开路线图正文段落/ }).click();
+  await expect(drawer.locator(".chat-composer__context")).toContainText("这是公开路线图正文段落");
+
   // Type message with unified @ page mention picker (and verify email addresses don't trigger picker)
   await input.click();
   await input.pressSequentially("联系 dev@example.com 并先看 @公开");
@@ -159,12 +166,17 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   await picker.getByRole("option", { name: /绝密内部财务/ }).click();
   await input.press("Enter");
 
-  // Message appears with clickable page mention pills and NO edit button
+  // Message appears with clickable page mention pills, paragraph quote, and NO edit button
   const firstMsg = drawer.locator("article.chat-msg").first();
   await expect(firstMsg).toBeVisible();
   await expect(firstMsg).toContainText("公开里程碑");
   await expect(firstMsg).toContainText("绝密内部财务");
+  await expect(firstMsg.locator(".chat-msg__quote")).toContainText("这是公开路线图正文段落");
   await expect(firstMsg.getByRole("button", { name: "编辑", exact: true })).toHaveCount(0);
+
+  // Clicking the quoted snippet scrolls to & flashes the exact block in the page editor
+  await firstMsg.locator(".chat-msg__quote").click();
+  await expect(page.locator(".block.is-flash")).toBeVisible();
 
   // Right-click message -> copy Agent reference -> clipboard contains page_id, msg_id & deep link
   const firstMsgId = await firstMsg.getAttribute("data-chat-msg");
@@ -199,6 +211,31 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   const deepDrawer = page.getByRole("complementary", { name: /页面讨论：路线图主页/ });
   await expect(deepDrawer).toBeVisible();
   await expect(deepDrawer.locator(`article.chat-msg[data-chat-msg="${firstMsgId}"]`)).toBeVisible();
+
+  // Selecting text in the document -> floating FormatToolbar "引用到讨论" opens chat with exact selected text
+  await deepDrawer.getByRole("button", { name: "关闭讨论", exact: true }).click();
+  await expect(deepDrawer).toBeHidden();
+  const bodyEditable = page.locator(".block .block__editable").first();
+  await bodyEditable.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const textNode = walker.nextNode();
+    if (!textNode || !textNode.textContent) return;
+    const idx = textNode.textContent.indexOf("公开路线图");
+    if (idx < 0) return;
+    const range = document.createRange();
+    range.setStart(textNode, idx);
+    range.setEnd(textNode, idx + 5);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  await bodyEditable.dispatchEvent("mouseup");
+  const formatBar = page.getByRole("toolbar", { name: "Text formatting", exact: true });
+  await expect(formatBar).toBeVisible();
+  await formatBar.getByRole("button", { name: "引用到讨论", exact: true }).click();
+  await expect(deepDrawer).toBeVisible();
+  await expect(deepDrawer.locator(".chat-composer__context")).toContainText("公开路线图");
 
   // Create public share link (default chatMode='open')
   const shareRes = await page.request.post(`${app.url}/api/shares`, {

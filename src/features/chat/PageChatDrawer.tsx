@@ -49,6 +49,7 @@ import {
   CHAT_QUICK_EMOJIS,
   formatChatAgentReference,
   parseChatBodySegments,
+  type ChatBlockCandidate,
   type ChatMessageDto,
   type ChatMode,
 } from "../../core/page-chat";
@@ -172,6 +173,7 @@ export function PageChatDrawer({
   controller,
   pages,
   members = [],
+  pageBlocks = [],
   targetMessageId,
   initialQuote,
   onClearTarget,
@@ -194,12 +196,13 @@ export function PageChatDrawer({
   controller: PageChatController;
   pages: ChatPageCandidate[];
   members?: ChatMemberCandidate[];
+  pageBlocks?: ChatBlockCandidate[];
   targetMessageId?: string | null;
   initialQuote?: ChatQuoteDraft | null;
   onClearTarget?: () => void;
   onClose(): void;
   onNavigatePage(pageId: string, newTab?: boolean): void;
-  onLocateBlock?(blockId: string): void;
+  onLocateBlock?(blockId: string, quotePreview?: string): void;
   onInsertToPage?(message: ChatMessageDto): void;
   onUploadFile?(file: File): Promise<StoredFile>;
   resolveFileUrl(file: StoredFile): string;
@@ -218,6 +221,8 @@ export function PageChatDrawer({
   const [searchOpen, setSearchOpen] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [quotePickerOpen, setQuotePickerOpen] = useState(false);
+  const [quoteFilter, setQuoteFilter] = useState("");
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
   const [mentionPicker, setMentionPicker] = useState<{ query: string; startIndex: number } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -254,14 +259,15 @@ export function PageChatDrawer({
     const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     const width = measureTextWidth(draft, font);
     // Reserve space for inline icons + circular send button + horizontal padding in single-line mode
-    const reserved = (controller.canUpload && onUploadFile ? 146 : 118);
-    const singleLineBudget = Math.max(100, box.clientWidth - reserved);
+    const toolCount = 2 + (pageBlocks.length > 0 ? 1 : 0) + (controller.canUpload && onUploadFile ? 1 : 0);
+    const reserved = 64 + toolCount * 28;
+    const singleLineBudget = Math.max(92, box.clientWidth - reserved);
     if (!composerExpanded && width > singleLineBudget) {
       setComposerExpanded(true);
     } else if (composerExpanded && width < singleLineBudget - 24) {
       setComposerExpanded(false);
     }
-  }, [composerExpanded, controller.canUpload, draft, hasComposerContext, onUploadFile, open]);
+  }, [composerExpanded, controller.canUpload, draft, hasComposerContext, onUploadFile, open, pageBlocks.length]);
 
   // Auto-grow textarea height smoothly up to max-height.
   useLayoutEffect(() => {
@@ -276,6 +282,7 @@ export function PageChatDrawer({
     if (lightbox) { setLightbox(null); return; }
     if (contextMenu) { setContextMenu(null); return; }
     if (mentionPicker) { setMentionPicker(null); return; }
+    if (quotePickerOpen) { setQuotePickerOpen(false); return; }
     if (emojiPickerOpen) { setEmojiPickerOpen(false); return; }
     if (reactPickerMsgId) { setReactPickerMsgId(null); return; }
     onClose();
@@ -338,12 +345,20 @@ export function PageChatDrawer({
   useEffect(() => {
     if (!open) {
       setEmojiPickerOpen(false);
+      setQuotePickerOpen(false);
+      setQuoteFilter("");
       setMentionPicker(null);
       setReactPickerMsgId(null);
       setContextMenu(null);
       setLocalError("");
     }
   }, [open]);
+
+  const filteredBlocks = useMemo(() => {
+    if (!quotePickerOpen || pageBlocks.length === 0) return [];
+    const q = quoteFilter.trim().toLowerCase();
+    return pageBlocks.filter((b) => !q || b.preview.toLowerCase().includes(q)).slice(0, 30);
+  }, [pageBlocks, quoteFilter, quotePickerOpen]);
 
   const filteredMembers = useMemo(() => {
     if (!mentionPicker || !controller.canMentionMembers || members.length === 0) return [];
@@ -766,8 +781,8 @@ export function PageChatDrawer({
                       <button
                         type="button"
                         className="chat-msg__quote"
-                        onClick={() => onLocateBlock?.(msg.quoteBlockId!)}
-                        title="点击定位到正文段落"
+                        onClick={() => onLocateBlock?.(msg.quoteBlockId!, msg.quotePreview ?? undefined)}
+                        title="点击定位并高亮原文段落"
                       >
                         <Quote size={11} aria-hidden="true" />
                         <span>{msg.quotePreview}</span>
@@ -1070,6 +1085,51 @@ export function PageChatDrawer({
                 </div>
               ) : null}
 
+              {quotePickerOpen && pageBlocks.length > 0 ? (
+                <div className="chat-quote-picker" role="dialog" aria-label="选择要引用的段落">
+                  <div className="chat-quote-picker__head">
+                    <Search size={12} aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={quoteFilter}
+                      placeholder="筛选本页段落…"
+                      aria-label="筛选本页段落"
+                      autoFocus
+                      onChange={(e) => setQuoteFilter(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setQuotePickerOpen(false);
+                          textareaRef.current?.focus();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="chat-quote-picker__list scroller">
+                    {filteredBlocks.length === 0 ? (
+                      <div className="chat-quote-picker__empty">没有匹配的段落</div>
+                    ) : (
+                      filteredBlocks.map((blk) => (
+                        <button
+                          key={blk.id}
+                          type="button"
+                          className="chat-quote-picker__item"
+                          onClick={() => {
+                            setQuote({ blockId: blk.id, preview: blk.preview });
+                            setQuotePickerOpen(false);
+                            setQuoteFilter("");
+                            window.requestAnimationFrame(() => textareaRef.current?.focus());
+                          }}
+                        >
+                          <Quote size={11} className="chat-quote-picker__icon" aria-hidden="true" />
+                          <span className="chat-quote-picker__text">{blk.preview}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
               <div className="chat-composer__row">
                 <textarea
                   ref={textareaRef}
@@ -1099,10 +1159,29 @@ export function PageChatDrawer({
                       className={`icon-btn ${emojiPickerOpen ? "is-active" : ""}`}
                       title="插入表情"
                       aria-label="插入表情"
-                      onClick={() => setEmojiPickerOpen((v) => !v)}
+                      onClick={() => {
+                        setQuotePickerOpen(false);
+                        setEmojiPickerOpen((v) => !v);
+                      }}
                     >
                       <Smile size={15} />
                     </button>
+                    {pageBlocks.length > 0 ? (
+                      <button
+                        type="button"
+                        className={`icon-btn ${quotePickerOpen ? "is-active" : ""}`}
+                        title="引用本页段落"
+                        aria-label="引用本页段落"
+                        onClick={() => {
+                          setEmojiPickerOpen(false);
+                          setMentionPicker(null);
+                          setQuoteFilter("");
+                          setQuotePickerOpen((v) => !v);
+                        }}
+                      >
+                        <Quote size={14} />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className={`icon-btn ${mentionPicker ? "is-active" : ""}`}
