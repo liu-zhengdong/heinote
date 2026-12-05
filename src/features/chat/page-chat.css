@@ -470,12 +470,11 @@
   background: var(--fill-hover);
 }
 
-/* Footer / Composer */
+/* Footer / Composer — adaptive single-line capsule expanding to full-width multi-line */
 
 .page-chat__foot {
   flex: none;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--hairline);
+  padding: 6px 12px 12px;
   background: var(--elevated);
 }
 
@@ -492,23 +491,33 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--r-lg);
+  border: 0;
+  border-radius: 20px;
   background: var(--sidebar);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   overflow: visible;
-  transition: border-color var(--t-fast) ease, background var(--t-fast) ease;
+  transition:
+    background var(--t-fast) ease,
+    box-shadow var(--t-fast) ease,
+    border-radius var(--t-fast) ease;
+}
+
+.chat-composer.is-expanded {
+  border-radius: 14px;
 }
 
 .chat-composer:focus-within {
-  border-color: var(--blue);
   background: var(--paper);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--blue) 42%, transparent),
+    0 3px 12px rgba(15, 15, 15, 0.06);
 }
 
 .chat-composer__context {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 6px 8px;
+  padding: 7px 10px 6px 12px;
   border-bottom: 1px solid var(--hairline);
   color: var(--ink-2);
   font-size: 12px;
@@ -526,7 +535,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  padding: 6px 8px 0;
+  padding: 7px 12px 0;
 }
 
 .chat-composer__file-chip {
@@ -534,10 +543,9 @@
   align-items: center;
   gap: 4px;
   max-width: 180px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: var(--r-sm);
-  background: var(--elevated);
-  border: 1px solid var(--hairline);
+  background: var(--fill);
   color: var(--ink-2);
   font-size: 11.5px;
 }
@@ -557,38 +565,85 @@
   padding: 0;
 }
 
+.chat-composer__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 13px;
+}
+
+.chat-composer.is-expanded .chat-composer__row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+}
+
 .chat-composer__input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   box-sizing: border-box;
-  min-height: 48px;
-  max-height: 150px;
-  padding: 9px 10px 4px;
+  min-height: 26px;
+  max-height: 148px;
+  padding: 3px 2px 3px 0;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 13.5px;
-  line-height: 1.45;
+  line-height: 1.48;
   resize: none;
   outline: none;
+  overflow-y: auto;
+}
+
+.chat-composer__input::placeholder {
+  color: var(--ink-3);
+}
+
+.chat-composer.is-expanded .chat-composer__input {
+  flex: none;
+  width: 100%;
+  min-height: 40px;
+  padding: 10px 12px 4px;
 }
 
 .chat-composer__bar {
-  display: flex;
+  flex: none;
+  display: inline-flex;
   align-items: center;
+  gap: 2px;
+}
+
+.chat-composer.is-expanded .chat-composer__bar {
+  display: flex;
+  width: 100%;
   justify-content: space-between;
-  padding: 4px 6px 6px;
+  padding: 3px 7px 7px 6px;
 }
 
 .chat-composer__tools {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .chat-composer__tools .icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+
+.chat-composer__tools .icon-btn:hover {
+  color: var(--ink);
+}
+
+.chat-composer.is-expanded .chat-composer__tools .icon-btn {
   width: 28px;
   height: 28px;
+  border-radius: var(--r-md);
 }
 
 .chat-composer__status {
@@ -598,10 +653,31 @@
 }
 
 .chat-composer__send {
-  min-height: 28px;
-  padding: 0 11px;
-  gap: 4px;
-  font-size: 12.5px;
+  appearance: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--blue);
+  color: var(--blue-ink);
+  cursor: pointer;
+  transition: background var(--t-fast) ease, color var(--t-fast) ease;
+}
+
+.chat-composer__send:hover:not(:disabled) {
+  background: var(--blue-press);
+}
+
+.chat-composer__send:disabled {
+  background: var(--fill-hover);
+  color: var(--ink-4);
+  cursor: default;
 }
 
 .chat-mention-picker {
