@@ -370,17 +370,86 @@ kbd {
   background-clip: content-box;
 }
 
-/* Nothing in a page draws a sideways scrollbar (Winston: "can we avoid the
-   bottom scroll bar? I do not want them"). A database's table, a simple
-   table, a board or a code block wider than its column still scrolls — a
-   trackpad, Shift with the wheel, the keyboard — and says it goes on the way
-   it already did: the table's edge fades, the board shows a slice of its
-   next column. */
-:is(.db__table-wrap, .stbl__scroll, .board, pre.block__editable) {
+/* Wide tables keep a slim, always-visible horizontal scrollbar whenever they
+   overflow, so columns beyond the viewport stay discoverable and draggable
+   with a mouse as well as a trackpad. Resetting `scrollbar-color: auto` breaks
+   the inherited `transparent transparent` from ancestor `.scroller`, which
+   would otherwise suppress `::-webkit-scrollbar` in Chromium 121+ and hide the
+   bar until the page is hovered. Standard `scrollbar-width` is scoped to
+   Firefox (`-moz-appearance`) for the same reason. */
+.db__table-wrap,
+.stbl__scroll,
+.memo-table-wrap {
+  scrollbar-color: auto;
+}
+
+@supports (-moz-appearance: none) {
+  .db__table-wrap,
+  .stbl__scroll,
+  .memo-table-wrap {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ink-4) transparent;
+  }
+
+  .db__table-wrap:hover,
+  .db__table-wrap:focus-within,
+  .stbl__scroll:hover,
+  .stbl__scroll:focus-within,
+  .memo-table-wrap:hover,
+  .memo-table-wrap:focus-within {
+    scrollbar-color: var(--ink-3) transparent;
+  }
+}
+
+.db__table-wrap::-webkit-scrollbar,
+.stbl__scroll::-webkit-scrollbar,
+.memo-table-wrap::-webkit-scrollbar {
+  height: 10px;
+}
+
+.db__table-wrap::-webkit-scrollbar-track,
+.stbl__scroll::-webkit-scrollbar-track,
+.memo-table-wrap::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.db__table-wrap::-webkit-scrollbar-thumb,
+.stbl__scroll::-webkit-scrollbar-thumb,
+.memo-table-wrap::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-4) 80%, transparent);
+  background-clip: content-box;
+}
+
+.db__table-wrap:hover::-webkit-scrollbar-thumb,
+.db__table-wrap:focus-within::-webkit-scrollbar-thumb,
+.stbl__scroll:hover::-webkit-scrollbar-thumb,
+.stbl__scroll:focus-within::-webkit-scrollbar-thumb,
+.memo-table-wrap:hover::-webkit-scrollbar-thumb,
+.memo-table-wrap:focus-within::-webkit-scrollbar-thumb {
+  background: var(--ink-4);
+  background-clip: content-box;
+}
+
+.db__table-wrap::-webkit-scrollbar-thumb:hover,
+.db__table-wrap::-webkit-scrollbar-thumb:active,
+.stbl__scroll::-webkit-scrollbar-thumb:hover,
+.stbl__scroll::-webkit-scrollbar-thumb:active,
+.memo-table-wrap::-webkit-scrollbar-thumb:hover,
+.memo-table-wrap::-webkit-scrollbar-thumb:active {
+  background: var(--ink-3);
+  background-clip: content-box;
+}
+
+/* Boards and code blocks keep sideways scrollbars hidden: a board shows a
+   slice of its next column and code blocks scroll via trackpad or wheel. */
+:is(.board, pre.block__editable) {
   scrollbar-width: none;
 }
 
-:is(.db__table-wrap, .stbl__scroll, .board, pre.block__editable)::-webkit-scrollbar {
+:is(.board, pre.block__editable)::-webkit-scrollbar {
   display: none;
 }
 

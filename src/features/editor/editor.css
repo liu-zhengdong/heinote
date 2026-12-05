@@ -2355,6 +2355,28 @@ pre.block__editable {
   margin: -12px -24px -18px -12px;
 }
 
+/* When a wide table overflows and shows its horizontal scrollbar, keep the
+   scrollbar inside flow so following blocks never overlap it and align both
+   horizontal edges cleanly with the table container (`.stbl__fade` sits right
+   at the right edge). Reserve room for the bottom "Add a row" button in edit
+   mode, and hug the table tightly in read-only views. */
+.stbl[data-overflowing="true"] > .stbl__scroll {
+  padding-bottom: 20px;
+  padding-left: 0;
+  margin-right: 0;
+  margin-bottom: 0;
+  margin-left: 0;
+}
+
+.stbl.is-readonly > .stbl__scroll {
+  padding: 0;
+  margin: 0;
+}
+
+.stbl.is-readonly[data-overflowing="true"] > .stbl__scroll {
+  padding-bottom: 6px;
+}
+
 @supports (animation-timeline: scroll(self inline)) {
   .stbl[data-overflowing="true"] > .stbl__scroll {
     animation: stbl-table-fade linear both, stbl-name-edge linear both;
@@ -2661,12 +2683,7 @@ pre.block__editable {
   }
 }
 
-.stbl[data-sticky-first="true"] > .stbl__scroll {
-  margin-left: 0;
-  padding-left: 0;
-}
-
-.stbl[data-sticky-first="true"] .stbl__grip--row {
+.stbl[data-overflowing="true"] .stbl__grip--row {
   left: 2px;
 }
 
@@ -2699,13 +2716,17 @@ pre.block__editable {
   position: absolute;
   top: 0;
   right: 0;
-  bottom: 4px;
+  bottom: 30px;
   z-index: 4;
   width: 16px;
   background: linear-gradient(to left, var(--paper), transparent);
   opacity: calc(var(--stbl-fade, 0) * 0.85);
   pointer-events: none;
   transition: opacity var(--t-fast) var(--e-out);
+}
+
+.stbl.is-readonly .stbl__fade {
+  bottom: 16px;
 }
 
 .stbl__autofit {
@@ -3295,7 +3316,7 @@ pre.block__editable {
     max-inline-size: 100%;
   }
 
-  .stbl[data-sticky-first="true"] > .stbl__scroll {
+  .stbl[data-overflowing="true"] > .stbl__scroll {
     padding-left: 0;
   }
 

@@ -371,6 +371,25 @@ test("ITEM-75: 宽表格桌面破框、首列实底冻结、滚动边线与一�
   await expect(stbl).toHaveAttribute("data-overflowing", "true");
   await expect(stbl).toHaveAttribute("data-sticky-first", "true");
 
+  // Wide simple table exposes a visible horizontal scrollbar (never hidden by
+  // `scrollbar-width: none` or inherited `scrollbar-color: transparent` from `.scroller`)
+  // and keeps its bottom margin non-negative so following blocks never overlap it.
+  const scrollMetrics = await stbl.locator(".stbl__scroll").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      scrollbarWidth: cs.scrollbarWidth,
+      scrollbarColor: cs.scrollbarColor,
+      marginBottom: parseFloat(cs.marginBottom),
+      marginLeft: parseFloat(cs.marginLeft),
+      marginRight: parseFloat(cs.marginRight),
+    };
+  });
+  expect(scrollMetrics.scrollbarWidth).not.toBe("none");
+  expect(scrollMetrics.scrollbarColor).toBe("auto");
+  expect(scrollMetrics.marginBottom).toBeGreaterThanOrEqual(0);
+  expect(scrollMetrics.marginLeft).toBe(0);
+  expect(scrollMetrics.marginRight).toBe(0);
+
   const stickyCell = table.locator("td[data-row-index='0'][data-column-index='0']");
   const scrolledCell = table.locator("td[data-row-index='0'][data-column-index='2']");
   await expect(stickyCell).toHaveAttribute("data-sticky-col", "true");

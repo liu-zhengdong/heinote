@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { startServer } from "../server/index.ts";
 
-/* The database table hides its sideways scrollbar and tells the scroll
-   instead: the far edge fades while columns are still hidden past it, and
-   the pinned name column draws its hairline once columns slide under it.
+/* The database table keeps its sideways scrollbar visible when wide and also
+   tells the scroll position via edge cues: the far edge fades while columns
+   are still hidden past it, and the pinned name column draws its hairline
+   once columns slide under it.
    The telltale values reach the wrap two ways — scroll-driven keyframes
    where animation-timeline: scroll() exists, the tableEdges ref writing
    the same custom properties everywhere else — so this spec asserts both:
@@ -64,6 +65,14 @@ async function expectEdges(page: Page) {
   const wrap = page.locator(".db__table-wrap").first();
   await expect(wrap).toBeVisible();
   expect(await wrap.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(48);
+  // Horizontal scrollbar stays visible (never `scrollbar-width: none` or
+  // inherited `transparent transparent` from ancestor `.scroller`).
+  const scrollbarStyle = await wrap.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { width: cs.scrollbarWidth, color: cs.scrollbarColor };
+  });
+  expect(scrollbarStyle.width).not.toBe("none");
+  expect(scrollbarStyle.color).toBe("auto");
 
   /* Scroll-driven animations read the scroll snapshot a frame late and the
      fallback transitions its edge in 150ms, so every reading is polled. */
