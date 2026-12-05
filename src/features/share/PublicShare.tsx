@@ -63,6 +63,7 @@ interface PublicDocument {
 }
 function pageHref(id: string): string { return `#page=${encodeURIComponent(id)}`; }
 function selectedPage(): string { return new URLSearchParams(window.location.hash.slice(1)).get("page") ?? ""; }
+function selectedChatMessage(): string | null { return new URLSearchParams(window.location.hash.slice(1)).get("chat"); }
 function tokenFromPath(): string {
   const match = window.location.pathname.match(/^\/s\/([^/]+)\/?$/);
   if (!match) return "";
@@ -491,8 +492,8 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinPurpose, setJoinPurpose] = useState<"join" | "chat">("join");
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatTargetMsgId, setChatTargetMsgId] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(() => Boolean(selectedChatMessage()));
+  const [chatTargetMsgId, setChatTargetMsgId] = useState<string | null>(selectedChatMessage);
   const [viewerVersion, setViewerVersion] = useState(0);
   const [autoJoinPending, setAutoJoinPending] = useState(false);
   const [autoJoinError, setAutoJoinError] = useState("");
@@ -529,6 +530,11 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   useEffect(() => {
     const changed = () => {
       setPageId(selectedPage());
+      const chatMsg = selectedChatMessage();
+      if (chatMsg) {
+        setChatTargetMsgId(chatMsg);
+        setChatOpen(true);
+      }
       setNavOpen(false);
       setSearchOpen(false);
     };
@@ -751,7 +757,9 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
           open={chatOpen}
           mode="public"
           chatMode={publicChatMode}
+          pageId={active.id}
           pageTitle={titleOf(active)}
+          publicShareUrl={`/s/${encodeURIComponent(token)}#page=${encodeURIComponent(active.id)}`}
           controller={publicChat}
           pages={publicPageCandidates}
           targetMessageId={chatTargetMsgId}

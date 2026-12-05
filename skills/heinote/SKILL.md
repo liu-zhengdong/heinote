@@ -99,9 +99,9 @@ heinote todo-edit <id> [--title T] [--note N] [--link P... | --clear-links] [--p
 heinote todo-delete <id> [--permanent]        # 将待办移入回收站（--permanent 彻底删除）
 heinote todo-restore <id>                     # 从回收站恢复待办
 heinote chat-unread                           # 获取所有页面聊天室的未读汇总
-heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--q Q] [--pinned]
+heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--around M] [--q Q] [--pinned]
 heinote chat-send <page_id> <body> [--reply-to M] [--quote-block B] [--quote-preview T] [--attachments JSON]
-heinote chat-edit <page_id> <msg_id> [--body T] [--pin | --unpin]
+heinote chat-pin <page_id> <msg_id> [--unpin] # 置顶或取消置顶页面聊天消息
 heinote chat-delete <page_id> <msg_id>        # 删除页面聊天消息
 heinote chat-react <page_id> <msg_id> <emoji> # 切换消息表情回应
 heinote chat-read <page_id> [--message-id M]  # 将页面聊天室标记为已读
@@ -202,8 +202,8 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 新建极简待办并关联多篇页 | `heinote todo-add "联调待办接口" --link <page1> --link <page2>` |
 | 勾选完成、补录时间或改待办 | `heinote todo-edit <id> --done` / `--completed-at <ISO>` / `--pin` |
 | 删除或恢复待办 | `heinote todo-delete <id>` / `todo-restore <id>` |
-| 查页面聊天室与未读讨论 | `heinote chat-list <page_id>` / `heinote chat-unread` |
-| 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-edit --pin` |
+| 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |
+| 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |
 | 恢复版本 | `heinote restore <id> --version-id V` |

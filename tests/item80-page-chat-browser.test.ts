@@ -43,7 +43,8 @@ async function register(page: Page, app: App, handle: string, displayName = hand
   ).toBeVisible();
 }
 
-test("ITEM-80 desktop: workspace chat room (send, [[page]] mention, reaction, pin, insert to page) + public share view, redaction, register-to-chat & hide toggle", async ({ page, browser, app }) => {
+test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable messages, right-click copy for Agent + deep link, reaction, pin, insert) + public share view, redaction, register-to-chat & hide toggle", async ({ page, context, browser, app }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -106,24 +107,39 @@ test("ITEM-80 desktop: workspace chat room (send, [[page]] mention, reaction, pi
   expect(styles.bg).not.toBe("rgba(0, 0, 0, 0)");
   expect(styles.composerBorder).not.toBe("rgba(0, 0, 0, 0)");
 
-  // Type message with [[page]] autocomplete picker
+  // Type message with unified @ page mention picker (and verify email addresses don't trigger picker)
   const input = drawer.getByLabel("输入讨论消息", { exact: true });
   await input.click();
-  await input.pressSequentially("请先看 [[公开");
-  const picker = drawer.getByRole("listbox", { name: "提及页面", exact: true });
+  await input.pressSequentially("联系 dev@example.com 并先看 @公开");
+  const picker = drawer.getByRole("listbox", { name: "提及页面或成员", exact: true });
   await expect(picker).toBeVisible();
   await expect(picker).toContainText("公开里程碑");
   await picker.getByRole("option", { name: /公开里程碑/ }).click();
-  await input.pressSequentially("还有内部参考 [[绝密");
+  await input.pressSequentially("还有内部参考 @绝密");
   await expect(picker).toBeVisible();
   await picker.getByRole("option", { name: /绝密内部财务/ }).click();
   await input.press("Enter");
 
-  // Message appears with clickable page mention pills
+  // Message appears with clickable page mention pills and NO edit button
   const firstMsg = drawer.locator("article.chat-msg").first();
   await expect(firstMsg).toBeVisible();
   await expect(firstMsg).toContainText("公开里程碑");
   await expect(firstMsg).toContainText("绝密内部财务");
+  await expect(firstMsg.getByRole("button", { name: "编辑", exact: true })).toHaveCount(0);
+
+  // Right-click message -> copy Agent reference -> clipboard contains page_id, msg_id & deep link
+  const firstMsgId = await firstMsg.getAttribute("data-chat-msg");
+  expect(firstMsgId).toBeTruthy();
+  await firstMsg.click({ button: "right" });
+  const ctxMenu = page.getByRole("menu", { name: "消息菜单" }).first();
+  await expect(ctxMenu).toBeVisible();
+  await ctxMenu.getByRole("menuitem", { name: /复制消息引用给 Agent/ }).click();
+  await expect(page.getByText(/已复制消息引用/)).toBeVisible();
+  const copiedRef = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedRef).toContain("[HeiNote 讨论消息]");
+  expect(copiedRef).toContain(`page_id: ${mainDoc.id}`);
+  expect(copiedRef).toContain(`msg_id=${firstMsgId}`);
+  expect(copiedRef).toContain(`/?page=${mainDoc.id}&chat=${firstMsgId}`);
 
   // Add emoji reaction & pin & insert to page body
   await firstMsg.hover();
@@ -138,6 +154,12 @@ test("ITEM-80 desktop: workspace chat room (send, [[page]] mention, reaction, pi
   await firstMsg.hover();
   await firstMsg.getByRole("button", { name: "插入页面正文末尾", exact: true }).click();
   await expect(page.getByText("已插入到当前页面正文末尾")).toBeVisible();
+
+  // Opening the copied deep link automatically opens the chat drawer and highlights the message
+  await page.goto(`${app.url}/?page=${encodeURIComponent(mainDoc.id)}&chat=${encodeURIComponent(firstMsgId!)}`);
+  const deepDrawer = page.getByRole("complementary", { name: /页面讨论：路线图主页/ });
+  await expect(deepDrawer).toBeVisible();
+  await expect(deepDrawer.locator(`article.chat-msg[data-chat-msg="${firstMsgId}"]`)).toBeVisible();
 
   // Create public share link (default chatMode='open')
   const shareRes = await page.request.post(`${app.url}/api/shares`, {

@@ -1,12 +1,13 @@
 import {
   AtSign,
+  Bot,
+  Copy,
   Download,
   FilePlus2,
   FileText,
   Lock,
   MessageSquare,
   Paperclip,
-  Pencil,
   Pin,
   PinOff,
   Quote,
@@ -30,13 +31,18 @@ import {
 } from "react";
 import "../../styles/panel.css";
 import "./page-chat.css";
+import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
+import { Popover } from "../../components/Popover";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { useLayer } from "../../components/layer-stack";
+import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useMountTransition } from "../../hooks/useMountTransition";
+import { copyText } from "../../core/clipboard";
 import { imeComposing } from "../../core/keyboard";
 import {
   CHAT_COMPOSER_EMOJIS,
   CHAT_QUICK_EMOJIS,
+  formatChatAgentReference,
   parseChatBodySegments,
   type ChatMessageDto,
   type ChatMode,
@@ -106,10 +112,24 @@ function renderTextWithLinks(text: string, keyPrefix: string): ReactNode[] {
   return parts;
 }
 
+type DraftMentionToken =
+  | { kind: "page"; id: string; label: string }
+  | { kind: "user"; id: string; label: string };
+
+type MentionOption =
+  | { kind: "user"; member: ChatMemberCandidate }
+  | { kind: "page"; page: ChatPageCandidate };
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function PageChatDrawer({
   open,
   mode,
+  pageId,
   pageTitle,
+  publicShareUrl,
   controller,
   pages,
   members = [],
@@ -129,7 +149,9 @@ export function PageChatDrawer({
 }: {
   open: boolean;
   mode: "workspace" | "public";
+  pageId: string;
   pageTitle: string;
+  publicShareUrl?: string;
   controller: PageChatController;
   pages: ChatPageCandidate[];
   members?: ChatMemberCandidate[];
@@ -148,22 +170,20 @@ export function PageChatDrawer({
   onToast?(message: string, tone?: "info" | "success" | "error"): void;
 }) {
   const [draft, setDraft] = useState("");
-  const [pageTokenMap, setPageTokenMap] = useState<Record<string, string>>({});
-  const [userTokenMap, setUserTokenMap] = useState<Record<string, { id: string; name: string }>>({});
+  const [mentionTokens, setMentionTokens] = useState<Record<string, DraftMentionToken>>({});
   const [attachments, setAttachments] = useState<StoredFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessageDto | null>(null);
   const [quote, setQuote] = useState<ChatQuoteDraft | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingDraft, setEditingDraft] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
-  const [mentionPicker, setMentionPicker] = useState<{ kind: "page" | "user"; query: string; startIndex: number } | null>(null);
+  const [mentionPicker, setMentionPicker] = useState<{ query: string; startIndex: number } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ msg: ChatMessageDto; anchor: AnchorRect } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
   const [localError, setLocalError] = useState("");
 
@@ -171,9 +191,11 @@ export function PageChatDrawer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevMsgCountRef = useRef(0);
+  const attemptedAroundRef = useRef<string | null>(null);
 
   useLayer(open, () => {
     if (lightbox) { setLightbox(null); return; }
+    if (contextMenu) { setContextMenu(null); return; }
     if (mentionPicker) { setMentionPicker(null); return; }
     if (emojiPickerOpen) { setEmojiPickerOpen(false); return; }
     if (reactPickerMsgId) { setReactPickerMsgId(null); return; }
@@ -188,7 +210,7 @@ export function PageChatDrawer({
     }
   }, [initialQuote, open]);
 
-  // Scroll & highlight target message (from search / unread / toast / reply click)
+  // Scroll & highlight target message (from search / unread / toast / deep link / reply click)
   const scrollToMessage = useCallback((messageId: string) => {
     const el = listRef.current?.querySelector<HTMLElement>(`[data-chat-msg="${CSS.escape(messageId)}"]`);
     if (!el) return;
@@ -203,15 +225,24 @@ export function PageChatDrawer({
     if (!open || !targetMessageId || controller.loading) return;
     const exists = controller.messages.some((m) => m.id === targetMessageId);
     if (exists) {
+      attemptedAroundRef.current = null;
       window.requestAnimationFrame(() => scrollToMessage(targetMessageId));
       onClearTarget?.();
+      return;
     }
-  }, [controller.loading, controller.messages, onClearTarget, open, scrollToMessage, targetMessageId]);
+    if (controller.loadAround && attemptedAroundRef.current !== targetMessageId) {
+      attemptedAroundRef.current = targetMessageId;
+      void controller.loadAround(targetMessageId).then((found) => {
+        if (!found) onClearTarget?.();
+      });
+    }
+  }, [controller, onClearTarget, open, scrollToMessage, targetMessageId]);
 
   // Auto-scroll to bottom when opening or receiving new message
   useEffect(() => {
     if (!open) {
       prevMsgCountRef.current = 0;
+      attemptedAroundRef.current = null;
       return;
     }
     const count = controller.messages.length;
@@ -230,81 +261,89 @@ export function PageChatDrawer({
       setEmojiPickerOpen(false);
       setMentionPicker(null);
       setReactPickerMsgId(null);
-      setEditingId(null);
+      setContextMenu(null);
       setLocalError("");
     }
   }, [open]);
 
+  const filteredMembers = useMemo(() => {
+    if (!mentionPicker || !controller.canMentionMembers || members.length === 0) return [];
+    const q = mentionPicker.query.trim().toLowerCase();
+    return members
+      .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.handle.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [controller.canMentionMembers, members, mentionPicker]);
+
   const filteredPages = useMemo(() => {
-    if (!mentionPicker || mentionPicker.kind !== "page") return [];
+    if (!mentionPicker) return [];
     const q = mentionPicker.query.trim().toLowerCase();
     return pages
       .filter((p) => !q || p.title.toLowerCase().includes(q) || (p.crumb?.toLowerCase().includes(q) ?? false))
       .slice(0, 8);
   }, [mentionPicker, pages]);
 
-  const filteredMembers = useMemo(() => {
-    if (!mentionPicker || mentionPicker.kind !== "user") return [];
-    const q = mentionPicker.query.trim().toLowerCase();
-    return members
-      .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.handle.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [members, mentionPicker]);
+  const mentionOptions = useMemo<MentionOption[]>(() => [
+    ...filteredMembers.map((member): MentionOption => ({ kind: "user", member })),
+    ...filteredPages.map((page): MentionOption => ({ kind: "page", page })),
+  ], [filteredMembers, filteredPages]);
 
-  const mentionItemsCount = mentionPicker?.kind === "page" ? filteredPages.length : filteredMembers.length;
+  const mentionItemsCount = mentionOptions.length;
+
+  useEffect(() => {
+    if (mentionIndex >= mentionItemsCount && mentionItemsCount > 0) {
+      setMentionIndex(0);
+    }
+  }, [mentionIndex, mentionItemsCount]);
 
   const updateMentionTrigger = useCallback((value: string, caret: number) => {
     const before = value.slice(0, caret);
-    const pageMatch = before.match(/\[\[([^[\]\n]{0,40})$/);
-    if (pageMatch) {
-      setMentionPicker({ kind: "page", query: pageMatch[1], startIndex: caret - pageMatch[0].length });
+    // Trigger on `@` unless immediately preceded by an ASCII email local-part character.
+    const match = before.match(/(?:^|[^A-Za-z0-9._%+-])@([^\s@\n]{0,40})$/);
+    if (match) {
+      const atIndex = before.lastIndexOf("@");
+      setMentionPicker({ query: match[1], startIndex: atIndex });
       setMentionIndex(0);
       return;
     }
-    if (controller.canMentionMembers && members.length > 0) {
-      const userMatch = before.match(/(?:^|\s)@([^\s@\n]{0,30})$/);
-      if (userMatch) {
-        const atIndex = before.lastIndexOf("@");
-        setMentionPicker({ kind: "user", query: userMatch[1], startIndex: atIndex });
-        setMentionIndex(0);
-        return;
-      }
-    }
     setMentionPicker(null);
-  }, [controller.canMentionMembers, members.length]);
+  }, []);
 
   const insertPageMention = useCallback((candidate: ChatPageCandidate) => {
     const ta = textareaRef.current;
     const label = candidate.title || "Untitled";
-    const visible = `[[${label}]] `;
-    setPageTokenMap((prev) => ({ ...prev, [label]: candidate.id }));
+    const visible = `@${label} `;
+    setMentionTokens((prev) => ({ ...prev, [label]: { kind: "page", id: candidate.id, label } }));
+    let nextCaret = 0;
     setDraft((prev) => {
-      if (mentionPicker && mentionPicker.kind === "page") {
-        const caret = ta?.selectionStart ?? prev.length;
-        return prev.slice(0, mentionPicker.startIndex) + visible + prev.slice(caret);
-      }
       const caret = ta?.selectionStart ?? prev.length;
-      return prev.slice(0, caret) + visible + prev.slice(caret);
+      const start = mentionPicker ? mentionPicker.startIndex : caret;
+      nextCaret = start + visible.length;
+      return prev.slice(0, start) + visible + prev.slice(caret);
     });
     setMentionPicker(null);
-    window.requestAnimationFrame(() => ta?.focus());
+    window.requestAnimationFrame(() => {
+      ta?.focus();
+      ta?.setSelectionRange(nextCaret, nextCaret);
+    });
   }, [mentionPicker]);
 
   const insertUserMention = useCallback((member: ChatMemberCandidate) => {
     const ta = textareaRef.current;
     const label = member.displayName || member.handle;
     const visible = `@${label} `;
-    setUserTokenMap((prev) => ({ ...prev, [label]: { id: member.id, name: label } }));
+    setMentionTokens((prev) => ({ ...prev, [label]: { kind: "user", id: member.id, label } }));
+    let nextCaret = 0;
     setDraft((prev) => {
-      if (mentionPicker && mentionPicker.kind === "user") {
-        const caret = ta?.selectionStart ?? prev.length;
-        return prev.slice(0, mentionPicker.startIndex) + visible + prev.slice(caret);
-      }
       const caret = ta?.selectionStart ?? prev.length;
-      return prev.slice(0, caret) + visible + prev.slice(caret);
+      const start = mentionPicker ? mentionPicker.startIndex : caret;
+      nextCaret = start + visible.length;
+      return prev.slice(0, start) + visible + prev.slice(caret);
     });
     setMentionPicker(null);
-    window.requestAnimationFrame(() => ta?.focus());
+    window.requestAnimationFrame(() => {
+      ta?.focus();
+      ta?.setSelectionRange(nextCaret, nextCaret);
+    });
   }, [mentionPicker]);
 
   const insertEmoji = useCallback((emoji: string) => {
@@ -318,21 +357,49 @@ export function PageChatDrawer({
   }, []);
 
   const encodeDraftForServer = useCallback((raw: string): string => {
-    let encoded = raw;
-    // Replace [[Label]] -> [[page:id]] using remembered map (longest label first)
-    const pageLabels = Object.keys(pageTokenMap).sort((a, b) => b.length - a.length);
-    for (const label of pageLabels) {
-      const pid = pageTokenMap[label];
-      encoded = encoded.split(`[[${label}]]`).join(`[[page:${pid}]]`);
+    const entries = Object.values(mentionTokens).sort((a, b) => b.label.length - a.label.length);
+    if (!entries.length) return raw;
+    const lookup = new Map(entries.map((entry) => [`@${entry.label}`, entry]));
+    const pattern = new RegExp(entries.map((entry) => `@${escapeRegExp(entry.label)}`).join("|"), "g");
+    return raw.replace(pattern, (matched) => {
+      const entry = lookup.get(matched);
+      if (!entry) return matched;
+      return entry.kind === "page"
+        ? `[[page:${entry.id}]]`
+        : `@[user:${entry.id}:${entry.label}]`;
+    });
+  }, [mentionTokens]);
+
+  const copyMessageForAgent = useCallback(async (msg: ChatMessageDto) => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const shareUrl = publicShareUrl
+      ? `${publicShareUrl}${publicShareUrl.includes("#") ? "&" : "#"}chat=${encodeURIComponent(msg.id)}`
+      : undefined;
+    const text = formatChatAgentReference({
+      pageId,
+      pageTitle,
+      message: msg,
+      origin,
+      publicShareUrl: shareUrl,
+    });
+    try {
+      await copyText(text);
+      onToast?.("已复制消息引用，可直接发给 Agent 定位上下文", "success");
+    } catch (reason) {
+      setLocalError(errorMessage(reason));
     }
-    // Replace @Label -> @[user:id:Label]
-    const userLabels = Object.keys(userTokenMap).sort((a, b) => b.length - a.length);
-    for (const label of userLabels) {
-      const target = userTokenMap[label];
-      encoded = encoded.split(`@${label}`).join(`@[user:${target.id}:${target.name}]`);
+  }, [onToast, pageId, pageTitle, publicShareUrl]);
+
+  const copyMessagePlainText = useCallback(async (msg: ChatMessageDto) => {
+    const text = msg.plainText || msg.body || "";
+    if (!text) return;
+    try {
+      await copyText(text);
+      onToast?.("已复制消息文本", "info");
+    } catch (reason) {
+      setLocalError(errorMessage(reason));
     }
-    return encoded;
-  }, [pageTokenMap, userTokenMap]);
+  }, [onToast]);
 
   const handleFiles = useCallback(async (files: FileList | File[]) => {
     if (!controller.canUpload || !onUploadFile) return;
@@ -391,8 +458,7 @@ export function PageChatDrawer({
       setAttachments([]);
       setReplyTo(null);
       setQuote(null);
-      setPageTokenMap({});
-      setUserTokenMap({});
+      setMentionTokens({});
       setMentionPicker(null);
       setEmojiPickerOpen(false);
     } catch (reason) {
@@ -413,10 +479,11 @@ export function PageChatDrawer({
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
-        if (mentionPicker.kind === "page" && filteredPages[mentionIndex]) {
-          insertPageMention(filteredPages[mentionIndex]);
-        } else if (mentionPicker.kind === "user" && filteredMembers[mentionIndex]) {
-          insertUserMention(filteredMembers[mentionIndex]);
+        const chosen = mentionOptions[mentionIndex];
+        if (chosen?.kind === "page") {
+          insertPageMention(chosen.page);
+        } else if (chosen?.kind === "user") {
+          insertUserMention(chosen.member);
         }
         return;
       }
@@ -430,20 +497,7 @@ export function PageChatDrawer({
       event.preventDefault();
       void submitMessage();
     }
-  }, [filteredMembers, filteredPages, insertPageMention, insertUserMention, mentionIndex, mentionItemsCount, mentionPicker, submitMessage]);
-
-  const saveEdit = useCallback(async (messageId: string) => {
-    const trimmed = editingDraft.trim();
-    if (!trimmed) return;
-    setLocalError("");
-    try {
-      await controller.edit(messageId, trimmed);
-      setEditingId(null);
-      setEditingDraft("");
-    } catch (reason) {
-      setLocalError(errorMessage(reason));
-    }
-  }, [controller, editingDraft]);
+  }, [insertPageMention, insertUserMention, mentionIndex, mentionItemsCount, mentionOptions, mentionPicker, submitMessage]);
 
   const renderMessageBody = useCallback((msg: ChatMessageDto) => {
     const segments = parseChatBodySegments(msg.body);
@@ -595,18 +649,25 @@ export function PageChatDrawer({
                   ? "换个关键词试试"
                   : mode === "public" && effectiveChatMode === "open"
                     ? "成为第一个围绕这页发表想法的人"
-                    : "可以在这里记备注、讨论方案，或用 [[ 提及关联页面"}
+                    : controller.canMentionMembers
+                      ? "可以在这里记备注、讨论方案，或用 @ 提及页面和成员"
+                      : "可以在这里记备注、讨论方案，或用 @ 提及关联页面"}
               </small>
             </div>
           ) : (
             controller.messages.map((msg) => {
               const isHighlighted = highlightedId === msg.id;
-              const isEditing = editingId === msg.id;
+              const isContextOpen = contextMenu?.msg.id === msg.id;
               return (
                 <article
                   key={msg.id}
                   data-chat-msg={msg.id}
-                  className={`chat-msg ${isHighlighted ? "is-highlighted" : ""} ${msg.pinned ? "is-pinned" : ""}`}
+                  className={`chat-msg ${isHighlighted ? "is-highlighted" : ""} ${isContextOpen ? "is-context-open" : ""} ${msg.pinned ? "is-pinned" : ""}`}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setReactPickerMsgId(null);
+                    setContextMenu({ msg, anchor: pointRect(event.clientX, event.clientY) });
+                  }}
                 >
                   <div className="chat-msg__avatar">
                     <ProfileAvatar src={msg.author.avatarUrl ?? undefined} name={msg.author.name} size={26} />
@@ -619,7 +680,6 @@ export function PageChatDrawer({
                       <time className="chat-msg__time" dateTime={msg.createdAt} title={new Date(msg.createdAt).toLocaleString()}>
                         {formatChatTime(msg.createdAt)}
                       </time>
-                      {msg.editedAt ? <span className="chat-msg__edited">已编辑</span> : null}
                       {msg.pinned ? <Pin size={11} className="chat-msg__pin-mark" aria-label="已置顶" /> : null}
                     </header>
 
@@ -649,30 +709,7 @@ export function PageChatDrawer({
                       </button>
                     ) : null}
 
-                    {isEditing ? (
-                      <div className="chat-msg__editor">
-                        <textarea
-                          value={editingDraft}
-                          rows={2}
-                          autoFocus
-                          aria-label="编辑消息"
-                          onChange={(event) => setEditingDraft(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (imeComposing(event)) return;
-                            if (event.key === "Enter" && !event.shiftKey) {
-                              event.preventDefault();
-                              void saveEdit(msg.id);
-                            } else if (event.key === "Escape") {
-                              setEditingId(null);
-                            }
-                          }}
-                        />
-                        <div className="chat-msg__editor-actions">
-                          <button type="button" className="btn" onClick={() => setEditingId(null)}>取消</button>
-                          <button type="button" className="btn btn--primary" onClick={() => void saveEdit(msg.id)}>保存</button>
-                        </div>
-                      </div>
-                    ) : msg.body ? (
+                    {msg.body ? (
                       <div className="chat-msg__body">{renderMessageBody(msg)}</div>
                     ) : null}
 
@@ -751,6 +788,15 @@ export function PageChatDrawer({
                           </button>
                         </>
                       ) : null}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="复制消息引用给 Agent"
+                        aria-label="复制消息引用给 Agent"
+                        onClick={() => void copyMessageForAgent(msg)}
+                      >
+                        <Bot size={13} />
+                      </button>
                       {msg.canPin ? (
                         <button
                           type="button"
@@ -771,17 +817,6 @@ export function PageChatDrawer({
                           onClick={() => onInsertToPage(msg)}
                         >
                           <FilePlus2 size={13} />
-                        </button>
-                      ) : null}
-                      {msg.canEdit ? (
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="编辑"
-                          aria-label="编辑"
-                          onClick={() => { setEditingId(msg.id); setEditingDraft(msg.body); }}
-                        >
-                          <Pencil size={13} />
                         </button>
                       ) : null}
                       {msg.canDelete ? (
@@ -864,38 +899,50 @@ export function PageChatDrawer({
               ) : null}
 
               {mentionPicker && mentionItemsCount > 0 ? (
-                <div className="chat-mention-picker scroller" role="listbox" aria-label={mentionPicker.kind === "page" ? "提及页面" : "提及成员"}>
-                  {mentionPicker.kind === "page"
-                    ? filteredPages.map((p, index) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        role="option"
-                        aria-selected={index === mentionIndex}
-                        className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => insertPageMention(p)}
-                      >
-                        <span className="chat-mention-picker__icon">{p.icon || "📄"}</span>
-                        <span className="chat-mention-picker__label">{p.title}</span>
-                        {p.crumb ? <span className="chat-mention-picker__sub">{p.crumb}</span> : null}
-                      </button>
-                    ))
-                    : filteredMembers.map((m, index) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="option"
-                        aria-selected={index === mentionIndex}
-                        className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => insertUserMention(m)}
-                      >
-                        <ProfileAvatar src={m.avatarUrl ?? undefined} name={m.displayName} size={18} />
-                        <span className="chat-mention-picker__label">{m.displayName}</span>
-                        <span className="chat-mention-picker__sub">@{m.handle}</span>
-                      </button>
-                    ))}
+                <div className="chat-mention-picker scroller" role="listbox" aria-label="提及页面或成员">
+                  {filteredMembers.length > 0 ? (
+                    <>
+                      <div className="chat-mention-picker__group">成员</div>
+                      {filteredMembers.map((m, index) => (
+                        <button
+                          key={`user-${m.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={index === mentionIndex}
+                          className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => insertUserMention(m)}
+                        >
+                          <ProfileAvatar src={m.avatarUrl ?? undefined} name={m.displayName} size={18} />
+                          <span className="chat-mention-picker__label">{m.displayName}</span>
+                          <span className="chat-mention-picker__sub">@{m.handle}</span>
+                        </button>
+                      ))}
+                    </>
+                  ) : null}
+                  {filteredPages.length > 0 ? (
+                    <>
+                      <div className="chat-mention-picker__group">页面</div>
+                      {filteredPages.map((p, idx) => {
+                        const index = filteredMembers.length + idx;
+                        return (
+                          <button
+                            key={`page-${p.id}`}
+                            type="button"
+                            role="option"
+                            aria-selected={index === mentionIndex}
+                            className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertPageMention(p)}
+                          >
+                            <span className="chat-mention-picker__icon">{p.icon || "📄"}</span>
+                            <span className="chat-mention-picker__label">{p.title}</span>
+                            {p.crumb ? <span className="chat-mention-picker__sub">{p.crumb}</span> : null}
+                          </button>
+                        );
+                      })}
+                    </>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -914,10 +961,10 @@ export function PageChatDrawer({
                 value={draft}
                 placeholder={
                   mode === "public"
-                    ? "发表讨论（Enter 发送，输入 [[ 提及公开页面）…"
+                    ? "发表讨论（Enter 发送，输入 @ 提及公开页面）…"
                     : controller.canMentionMembers
-                      ? "说点什么（Enter 发送，[[ 提及页面，@ 提及成员，可粘贴图片）…"
-                      : "说点什么（Enter 发送，[[ 提及页面）…"
+                      ? "说点什么（Enter 发送，@ 提及页面或成员，可粘贴图片）…"
+                      : "说点什么（Enter 发送，@ 提及页面，可粘贴图片）…"
                 }
                 aria-label="输入讨论消息"
                 onChange={(event) => {
@@ -941,46 +988,27 @@ export function PageChatDrawer({
                   </button>
                   <button
                     type="button"
-                    className="icon-btn"
-                    title="提及页面 ([[)"
-                    aria-label="提及页面"
+                    className={`icon-btn ${mentionPicker ? "is-active" : ""}`}
+                    title={controller.canMentionMembers && members.length > 0 ? "提及页面或成员 (@)" : "提及页面 (@)"}
+                    aria-label={controller.canMentionMembers && members.length > 0 ? "提及页面或成员" : "提及页面"}
                     onClick={() => {
                       const ta = textareaRef.current;
                       const pos = ta?.selectionStart ?? draft.length;
-                      const next = draft.slice(0, pos) + "[[" + draft.slice(pos);
+                      const prevChar = pos > 0 ? draft[pos - 1] : "";
+                      const prefix = prevChar && /[A-Za-z0-9._%+-]/.test(prevChar) ? " @" : "@";
+                      const atPos = pos + prefix.length - 1;
+                      const next = draft.slice(0, pos) + prefix + draft.slice(pos);
                       setDraft(next);
-                      setMentionPicker({ kind: "page", query: "", startIndex: pos });
+                      setMentionPicker({ query: "", startIndex: atPos });
                       setMentionIndex(0);
                       window.requestAnimationFrame(() => {
                         ta?.focus();
-                        ta?.setSelectionRange(pos + 2, pos + 2);
+                        ta?.setSelectionRange(atPos + 1, atPos + 1);
                       });
                     }}
                   >
-                    <FileText size={15} />
+                    <AtSign size={15} />
                   </button>
-                  {controller.canMentionMembers && members.length > 0 ? (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="提及成员 (@)"
-                      aria-label="提及成员"
-                      onClick={() => {
-                        const ta = textareaRef.current;
-                        const pos = ta?.selectionStart ?? draft.length;
-                        const next = draft.slice(0, pos) + "@" + draft.slice(pos);
-                        setDraft(next);
-                        setMentionPicker({ kind: "user", query: "", startIndex: pos });
-                        setMentionIndex(0);
-                        window.requestAnimationFrame(() => {
-                          ta?.focus();
-                          ta?.setSelectionRange(pos + 1, pos + 1);
-                        });
-                      }}
-                    >
-                      <AtSign size={15} />
-                    </button>
-                  ) : null}
                   {controller.canUpload && onUploadFile ? (
                     <>
                       <input
@@ -1036,6 +1064,95 @@ export function PageChatDrawer({
           )}
         </footer>
       </aside>
+
+      <Popover
+        open={Boolean(contextMenu)}
+        anchor={contextMenu?.anchor ?? null}
+        placement="bottom-start"
+        label="消息菜单"
+        mobileSheet={{ title: "消息操作" }}
+        onDismiss={() => setContextMenu(null)}
+      >
+        {contextMenu ? (
+          <MenuList label="消息菜单" autoFocus>
+            <MenuItem
+              icon={<Bot size={14} />}
+              label="复制消息引用给 Agent"
+              description="含页面与消息定位 ID，便于 Agent 读取上下文"
+              onSelect={() => {
+                const target = contextMenu.msg;
+                setContextMenu(null);
+                void copyMessageForAgent(target);
+              }}
+            />
+            {contextMenu.msg.plainText ? (
+              <MenuItem
+                icon={<Copy size={14} />}
+                label="复制纯文本"
+                onSelect={() => {
+                  const target = contextMenu.msg;
+                  setContextMenu(null);
+                  void copyMessagePlainText(target);
+                }}
+              />
+            ) : null}
+            {(controller.canPost || contextMenu.msg.canPin || (onInsertToPage && contextMenu.msg.plainText)) ? (
+              <MenuDivider />
+            ) : null}
+            {controller.canPost ? (
+              <MenuItem
+                icon={<Reply size={14} />}
+                label="回复"
+                onSelect={() => {
+                  const target = contextMenu.msg;
+                  setContextMenu(null);
+                  setReplyTo(target);
+                  textareaRef.current?.focus();
+                }}
+              />
+            ) : null}
+            {contextMenu.msg.canPin ? (
+              <MenuItem
+                icon={contextMenu.msg.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                label={contextMenu.msg.pinned ? "取消置顶" : "置顶"}
+                onSelect={() => {
+                  const target = contextMenu.msg;
+                  setContextMenu(null);
+                  void controller.togglePin(target.id, !target.pinned).catch((e) => setLocalError(errorMessage(e)));
+                }}
+              />
+            ) : null}
+            {onInsertToPage && contextMenu.msg.plainText ? (
+              <MenuItem
+                icon={<FilePlus2 size={14} />}
+                label="插入页面正文末尾"
+                onSelect={() => {
+                  const target = contextMenu.msg;
+                  setContextMenu(null);
+                  onInsertToPage(target);
+                }}
+              />
+            ) : null}
+            {contextMenu.msg.canDelete ? (
+              <>
+                <MenuDivider />
+                <MenuItem
+                  icon={<Trash2 size={14} />}
+                  label="删除"
+                  tone="danger"
+                  onSelect={() => {
+                    const target = contextMenu.msg;
+                    setContextMenu(null);
+                    void controller.remove(target.id)
+                      .then(() => onToast?.("已删除消息", "info"))
+                      .catch((e) => setLocalError(errorMessage(e)));
+                  }}
+                />
+              </>
+            ) : null}
+          </MenuList>
+        ) : null}
+      </Popover>
 
       {lightbox ? (
         <div className="chat-lightbox" role="dialog" aria-label={lightbox.name} onClick={() => setLightbox(null)}>

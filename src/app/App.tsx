@@ -65,6 +65,7 @@ export function App() {
     setHistoryOpen,
     chatOpen,
     setChatOpen,
+    openChat,
     accountSettingsOpen,
     accountSettingsNotice,
     openAccountSettings,
@@ -244,10 +245,22 @@ export function App() {
      back after they navigate away. */
   const openedFromHash = useRef("");
   const wantedPage = useRef<string | null>(new URLSearchParams(window.location.search).get("page"));
+  const wantedChat = useRef<string | null>(new URLSearchParams(window.location.search).get("chat"));
   const locating = useRef(new Set<string>());
   const sidebarViewRef = useRef(preferences.sidebar_view);
   sidebarViewRef.current = preferences.sidebar_view;
   useEffect(() => {
+    const consumeWantedChat = (targetPageId: string) => {
+      const chatId = wantedChat.current;
+      if (!chatId) return;
+      wantedChat.current = null;
+      openChat({ pageId: targetPageId, messageId: chatId });
+      const cleaned = new URL(window.location.href);
+      if (cleaned.searchParams.has("chat")) {
+        cleaned.searchParams.delete("chat");
+        window.history.replaceState(window.history.state, "", cleaned);
+      }
+    };
     const openWanted = () => {
       const wanted = wantedPage.current;
       if (!wanted) return;
@@ -256,6 +269,7 @@ export function App() {
         wantedPage.current = null;
         if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") setPreference("sidebar_view", "files");
         selectPage(id);
+        consumeWantedChat(id);
         return;
       }
       if (!loading && !locating.current.has(wanted)) {
@@ -264,6 +278,7 @@ export function App() {
           if (opened) {
             if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") setPreference("sidebar_view", "files");
             if (wantedPage.current === wanted) wantedPage.current = null;
+            consumeWantedChat(wanted);
           }
         });
       }
@@ -289,6 +304,7 @@ export function App() {
       if (place.pathname !== "/admin") setAdminOpen(false);
       else setAdminOpen(true);
       wantedPage.current = place.searchParams.get("page") ?? (place.hash.length > 1 ? place.hash : null);
+      wantedChat.current = place.searchParams.get("chat");
       openWanted();
     });
     return () => {
@@ -296,7 +312,7 @@ export function App() {
       stopRoutes();
       window.removeEventListener("hashchange", openFromHash);
     };
-  }, [loading, openLocatedPage, selectPage, setPreference, store]);
+  }, [loading, openChat, openLocatedPage, selectPage, setPreference, store]);
 
   /* The address says which page is open — `?page=<id>`, the place a link or
      an agent's `open` brings the window back to — so the desktop can tell an

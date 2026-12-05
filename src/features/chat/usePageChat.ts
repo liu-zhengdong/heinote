@@ -251,6 +251,7 @@ export interface PageChatController {
   setSearchQuery(q: string): void;
   reload(): Promise<void>;
   loadMore(): Promise<void>;
+  loadAround?(messageId: string): Promise<boolean>;
   send(input: {
     body: string;
     attachments?: StoredFile[];
@@ -258,7 +259,6 @@ export interface PageChatController {
     quoteBlockId?: string | null;
     quotePreview?: string | null;
   }): Promise<ChatMessageDto>;
-  edit(messageId: string, body: string): Promise<ChatMessageDto>;
   togglePin(messageId: string, pinned: boolean): Promise<ChatMessageDto>;
   remove(messageId: string): Promise<void>;
   react(messageId: string, emoji: string): Promise<ChatMessageDto>;
@@ -389,17 +389,23 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     return created;
   }, [pageId]);
 
-  const edit = useCallback(async (messageId: string, body: string) => {
-    const updated = await api<ChatMessageDto>(
-      `/api/v1/pages/${encodeURIComponent(pageId)}/messages/${encodeURIComponent(messageId)}`,
-      { method: "PATCH", body: JSON.stringify({ body }) },
-    );
-    setData((prev) => prev ? {
-      ...prev,
-      messages: prev.messages.map((m) => (m.id === updated.id ? updated : m)),
-      pinnedMessages: prev.pinnedMessages.map((m) => (m.id === updated.id ? updated : m)),
-    } : prev);
-    return updated;
+  const loadAround = useCallback(async (messageId: string): Promise<boolean> => {
+    if (!pageId || !messageId) return false;
+    const seq = ++seqRef.current;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api<ChatPageListResponse>(
+        `/api/v1/pages/${encodeURIComponent(pageId)}/messages?around=${encodeURIComponent(messageId)}`,
+      );
+      if (seq !== seqRef.current) return false;
+      setData(res);
+      return res.messages.some((m) => m.id === messageId);
+    } catch {
+      return false;
+    } finally {
+      if (seq === seqRef.current) setLoading(false);
+    }
   }, [pageId]);
 
   const togglePin = useCallback(async (messageId: string, pinned: boolean) => {
@@ -465,8 +471,8 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     setSearchQuery,
     reload: () => load(searchQuery),
     loadMore,
+    loadAround,
     send,
-    edit,
     togglePin,
     remove,
     react,
@@ -566,19 +572,6 @@ export function usePublicPageChat(
     return created;
   }, [pageId, token]);
 
-  const edit = useCallback(async (messageId: string, body: string) => {
-    const updated = await api<ChatMessageDto>(
-      `/api/public/${encodeURIComponent(token)}/messages/${encodeURIComponent(messageId)}`,
-      { method: "PATCH", body: JSON.stringify({ body }) },
-    );
-    setData((prev) => prev ? {
-      ...prev,
-      messages: prev.messages.map((m) => (m.id === updated.id ? updated : m)),
-      pinnedMessages: prev.pinnedMessages.map((m) => (m.id === updated.id ? updated : m)),
-    } : prev);
-    return updated;
-  }, [token]);
-
   const togglePin = useCallback(async () => {
     throw new Error("公开页面不支持置顶操作。");
   }, []);
@@ -628,7 +621,6 @@ export function usePublicPageChat(
     reload: () => load(searchQuery),
     loadMore,
     send,
-    edit,
     togglePin,
     remove,
     react,

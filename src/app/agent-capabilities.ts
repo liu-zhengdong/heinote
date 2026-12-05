@@ -286,7 +286,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "GET /api/v1/chat/unread": { cli: "chat-unread", mcp: "list_page_chat", docPath: "/chat/unread" },
   "GET /api/v1/pages/:id/messages": { cli: "chat-list", mcp: "list_page_chat", docPath: "/pages/:id/messages" },
   "POST /api/v1/pages/:id/messages": { cli: "chat-send", mcp: "post_page_chat", docPath: "/pages/:id/messages" },
-  "PATCH /api/v1/pages/:id/messages/:messageId": { cli: "chat-edit", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId" },
+  "PATCH /api/v1/pages/:id/messages/:messageId": { cli: "chat-pin", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId" },
   "DELETE /api/v1/pages/:id/messages/:messageId": { cli: "chat-delete", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId" },
   "POST /api/v1/pages/:id/messages/:messageId/reactions": { cli: "chat-react", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId/reactions" },
   "POST /api/v1/pages/:id/chat/read": { cli: "chat-read", mcp: "post_page_chat", docPath: "/pages/:id/chat/read" },

@@ -142,12 +142,13 @@ const listPageChatArgsSchema = z.object({
   query: z.string().max(500).optional(),
   pinnedOnly: z.boolean().optional(),
   before: z.string().min(1).max(128).optional(),
+  around: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(100).default(50),
 }).strict();
 
 const postPageChatArgsSchema = z.object({
   pageId: z.string().min(1).max(256),
-  action: z.enum(["send", "edit", "delete", "pin", "react", "read"]).default("send"),
+  action: z.enum(["send", "delete", "pin", "react", "read"]).default("send"),
   messageId: z.string().min(1).max(128).optional(),
   body: z.string().max(8000).optional(),
   replyToId: z.string().min(1).max(128).optional(),
@@ -754,7 +755,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "list_page_chat",
-    description: "读取指定页面的聊天室历史消息（支持分页、搜索与置顶筛选），或在 unreadOnly=true / 不传 pageId 时返回全局未读讨论汇总。",
+    description: "读取指定页面的聊天室历史消息（支持分页、around 定位某条消息及其前后上下文、搜索与置顶筛选），或在 unreadOnly=true / 不传 pageId 时返回全局未读讨论汇总。",
     readOnly: true,
     annotations: readOnlyAnnotations,
     inputSchema: {
@@ -765,6 +766,7 @@ const TOOLS: ToolDefinition[] = [
         query: { type: "string", description: "可选：在本页聊天记录中搜索关键词" },
         pinnedOnly: { type: "boolean", description: "可选：仅返回置顶消息" },
         before: { type: "string", description: "可选：向前翻页的消息 ID 游标" },
+        around: { type: "string", description: "可选：目标消息 ID，返回该消息及其前后讨论上下文窗口" },
         limit: { type: "integer", minimum: 1, maximum: 100, description: "返回条数（1-100，默认 50）" },
       },
     },
@@ -776,6 +778,7 @@ const TOOLS: ToolDefinition[] = [
       return listPageMessages(store, who, input.pageId, {
         limit: input.limit,
         before: input.before,
+        around: input.around,
         q: input.query,
         pinnedOnly: input.pinnedOnly,
       });
@@ -783,7 +786,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "post_page_chat",
-    description: "在页面聊天室发言（支持 [[page:<id>]] 提及页面、@[user:<id>] 提及成员、回复与引用段落），或编辑、删除、置顶、添加表情回应与标记已读。",
+    description: "在页面聊天室发言（支持 [[page:<id>]] 提及页面、@[user:<id>] 提及成员、回复与引用段落），或删除、置顶、添加表情回应与标记已读（已发送消息内容不可修改）。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
@@ -791,9 +794,9 @@ const TOOLS: ToolDefinition[] = [
       required: ["pageId"],
       properties: {
         pageId: { type: "string", description: "目标页面 ID" },
-        action: { type: "string", enum: ["send", "edit", "delete", "pin", "react", "read"], description: "操作类型，默认 send" },
-        messageId: { type: "string", description: "edit / delete / pin / react 时必填；read 时可选" },
-        body: { type: "string", description: "send / edit 时的消息文本（可用 [[page:<id>]] 提及页面）" },
+        action: { type: "string", enum: ["send", "delete", "pin", "react", "read"], description: "操作类型，默认 send" },
+        messageId: { type: "string", description: "delete / pin / react 时必填；read 时可选" },
+        body: { type: "string", description: "send 时的消息文本（可用 [[page:<id>]] 提及页面）" },
         replyToId: { type: "string", description: "可选：回复指定消息 ID" },
         quoteBlockId: { type: "string", description: "可选：引用正文的段落 ID" },
         quotePreview: { type: "string", description: "可选：引用段落的摘要文本" },
@@ -815,9 +818,6 @@ const TOOLS: ToolDefinition[] = [
         return markPageChatRead(store, who, input.pageId, input.messageId ? { messageId: input.messageId } : {});
       }
       if (!input.messageId) fail(400, `${input.action} 操作必须提供 messageId。`, "bad_request");
-      if (input.action === "edit") {
-        return updateWorkspaceMessage(store, who, input.pageId, input.messageId, { body: input.body ?? "" }, context?.notifyChat);
-      }
       if (input.action === "pin") {
         return updateWorkspaceMessage(store, who, input.pageId, input.messageId, { pinned: Boolean(input.pinned) }, context?.notifyChat);
       }

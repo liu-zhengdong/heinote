@@ -54,11 +54,8 @@ const createMessageSchema = z.object({
 }).strict();
 
 const patchMessageSchema = z.object({
-  body: z.string().max(MAX_WORKSPACE_BODY).optional(),
-  pinned: z.boolean().optional(),
-}).strict().refine((v) => v.body !== undefined || v.pinned !== undefined, {
-  message: "请提供要修改的 body 或 pinned。",
-});
+  pinned: z.boolean(),
+}).strict();
 
 const reactionSchema = z.object({
   emoji: z.string().trim().min(1).max(32),
@@ -74,10 +71,6 @@ const publicCreateMessageSchema = z.object({
   replyToId: z.string().min(1).max(128).nullable().optional(),
   quoteBlockId: z.string().min(1).max(128).nullable().optional(),
   quotePreview: z.string().max(400).nullable().optional(),
-}).strict();
-
-const publicPatchMessageSchema = z.object({
-  body: z.string().max(MAX_PUBLIC_BODY),
 }).strict();
 
 interface MessageRow extends Row {
@@ -483,7 +476,7 @@ function hydrateMessages(
       reactions,
       resolvedPages,
       resolvedUsers,
-      canEdit: Boolean(context.canEditOwn && isOwn),
+      canEdit: false,
       canDelete: Boolean(context.canManage || (context.canEditOwn && isOwn)),
       canPin: context.canPin,
     };
@@ -783,7 +776,7 @@ export function listPageMessages(
   store: Store,
   who: Actor,
   pageId: string,
-  options: { limit?: number; before?: string; after?: string; q?: string; pinnedOnly?: boolean } = {},
+  options: { limit?: number; before?: string; after?: string; around?: string; q?: string; pinnedOnly?: boolean } = {},
 ): ChatPageListResponse {
   const { scope, page } = store.page(who, pageId);
   if (!supportsPageChat(page.kind)) fail(400, "该类型页面不支持聊天室。", "chat_unsupported");
@@ -805,6 +798,45 @@ export function listPageMessages(
       pageId,
       limit,
     ) as MessageRow[];
+  } else if (options.around) {
+    const anchor = store.one(
+      "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND id=?",
+      scope,
+      pageId,
+      options.around,
+    ) as MessageRow | undefined;
+    if (!anchor) fail(404, "目标聊天消息不存在。", "not_found");
+    const half = Math.max(1, Math.floor((limit - 1) / 2));
+    const beforeFetched = store.all(
+      `SELECT * FROM page_messages
+       WHERE scope=? AND page_id=?
+         AND (created_at < ? OR (created_at = ? AND id < ?))
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`,
+      scope,
+      pageId,
+      String(anchor.created_at),
+      String(anchor.created_at),
+      String(anchor.id),
+      half + 1,
+    ) as MessageRow[];
+    hasMore = beforeFetched.length > half;
+    const beforeRows = (hasMore ? beforeFetched.slice(0, half) : beforeFetched).reverse();
+    const afterRows = store.all(
+      `SELECT * FROM page_messages
+       WHERE scope=? AND page_id=?
+         AND (created_at > ? OR (created_at = ? AND id > ?))
+       ORDER BY created_at ASC, id ASC
+       LIMIT ?`,
+      scope,
+      pageId,
+      String(anchor.created_at),
+      String(anchor.created_at),
+      String(anchor.id),
+      limit - 1 - beforeRows.length,
+    ) as MessageRow[];
+    rows = [...beforeRows, anchor, ...afterRows];
+    nextBefore = hasMore && rows[0] ? String(rows[0].id) : null;
   } else if (query) {
     const allRows = store.all(
       "SELECT * FROM page_messages WHERE scope=? AND page_id=? ORDER BY created_at DESC, id DESC",
@@ -1071,29 +1103,10 @@ export function updateWorkspaceMessage(
   ) as MessageRow | undefined;
   if (!existing) fail(404, "消息不存在。", "not_found");
 
-  const isOwn = String(existing.author_user_id) === who.user.id
-    && (who.tokenId ? existing.author_token_id === who.tokenId : !existing.author_token_id || perms.canManage);
-
-  if (input.body !== undefined) {
-    if (!perms.canPost || !isOwn) fail(403, "只能编辑自己发送的消息。", "forbidden");
-    const trimmed = input.body.trim();
-    const existingAttachments = safeJsonParse<StoredFile[]>(existing.attachments_json, []);
-    if (!trimmed && !existingAttachments.length) fail(400, "消息内容不能为空。", "empty_message");
-    const mentions = [
-      ...extractMentionedPageIds(trimmed).map((pid) => ({ kind: "page", pageId: pid })),
-      ...(perms.canMentionMembers ? extractMentionedUserIds(trimmed).map((uid) => ({ kind: "user", userId: uid })) : []),
-    ];
-    store.db.prepare(
-      "UPDATE page_messages SET body=?, mentions_json=?, edited_at=? WHERE id=?",
-    ).run(trimmed, JSON.stringify(mentions), nowIso(), messageId);
-  }
-
-  if (input.pinned !== undefined) {
-    if (!perms.canPin) fail(403, "只有可编辑成员可以置顶或取消置顶消息。", "forbidden");
-    store.db.prepare(
-      "UPDATE page_messages SET pinned=?, pinned_at=?, pinned_by=? WHERE id=?",
-    ).run(input.pinned ? 1 : 0, input.pinned ? nowIso() : null, input.pinned ? who.user.id : null, messageId);
-  }
+  if (!perms.canPin) fail(403, "只有可编辑成员可以置顶或取消置顶消息。", "forbidden");
+  store.db.prepare(
+    "UPDATE page_messages SET pinned=?, pinned_at=?, pinned_by=? WHERE id=?",
+  ).run(input.pinned ? 1 : 0, input.pinned ? nowIso() : null, input.pinned ? who.user.id : null, messageId);
 
   const updated = store.one("SELECT * FROM page_messages WHERE id=?", messageId) as MessageRow;
   const [dto] = hydrateMessages(store, [updated], {
@@ -1303,9 +1316,10 @@ export function attachPageChat(
     const limit = req.query.limit ? Number(req.query.limit) : undefined;
     const before = typeof req.query.before === "string" ? req.query.before : undefined;
     const after = typeof req.query.after === "string" ? req.query.after : undefined;
+    const around = typeof req.query.around === "string" ? req.query.around : undefined;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
     const pinnedOnly = req.query.pinned === "1" || req.query.pinned === "true";
-    res.json(listPageMessages(store, who, pageId, { limit, before, after, q, pinnedOnly }));
+    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, pinnedOnly }));
   });
 
   app.post("/api/v1/pages/:id/messages", (req, res) => {
@@ -1600,60 +1614,6 @@ export function attachPageChat(
     }, ctx.ownerId);
 
     res.status(201).json(publicDto);
-  });
-
-  app.patch("/api/public/:token/messages/:messageId", (req, res) => {
-    const viewer = requirePublicBrowserUser(req);
-    const token = String(req.params.token ?? "");
-    const messageId = String(req.params.messageId ?? "");
-    const input = parse(publicPatchMessageSchema, req.body ?? {});
-
-    const existing = store.one("SELECT * FROM page_messages WHERE id=?", messageId) as MessageRow | undefined;
-    if (!existing) fail(404, "消息不存在。", "not_found");
-    const ctx = resolvePublicContext(token, String(existing.page_id));
-    if (ctx.chatMode === "hidden") fail(403, "此公开链接已隐藏聊天室。", "chat_hidden");
-    if (String(existing.scope) !== ctx.scope) fail(404, "消息不存在。", "not_found");
-
-    const role = publicViewerRole(ctx.scope, ctx.ownerId, viewer);
-    const isEditor = role === "owner" || role === "admin" || role === "editor";
-    const isManager = role === "owner" || role === "admin";
-    if (String(existing.author_user_id) !== viewer.id || existing.author_token_id) {
-      fail(403, "只能编辑自己发送的消息。", "forbidden");
-    }
-    if (ctx.chatMode === "readonly" && !isEditor) fail(403, "此公开链接的聊天室仅开放查看。", "chat_readonly");
-
-    const trimmed = input.body.trim();
-    if (!trimmed) fail(400, "消息内容不能为空。", "empty_message");
-    for (const pid of extractMentionedPageIds(trimmed)) {
-      if (!ctx.allowedIds.has(pid)) fail(403, "只能提及当前公开分享范围内的页面。", "forbidden");
-    }
-    const cleanBody = isEditor
-      ? trimmed
-      : trimmed.replace(/@\[user:[A-Za-z0-9_-]+(?::([^\]]+))?\]/g, (_m, fallback: string | undefined) => (fallback ? `@${fallback}` : ""));
-    const mentions = extractMentionedPageIds(cleanBody).map((pid) => ({ kind: "page", pageId: pid }));
-
-    store.db.prepare("UPDATE page_messages SET body=?, mentions_json=?, edited_at=? WHERE id=?")
-      .run(cleanBody, JSON.stringify(mentions), nowIso(), messageId);
-
-    const updated = store.one("SELECT * FROM page_messages WHERE id=?", messageId) as MessageRow;
-    const [dto] = hydrateMessages(store, [updated], {
-      scope: ctx.scope,
-      viewerUserId: viewer.id,
-      canManage: isManager,
-      canPin: false,
-      canEditOwn: true,
-      publicMode: true,
-      publicAllowedPages: ctx.allowedPages,
-    });
-    emitWorkspace(ctx.scope, {
-      type: "chat_event",
-      action: "updated",
-      scope: externalScope(ctx.scope),
-      pageId: ctx.pageId,
-      messageId,
-      message: dto,
-    }, ctx.ownerId);
-    res.json(dto);
   });
 
   app.delete("/api/public/:token/messages/:messageId", (req, res) => {
