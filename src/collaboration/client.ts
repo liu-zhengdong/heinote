@@ -154,6 +154,7 @@ const authRequestListeners = new Set<(pending: unknown[]) => void>();
 const joinRequestListeners = new Set<(pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) => void>();
 const joinResolvedListeners = new Set<(detail: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string }) => void>();
 const importUpdateListeners = new Set<(scope?: string) => void>();
+const spacesChangeListeners = new Set<(spaceId?: string) => void>();
 const chatEventListeners = new Set<(event: ChatRealtimeEvent) => void>();
 const socketStateListeners = new Set<(connected: boolean) => void>();
 
@@ -167,6 +168,7 @@ let refreshScopeRecords: (scope: string) => void = () => {};
 
 let socket: WebSocket | null = null;
 let socketConnected = false;
+let hasConnectedOnce = false;
 let reconnect: ReturnType<typeof setTimeout> | undefined;
 let reconnectDelay = 250;
 let accountId = "";
@@ -214,6 +216,7 @@ function hasAnySocketInterest(): boolean {
     || joinRequestListeners.size > 0
     || joinResolvedListeners.size > 0
     || importUpdateListeners.size > 0
+    || spacesChangeListeners.size > 0
     || chatEventListeners.size > 0
   );
 }
@@ -854,6 +857,8 @@ function connect(): void {
   socket.onopen = () => {
     if (socket !== link) return;
     reconnectDelay = 250;
+    const isReconnect = hasConnectedOnce;
+    hasConnectedOnce = true;
     setSocketConnected(true);
     for (const session of sessions.values()) {
       subscribePageOnSocket(session);
@@ -866,6 +871,9 @@ function connect(): void {
       wsSend({ type: "subscribe_auth_requests" });
     }
     for (const listener of [...importUpdateListeners]) listener();
+    if (isReconnect) {
+      for (const listener of [...spacesChangeListeners]) listener();
+    }
   };
   socket.onmessage = (event) => {
     if (socket !== link) return;
@@ -939,6 +947,11 @@ function connect(): void {
 
     if (message.type === "import_update") {
       for (const listener of [...importUpdateListeners]) listener(message.scope);
+      return;
+    }
+
+    if (message.type === "spaces_changed") {
+      for (const listener of [...spacesChangeListeners]) listener(message.spaceId);
       return;
     }
 
@@ -1106,6 +1119,13 @@ export function subscribeImportUpdates(listener: (scope?: string) => void): () =
   importUpdateListeners.add(listener);
   if (accountId && !suspended) connect();
   return () => { importUpdateListeners.delete(listener); };
+}
+
+/** Subscribe to space membership, invitation, and metadata change pushes over the shared WebSocket. */
+export function subscribeSpacesChanged(listener: (spaceId?: string) => void): () => void {
+  spacesChangeListeners.add(listener);
+  if (accountId && !suspended) connect();
+  return () => { spacesChangeListeners.delete(listener); };
 }
 
 /** Subscribe to ITEM-80 per-page chat room realtime pushes over the shared WebSocket. */
@@ -2290,6 +2310,7 @@ export function closeCollaboration(): void {
   clearTimeout(reconnect);
   socket?.close();
   socket = null;
+  hasConnectedOnce = false;
   setSocketConnected(false);
   sessions.clear();
   sessionsByPage.clear();
@@ -2304,6 +2325,7 @@ export function closeCollaboration(): void {
   authRequestListeners.clear();
   joinRequestListeners.clear();
   joinResolvedListeners.clear();
+  spacesChangeListeners.clear();
   chatEventListeners.clear();
   collabVersion += 1;
 }

@@ -8,7 +8,12 @@ import {
   onCollaborationConnection,
   sendSpacePresence,
   subscribeSpacePresence,
+  subscribeSpacesChanged,
 } from "../collaboration/client";
+
+const SPACE_POLL_CONNECTED_MS = 30_000;
+const SPACE_POLL_DISCONNECTED_MS = 3_000;
+const SPACE_PUSH_COALESCE_MS = 80;
 
 export const SHARED_FILES_BUCKET = "page_files";
 export interface KnowledgeBaseClient {
@@ -52,8 +57,60 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
   if (!user) throw new Error("请先登录小黑笔记。");
   configureCollaboration(user.id);
   const stops = new Set<() => void>();
-  const watch = <T,>(read: () => Promise<T>, listener: (value: T) => void, options: { initial?: T } = {}) => {
-    const stop = poll(read, listener, undefined, options);
+  const spaceChangeTriggers = new Set<(spaceId?: string) => void>();
+  const notifyLocalSpaceChange = (spaceId?: string) => {
+    for (const trigger of [...spaceChangeTriggers]) trigger(spaceId);
+  };
+  let pushCoalesceTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingPushAll = false;
+  const pendingPushSpaces = new Set<string>();
+  const schedulePushSpaceChange = (spaceId?: string) => {
+    if (spaceId) pendingPushSpaces.add(spaceId);
+    else pendingPushAll = true;
+    if (pushCoalesceTimer !== undefined) return;
+    pushCoalesceTimer = setTimeout(() => {
+      pushCoalesceTimer = undefined;
+      const all = pendingPushAll;
+      const spaces = [...pendingPushSpaces];
+      pendingPushAll = false;
+      pendingPushSpaces.clear();
+      if (all || spaces.length === 0) notifyLocalSpaceChange();
+      else for (const id of spaces) notifyLocalSpaceChange(id);
+    }, SPACE_PUSH_COALESCE_MS);
+  };
+  const stopSpacesPush = subscribeSpacesChanged((spaceId) => schedulePushSpaceChange(spaceId));
+  stops.add(() => {
+    if (pushCoalesceTimer !== undefined) {
+      clearTimeout(pushCoalesceTimer);
+      pushCoalesceTimer = undefined;
+    }
+    pendingPushSpaces.clear();
+    pendingPushAll = false;
+    stopSpacesPush();
+  });
+
+  const watch = <T,>(
+    read: () => Promise<T>,
+    listener: (value: T) => void,
+    options: { initial?: T; spaceId?: string } = {},
+  ) => {
+    const stop = poll(
+      read,
+      listener,
+      () => (isCollaborationConnected() ? SPACE_POLL_CONNECTED_MS : SPACE_POLL_DISCONNECTED_MS),
+      {
+        initial: options.initial,
+        registerTrigger: (trigger) => {
+          const onChange = (changedSpaceId?: string) => {
+            if (!options.spaceId || !changedSpaceId || changedSpaceId === options.spaceId) {
+              trigger();
+            }
+          };
+          spaceChangeTriggers.add(onChange);
+          return () => { spaceChangeTriggers.delete(onChange); };
+        },
+      },
+    );
     stops.add(stop);
     return () => { stop(); stops.delete(stop); };
   };
@@ -138,30 +195,67 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
       },
     },
     knowledgeBases: {
-      create: (input) => request("/api/knowledge-bases", json("POST", input)),
-      update: (spaceId, input) => request(`/api/knowledge-bases/${encodeURIComponent(spaceId)}`, json("PATCH", input)),
-      archive: (spaceId, input) => request(`/api/knowledge-bases/${encodeURIComponent(spaceId)}/archive`, json("POST", input)),
-      transfer: (spaceId, input) => request(`/api/knowledge-bases/${encodeURIComponent(spaceId)}/transfer`, json("POST", input)),
+      async create(input) {
+        const result = await request<SpaceSummary>("/api/knowledge-bases", json("POST", input));
+        notifyLocalSpaceChange(result.spaceId);
+        return result;
+      },
+      async update(spaceId, input) {
+        const result = await request<SpaceSummary>(`/api/knowledge-bases/${encodeURIComponent(spaceId)}`, json("PATCH", input));
+        notifyLocalSpaceChange(spaceId);
+        return result;
+      },
+      async archive(spaceId, input) {
+        const result = await request<SpaceSummary>(`/api/knowledge-bases/${encodeURIComponent(spaceId)}/archive`, json("POST", input));
+        notifyLocalSpaceChange(spaceId);
+        return result;
+      },
+      async transfer(spaceId, input) {
+        const result = await request<SpaceSummary>(`/api/knowledge-bases/${encodeURIComponent(spaceId)}/transfer`, json("POST", input));
+        notifyLocalSpaceChange(spaceId);
+        return result;
+      },
       async operation(requestId) {
         try { return (await request<{ status: "committed"; result: SpaceSummary }>(`/api/knowledge-bases/operations/${encodeURIComponent(requestId)}`)).result; }
         catch (error) { if (error instanceof ApiError && error.status === 404) return undefined; throw error; }
       },
     },
     spaces: {
-      create: (name) => request("/api/spaces", json("POST", { name })),
+      async create(name) {
+        const result = await request<{ spaceId: string; name: string }>("/api/spaces", json("POST", { name }));
+        notifyLocalSpaceChange(result.spaceId);
+        return result;
+      },
       installations: () => request("/api/spaces"),
       async watchInstallations(listener, options) { return watch(() => request<SpaceSummary[]>("/api/spaces"), listener, options); },
       async members(spaceId) { return (await request<SpaceRoster>(`/api/spaces/${spaceId}/roster`)).members; },
-      async watchRoster(spaceId, listener) { return watch(() => request<SpaceRoster>(`/api/spaces/${spaceId}/roster`), listener); },
-      invite: (id, handle, role) => request(`/api/spaces/${id}/invitations`, json("POST", { handle, role })),
-      updateRole: (id, userId, role) => request(`/api/spaces/${id}/members/${userId}`, json("PATCH", { role })),
-      removeMember: (id, userId) => request(`/api/spaces/${id}/members/${userId}`, json("DELETE")),
-      revokeInvitation: (id, invitationId) => request(`/api/spaces/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`, json("DELETE")),
-      leave: (id) => request(`/api/spaces/${id}/leave`, json("POST")),
+      async watchRoster(spaceId, listener) { return watch(() => request<SpaceRoster>(`/api/spaces/${spaceId}/roster`), listener, { spaceId }); },
+      async invite(id, handle, role) {
+        const result = await request<{ created: boolean }>(`/api/spaces/${id}/invitations`, json("POST", { handle, role }));
+        notifyLocalSpaceChange(id);
+        return result;
+      },
+      async updateRole(id, userId, role) {
+        await request(`/api/spaces/${id}/members/${userId}`, json("PATCH", { role }));
+        notifyLocalSpaceChange(id);
+      },
+      async removeMember(id, userId) {
+        await request(`/api/spaces/${id}/members/${userId}`, json("DELETE"));
+        notifyLocalSpaceChange(id);
+      },
+      async revokeInvitation(id, invitationId) {
+        await request(`/api/spaces/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`, json("DELETE"));
+        notifyLocalSpaceChange(id);
+      },
+      async leave(id) {
+        await request(`/api/spaces/${id}/leave`, json("POST"));
+        notifyLocalSpaceChange(id);
+      },
     },
     async close() {
       clearInterval(heartbeat);
       presenceStates.clear();
+      spaceChangeTriggers.clear();
       stops.forEach((stop) => stop());
       stops.clear();
     },

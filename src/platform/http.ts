@@ -38,19 +38,108 @@ export function clearPrefetchedSpaces(): void {
   prefetchedSpaces = null;
 }
 
-export function poll<T>(read: () => Promise<T>, listener: (value: T) => void, interval = 1500, options: { initial?: T } = {}): () => void {
+export interface PollOptions<T> {
+  initial?: T;
+  /** Pause periodic polling while the browser tab is hidden (default true). */
+  pauseWhenHidden?: boolean;
+  /** Subscribe external push/mutation triggers that request an immediate poll. */
+  registerTrigger?: (trigger: () => void) => () => void;
+}
+
+export function poll<T>(
+  read: () => Promise<T>,
+  listener: (value: T) => void,
+  interval: number | (() => number) = 1500,
+  options: PollOptions<T> = {},
+): () => void {
+  const pauseWhenHidden = options.pauseWhenHidden ?? true;
   let closed = false;
+  let inFlight = false;
+  let pendingTrigger = false;
   let last = options.initial !== undefined ? JSON.stringify(options.initial) : "";
-  let timer: ReturnType<typeof setTimeout>;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const isHidden = () =>
+    pauseWhenHidden && typeof document !== "undefined" && document.visibilityState === "hidden";
+
+  const clear = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const nextDelay = () => Math.max(0, typeof interval === "function" ? interval() : interval);
+
+  const schedule = () => {
+    clear();
+    if (closed || isHidden()) return;
+    timer = setTimeout(() => { void tick(); }, nextDelay());
+  };
+
   const tick = async () => {
+    if (closed) return;
+    if (inFlight) {
+      pendingTrigger = true;
+      return;
+    }
+    clear();
+    inFlight = true;
     try {
       const value = await read();
       const serialized = JSON.stringify(value);
-      if (!closed && serialized !== last) { last = serialized; listener(value); }
+      if (!closed && serialized !== last) {
+        last = serialized;
+        listener(value);
+      }
     } catch { /* Keep the last successful snapshot during a connection gap. */ }
-    if (!closed) timer = setTimeout(tick, interval);
+    finally {
+      inFlight = false;
+    }
+    if (closed) return;
+    if (pendingTrigger) {
+      pendingTrigger = false;
+      void tick();
+      return;
+    }
+    schedule();
   };
-  if (options.initial !== undefined) timer = setTimeout(tick, interval);
-  else void tick();
-  return () => { closed = true; clearTimeout(timer); };
+
+  const trigger = () => {
+    if (closed || isHidden()) return;
+    void tick();
+  };
+
+  const onVisibilityChange = () => {
+    if (closed) return;
+    if (isHidden()) clear();
+    else void tick();
+  };
+
+  const onOnline = () => {
+    if (!closed && !isHidden()) void tick();
+  };
+
+  if (pauseWhenHidden && typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onOnline);
+  }
+  const unregisterTrigger = options.registerTrigger?.(trigger);
+
+  if (options.initial !== undefined) schedule();
+  else if (!isHidden()) void tick();
+
+  return () => {
+    closed = true;
+    clear();
+    unregisterTrigger?.();
+    if (pauseWhenHidden && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onOnline);
+    }
+  };
 }

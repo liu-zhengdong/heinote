@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, readlinkSync, unlinkSync, writeFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, readlinkSync, unlinkSync, writeFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 /** One step of an update run; the runner reports these to state.json. */
 export type UpdateStep = "download" | "verify" | "unpack" | "install" | "switch" | "restart" | "check";
@@ -109,6 +109,56 @@ export const cleanStaging = (dataDir: string): void => {
         rmSync(join(dir, name), { recursive: true, force: true });
     }
   }
+};
+
+export const PRE_UPDATE_BACKUPS_KEPT = 3;
+
+/** Retains the newest pre-update database backups and drops older ones. */
+export const prunePreUpdateBackups = (dataDir: string, keep = PRE_UPDATE_BACKUPS_KEPT): number => {
+  const dir = updateLogDir(dataDir);
+  if (!existsSync(dir)) return 0;
+  const backups = readdirSync(dir)
+    .filter((file) => /^notes-pre-update-.*\.sqlite$/.test(file))
+    .sort();
+  const dropCount = Math.max(0, backups.length - Math.max(0, keep));
+  let removed = 0;
+  for (const stale of backups.slice(0, dropCount)) {
+    try { rmSync(join(dir, stale), { force: true }); removed++; }
+    catch { /* best-effort cleanup must not break startup or updates */ }
+  }
+  return removed;
+};
+
+/**
+ * Drops inactive versions/<tag> directories once no update is running.
+ * Container restarts terminate update-runner.mjs before it can clean the old
+ * runtime, so the newly booted runtime reclaims them here.
+ */
+export const pruneOldVersions = (dataDir: string): number => {
+  if (readState(dataDir).status === "running") return 0;
+  const vDir = versionsDir(dataDir);
+  if (!existsSync(vDir)) return 0;
+  const keep = new Set<string>();
+  const link = join(resolve(dataDir), "current");
+  try {
+    const rawTarget = readlinkSync(link);
+    const active = resolve(dirname(link), rawTarget);
+    keep.add(active);
+    try { keep.add(realpathSync(active)); } catch { /* broken or missing link */ }
+  } catch { /* no current symlink: running built-in image */ }
+  const cwd = resolve(process.cwd());
+  keep.add(cwd);
+  try { keep.add(realpathSync(cwd)); } catch { /* ignore */ }
+  let removed = 0;
+  for (const name of readdirSync(vDir)) {
+    if (name.startsWith(".")) continue;
+    const candidate = resolve(vDir, name);
+    if (keep.has(candidate)) continue;
+    try { if (keep.has(realpathSync(candidate))) continue; } catch { /* ignore */ }
+    try { rmSync(candidate, { recursive: true, force: true }); removed++; }
+    catch { /* best-effort cleanup */ }
+  }
+  return removed;
 };
 
 export const stagedVersionDir = (dataDir: string): string => {
