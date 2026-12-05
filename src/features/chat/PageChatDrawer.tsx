@@ -4,7 +4,11 @@ import {
   Bot,
   Copy,
   Download,
+  File,
+  FileArchive,
+  FileCode2,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   Lock,
   MessageSquare,
@@ -92,6 +96,30 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fileExtensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "";
+  return name.slice(dot + 1).toUpperCase().slice(0, 6);
+}
+
+function renderFileKindIcon(file: StoredFile): ReactNode {
+  const ext = fileExtensionOf(file.name).toLowerCase();
+  const type = (file.type || "").toLowerCase();
+  if (["zip", "tar", "gz", "7z", "rar"].includes(ext) || type.includes("zip") || type.includes("archive")) {
+    return <FileArchive size={16} aria-hidden="true" />;
+  }
+  if (["csv", "xls", "xlsx", "numbers"].includes(ext) || type.includes("spreadsheet") || type.includes("csv")) {
+    return <FileSpreadsheet size={16} aria-hidden="true" />;
+  }
+  if (["ts", "tsx", "js", "jsx", "py", "go", "rs", "json", "yaml", "yml", "html", "css", "sql", "sh"].includes(ext)) {
+    return <FileCode2 size={16} aria-hidden="true" />;
+  }
+  if (["pdf", "md", "txt", "doc", "docx", "rtf"].includes(ext) || type.includes("pdf") || type.startsWith("text/")) {
+    return <FileText size={16} aria-hidden="true" />;
+  }
+  return <File size={16} aria-hidden="true" />;
 }
 
 function renderTextWithLinks(text: string, keyPrefix: string): ReactNode[] {
@@ -788,10 +816,15 @@ export function PageChatDrawer({
                               rel="noopener noreferrer"
                               className="chat-msg__file"
                             >
-                              <Paperclip size={13} aria-hidden="true" />
-                              <span className="chat-msg__file-name">{file.name}</span>
-                              <span className="chat-msg__file-size">{formatBytes(file.size)}</span>
-                              <Download size={12} aria-hidden="true" />
+                              <span className="chat-msg__file-badge">{renderFileKindIcon(file)}</span>
+                              <span className="chat-msg__file-meta">
+                                <span className="chat-msg__file-name">{file.name}</span>
+                                <span className="chat-msg__file-size">
+                                  {fileExtensionOf(file.name) ? `${fileExtensionOf(file.name)} · ` : ""}
+                                  {formatBytes(file.size)}
+                                </span>
+                              </span>
+                              <Download size={13} className="chat-msg__file-dl" aria-hidden="true" />
                             </a>
                           );
                         })}
@@ -932,20 +965,52 @@ export function PageChatDrawer({
               ) : null}
 
               {attachments.length > 0 ? (
-                <div className="chat-composer__files">
-                  {attachments.map((file) => (
-                    <span key={file.path} className="chat-composer__file-chip">
-                      <Paperclip size={11} aria-hidden="true" />
-                      <span>{file.name}</span>
-                      <button
-                        type="button"
-                        aria-label={`移除 ${file.name}`}
-                        onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  ))}
+                <div className="chat-composer__files" aria-label="待发送附件">
+                  {attachments.map((file) => {
+                    const url = resolveFileUrl(file);
+                    const isImage = file.type.startsWith("image/");
+                    const ext = fileExtensionOf(file.name);
+                    return isImage ? (
+                      <div key={file.path} className="chat-composer__thumb-card">
+                        <button
+                          type="button"
+                          className="chat-composer__thumb-btn"
+                          title={`预览图片：${file.name}`}
+                          onClick={() => setLightbox({ src: url, name: file.name })}
+                        >
+                          <img src={url} alt={file.name} />
+                        </button>
+                        <button
+                          type="button"
+                          className="chat-composer__att-remove"
+                          aria-label={`移除 ${file.name}`}
+                          title="移除"
+                          onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
+                        >
+                          <X size={11} strokeWidth={2.4} />
+                        </button>
+                      </div>
+                    ) : (
+                      <div key={file.path} className="chat-composer__file-card" title={file.name}>
+                        <span className="chat-composer__file-badge">{renderFileKindIcon(file)}</span>
+                        <div className="chat-composer__file-meta">
+                          <span className="chat-composer__file-title">{file.name}</span>
+                          <span className="chat-composer__file-sub">
+                            {ext ? `${ext} · ` : ""}{formatBytes(file.size)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="chat-composer__att-remove"
+                          aria-label={`移除 ${file.name}`}
+                          title="移除"
+                          onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
+                        >
+                          <X size={11} strokeWidth={2.4} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : null}
 
