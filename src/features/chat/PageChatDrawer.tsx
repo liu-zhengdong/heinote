@@ -1,4 +1,5 @@
 import {
+  ArrowUp,
   AtSign,
   Bot,
   Copy,
@@ -13,7 +14,6 @@ import {
   Quote,
   Reply,
   Search,
-  SendHorizontal,
   Smile,
   Trash2,
   X,
@@ -21,6 +21,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -124,6 +125,16 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+let measureCanvas: HTMLCanvasElement | null = null;
+function measureTextWidth(text: string, font: string): number {
+  if (typeof document === "undefined") return text.length * 14;
+  if (!measureCanvas) measureCanvas = document.createElement("canvas");
+  const ctx = measureCanvas.getContext("2d");
+  if (!ctx) return text.length * 14;
+  ctx.font = font;
+  return ctx.measureText(text).width;
+}
+
 export function PageChatDrawer({
   open,
   mode,
@@ -186,12 +197,52 @@ export function PageChatDrawer({
   const [contextMenu, setContextMenu] = useState<{ msg: ChatMessageDto; anchor: AnchorRect } | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
   const [localError, setLocalError] = useState("");
+  const [composerExpanded, setComposerExpanded] = useState(false);
 
   const listRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevMsgCountRef = useRef(0);
   const attemptedAroundRef = useRef<string | null>(null);
+
+  const hasComposerContext = Boolean(quote || replyTo || attachments.length > 0 || uploading);
+
+  // Adaptive single-line capsule -> full-width multi-line composer with hysteresis to prevent wrap flicker.
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (hasComposerContext || draft.includes("\n")) {
+      if (!composerExpanded) setComposerExpanded(true);
+      return;
+    }
+    if (!draft) {
+      if (composerExpanded) setComposerExpanded(false);
+      return;
+    }
+    const ta = textareaRef.current;
+    const box = composerRef.current;
+    if (!ta || !box) return;
+    const cs = window.getComputedStyle(ta);
+    const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const width = measureTextWidth(draft, font);
+    // Reserve space for inline icons + circular send button + horizontal padding in single-line mode
+    const reserved = (controller.canUpload && onUploadFile ? 146 : 118);
+    const singleLineBudget = Math.max(100, box.clientWidth - reserved);
+    if (!composerExpanded && width > singleLineBudget) {
+      setComposerExpanded(true);
+    } else if (composerExpanded && width < singleLineBudget - 24) {
+      setComposerExpanded(false);
+    }
+  }, [composerExpanded, controller.canUpload, draft, hasComposerContext, onUploadFile, open]);
+
+  // Auto-grow textarea height smoothly up to max-height.
+  useLayoutEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    const minHeight = composerExpanded ? 40 : 26;
+    ta.style.height = `${Math.max(minHeight, Math.min(ta.scrollHeight, 148))}px`;
+  }, [composerExpanded, draft, open]);
 
   useLayer(open, () => {
     if (lightbox) { setLightbox(null); return; }
@@ -859,7 +910,7 @@ export function PageChatDrawer({
           {localError ? <div className="page-chat__error" role="alert">{localError}</div> : null}
 
           {controller.canPost ? (
-            <div className="chat-composer">
+            <div ref={composerRef} className={`chat-composer ${composerExpanded ? "is-expanded" : ""}`}>
               {quote ? (
                 <div className="chat-composer__context">
                   <Quote size={12} aria-hidden="true" />
@@ -954,93 +1005,96 @@ export function PageChatDrawer({
                 </div>
               ) : null}
 
-              <textarea
-                ref={textareaRef}
-                className="chat-composer__input"
-                rows={2}
-                value={draft}
-                placeholder={
-                  mode === "public"
-                    ? "发表讨论（Enter 发送，输入 @ 提及公开页面）…"
-                    : controller.canMentionMembers
-                      ? "说点什么（Enter 发送，@ 提及页面或成员，可粘贴图片）…"
-                      : "说点什么（Enter 发送，@ 提及页面，可粘贴图片）…"
-                }
-                aria-label="输入讨论消息"
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  updateMentionTrigger(event.target.value, event.target.selectionStart ?? event.target.value.length);
-                }}
-                onKeyDown={handleComposerKeyDown}
-                onPaste={handlePaste}
-              />
+              <div className="chat-composer__row">
+                <textarea
+                  ref={textareaRef}
+                  className="chat-composer__input scroller"
+                  rows={1}
+                  value={draft}
+                  placeholder={
+                    mode === "public"
+                      ? "写条讨论，@ 提及页面…"
+                      : controller.canMentionMembers
+                        ? "写条讨论，@ 提及…"
+                        : "写条讨论，@ 提及页面…"
+                  }
+                  aria-label="输入讨论消息"
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    updateMentionTrigger(event.target.value, event.target.selectionStart ?? event.target.value.length);
+                  }}
+                  onKeyDown={handleComposerKeyDown}
+                  onPaste={handlePaste}
+                />
 
-              <div className="chat-composer__bar">
-                <div className="chat-composer__tools">
+                <div className="chat-composer__bar">
+                  <div className="chat-composer__tools">
+                    <button
+                      type="button"
+                      className={`icon-btn ${emojiPickerOpen ? "is-active" : ""}`}
+                      title="插入表情"
+                      aria-label="插入表情"
+                      onClick={() => setEmojiPickerOpen((v) => !v)}
+                    >
+                      <Smile size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`icon-btn ${mentionPicker ? "is-active" : ""}`}
+                      title={controller.canMentionMembers && members.length > 0 ? "提及页面或成员 (@)" : "提及页面 (@)"}
+                      aria-label={controller.canMentionMembers && members.length > 0 ? "提及页面或成员" : "提及页面"}
+                      onClick={() => {
+                        const ta = textareaRef.current;
+                        const pos = ta?.selectionStart ?? draft.length;
+                        const prevChar = pos > 0 ? draft[pos - 1] : "";
+                        const prefix = prevChar && /[A-Za-z0-9._%+-]/.test(prevChar) ? " @" : "@";
+                        const atPos = pos + prefix.length - 1;
+                        const next = draft.slice(0, pos) + prefix + draft.slice(pos);
+                        setDraft(next);
+                        setMentionPicker({ query: "", startIndex: atPos });
+                        setMentionIndex(0);
+                        window.requestAnimationFrame(() => {
+                          ta?.focus();
+                          ta?.setSelectionRange(atPos + 1, atPos + 1);
+                        });
+                      }}
+                    >
+                      <AtSign size={15} />
+                    </button>
+                    {controller.canUpload && onUploadFile ? (
+                      <>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          multiple
+                          hidden
+                          onChange={handleFileInputChange}
+                        />
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="上传图片或文件（支持粘贴图片）"
+                          aria-label="上传图片或文件"
+                          disabled={uploading}
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <Paperclip size={15} />
+                        </button>
+                      </>
+                    ) : null}
+                    {uploading ? <span className="chat-composer__status">上传中…</span> : null}
+                  </div>
                   <button
                     type="button"
-                    className={`icon-btn ${emojiPickerOpen ? "is-active" : ""}`}
-                    title="插入表情"
-                    aria-label="插入表情"
-                    onClick={() => setEmojiPickerOpen((v) => !v)}
+                    className="chat-composer__send"
+                    aria-label="发送"
+                    title={sending ? "发送中…" : "发送 (Enter)"}
+                    disabled={sending || uploading || (!draft.trim() && attachments.length === 0)}
+                    onClick={() => void submitMessage()}
                   >
-                    <Smile size={15} />
+                    <ArrowUp size={15} strokeWidth={2.3} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    className={`icon-btn ${mentionPicker ? "is-active" : ""}`}
-                    title={controller.canMentionMembers && members.length > 0 ? "提及页面或成员 (@)" : "提及页面 (@)"}
-                    aria-label={controller.canMentionMembers && members.length > 0 ? "提及页面或成员" : "提及页面"}
-                    onClick={() => {
-                      const ta = textareaRef.current;
-                      const pos = ta?.selectionStart ?? draft.length;
-                      const prevChar = pos > 0 ? draft[pos - 1] : "";
-                      const prefix = prevChar && /[A-Za-z0-9._%+-]/.test(prevChar) ? " @" : "@";
-                      const atPos = pos + prefix.length - 1;
-                      const next = draft.slice(0, pos) + prefix + draft.slice(pos);
-                      setDraft(next);
-                      setMentionPicker({ query: "", startIndex: atPos });
-                      setMentionIndex(0);
-                      window.requestAnimationFrame(() => {
-                        ta?.focus();
-                        ta?.setSelectionRange(atPos + 1, atPos + 1);
-                      });
-                    }}
-                  >
-                    <AtSign size={15} />
-                  </button>
-                  {controller.canUpload && onUploadFile ? (
-                    <>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        multiple
-                        hidden
-                        onChange={handleFileInputChange}
-                      />
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="上传图片或文件"
-                        aria-label="上传图片或文件"
-                        disabled={uploading}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Paperclip size={15} />
-                      </button>
-                    </>
-                  ) : null}
-                  {uploading ? <span className="chat-composer__status">上传中…</span> : null}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--primary chat-composer__send"
-                  disabled={sending || uploading || (!draft.trim() && attachments.length === 0)}
-                  onClick={() => void submitMessage()}
-                >
-                  <SendHorizontal size={14} aria-hidden="true" />
-                  <span>{sending ? "发送中" : "发送"}</span>
-                </button>
               </div>
             </div>
           ) : mode === "public" && effectiveChatMode === "open" && onRequestLogin ? (

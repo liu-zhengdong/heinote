@@ -107,8 +107,26 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   expect(styles.bg).not.toBe("rgba(0, 0, 0, 0)");
   expect(styles.composerBorder).not.toBe("rgba(0, 0, 0, 0)");
 
-  // Type message with unified @ page mention picker (and verify email addresses don't trigger picker)
+  // Verify adaptive composer: compact single-line capsule when empty, full-width multi-line when long
   const input = drawer.getByLabel("输入讨论消息", { exact: true });
+  const composer = drawer.locator(".chat-composer");
+  const idleBox = await composer.boundingBox();
+  expect(idleBox).not.toBeNull();
+  expect(idleBox!.height).toBeLessThanOrEqual(46);
+
+  await input.click();
+  await input.fill("这是一段很长很长会自动换行展开成通栏多行模式的讨论内容，用来确认输入框撑满整宽且右侧没有大片空白");
+  await expect(composer).toHaveClass(/is-expanded/);
+  const expandedComposerBox = await composer.boundingBox();
+  const expandedInputBox = await input.boundingBox();
+  expect(expandedComposerBox).not.toBeNull();
+  expect(expandedInputBox).not.toBeNull();
+  // Textarea spans the full width of the expanded composer (no right-column dead space)
+  expect(expandedInputBox!.width).toBeGreaterThanOrEqual(expandedComposerBox!.width - 2);
+  await input.fill("");
+  await expect(composer).not.toHaveClass(/is-expanded/);
+
+  // Type message with unified @ page mention picker (and verify email addresses don't trigger picker)
   await input.click();
   await input.pressSequentially("联系 dev@example.com 并先看 @公开");
   const picker = drawer.getByRole("listbox", { name: "提及页面或成员", exact: true });
