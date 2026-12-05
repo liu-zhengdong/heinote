@@ -1,0 +1,69 @@
+/* ============================================================================
+   Shared right-side slide-over panel (HistoryPanel, PageChatDrawer)
+   ========================================================================== */
+
+.panel {
+  position: fixed;
+  z-index: var(--z-panel);
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: min(340px, max(176px, calc((100vw - var(--pane-left, 0px)) * 0.5)));
+  flex-direction: column;
+  background: var(--elevated);
+  border-left: 1px solid var(--hairline);
+  box-shadow: var(--shadow-panel);
+  transform: translateX(100%);
+  transition: transform var(--t-slow) var(--e-out);
+}
+
+.panel.is-shown {
+  transform: none;
+}
+
+.panel__scrim {
+  position: fixed;
+  z-index: calc(var(--z-panel) - 1);
+  inset: 0;
+  border: 0;
+  background: transparent;
+}
+
+.panel__head {
+  display: flex;
+  height: var(--topbar-h);
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.panel__head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.panel__body {
+  min-height: 0;
+  flex: 1;
+  padding: 8px 0;
+  overflow-y: auto;
+}
+
+.panel__foot {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.panel__foot .btn {
+  flex: 1;
+}

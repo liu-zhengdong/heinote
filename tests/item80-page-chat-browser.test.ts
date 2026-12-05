@@ -74,10 +74,37 @@ test("ITEM-80 desktop: workspace chat room (send, [[page]] mention, reaction, pi
   await page.goto(`${app.url}/?page=${encodeURIComponent(mainDoc.id)}`);
   await expect(page.getByRole("button", { name: "页面讨论", exact: true })).toBeVisible();
 
-  // Open chat drawer from topbar
+  // Open chat drawer from topbar (without ever opening HistoryPanel)
   await page.getByRole("button", { name: "页面讨论", exact: true }).click();
   const drawer = page.getByRole("complementary", { name: /页面讨论：路线图主页/ });
   await expect(drawer).toBeVisible();
+  // Wait for slide-in transition to settle at right edge
+  await expect.poll(async () => {
+    const b = await drawer.boundingBox();
+    return b ? Math.round(b.x + b.width) : 0;
+  }).toBeGreaterThanOrEqual(1278);
+  const drawerBox = await drawer.boundingBox();
+  expect(drawerBox).not.toBeNull();
+  expect(drawerBox!.y).toBeLessThanOrEqual(1);
+  expect(drawerBox!.height).toBeGreaterThanOrEqual(898);
+  expect(drawerBox!.width).toBeGreaterThanOrEqual(300);
+  expect(drawerBox!.width).toBeLessThanOrEqual(400);
+  const headBox = await drawer.locator(".page-chat__head").boundingBox();
+  expect(headBox).not.toBeNull();
+  expect(headBox!.height).toBeLessThanOrEqual(52);
+  const styles = await drawer.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const comp = el.querySelector(".chat-composer");
+    const ccs = comp ? getComputedStyle(comp) : null;
+    return {
+      position: cs.position,
+      bg: cs.backgroundColor,
+      composerBorder: ccs?.borderTopColor ?? "",
+    };
+  });
+  expect(styles.position).toBe("fixed");
+  expect(styles.bg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(styles.composerBorder).not.toBe("rgba(0, 0, 0, 0)");
 
   // Type message with [[page]] autocomplete picker
   const input = drawer.getByLabel("输入讨论消息", { exact: true });
@@ -133,6 +160,13 @@ test("ITEM-80 desktop: workspace chat room (send, [[page]] mention, reaction, pi
 
     const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：路线图主页/ });
     await expect(pubDrawer).toBeVisible();
+    await expect.poll(async () => {
+      const b = await pubDrawer.boundingBox();
+      return b ? Math.round(b.x + b.width) : 0;
+    }).toBeGreaterThanOrEqual(1278);
+    const pubBox = await pubDrawer.boundingBox();
+    expect(pubBox!.y).toBeLessThanOrEqual(1);
+    expect(pubBox!.height).toBeGreaterThanOrEqual(898);
     // Public child page mention is visible, private secret doc title is redacted
     await expect(pubDrawer).toContainText("公开里程碑");
     await expect(pubDrawer).toContainText("未公开页面");

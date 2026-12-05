@@ -621,8 +621,8 @@
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-md);
   background: var(--elevated);
   color: var(--ink);
   font-size: 12.5px;
