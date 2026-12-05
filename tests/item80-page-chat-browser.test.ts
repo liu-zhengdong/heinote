@@ -126,6 +126,27 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   await input.fill("");
   await expect(composer).not.toHaveClass(/is-expanded/);
 
+  // Attach an image + a text file via file input -> verify real image thumbnail & file card preview in composer
+  const tinyPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const fileInput = drawer.locator('input[type="file"]');
+  await fileInput.setInputFiles([
+    { name: "preview.png", mimeType: "image/png", buffer: tinyPng },
+    { name: "design-spec.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%test") },
+  ]);
+  const pendingFiles = drawer.getByLabel("待发送附件", { exact: true });
+  await expect(pendingFiles).toBeVisible();
+  await expect(pendingFiles.locator("img[alt='preview.png']")).toBeVisible();
+  await expect(pendingFiles).toContainText("design-spec.pdf");
+  await expect(pendingFiles).toContainText("PDF");
+  // Remove both pending attachments so the composer collapses cleanly back to single-line
+  await pendingFiles.getByRole("button", { name: "移除 preview.png", exact: true }).click();
+  await pendingFiles.getByRole("button", { name: "移除 design-spec.pdf", exact: true }).click();
+  await expect(pendingFiles).toHaveCount(0);
+  await expect(composer).not.toHaveClass(/is-expanded/);
+
   // Type message with unified @ page mention picker (and verify email addresses don't trigger picker)
   await input.click();
   await input.pressSequentially("联系 dev@example.com 并先看 @公开");
