@@ -178,6 +178,19 @@
   grid-template-columns: var(--public-nav-w, 200px) minmax(0, 1fr);
 }
 
+.public-reader__stage--chat {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+}
+
+.public-reader__stage--with-nav.public-reader__stage--chat {
+  grid-template-columns: var(--public-nav-w, 200px) minmax(0, 1fr) minmax(280px, 360px);
+}
+
+.public-reader__stage--chat > .page-chat--docked {
+  width: 100%;
+  min-width: 0;
+}
+
 .public-reader__nav-pane {
   position: relative;
   min-width: 0;

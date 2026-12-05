@@ -1,9 +1,77 @@
 /* ============================================================================
-   Page Chat Room Drawer (ITEM-80)
+   Page Chat Room Drawer / Docked Pane (ITEM-80)
    ========================================================================== */
 
 .panel.page-chat {
   width: min(380px, max(280px, calc((100vw - var(--pane-left, 0px)) * 0.45)));
+}
+
+/* Option B: Docked right-side pane living inside the page island / public stage
+   directly below the TabBar or public header, pushing content cleanly without
+   overlapping tabs or introducing misaligned top dividers. */
+.page-chat--docked {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: min(360px, 40%);
+  min-width: 280px;
+  height: 100%;
+  min-height: 0;
+  background: color-mix(in srgb, var(--sidebar) 46%, var(--paper));
+  border-left: 1px solid var(--hairline);
+}
+
+.page-chat--docked .page-chat__head {
+  height: var(--topbar-h);
+  border-bottom: 0;
+  padding: 0 10px 0 14px;
+}
+
+.page-chat--docked .page-chat__head h2 {
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+
+.page-chat--docked .page-chat__search {
+  background: var(--paper);
+  margin: 0 10px 6px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.page-chat--docked .page-chat__pinned {
+  background: transparent;
+  border-top: 1px solid var(--hairline);
+}
+
+.page-chat--docked .chat-msg__quote,
+.page-chat--docked .chat-msg__reply,
+.page-chat--docked .chat-msg__file,
+.page-chat--docked .chat-reaction,
+.page-chat--docked .page-chat__cta,
+.page-chat--docked .page-chat__readonly {
+  background: var(--paper);
+}
+
+.page-chat--docked .chat-msg__quote,
+.page-chat--docked .chat-msg__reply {
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.page-chat--docked .page-chat__foot {
+  background: transparent;
+}
+
+.page-chat--docked .chat-composer {
+  background: var(--paper);
+}
+
+.page-chat--docked .chat-composer__file-card,
+.page-chat--docked .chat-composer__thumb-btn {
+  background: var(--sidebar);
 }
 
 @media (max-width: 560px) {

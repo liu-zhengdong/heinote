@@ -11,6 +11,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { BottomSheet } from "../../components/BottomSheet";
 import { FullscreenExitPill } from "../../components/FullscreenExitPill";
@@ -125,6 +126,8 @@ function PublicShareShell({
   onOpenJoin,
   chatVisible,
   chatOpen,
+  chatDocked,
+  chatPanel,
   chatCount,
   onToggleChat,
   onQuoteInChat,
@@ -150,6 +153,8 @@ function PublicShareShell({
   onOpenJoin(): void;
   chatVisible: boolean;
   chatOpen: boolean;
+  chatDocked: boolean;
+  chatPanel?: ReactNode;
   chatCount: number;
   onToggleChat(): void;
   onQuoteInChat?(quote: ChatQuoteDraft): void;
@@ -385,7 +390,7 @@ function PublicShareShell({
         ) : null}
       </header>
       {fullscreen ? <FullscreenExitPill onExit={onExitFullscreen} /> : null}
-      <div className={`public-reader__stage${hasDesktopNav ? " public-reader__stage--with-nav" : ""}`}>
+      <div className={`public-reader__stage${hasDesktopNav ? " public-reader__stage--with-nav" : ""}${chatDocked ? " public-reader__stage--chat" : ""}`}>
         {hasDesktopNav && tree ? (
           <div className={`public-reader__nav-pane${resizingNav ? " is-resizing" : ""}`}>
             <nav ref={setNavEl} className="public-reader__nav" aria-label="公开页面">
@@ -442,6 +447,7 @@ function PublicShareShell({
           )}
         </div>
         <SidePeek docked={peek.docked} width={peek.width} pane={peek.pane} onResize={peek.resize} />
+        {chatDocked ? chatPanel : null}
         {mobile && hasNav && tree ? (
           <>
             <div className="public-mobile-pill-wrap">
@@ -507,6 +513,17 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const mobile = useFold();
+  const [canDockChatWidth, setCanDockChatWidth] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 860,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(min-width: 860px)");
+    const sync = () => setCanDockChatWidth(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   useEffect(() => {
     if (parsedQueryRef.current || typeof window === "undefined") return;
     parsedQueryRef.current = true;
@@ -727,6 +744,34 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     );
   }
 
+  const publicChatDocked = Boolean(chatVisible && chatOpen && !mobile && canDockChatWidth);
+  const publicChatDrawer = chatVisible ? (
+    <PageChatDrawer
+      open={chatOpen}
+      mode="public"
+      docked={publicChatDocked}
+      chatMode={publicChatMode}
+      pageId={active.id}
+      pageTitle={titleOf(active)}
+      publicShareUrl={`/s/${encodeURIComponent(token)}#page=${encodeURIComponent(active.id)}`}
+      controller={publicChat}
+      pages={publicPageCandidates}
+      pageBlocks={publicPageBlocks}
+      targetMessageId={chatTargetMsgId}
+      initialQuote={chatInitialQuote}
+      onClearTarget={() => setChatTargetMsgId(null)}
+      onClose={() => { setChatOpen(false); setChatInitialQuote(null); }}
+      onNavigatePage={(targetId) => navigateToPage(targetId)}
+      onLocateBlock={(blockId, quotePreview) => {
+        requestLanding(active.id, blockId, quotePreview);
+        window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+        if (mobile) setChatOpen(false);
+      }}
+      resolveFileUrl={(file) => fileHref(file, token)}
+      onRequestLogin={() => { setAutoJoinError(""); setJoinPurpose("chat"); setJoinOpen(true); }}
+    />
+  ) : null;
+
   return (
     <PublicWorkspaceHost
       token={token}
@@ -757,6 +802,8 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         onOpenJoin={() => { setAutoJoinError(""); setJoinPurpose("join"); setJoinOpen(true); }}
         chatVisible={chatVisible}
         chatOpen={chatOpen}
+        chatDocked={publicChatDocked}
+        chatPanel={publicChatDrawer}
         chatCount={activeChatCount}
         onToggleChat={() => setChatOpen((v) => !v)}
         onQuoteInChat={chatVisible && publicChatMode === "open" ? (quote) => {
@@ -764,31 +811,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
           setChatOpen(true);
         } : undefined}
       />
-      {chatVisible ? (
-        <PageChatDrawer
-          open={chatOpen}
-          mode="public"
-          chatMode={publicChatMode}
-          pageId={active.id}
-          pageTitle={titleOf(active)}
-          publicShareUrl={`/s/${encodeURIComponent(token)}#page=${encodeURIComponent(active.id)}`}
-          controller={publicChat}
-          pages={publicPageCandidates}
-          pageBlocks={publicPageBlocks}
-          targetMessageId={chatTargetMsgId}
-          initialQuote={chatInitialQuote}
-          onClearTarget={() => setChatTargetMsgId(null)}
-          onClose={() => { setChatOpen(false); setChatInitialQuote(null); }}
-          onNavigatePage={(targetId) => navigateToPage(targetId)}
-          onLocateBlock={(blockId, quotePreview) => {
-            requestLanding(active.id, blockId, quotePreview);
-            window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
-            if (mobile) setChatOpen(false);
-          }}
-          resolveFileUrl={(file) => fileHref(file, token)}
-          onRequestLogin={() => { setAutoJoinError(""); setJoinPurpose("chat"); setJoinOpen(true); }}
-        />
-      ) : null}
+      {!publicChatDocked ? publicChatDrawer : null}
       <PublicJoinModal
         open={joinOpen}
         purpose={joinPurpose}

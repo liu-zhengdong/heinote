@@ -167,6 +167,7 @@ function measureTextWidth(text: string, font: string): number {
 export function PageChatDrawer({
   open,
   mode,
+  docked = false,
   pageId,
   pageTitle,
   publicShareUrl,
@@ -190,6 +191,8 @@ export function PageChatDrawer({
 }: {
   open: boolean;
   mode: "workspace" | "public";
+  /** Docked inside the page pane below the tab bar / header instead of fixed slide-over. */
+  docked?: boolean;
   pageId: string;
   pageTitle: string;
   publicShareUrl?: string;
@@ -278,14 +281,15 @@ export function PageChatDrawer({
     ta.style.height = `${Math.max(minHeight, Math.min(ta.scrollHeight, 148))}px`;
   }, [composerExpanded, draft, open]);
 
-  useLayer(open, () => {
+  const hasTransientPopup = Boolean(lightbox || contextMenu || mentionPicker || quotePickerOpen || emojiPickerOpen || reactPickerMsgId);
+  useLayer(docked ? (open && hasTransientPopup) : open, () => {
     if (lightbox) { setLightbox(null); return; }
     if (contextMenu) { setContextMenu(null); return; }
     if (mentionPicker) { setMentionPicker(null); return; }
     if (quotePickerOpen) { setQuotePickerOpen(false); return; }
     if (emojiPickerOpen) { setEmojiPickerOpen(false); return; }
     if (reactPickerMsgId) { setReactPickerMsgId(null); return; }
-    onClose();
+    if (!docked) onClose();
   });
 
   // Apply external quote draft (e.g., from BlockMenu "在聊天室讨论")
@@ -639,18 +643,18 @@ export function PageChatDrawer({
   }, [onNavigatePage]);
 
   const effectiveChatMode = chatMode ?? controller.chatMode;
-  const { mounted, shown } = useMountTransition(open, 320);
-  if (!mounted) return null;
+  const { mounted, shown } = useMountTransition(open && !docked, 320);
+  if (docked ? !open : !mounted) return null;
 
   return (
     <>
-      {open ? <button type="button" className="panel__scrim" aria-label="关闭聊天室" onClick={onClose} /> : null}
+      {!docked && open ? <button type="button" className="panel__scrim" aria-label="关闭聊天室" onClick={onClose} /> : null}
       <aside
-        className={`panel page-chat ${shown ? "is-shown" : ""}`}
+        className={docked ? "page-chat page-chat--docked" : `panel page-chat ${shown ? "is-shown" : ""}`}
         aria-label={`页面讨论：${pageTitle}`}
       >
         <div className="panel__head page-chat__head">
-          <MessageSquare size={15} className="page-chat__head-icon" aria-hidden="true" />
+          {!docked ? <MessageSquare size={15} className="page-chat__head-icon" aria-hidden="true" /> : null}
           <h2>
             讨论
             {controller.totalCount > 0 ? <span className="page-chat__count">{controller.totalCount}</span> : null}
