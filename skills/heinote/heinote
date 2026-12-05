@@ -1185,6 +1185,8 @@ def cmd_chat_list(client, a):
         params["before"] = a.before
     if a.after:
         params["after"] = a.after
+    if a.around:
+        params["around"] = a.around
     if a.q:
         params["q"] = a.q
     if a.pinned:
@@ -1209,22 +1211,11 @@ def cmd_chat_send(client, a):
     emit(status, payload)
 
 
-def cmd_chat_edit(client, a):
-    if a.pin and a.unpin:
-        die("--pin 与 --unpin 不能同时指定。")
-    body = {}
-    if a.body is not None:
-        body["body"] = read_value(a.body)
-    if a.pin:
-        body["pinned"] = True
-    elif a.unpin:
-        body["pinned"] = False
-    if not body:
-        die("至少需要 --body、--pin 或 --unpin。")
+def cmd_chat_pin(client, a):
     status, payload = client.request(
         "PATCH",
         f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/messages/{urllib.parse.quote(a.message_id, safe='')}",
-        body,
+        {"pinned": not a.unpin},
     )
     emit(status, payload)
 
@@ -1851,11 +1842,12 @@ def build_parser():
     sp = sub.add_parser("chat-unread", help="获取全局页面聊天室未读讨论汇总")
     sp.set_defaults(fn=cmd_chat_unread)
 
-    sp = sub.add_parser("chat-list", help="读取指定页面聊天室历史消息")
+    sp = sub.add_parser("chat-list", help="读取指定页面聊天室历史消息（支持 --around 定位某条消息上下文）")
     sp.add_argument("page_id")
     sp.add_argument("--limit", type=int, help="最多返回条数（1-100）")
     sp.add_argument("--before", help="向前翻页的消息 ID 游标")
     sp.add_argument("--after", help="向后翻页的消息 ID 游标")
+    sp.add_argument("--around", help="目标消息 ID，返回该消息及其前后讨论上下文窗口")
     sp.add_argument("--q", help="搜索本页聊天关键词")
     sp.add_argument("--pinned", action="store_true", help="仅返回置顶消息")
     sp.set_defaults(fn=cmd_chat_list)
@@ -1869,13 +1861,11 @@ def build_parser():
     sp.add_argument("--attachments", help="可选：已上传附件 JSON 数组（字符串、文件或 -）")
     sp.set_defaults(fn=cmd_chat_send)
 
-    sp = sub.add_parser("chat-edit", help="编辑或置顶/取消置顶页面聊天消息")
+    sp = sub.add_parser("chat-pin", help="置顶或取消置顶页面聊天消息")
     sp.add_argument("page_id")
     sp.add_argument("message_id")
-    sp.add_argument("--body", help="新正文文本、文件路径或 -")
-    sp.add_argument("--pin", action="store_true", help="置顶消息")
     sp.add_argument("--unpin", action="store_true", help="取消置顶消息")
-    sp.set_defaults(fn=cmd_chat_edit)
+    sp.set_defaults(fn=cmd_chat_pin)
 
     sp = sub.add_parser("chat-delete", help="删除页面聊天消息")
     sp.add_argument("page_id")

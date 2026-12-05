@@ -224,3 +224,44 @@ export function redactPrivatePagesInBody(body: string, allowedPageIds: ReadonlyS
 export function normalizeChatMode(raw: unknown): ChatMode {
   return raw === "readonly" || raw === "hidden" ? raw : "open";
 }
+
+/** Build a structured clipboard snippet carrying page/message IDs, deep link,
+ *  and summary so pasting into any Agent lets it fetch exact page + chat context. */
+export function formatChatAgentReference(input: {
+  pageId: string;
+  pageTitle: string;
+  message: ChatMessageDto;
+  origin?: string;
+  publicShareUrl?: string;
+}): string {
+  const { pageId, pageTitle, message, origin, publicShareUrl } = input;
+  const title = (pageTitle || "Untitled").trim();
+  const base = origin ? origin.replace(/\/+$/, "") : "";
+  const url = publicShareUrl
+    ? `${base}${publicShareUrl}`
+    : `${base}/?page=${encodeURIComponent(pageId)}&chat=${encodeURIComponent(message.id)}`;
+  const d = new Date(message.createdAt);
+  const ts = Number.isNaN(d.getTime())
+    ? message.createdAt
+    : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+  const lines = [
+    "[HeiNote 讨论消息]",
+    `页面：《${title}》 (page_id: ${pageId})`,
+    `消息：msg_id=${message.id} | 作者：${message.author.name}${message.author.isAgent ? " (Agent)" : ""} | 时间：${ts}`,
+    `链接：${url}`,
+  ];
+  if (message.quoteBlockId && message.quotePreview) {
+    lines.push(`引用段落：${message.quotePreview} (block_id: ${message.quoteBlockId})`);
+  }
+  if (message.replyTo && !message.replyTo.deleted) {
+    lines.push(`回复对象：${message.replyTo.authorName} (reply_to: ${message.replyTo.id})：${message.replyTo.excerpt}`);
+  }
+  if (message.plainText) {
+    lines.push(`内容：${message.plainText}`);
+  }
+  if (message.attachments.length) {
+    lines.push(`附件：${message.attachments.map((f) => `${f.name} (${f.path})`).join("、")}`);
+  }
+  return lines.join("\n");
+}

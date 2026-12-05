@@ -132,6 +132,7 @@ export function WorkspaceChatHost({
     <PageChatDrawer
       open={activeOpen}
       mode="workspace"
+      pageId={pageId}
       pageTitle={page ? (pageName(page) || "Untitled") : ""}
       controller={controller}
       pages={pageCandidates}

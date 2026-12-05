@@ -121,21 +121,29 @@ test("AC-01 & AC-02: 文档/数据库/行/小应用支持聊天 CRUD、回复、
   assert.equal(m1.attachments.length, 1);
   assert.equal(m1.quoteBlockId, "blk-1");
 
-  // Reply, edit, pin, react
+  // Reply, immutable body check, pin, react, and context lookup (?around=<id>)
   const m2 = status(await alice.request(`/api/v1/pages/${doc.id}/messages`, {
     method: "POST",
     body: { body: "收到，我来改", replyToId: m1.id },
   }), 201);
   assert.equal(m2.replyTo.id, m1.id);
   assert.equal(m2.replyTo.deleted, false);
+  assert.equal(m2.canEdit, false);
 
-  const edited = status(await alice.request(`/api/v1/pages/${doc.id}/messages/${m2.id}`, {
+  // Editing sent message body is rejected (messages are immutable once sent)
+  status(await alice.request(`/api/v1/pages/${doc.id}/messages/${m2.id}`, {
     method: "PATCH",
-    body: { body: "收到，已修改完毕", pinned: true },
+    body: { body: "试图篡改已发消息" },
+  }), 400);
+
+  // Pinning still succeeds without altering body
+  const pinned = status(await alice.request(`/api/v1/pages/${doc.id}/messages/${m2.id}`, {
+    method: "PATCH",
+    body: { pinned: true },
   }), 200);
-  assert.equal(edited.body, "收到，已修改完毕");
-  assert.equal(edited.pinned, true);
-  assert.ok(edited.editedAt);
+  assert.equal(pinned.body, "收到，我来改");
+  assert.equal(pinned.pinned, true);
+  assert.equal(pinned.editedAt, null);
 
   const reacted = status(await alice.request(`/api/v1/pages/${doc.id}/messages/${m1.id}/reactions`, {
     method: "POST",
@@ -152,12 +160,18 @@ test("AC-01 & AC-02: 文档/数据库/行/小应用支持聊天 CRUD、回复、
   }), 200);
   assert.equal(unreacted.reactions.length, 0);
 
-  // List messages: pinnedMessages & blockCounts populated, pagination works
+  // List messages: pinnedMessages & blockCounts populated, pagination & around-context work
   const list = status(await alice.request(`/api/v1/pages/${doc.id}/messages?limit=2`), 200);
   assert.equal(list.messages.length, 2);
   assert.equal(list.hasMore, true);
   assert.equal(list.pinnedMessages.length, 1);
   assert.equal(list.blockCounts["blk-1"], 1);
+
+  const around = status(await alice.request(`/api/v1/pages/${doc.id}/messages?around=${encodeURIComponent(m1.id)}&limit=3`), 200);
+  assert.equal(around.messages.length, 3);
+  assert.equal((around.messages as Json[]).some((m) => m.id === m1.id), true);
+  assert.equal(around.messages[1].id, m1.id);
+  status(await alice.request(`/api/v1/pages/${doc.id}/messages?around=msg_does_not_exist`), 404);
 
   const older = status(await alice.request(`/api/v1/pages/${doc.id}/messages?limit=2&before=${encodeURIComponent(list.nextBefore)}`), 200);
   assert.equal(older.messages.length, 1);
@@ -269,6 +283,13 @@ test("AC-03, AC-04 & AC-05: 权限边界、公开页三档开关、未公开页�
     body: { pageId: root.id, body: `写得真好！参见 [[page:${child.id}]]` },
   }), 201);
   assert.equal(extMsg.source, "public");
+  assert.equal(extMsg.canEdit, false);
+
+  // Public messages cannot be edited
+  status(await outsider.request(`/api/public/${token}/messages/${extMsg.id}`, {
+    method: "PATCH",
+    body: { body: "不允许改内容" },
+  }), 404);
 
   // Outsider cannot mention private page outside share tree
   status(await outsider.request(`/api/public/${token}/messages`, {

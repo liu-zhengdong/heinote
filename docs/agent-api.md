@@ -728,16 +728,18 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
 | `save_todo` | 读写 | 新建极简待办，或更新待办标题、备注、关联页、置顶、排序与完成时间 |
 | `save_database_row` | 读写 | 新增或更新数据库条目与属性值 |
-| `post_page_chat` | 读写 | 在页面聊天室发言、编辑、删除、置顶、切换表情回应或标记已读 |
+| `post_page_chat` | 读写 | 在页面聊天室发言、删除、置顶、切换表情回应或标记已读 |
 
 ## 页面聊天室（ITEM-80）
 
-每个普通文档（`document`）、数据库（`database`，含数据库行）与内嵌 HTML 小应用（`app`）均拥有独立聊天室（`memo` 与 `todo` 不支持）。Agent 发言自动携带令牌配置的独立名称与头像。
+每个普通文档（`document`）、数据库（`database`，含数据库行）与内嵌 HTML 小应用（`app`）均拥有独立聊天室（`memo` 与 `todo` 不支持）。已发送的消息正文不可修改。Agent 发言自动携带令牌配置的独立名称与头像。
+
+当用户右键复制聊天消息并粘贴 `[HeiNote 讨论消息]`（含 `page_id` 与 `msg_id`）给 Agent 时，Agent 可直接调用 `GET /api/v1/pages/:id/messages?around=<msg_id>`（或 MCP `list_page_chat` / CLI `heinote chat-list <page_id> --around <msg_id>`）获取该条消息及前后完整讨论上下文，再结合 `GET /api/v1/pages/:id/markdown` 读取页面正文处理任务。
 
 - `GET /api/v1/chat/unread`：获取当前账号在个人空间与所有可见共享空间中的未读聊天室汇总（`totalUnread`、`totalMentions` 与按最新发言排序的 `pages` 列表）。
-- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount` 与当前权限标记。
+- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`around`（锚点消息 ID，返回该消息及其前后上下文窗口）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount` 与当前权限标记。
 - `POST /api/v1/pages/:id/messages`：向页面聊天室发送消息。请求体：`{ body, attachments?, replyToId?, quoteBlockId?, quotePreview? }`。正文支持使用 `[[page:<id>]]` 提及页面、`@[user:<id>]` 提及空间成员；附件须先经 `PUT /api/v1/files/:scope` 上传至页面所属空间。
-- `PATCH /api/v1/pages/:id/messages/:messageId`：编辑自己发的消息（`body`）或置顶/取消置顶（`pinned: boolean`，需编辑权限）。
+- `PATCH /api/v1/pages/:id/messages/:messageId`：置顶或取消置顶消息（`{ pinned: boolean }`，需编辑权限；不支持修改消息正文）。
 - `DELETE /api/v1/pages/:id/messages/:messageId`：删除自己发的消息（拥有者/管理员可删除任意消息）。
 - `POST /api/v1/pages/:id/messages/:messageId/reactions`：切换指定表情回应（`{ emoji }`，重复调用取消）。
 - `POST /api/v1/pages/:id/chat/read`：将指定页面聊天室标记为已读（可选 `{ messageId }`，缺省标记至最新一条）。
