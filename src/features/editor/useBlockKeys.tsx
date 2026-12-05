@@ -143,7 +143,7 @@ export function blockKeys(editor: Editor & BlockTyping) {
       return true;
     }
 
-    const across = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
+    const across = blocksRef.current ? selectedBlockRanges(blocksRef.current).filter((span) => span.start !== span.end) : [];
     const within = across.length ? null : selectionOffsets(element);
     const spans: BlockTextRange[] | null = across.length
       ? across
@@ -172,11 +172,20 @@ export function blockKeys(editor: Editor & BlockTyping) {
    *  `～`, or a wrapped `【word】`…) reaches `beforeinput` as `insertText`
    *  without a printable keydown — so a delimiter over a selection is caught
    *  here too, where the selection still stands. */
-  const onBlockBeforeInput = (block: Block, element: HTMLElement, data: string | null): boolean =>
-    data !== null
-    && data.length > 0
-    && (data.length <= 2 || (data.startsWith("[") && data.endsWith("]")) || (data.startsWith("【") && data.endsWith("】")))
-    && delimitSelection(block, element, data);
+  const onBlockBeforeInput = (block: Block, element: HTMLElement, data: string | null, inputType?: string): boolean => {
+    if (inputType === "deleteContentBackward" || inputType === "deleteContentForward" || inputType === "deleteWordBackward" || inputType === "deleteWordForward" || inputType === "deleteSoftLineBackward" || inputType === "deleteHardLineBackward") {
+      const across = replaceSelection([]);
+      if (across?.focus) {
+        runReplace(across);
+        return true;
+      }
+      return false;
+    }
+    return data !== null
+      && data.length > 0
+      && (data.length <= 2 || (data.startsWith("[") && data.endsWith("]")) || (data.startsWith("【") && data.endsWith("】")))
+      && delimitSelection(block, element, data);
+  };
 
   const onBlockCompositionCommit = (
     block: Block,
@@ -213,32 +222,33 @@ export function blockKeys(editor: Editor & BlockTyping) {
       return;
     }
 
-    /* A selection across blocks: Delete and Backspace take all of it, a typed
-       character replaces all of it, Enter replaces it with a new line. Marks
-       (⌘B and the rest) and plain arrow keys fall through as usual. */
-    if (!meta && !event.altKey) {
-      const printable = event.key.length === 1;
-      if (event.key === "Backspace" || event.key === "Delete" || event.key === "Enter" || printable) {
-        const across = replaceSelection(printable ? inlineFromText(event.key) : []);
-        if (across?.focus) {
-          event.preventDefault();
-          if (event.key !== "Enter") {
-            runReplace(across);
-            return;
-          }
-          const merged = applyEditorTransaction(tree, across);
-          const first = merged.by_id[across.focus.id];
-          const split = first
-            ? splitBlock(merged, first.id, across.focus.offset, createId("block"), blockDefinition(first.kind).continueAs)
-            : null;
-          if (!split) {
-            runReplace(across);
-            return;
-          }
-          setFormat(null);
-          execute({ mutations: [...across.mutations, ...split.mutations], focus: split.focus });
+    /* A selection across blocks: Delete and Backspace (including ⌘/⌥-Delete)
+       take all of it, a typed character replaces all of it, Enter replaces it
+       with a new line. Marks (⌘B and the rest) and plain arrow keys fall
+       through as usual. */
+    const isCrossDelete = event.key === "Backspace" || event.key === "Delete";
+    const printable = !meta && !event.altKey && event.key.length === 1;
+    const isCrossEnter = !meta && !event.altKey && event.key === "Enter";
+    if (isCrossDelete || isCrossEnter || printable) {
+      const across = replaceSelection(printable ? inlineFromText(event.key) : []);
+      if (across?.focus) {
+        event.preventDefault();
+        if (!isCrossEnter) {
+          runReplace(across);
           return;
         }
+        const merged = applyEditorTransaction(tree, across);
+        const first = merged.by_id[across.focus.id];
+        const split = first
+          ? splitBlock(merged, first.id, across.focus.offset, createId("block"), blockDefinition(first.kind).continueAs)
+          : null;
+        if (!split) {
+          runReplace(across);
+          return;
+        }
+        setFormat(null);
+        execute({ mutations: [...across.mutations, ...split.mutations], focus: split.focus });
+        return;
       }
     }
 
@@ -382,9 +392,9 @@ export function blockKeys(editor: Editor & BlockTyping) {
       if (mark) {
         // Words selected across blocks, or in this one: the mark on all of
         // them, or off all of them when every one has it.
-        const selected = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
+        const selected = blocksRef.current ? selectedBlockRanges(blocksRef.current).filter((each) => each.start !== each.end) : [];
         const range = selectionOffsets(element);
-        const ranges = selected.length > 1 ? selected : range && range.start !== range.end ? [{ blockId: block.id, ...range }] : [];
+        const ranges = selected.length > 0 ? selected : range && range.start !== range.end ? [{ blockId: block.id, ...range }] : [];
         if (!ranges.length) return;
         event.preventDefault();
         const enabled = ranges.every((each) => rangeHasMark(tree.by_id[each.blockId].content, each.start, each.end, mark));

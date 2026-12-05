@@ -63,7 +63,7 @@ export const InlineEditor = memo(function InlineEditor({
   onKeyDown(event: KeyboardEvent<HTMLElement>): void;
   /** A character about to be typed — an input method's commit reaches here
    *  without a printable keydown. Answers whether the editor took it. */
-  onBeforeInput(element: HTMLElement, data: string | null): boolean;
+  onBeforeInput(element: HTMLElement, data: string | null, inputType?: string): boolean;
   onCompositionCommit?(element: HTMLElement, prevContent: InlineContent, start: number, end: number, inserted: string): boolean;
   onPaste(event: ClipboardEvent<HTMLElement>): void;
 }) {
@@ -175,9 +175,12 @@ export const InlineEditor = memo(function InlineEditor({
     const element = ref.current;
     if (!element) return;
     const beforeInput = (event: InputEvent) => {
-      if (composing.current || event.inputType !== "insertText" && event.inputType !== "insertReplacementText") return;
+      if (composing.current) return;
+      const isInsert = event.inputType === "insertText" || event.inputType === "insertReplacementText";
+      const isDelete = event.inputType.startsWith("delete");
+      if (!isInsert && !isDelete) return;
       let taken = false;
-      const allowed = runRef.current(() => { taken = beforeInputRef.current(element, event.data); });
+      const allowed = runRef.current(() => { taken = beforeInputRef.current(element, event.data, event.inputType); });
       if (!allowed || taken) event.preventDefault();
     };
     element.addEventListener("beforeinput", beforeInput);

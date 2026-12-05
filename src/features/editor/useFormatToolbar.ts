@@ -63,13 +63,14 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
         const currentTree = treeRef.current;
         const rect = selectionRect();
         const ranges = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
-        const blocks = ranges.map((range) => currentTree.by_id[range.blockId]).filter(Boolean);
+        const nonEmpty = ranges.filter((range) => range.start !== range.end);
+        const blocks = nonEmpty.map((range) => currentTree.by_id[range.blockId]).filter(Boolean);
         const block = blocks[0];
-        if (!rect || !block || blocks.some((item) => item.kind === "code")) {
+        if (!rect || !block || !nonEmpty.length || blocks.some((item) => item.kind === "code")) {
           setFormat(null);
           return;
         }
-        const sharedLink = rangeLink(block.content, ranges[0].start, ranges[0].end);
+        const sharedLink = rangeLink(block.content, nonEmpty[0].start, nonEmpty[0].end);
         setFormat({
           anchor: {
             top: rect.top, left: rect.left, bottom: rect.bottom,
@@ -77,19 +78,19 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
           },
           blockId: block.id,
           kind: block.kind,
-          ranges,
+          ranges: nonEmpty,
           marks: Object.fromEntries(MARKS.map(({ mark }) => [
             mark,
-            ranges.every((range) => rangeHasMark(currentTree.by_id[range.blockId].content, range.start, range.end, mark)),
+            nonEmpty.every((range) => rangeHasMark(currentTree.by_id[range.blockId].content, range.start, range.end, mark)),
           ])) as Record<ToggleableMark, boolean>,
-          link: ranges.every((range) => rangeLink(currentTree.by_id[range.blockId].content, range.start, range.end) === sharedLink)
+          link: nonEmpty.every((range) => rangeLink(currentTree.by_id[range.blockId].content, range.start, range.end) === sharedLink)
             ? sharedLink
             : undefined,
           color: (() => {
-            const shared = rangeColor(block.content, ranges[0].start, ranges[0].end);
-            return ranges.every((range) => rangeColor(currentTree.by_id[range.blockId].content, range.start, range.end) === shared) ? shared : undefined;
+            const shared = rangeColor(block.content, nonEmpty[0].start, nonEmpty[0].end);
+            return nonEmpty.every((range) => rangeColor(currentTree.by_id[range.blockId].content, range.start, range.end) === shared) ? shared : undefined;
           })(),
-          text: ranges.length === 1 ? inlinePlainText(block.content).slice(ranges[0].start, ranges[0].end) : undefined,
+          text: nonEmpty.length === 1 ? inlinePlainText(block.content).slice(nonEmpty[0].start, nonEmpty[0].end) : undefined,
         });
       }
     };
@@ -105,6 +106,7 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
     const semantic: NonNullable<EditorTransaction["semantic"]> = [];
     const forceIds: string[] = [];
     for (const range of ranges) {
+      if (range.start === range.end) continue;
       const block = tree.by_id[range.blockId];
       if (!block || block.kind === "code") continue;
       const transaction = updateBlockContent(

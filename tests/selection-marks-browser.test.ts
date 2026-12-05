@@ -504,3 +504,71 @@ test("FormatToolbar links or converts selected text to a page and omits block-le
   await expect(toolbar.getByRole("button", { name: "Link to page", exact: true })).toHaveCount(0);
   await expect(toolbar.getByRole("button", { name: "Create equation", exact: true })).toHaveCount(0);
 });
+
+test("mouse-drag cross-block text selection deletes the entire selection across boundary, empty, margin, and modifier cases", async ({ page }) => {
+  await openPage(page, "sel-cross-delete", "Cross Delete");
+  const blocks = page.locator('.block__editable[contenteditable="true"]');
+
+  // 1. Drag from end of line 1 into line 2 -> Backspace deletes selected text in line 2 and merges
+  await blocks.first().click();
+  await blocks.first().pressSequentially("Alpha one");
+  await page.keyboard.press("Enter");
+  await blocks.nth(1).pressSequentially("Bravo two");
+  const b0 = (await blocks.nth(0).boundingBox())!;
+  const b1 = (await blocks.nth(1).boundingBox())!;
+  await page.mouse.move(b0.x + b0.width - 10, b0.y + b0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b1.x + 48, b1.y + b1.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.press("Backspace");
+  await expect(blocks).toHaveCount(1);
+  await expect(blocks.first()).toContainText("Alpha one");
+  await expect(blocks.first()).not.toContainText("Bravo");
+
+  // 2. Drag from line 1 across an empty line onto line 2 -> Backspace removes the empty line too
+  await blocks.first().click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await blocks.first().pressSequentially("First line");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await blocks.nth(2).pressSequentially("Third line");
+  const e0 = (await blocks.nth(0).boundingBox())!;
+  const e1 = (await blocks.nth(1).boundingBox())!;
+  await page.mouse.move(e0.x + 28, e0.y + e0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(e1.x + 12, e1.y + e1.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.press("Backspace");
+  await expect(blocks).toHaveCount(2);
+  await expect(blocks.nth(1)).toHaveText("Third line");
+
+  // 3. Drag across 2 blocks and press Meta+Backspace (Cmd+Delete) -> deletes full cross-block selection
+  const m0 = (await blocks.nth(0).boundingBox())!;
+  const m1 = (await blocks.nth(1).boundingBox())!;
+  await page.mouse.move(m0.x + 16, m0.y + m0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(m1.x + 42, m1.y + m1.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.press("Meta+Backspace");
+  await expect(blocks).toHaveCount(1);
+  await expect(blocks.first()).not.toContainText("Third");
+
+  // 4. Drag starting from heading top margin down into paragraph -> deletes across both blocks
+  await blocks.first().click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await blocks.first().pressSequentially("# Heading Title");
+  await page.keyboard.press("Enter");
+  await blocks.nth(1).pressSequentially("Body paragraph text");
+  const hRow = (await page.locator(".block").nth(0).boundingBox())!;
+  const pBox = (await blocks.nth(1).boundingBox())!;
+  await page.mouse.move(hRow.x + 36, hRow.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(pBox.x + 56, pBox.y + pBox.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.press("Backspace");
+  await expect(blocks).toHaveCount(1);
+  await expect(blocks.first()).not.toContainText("Heading");
+  await expect(blocks.first()).toContainText("text");
+});
