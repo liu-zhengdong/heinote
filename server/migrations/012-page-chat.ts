@@ -22,6 +22,7 @@ export const PAGE_CHAT_DDL = `
     reply_to_id TEXT,
     quote_block_id TEXT,
     quote_preview TEXT,
+    quote_snapshot_json TEXT,
     pinned INTEGER NOT NULL DEFAULT 0,
     pinned_at TEXT,
     pinned_by TEXT,

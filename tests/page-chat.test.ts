@@ -107,6 +107,13 @@ test("AC-01 & AC-02: 文档/数据库/行/小应用支持聊天 CRUD、回复、
       body: `参考 [[page:${refDoc.id}]] 请 @[user:${aliceUser.id}:Alice] 核对`,
       quoteBlockId: "blk-1",
       quotePreview: "第一段内容",
+      quoteSnapshot: {
+        selected: "第一段内容",
+        blockText: "这是第一段内容的完整原文。",
+        sectionTitle: "核心设计",
+        before: "前情提要",
+        after: "后续步骤",
+      },
       attachments: [{
         path: "chat/spec.txt",
         owner: aliceUser.id,
@@ -120,12 +127,20 @@ test("AC-01 & AC-02: 文档/数据库/行/小应用支持聊天 CRUD、回复、
   assert.equal(m1.resolvedUsers[aliceUser.id].displayName, "Alice");
   assert.equal(m1.attachments.length, 1);
   assert.equal(m1.quoteBlockId, "blk-1");
+  assert.deepEqual(m1.quoteSnapshot, {
+    selected: "第一段内容",
+    blockText: "这是第一段内容的完整原文。",
+    sectionTitle: "核心设计",
+    before: "前情提要",
+    after: "后续步骤",
+  });
 
   // Reply, immutable body check, pin, react, and context lookup (?around=<id>)
   const m2 = status(await alice.request(`/api/v1/pages/${doc.id}/messages`, {
     method: "POST",
     body: { body: "收到，我来改", replyToId: m1.id },
   }), 201);
+  assert.equal(m2.quoteSnapshot, null);
   assert.equal(m2.replyTo.id, m1.id);
   assert.equal(m2.replyTo.deleted, false);
   assert.equal(m2.canEdit, false);
@@ -277,13 +292,28 @@ test("AC-03, AC-04 & AC-05: 权限边界、公开页三档开关、未公开页�
   // Anonymous cannot post
   status(await guest.request(`/api/public/${token}/messages`, { method: "POST", body: { pageId: root.id, body: "匿名发不了" } }), 401);
 
-  // Signed-in outsider can post directly on public share without join approval
+  // Signed-in outsider can post directly on public share without join approval (with quoteSnapshot persisted)
   const extMsg = status(await outsider.request(`/api/public/${token}/messages`, {
     method: "POST",
-    body: { pageId: root.id, body: `写得真好！参见 [[page:${child.id}]]` },
+    body: {
+      pageId: root.id,
+      body: `写得真好！参见 [[page:${child.id}]]`,
+      quoteBlockId: "blk-pub-1",
+      quotePreview: "公开段落摘要",
+      quoteSnapshot: {
+        selected: "公开段落摘要",
+        blockText: "公开段落摘要的完整内容。",
+        sectionTitle: "公开章节",
+      },
+    },
   }), 201);
   assert.equal(extMsg.source, "public");
   assert.equal(extMsg.canEdit, false);
+  assert.deepEqual(extMsg.quoteSnapshot, {
+    selected: "公开段落摘要",
+    blockText: "公开段落摘要的完整内容。",
+    sectionTitle: "公开章节",
+  });
 
   // Public messages cannot be edited
   status(await outsider.request(`/api/public/${token}/messages/${extMsg.id}`, {

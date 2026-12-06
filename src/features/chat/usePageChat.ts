@@ -7,6 +7,7 @@ import type {
   ChatMessageDto,
   ChatMode,
   ChatPageListResponse,
+  ChatQuoteSnapshot,
   ChatRealtimeEvent,
   ChatUnreadItem,
   ChatUnreadSummary,
@@ -327,6 +328,7 @@ export interface PageChatController {
     replyToId?: string | null;
     quoteBlockId?: string | null;
     quotePreview?: string | null;
+    quoteSnapshot?: ChatQuoteSnapshot | null;
   }): Promise<ChatMessageDto>;
   togglePin(messageId: string, pinned: boolean): Promise<ChatMessageDto>;
   remove(messageId: string): Promise<void>;
@@ -435,6 +437,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     replyToId?: string | null;
     quoteBlockId?: string | null;
     quotePreview?: string | null;
+    quoteSnapshot?: ChatQuoteSnapshot | null;
   }) => {
     const created = await api<ChatMessageDto>(`/api/v1/pages/${encodeURIComponent(pageId)}/messages`, {
       method: "POST",
@@ -618,6 +621,7 @@ export function usePublicPageChat(
     replyToId?: string | null;
     quoteBlockId?: string | null;
     quotePreview?: string | null;
+    quoteSnapshot?: ChatQuoteSnapshot | null;
   }) => {
     const created = await api<ChatMessageDto>(`/api/public/${encodeURIComponent(token)}/messages`, {
       method: "POST",
@@ -627,6 +631,7 @@ export function usePublicPageChat(
         replyToId: input.replyToId ?? null,
         quoteBlockId: input.quoteBlockId ?? null,
         quotePreview: input.quotePreview ?? null,
+        quoteSnapshot: input.quoteSnapshot ?? null,
       }),
     });
     setData((prev) => {

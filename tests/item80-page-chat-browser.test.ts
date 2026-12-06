@@ -564,3 +564,133 @@ test("ITEM-80 desktop alerts: PWA app badge, tab title, badged favicon, settings
 
   expect(errors).toEqual([]);
 });
+
+test("ITEM-80 quote snapshots: edited diff card, deleted snapshot card, and opportunistic history-version jump (no version leak on public share)", async ({ page, browser, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "quote_snap_owner", "快照主人");
+  const docRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: {
+      title: "引用快照演练",
+      markdown: "## 核心方案\n\n第一段待修改的原始描述\n\n第二段后续会被删除的重要结论",
+    },
+  });
+  expect(docRes.status()).toBe(201);
+  const doc = await docRes.json();
+
+  await page.goto(`${app.url}/?page=${encodeURIComponent(doc.id)}`);
+  await expect(page.getByRole("textbox", { name: "Page title", exact: true })).toContainText("引用快照演练");
+
+  // Open chat drawer and quote both paragraphs via the in-drawer picker
+  await page.getByRole("button", { name: "页面讨论", exact: true }).click();
+  const drawer = page.getByRole("complementary", { name: /页面讨论：引用快照演练/ });
+  await expect(drawer).toBeVisible();
+
+  const input = drawer.getByLabel("输入讨论消息", { exact: true });
+
+  await drawer.getByRole("button", { name: "引用本页段落", exact: true }).click();
+  let picker = drawer.getByRole("dialog", { name: "选择要引用的段落", exact: true });
+  await picker.getByRole("button", { name: /第一段待修改的原始描述/ }).click();
+  await input.fill("这段措辞建议再精炼一下");
+  await input.press("Enter");
+  await expect(drawer).toContainText("这段措辞建议再精炼一下");
+
+  await drawer.getByRole("button", { name: "引用本页段落", exact: true }).click();
+  picker = drawer.getByRole("dialog", { name: "选择要引用的段落", exact: true });
+  await picker.getByRole("button", { name: /第二段后续会被删除的重要结论/ }).click();
+  await input.fill("这条重要结论先留档讨论");
+  await input.press("Enter");
+  await expect(drawer).toContainText("这条重要结论先留档讨论");
+
+  // Save a pinned version BEFORE editing/deleting (quoting itself never creates/pins versions)
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "页面历史", exact: true }).click();
+  const historyPanel = page.getByRole("complementary", { name: "Page history", exact: true });
+  await expect(historyPanel).toBeVisible();
+  await historyPanel.getByRole("button", { name: /保存当前版本/ }).click();
+  await historyPanel.getByLabel("版本名称", { exact: true }).fill("修改前归档");
+  await historyPanel.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(historyPanel.getByRole("option", { name: /修改前归档/ })).toBeVisible();
+  await historyPanel.getByRole("button", { name: "Close page history", exact: true }).click();
+  await expect(historyPanel).toBeHidden();
+
+  // Edit the first paragraph -> re-open chat drawer -> chat quote badge switches to "已修改"
+  const para1 = page.locator('[contenteditable="true"]').filter({ hasText: "第一段待修改的原始描述" }).first();
+  await para1.click();
+  await para1.fill("第一段已经改写成了全新表述");
+
+  await page.getByRole("button", { name: "页面讨论", exact: true }).click();
+  await expect(drawer).toBeVisible();
+
+  const firstQuoteBtn = drawer.locator("article.chat-msg").first().locator(".chat-msg__quote");
+  await expect(firstQuoteBtn).toContainText("已修改");
+  await firstQuoteBtn.click();
+
+  const editedCard = drawer.locator(".chat-quote-card");
+  await expect(editedCard).toBeVisible();
+  await expect(editedCard).toContainText("原段落已被修改");
+  await expect(editedCard).toContainText("原位于「核心方案」");
+  await expect(editedCard).toContainText("第一段待修改的原始描述");
+  await expect(editedCard).toContainText("第一段已经改写成了全新表述");
+  await editedCard.getByRole("button", { name: "收起引用快照", exact: true }).click();
+  await expect(editedCard).toHaveCount(0);
+
+  // Delete the second paragraph completely -> chat quote badge switches to "已删除"
+  const para2 = page.locator('[contenteditable="true"]').filter({ hasText: "第二段后续会被删除的重要结论" }).first();
+  await para2.click();
+  await para2.fill("");
+  await page.keyboard.press("Backspace");
+  await expect(page.locator('[contenteditable="true"]').filter({ hasText: "第二段后续会被删除的重要结论" })).toHaveCount(0);
+
+  const secondQuoteBtn = drawer.locator("article.chat-msg").nth(1).locator(".chat-msg__quote");
+  await expect(secondQuoteBtn).toContainText("已删除");
+  await secondQuoteBtn.click();
+
+  const deletedCard = drawer.locator(".chat-quote-card");
+  await expect(deletedCard).toBeVisible();
+  await expect(deletedCard).toContainText("原段落已从正文删除");
+  await expect(deletedCard).toContainText("原位于「核心方案」");
+  await expect(deletedCard).toContainText("第二段后续会被删除的重要结论");
+
+  // Opportunistic history link appears and jumps straight to the matching historical version & highlights the block!
+  const jumpHistoryBtn = deletedCard.getByRole("button", { name: /在历史版本中查看当时整页/ });
+  await expect(jumpHistoryBtn).toBeVisible();
+  await jumpHistoryBtn.click();
+
+  await expect(historyPanel).toBeVisible();
+  await expect(page.getByText("You are looking at an older version.")).toBeVisible();
+  await expect(page.locator("main article")).toContainText("第二段后续会被删除的重要结论");
+  await expect(page.locator(".block.is-flash")).toBeVisible();
+  await historyPanel.getByRole("button", { name: "Close page history", exact: true }).click();
+
+  // Public share shows the deleted quote snapshot cleanly and NEVER exposes private version history
+  const shareRes = await page.request.post(`${app.url}/api/shares`, {
+    headers: { Origin: app.url },
+    data: { pageId: doc.id },
+  });
+  expect(shareRes.status()).toBe(201);
+  const share = await shareRes.json();
+
+  const guestCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const guestPage = await guestCtx.newPage();
+  guestPage.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await guestPage.goto(`${app.url}${share.url}`);
+    await guestPage.getByRole("button", { name: "页面讨论", exact: true }).click();
+    const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：引用快照演练/ });
+    await expect(pubDrawer).toBeVisible();
+    const pubDeletedQuote = pubDrawer.locator("article.chat-msg").nth(1).locator(".chat-msg__quote");
+    await expect(pubDeletedQuote).toContainText("已删除");
+    await pubDeletedQuote.click();
+    const pubCard = pubDrawer.locator(".chat-quote-card");
+    await expect(pubCard).toBeVisible();
+    await expect(pubCard).toContainText("第二段后续会被删除的重要结论");
+    await expect(pubCard.getByRole("button", { name: /在历史版本中查看当时整页/ })).toHaveCount(0);
+  } finally {
+    await guestCtx.close();
+  }
+
+  expect(errors).toEqual([]);
+});

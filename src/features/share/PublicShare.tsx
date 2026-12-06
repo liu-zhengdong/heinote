@@ -49,7 +49,7 @@ import {
 import { PublicSearch, type PublicSearchSelection } from "./PublicSearch";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
 import { ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
-import { extractQuotableBlocks, normalizeChatMode, supportsPageChat } from "../../core/page-chat";
+import { buildQuoteSnapshot, extractQuotableBlocks, normalizeChatMode, supportsPageChat } from "../../core/page-chat";
 import { PageChatDrawer, type ChatPageCandidate, type ChatQuoteDraft } from "../chat/PageChatDrawer";
 import { usePublicPageChat } from "../chat/usePageChat";
 import "./public-reader.css";
@@ -753,6 +753,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       chatMode={publicChatMode}
       pageId={active.id}
       pageTitle={titleOf(active)}
+      page={active}
       publicShareUrl={`/s/${encodeURIComponent(token)}#page=${encodeURIComponent(active.id)}`}
       controller={publicChat}
       pages={publicPageCandidates}
@@ -807,7 +808,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         chatCount={activeChatCount}
         onToggleChat={() => setChatOpen((v) => !v)}
         onQuoteInChat={chatVisible && publicChatMode === "open" ? (quote) => {
-          setChatInitialQuote(quote);
+          setChatInitialQuote({
+            ...quote,
+            snapshot: buildQuoteSnapshot(active, quote.blockId, quote.preview),
+          });
           setChatOpen(true);
         } : undefined}
       />

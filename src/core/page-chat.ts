@@ -1,6 +1,7 @@
 import { blocksInOrder } from "./block-tree";
 import { inlinePlainText } from "./inline-content";
-import type { BlockKind, NotePage, StoredFile } from "./types";
+import type { Block, BlockKind, NotePage, PageVersion, StoredFile } from "./types";
+import { versionList } from "./versions";
 
 export type ChatMode = "open" | "readonly" | "hidden";
 
@@ -43,6 +44,19 @@ export interface ChatReactionSummary {
   users: Array<{ id: string; name: string }>;
 }
 
+export interface ChatQuoteSnapshot {
+  /** Selected text (or block excerpt) at quote time. */
+  selected: string;
+  /** Full plain text of the quoted block at quote time. */
+  blockText: string;
+  /** Nearest preceding heading above the quoted block, if any. */
+  sectionTitle?: string;
+  /** Preceding non-empty block snippet for reading context, if any. */
+  before?: string;
+  /** Following non-empty block snippet for reading context, if any. */
+  after?: string;
+}
+
 export interface ChatMessageDto {
   id: string;
   pageId: string;
@@ -55,6 +69,7 @@ export interface ChatMessageDto {
   replyTo: ChatReplyPreview | null;
   quoteBlockId: string | null;
   quotePreview: string | null;
+  quoteSnapshot?: ChatQuoteSnapshot | null;
   pinned: boolean;
   pinnedAt: string | null;
   editedAt: string | null;
@@ -231,33 +246,184 @@ export interface ChatBlockCandidate {
   id: string;
   kind: BlockKind;
   preview: string;
+  snapshot: ChatQuoteSnapshot;
 }
 
 const SKIP_QUOTE_KINDS = new Set<BlockKind>(["divider", "page", "embed"]);
+const HEADING_KINDS = new Set<BlockKind>(["heading1", "heading2", "heading3", "heading4", "heading5"]);
+
+function blockPlainText(block: Block): string {
+  let text = inlinePlainText(block.content).replace(/\s+/g, " ").trim();
+  if (!text && block.kind === "table" && block.table?.rows) {
+    text = Object.values(block.table.rows)
+      .sort((a, b) => a.order - b.order)
+      .flatMap((row) => Object.values(row.cells).map((cell) => inlinePlainText(cell).trim()))
+      .filter(Boolean)
+      .slice(0, 6)
+      .join(" · ");
+  }
+  return text;
+}
+
+function normalizeForMatch(value: string): string {
+  return value.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Captures a lightweight, self-contained quote snapshot (selected snippet,
+ *  full block text, nearest section heading, and immediate neighbors) directly
+ *  from the page tree at quote time. */
+export function buildQuoteSnapshot(
+  page: NotePage | null | undefined,
+  blockId: string,
+  selectedText?: string | null,
+): ChatQuoteSnapshot | null {
+  if (!page?.block_tree || !blockId) return null;
+  const entries: Array<{ block: Block; text: string }> = [];
+  for (const block of blocksInOrder(page.block_tree)) {
+    if (SKIP_QUOTE_KINDS.has(block.kind)) continue;
+    entries.push({ block, text: blockPlainText(block) });
+  }
+  const idx = entries.findIndex((item) => item.block.id === blockId);
+  if (idx < 0) return null;
+
+  const target = entries[idx];
+  const blockText = target.text.slice(0, 1200);
+  const cleanedSelected = (selectedText ?? "").replace(/\s+/g, " ").trim();
+  const selected = (cleanedSelected || blockText).slice(0, 400);
+  if (!selected && !blockText) return null;
+
+  let sectionTitle: string | undefined;
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    if (HEADING_KINDS.has(entries[i].block.kind) && entries[i].text) {
+      sectionTitle = entries[i].text.slice(0, 120);
+      break;
+    }
+  }
+  let before: string | undefined;
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    if (entries[i].text && entries[i].text !== sectionTitle) {
+      before = entries[i].text.slice(0, 140);
+      break;
+    }
+  }
+  let after: string | undefined;
+  for (let i = idx + 1; i < entries.length; i += 1) {
+    if (entries[i].text) {
+      after = entries[i].text.slice(0, 140);
+      break;
+    }
+  }
+
+  return {
+    selected,
+    blockText: blockText || selected,
+    ...(sectionTitle ? { sectionTitle } : {}),
+    ...(before ? { before } : {}),
+    ...(after ? { after } : {}),
+  };
+}
 
 /** Extracts non-empty quotable paragraphs of a document page in reading order. */
 export function extractQuotableBlocks(page: NotePage | null | undefined): ChatBlockCandidate[] {
   if (!page || !page.block_tree) return [];
-  const out: ChatBlockCandidate[] = [];
+  const entries: Array<{ block: Block; text: string }> = [];
   for (const block of blocksInOrder(page.block_tree)) {
     if (SKIP_QUOTE_KINDS.has(block.kind)) continue;
-    let text = inlinePlainText(block.content).replace(/\s+/g, " ").trim();
-    if (!text && block.kind === "table" && block.table?.rows) {
-      text = Object.values(block.table.rows)
-        .sort((a, b) => a.order - b.order)
-        .flatMap((row) => Object.values(row.cells).map((cell) => inlinePlainText(cell).trim()))
-        .filter(Boolean)
-        .slice(0, 4)
-        .join(" · ");
-    }
+    const text = blockPlainText(block);
     if (!text) continue;
+    entries.push({ block, text });
+  }
+  const out: ChatBlockCandidate[] = [];
+  let currentHeading: string | undefined;
+  for (let i = 0; i < entries.length; i += 1) {
+    const { block, text } = entries[i];
+    const sectionTitle = HEADING_KINDS.has(block.kind) ? undefined : currentHeading;
+    if (HEADING_KINDS.has(block.kind)) currentHeading = text.slice(0, 120);
+    const prev = i > 0 && entries[i - 1].text !== sectionTitle ? entries[i - 1].text.slice(0, 140) : undefined;
+    const next = i + 1 < entries.length ? entries[i + 1].text.slice(0, 140) : undefined;
+    const preview = text.slice(0, 140);
     out.push({
       id: block.id,
       kind: block.kind,
-      preview: text.slice(0, 140),
+      preview,
+      snapshot: {
+        selected: preview,
+        blockText: text.slice(0, 1200),
+        ...(sectionTitle ? { sectionTitle } : {}),
+        ...(prev ? { before: prev } : {}),
+        ...(next ? { after: next } : {}),
+      },
     });
   }
   return out;
+}
+
+export type QuoteResolution =
+  | { status: "unknown" }
+  | { status: "matched"; currentText: string; originalText: string }
+  | { status: "edited"; currentText: string; originalText: string }
+  | { status: "deleted"; originalText: string };
+
+/** Compares a chat message's quote against the live page tree to classify it as
+ *  matched (intact), edited (block still exists but quoted text changed), or
+ *  deleted (block removed from the page). */
+export function evaluateQuoteStatus(
+  page: NotePage | null | undefined,
+  message: Pick<ChatMessageDto, "quoteBlockId" | "quotePreview" | "quoteSnapshot">,
+): QuoteResolution {
+  if (!page?.block_tree || !message.quoteBlockId) return { status: "unknown" };
+  const originalText = (message.quoteSnapshot?.selected || message.quotePreview || "").trim();
+  const block = page.block_tree.by_id[message.quoteBlockId];
+  if (!block) {
+    return { status: "deleted", originalText };
+  }
+  const currentText = blockPlainText(block);
+  if (!originalText) {
+    return { status: "matched", currentText, originalText };
+  }
+  const needle = normalizeForMatch(originalText);
+  const haystack = normalizeForMatch(currentText);
+  if (needle && haystack.includes(needle)) {
+    return { status: "matched", currentText, originalText };
+  }
+  return { status: "edited", currentText, originalText };
+}
+
+/** Opportunistically finds the best existing page history version that still
+ *  contains a quoted block — preferring a version whose block text still matches
+ *  the quoted snippet (closest to message timestamp), else the newest version
+ *  containing that blockId. Never creates or pins new versions. */
+export function findQuoteHistoryVersion(
+  versions: Readonly<Record<string, PageVersion>> | undefined,
+  message: Pick<ChatMessageDto, "quoteBlockId" | "quotePreview" | "quoteSnapshot" | "createdAt">,
+): PageVersion | null {
+  if (!versions || !message.quoteBlockId) return null;
+  const ordered = versionList(versions);
+  if (!ordered.length) return null;
+  const blockId = message.quoteBlockId;
+  const needle = normalizeForMatch(message.quoteSnapshot?.selected || message.quotePreview || "");
+  const msgTs = Date.parse(message.createdAt);
+
+  const exactMatches: PageVersion[] = [];
+  const blockMatches: PageVersion[] = [];
+  for (const version of ordered) {
+    const block = version.snapshot?.block_tree?.by_id?.[blockId];
+    if (!block) continue;
+    blockMatches.push(version);
+    if (needle && normalizeForMatch(blockPlainText(block)).includes(needle)) {
+      exactMatches.push(version);
+    }
+  }
+  if (exactMatches.length) {
+    if (Number.isNaN(msgTs)) return exactMatches.at(-1) ?? null;
+    // Prefer the exact match closest in time to when the quote was created (biasing <= msgTs on ties).
+    return exactMatches.reduce((best, curr) => {
+      const bestDist = Math.abs(Date.parse(best.created_at) - msgTs);
+      const currDist = Math.abs(Date.parse(curr.created_at) - msgTs);
+      return currDist < bestDist ? curr : best;
+    });
+  }
+  return blockMatches.at(-1) ?? null;
 }
 
 /** Build a structured clipboard snippet carrying page/message IDs, deep link,
