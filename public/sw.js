@@ -152,6 +152,32 @@ self.addEventListener("message", (event) => {
   }
 });
 
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && typeof event.notification.data.url === "string")
+    ? event.notification.data.url
+    : "/";
+  event.waitUntil((async () => {
+    const resolved = new URL(targetUrl, self.location.origin).href;
+    const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of clientList) {
+      if (new URL(client.url).origin !== self.location.origin) continue;
+      if ("focus" in client) await client.focus();
+      if ("navigate" in client) {
+        try {
+          await client.navigate(resolved);
+        } catch {
+          // Focus succeeded even if browser blocks programmatic navigate.
+        }
+      }
+      return;
+    }
+    if (self.clients.openWindow) {
+      await self.clients.openWindow(resolved);
+    }
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);

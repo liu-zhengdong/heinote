@@ -1235,6 +1235,37 @@
   color: var(--tag-blue-ink);
 }
 
+.chat-unread-pop__foot {
+  padding: 6px 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.chat-unread-pop__notify-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chat-unread-pop__notify-btn:hover:not(:disabled) {
+  background: var(--blue-tint);
+}
+
+.chat-unread-pop__notify-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* Topbar & Sidebar chat indicators */
 
 .topbar__chat-btn {
