@@ -48,9 +48,9 @@ createRoot(document.getElementById("root")!).render(
 );
 
 /* Load Noto Sans SC Variable asynchronously after first paint so initial CSS
-   stays render-unblocked (UC-56) while Windows/Linux render CJK in Noto Sans
-   SC instead of Microsoft YaHei. On macOS, PingFang SC matches earlier in the
-   stack so zero .woff2 slices are fetched. */
+   stays render-unblocked (UC-56), then all platforms — macOS included — render
+   CJK with its continuous 100–900 weights (real 700 bold instead of PingFang's
+   600 ceiling). */
 queueMicrotask(() => {
   void import("./styles/noto-sans");
   void registerPwaServiceWorker();

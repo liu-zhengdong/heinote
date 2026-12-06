@@ -4,13 +4,17 @@
    Page controls appear on hover or focus. The concrete data-theme owns dark
    colours; motion tokens govern feedback and panel transitions. */
 
-/* Font stacks come from standalone.css. macOS uses system sans and PingFang SC;
-   other systems use async-loaded Noto Sans SC Variable instead of Microsoft YaHei. */
+/* Font stacks come from standalone.css. All platforms use async-loaded
+   Noto Sans SC Variable for continuous 100–900 CJK weights, falling back to
+   system sans before the slices arrive. */
 :root {
   color-scheme: light dark;
 
   /* Ink — Notion's warm near-black, stepped by opacity, never by hue. The
-     third step carries 12px labels, so it sits a touch above Notion's 0.45. */
+     third step carries 12px labels, so it sits a touch above Notion's 0.45.
+     `--ink-strong` deepens headings and bold runs so emphasis reads cleanly
+     against body copy in both themes. */
+  --ink-strong: #111110;
   --ink: #37352f;
   --ink-2: rgba(55, 53, 47, 0.65);
   --ink-3: rgba(55, 53, 47, 0.5);
@@ -182,7 +186,8 @@
    concrete attribute, so there is no second copy of this block behind a media
    query to keep in step. */
 :root[data-theme="dark"] {
-  --ink: #f0efed;
+  --ink-strong: #ffffff;
+  --ink: #dcdad6;
   --ink-2: #bcbab6;
   --ink-3: #ada9a3;
   --ink-4: #7d7a75;
