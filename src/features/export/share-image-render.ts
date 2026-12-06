@@ -21,6 +21,7 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-canvas[data-theme="white"] {
     --canvas: #f3f3f0;
     --paper: #ffffff;
+    --ink-strong: #111110;
     --ink: #2c2b28;
     --ink-2: rgba(44, 43, 40, 0.68);
     --ink-3: rgba(44, 43, 40, 0.48);
@@ -54,6 +55,7 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-canvas[data-theme="warm"] {
     --canvas: #ede8df;
     --paper: #faf7f2;
+    --ink-strong: #17130e;
     --ink: #2f2a24;
     --ink-2: rgba(47, 42, 36, 0.68);
     --ink-3: rgba(47, 42, 36, 0.48);
@@ -87,7 +89,8 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-canvas[data-theme="dark"] {
     --canvas: #111113;
     --paper: #1c1c1e;
-    --ink: #ecebe8;
+    --ink-strong: #ffffff;
+    --ink: #dcdad6;
     --ink-2: #b9b7b2;
     --ink-3: #8e8c87;
     --ink-4: #65635f;
@@ -178,7 +181,7 @@ export const SHARE_CARD_EXPORT_CSS = `
     font-weight: 700;
     line-height: 1.32;
     letter-spacing: -0.015em;
-    color: var(--ink);
+    color: var(--ink-strong);
     text-wrap: balance;
   }
   .share-canvas[data-mode="mobile-long"] .share-card__title { font-size: 24px; }
@@ -201,14 +204,16 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-card__item--heading { padding-top: 6px; }
   .share-card__item--heading:first-child { padding-top: 0; }
 
-  .share-card__item h2 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.35; text-wrap: balance; }
-  .share-card__item h3 { margin: 0; font-size: 18.5px; font-weight: 650; line-height: 1.38; text-wrap: balance; }
-  .share-card__item h4 { margin: 0; font-size: 16.5px; font-weight: 650; line-height: 1.42; text-wrap: balance; }
-  .share-card__item h5, .share-card__item h6 { margin: 0; font-size: 15.5px; font-weight: 600; line-height: 1.45; }
+  .share-card__item h2 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.35; color: var(--strong-ink, var(--ink-strong)); text-wrap: balance; }
+  .share-card__item h3 { margin: 0; font-size: 18.5px; font-weight: 650; line-height: 1.38; color: var(--strong-ink, var(--ink-strong)); text-wrap: balance; }
+  .share-card__item h4 { margin: 0; font-size: 16.5px; font-weight: 650; line-height: 1.42; color: var(--strong-ink, var(--ink-strong)); text-wrap: balance; }
+  .share-card__item h5, .share-card__item h6 { margin: 0; font-size: 15.5px; font-weight: 600; line-height: 1.45; color: var(--strong-ink, var(--ink-strong)); }
+  .share-card__item :is(strong, b) { color: var(--strong-ink, var(--ink-strong)); font-weight: 700; font-synthesis-weight: auto; }
 
   .share-card__item .public-reader__paragraph { min-height: 1.4em; white-space: pre-wrap; text-wrap: pretty; }
   .share-card__item .public-reader__empty-line { display: none; }
   .share-card__item blockquote {
+    --strong-ink: var(--ink);
     margin: 2px 0;
     padding: 2px 0 2px 14px;
     border-left: 3px solid var(--hairline-strong);
@@ -271,7 +276,7 @@ export const SHARE_CARD_EXPORT_CSS = `
   }
   .share-card__item .public-reader__todo { display: flex; align-items: baseline; gap: 9px; }
   .share-card__item .public-reader__todo > [role="img"] { flex: none; color: var(--ink-2); }
-  .share-card__item .public-reader__todo.is-checked > span:last-child { color: var(--ink-3); text-decoration: line-through; }
+  .share-card__item .public-reader__todo.is-checked > span:last-child { --strong-ink: var(--ink-3); color: var(--ink-3); text-decoration: line-through; }
   .share-card__item .public-reader__image { display: inline-block; max-width: 100%; height: auto; border-radius: 6px; object-fit: contain; vertical-align: middle; }
   .share-canvas[data-mode="xhs-cards"] .share-card__item .public-reader__image { max-height: 380px; width: auto; max-width: 100%; }
   .share-card__item .public-reader__table { width: 100%; margin: 2px 0; white-space: normal; }

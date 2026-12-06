@@ -530,6 +530,16 @@
   min-height: 1.45em;
 }
 
+.memo-blocks-view :is(strong, b) {
+  color: var(--strong-ink, var(--ink-strong));
+  font-weight: 700;
+  font-synthesis-weight: auto;
+}
+
+.memo-blocks-view [data-color]:not([data-color$="_background"]) {
+  --strong-ink: var(--tone-text, currentColor);
+}
+
 .memo-code-wrap {
   position: relative;
   width: 100%;
@@ -634,6 +644,7 @@
 }
 
 .memo-todo.is-done span {
+  --strong-ink: var(--ink-3);
   color: var(--ink-3);
   text-decoration: line-through;
 }

@@ -15,20 +15,21 @@ import { attachmentZipPath, relative, type Entry, type ExportPage } from "./expo
    no class names needed beyond what reader.tsx already emits. */
 const EXPORT_CSS = `
   html { -webkit-text-size-adjust: 100%; }
-  body { margin: 0; color: #37352f; background: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "PingFang SC", "Noto Sans SC Variable", "Noto Sans SC", "Noto Sans CJK SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji"; -webkit-font-smoothing: antialiased; }
+  body { margin: 0; color: #37352f; background: #fff; font-family: "Noto Sans SC Variable", "Noto Sans SC", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji"; -webkit-font-smoothing: antialiased; }
   .public-reader__document { min-width: 0; padding-bottom: 64px; }
   .public-reader__cover { display: block; width: 100%; height: clamp(120px, 22vw, 240px); object-fit: cover; }
   .public-reader__content { max-width: 708px; margin: 0 auto; padding: 40px clamp(20px, 4vw, 48px); font-size: 16px; line-height: 1.7; overflow-wrap: break-word; line-break: strict; text-autospace: normal; text-spacing-trim: normal; hanging-punctuation: allow-end last; }
   .public-reader__document--wide .public-reader__content { max-width: none; }
   .public-reader__content--serif { font-family: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif; }
-  .public-reader__content--mono { font-family: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Noto Sans SC Variable", "Noto Sans SC", "Microsoft YaHei", monospace; }
+  .public-reader__content--mono { font-family: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace; }
   .public-reader__icon { font-size: 42px; line-height: 1.4; margin-bottom: 12px; }
-  .public-reader__content h1 { margin: 0 0 22px; font-size: clamp(28px, 4vw, 34px); font-weight: 700; line-height: 1.3; text-wrap: balance; }
-  .public-reader__content h2 { margin: 32px 0 8px; font-size: 28px; line-height: 1.35; font-weight: 700; text-wrap: balance; }
-  .public-reader__content h3 { margin: 28px 0 7px; font-size: 24px; line-height: 1.35; font-weight: 600; text-wrap: balance; }
-  .public-reader__content h4 { margin: 22px 0 6px; font-size: 20px; line-height: 1.4; font-weight: 600; text-wrap: balance; }
-  .public-reader__content h5 { margin: 18px 0 5px; font-size: 18px; line-height: 1.45; font-weight: 600; text-wrap: balance; }
-  .public-reader__content h6 { margin: 14px 0 4px; font-size: 16px; line-height: 1.5; font-weight: 600; text-wrap: balance; }
+  .public-reader__content h1 { margin: 0 0 22px; font-size: clamp(28px, 4vw, 34px); font-weight: 700; line-height: 1.3; color: #111110; text-wrap: balance; }
+  .public-reader__content h2 { margin: 32px 0 8px; font-size: 28px; line-height: 1.35; font-weight: 700; color: var(--strong-ink, #111110); text-wrap: balance; }
+  .public-reader__content h3 { margin: 28px 0 7px; font-size: 24px; line-height: 1.35; font-weight: 600; color: var(--strong-ink, #111110); text-wrap: balance; }
+  .public-reader__content h4 { margin: 22px 0 6px; font-size: 20px; line-height: 1.4; font-weight: 600; color: var(--strong-ink, #111110); text-wrap: balance; }
+  .public-reader__content h5 { margin: 18px 0 5px; font-size: 18px; line-height: 1.45; font-weight: 600; color: var(--strong-ink, #111110); text-wrap: balance; }
+  .public-reader__content h6 { margin: 14px 0 4px; font-size: 16px; line-height: 1.5; font-weight: 600; color: var(--strong-ink, #111110); text-wrap: balance; }
+  .public-reader__content :is(strong, b) { color: var(--strong-ink, #111110); font-weight: 700; font-synthesis-weight: auto; }
   .public-reader__block { margin: 12px 0; white-space: pre-wrap; }
   :is(.public-reader__block--heading1, .public-reader__block--heading2, .public-reader__block--heading3, .public-reader__block--heading4, .public-reader__block--heading5) { margin-top: 0; margin-bottom: 0; }
   :is(.public-reader__block--heading1, .public-reader__block--heading2, .public-reader__block--heading3, .public-reader__block--heading4, .public-reader__block--heading5) + .public-reader__block { margin-top: 4px; }
@@ -43,16 +44,16 @@ const EXPORT_CSS = `
   .public-reader__content ul, .public-reader__content ol { margin: 10px 0; padding-left: 26px; }
   .public-reader__content li { padding-left: 2px; white-space: pre-wrap; }
   .public-reader__content li + li { margin-top: 4px; }
-  .public-reader__content blockquote { margin: 12px 0; padding: 2px 0 2px 15px; border-left: 3px solid rgba(55, 53, 47, 0.25); color: rgba(55, 53, 47, 0.72); }
+  .public-reader__content blockquote { --strong-ink: #37352f; margin: 12px 0; padding: 2px 0 2px 15px; border-left: 3px solid rgba(55, 53, 47, 0.25); color: rgba(55, 53, 47, 0.72); }
   .public-reader__content hr { border: 0; border-top: 1px solid rgba(55, 53, 47, 0.14); margin: 22px 0; }
-  .public-reader__content pre { max-width: 100%; overflow-x: auto; padding: 16px; border-radius: 4px; background: rgba(55, 53, 47, 0.04); white-space: pre; font-family: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Noto Sans SC Variable", "Noto Sans SC", "Microsoft YaHei", monospace; font-size: 13.5px; line-height: 1.6; line-break: auto; text-autospace: no-autospace; text-spacing-trim: space-all; hanging-punctuation: none; }
-  .public-reader__content code { font-family: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Noto Sans SC Variable", "Noto Sans SC", "Microsoft YaHei", monospace; margin-inline: 0.14em; padding: 0.12em 0.36em; border-radius: 3px; background: rgba(135, 131, 120, 0.15); color: #eb5757; font-size: 0.875em; line-break: auto; text-autospace: no-autospace; text-spacing-trim: space-all; hanging-punctuation: none; }
+  .public-reader__content pre { max-width: 100%; overflow-x: auto; padding: 16px; border-radius: 4px; background: rgba(55, 53, 47, 0.04); white-space: pre; font-family: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace; font-size: 13.5px; line-height: 1.6; line-break: auto; text-autospace: no-autospace; text-spacing-trim: space-all; hanging-punctuation: none; }
+  .public-reader__content code { font-family: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace; margin-inline: 0.14em; padding: 0.12em 0.36em; border-radius: 3px; background: rgba(135, 131, 120, 0.15); color: #eb5757; font-size: 0.875em; line-break: auto; text-autospace: no-autospace; text-spacing-trim: space-all; hanging-punctuation: none; }
   .public-reader__content pre code { margin-inline: 0; padding: 0; background: none; color: inherit; font-size: inherit; }
   .public-reader__image { display: inline-block; vertical-align: middle; border-radius: 3px; object-fit: contain; }
   .public-reader__callout { display: flex; align-items: start; gap: 10px; padding: 14px 16px; border-radius: 4px; background: rgba(55, 53, 47, 0.045); }
   .public-reader__todo { display: flex; align-items: baseline; gap: 9px; }
   .public-reader__todo > [role="img"] { flex: none; color: rgba(55, 53, 47, 0.65); }
-  .public-reader__todo.is-checked > span:last-child { color: rgba(55, 53, 47, 0.65); text-decoration: line-through; }
+  .public-reader__todo.is-checked > span:last-child { --strong-ink: rgba(55, 53, 47, 0.65); color: rgba(55, 53, 47, 0.65); text-decoration: line-through; }
   .public-reader__file { display: inline-flex; align-items: center; gap: 7px; }
   .public-reader__table { max-width: 100%; overflow-x: auto; margin: 12px 0; white-space: normal; }
   .public-reader__table table { width: max-content; min-width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }

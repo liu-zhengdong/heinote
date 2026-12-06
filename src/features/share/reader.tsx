@@ -40,7 +40,9 @@ function contentStyle(color?: string): CSSProperties | undefined {
   const background = color.endsWith("_background");
   const name = background ? color.slice(0, -11) : color;
   if (!COLORS.has(name)) return undefined;
-  return background ? { backgroundColor: `var(--bg-${name})` } : { color: `var(--text-${name})` };
+  return background
+    ? { backgroundColor: `var(--bg-${name})` }
+    : ({ color: `var(--text-${name})`, "--strong-ink": `var(--text-${name})` } as CSSProperties);
 }
 
 export function titleOf(page: NotePage): string { return page.title || pageFirstLine(page) || "无标题"; }
