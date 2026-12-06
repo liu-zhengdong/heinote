@@ -43,6 +43,14 @@ export interface ChatOpenTarget {
   nonce: number;
 }
 
+export interface HistoryOpenTarget {
+  pageId: string;
+  versionId: string;
+  blockId?: string;
+  query?: string;
+  nonce: number;
+}
+
 export interface ToastOptions {
   action?: ToastAction;
 }
@@ -95,9 +103,12 @@ export interface UiContextValue {
   setAdminOpen(open: boolean): void;
   openAdmin(): void;
   closeAdmin(): void;
-  /** Whether the page history sheet/panel is open. */
+  /** Whether the page history sheet/panel is open, plus optional target version & block to preview. */
   historyOpen: boolean;
   setHistoryOpen(open: boolean): void;
+  historyTarget: HistoryOpenTarget | null;
+  openHistoryVersion(target: Omit<HistoryOpenTarget, "nonce">): void;
+  clearHistoryTarget(): void;
   /** Whether the page chat room drawer is open, plus optional target message or block quote. */
   chatOpen: boolean;
   setChatOpen(open: boolean): void;
@@ -155,12 +166,20 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [shareImagePageId, setShareImagePageId] = useState<string | null>(null);
   const [peekPageId, setPeekPageId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpenRaw] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<HistoryOpenTarget | null>(null);
   const [chatOpen, setChatOpenRaw] = useState(false);
   const [chatTarget, setChatTarget] = useState<ChatOpenTarget | null>(null);
   const setHistoryOpen = useCallback((open: boolean) => {
     setHistoryOpenRaw(open);
     if (open) setChatOpenRaw(false);
+    else setHistoryTarget(null);
   }, []);
+  const openHistoryVersion = useCallback((target: Omit<HistoryOpenTarget, "nonce">) => {
+    setChatOpenRaw(false);
+    setHistoryOpenRaw(true);
+    setHistoryTarget({ ...target, nonce: Date.now() + Math.random() });
+  }, []);
+  const clearHistoryTarget = useCallback(() => setHistoryTarget(null), []);
   const setChatOpen = useCallback((open: boolean) => {
     setChatOpenRaw(open);
     if (open) setHistoryOpenRaw(false);
@@ -329,6 +348,9 @@ export function UiProvider({ children }: { children: ReactNode }) {
       closeAdmin,
       historyOpen,
       setHistoryOpen,
+      historyTarget,
+      openHistoryVersion,
+      clearHistoryTarget,
       chatOpen,
       setChatOpen,
       chatTarget,
@@ -345,7 +367,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, chatOpen, chatTarget, clearChatTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openChat, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
+    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, chatOpen, chatTarget, clearChatTarget, clearHistoryTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, historyTarget, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openChat, openHistoryVersion, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
   );
 
   return (

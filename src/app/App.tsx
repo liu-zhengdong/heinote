@@ -98,6 +98,9 @@ export function App() {
   }, [clearGithubOutcome, githubOutcome, openAccountSettings, user]);
   /* Opened once, the panel stays mounted, so it can slide out as it closes. */
   const [historyUsed, setHistoryUsed] = useState(false);
+  useEffect(() => {
+    if (historyOpen) setHistoryUsed(true);
+  }, [historyOpen]);
   const [chatUsed, setChatUsed] = useState(false);
   useEffect(() => {
     if (chatOpen) setChatUsed(true);

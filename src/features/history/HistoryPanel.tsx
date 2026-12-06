@@ -14,6 +14,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { isCurrent, versionList } from "../../core/versions";
+import { LAND_EVENT, requestLanding } from "../editor/landing";
 import { personName } from "../../components/ProfileAvatar";
 import { AuthorAvatar } from "../../components/AgentMark";
 
@@ -85,7 +86,7 @@ export function HistoryPanel({
   onPreview(page: NotePage | null): void;
 }) {
   const { restoreVersion, savePinnedVersion, deleteVersion, canDeleteVersion, canEdit, rosters, loadHistory } = useWorkspace();
-  const { toast } = useUi();
+  const { toast, historyTarget, clearHistoryTarget } = useUi();
   const mobile = useFold();
   const active = open && Boolean(pageId);
   const { mounted, shown } = useMountTransition(active && !mobile, PANEL_EXIT_MS);
@@ -127,7 +128,7 @@ export function HistoryPanel({
       setDeleteTarget(null);
       return;
     }
-    setSelectedId("");
+    setSelectedId(historyTarget && historyTarget.pageId === pageId ? historyTarget.versionId : "");
     setNaming(false);
     setVersionName("");
     setDeleteTarget(null);
@@ -136,6 +137,26 @@ export function HistoryPanel({
     void loadHistory([pageId]).finally(() => { if (alive) setLoadingHistory(false); });
     return () => { alive = false; };
   }, [loadHistory, open, pageId]);
+
+  // Apply explicit version preview jump (e.g. from a chat quote whose block was edited/deleted).
+  useEffect(() => {
+    if (!open || !pageId || !historyTarget || historyTarget.pageId !== pageId) return;
+    if (selectedId !== historyTarget.versionId) {
+      setSelectedId(historyTarget.versionId);
+      return;
+    }
+    if (!selected || selected.id !== historyTarget.versionId) {
+      if (!loadingHistory && stored !== undefined) clearHistoryTarget();
+      return;
+    }
+    if (historyTarget.blockId) {
+      requestLanding(pageId, historyTarget.blockId, historyTarget.query);
+      window.setTimeout(() => {
+        window.dispatchEvent(new Event(LAND_EVENT));
+      }, 60);
+    }
+    clearHistoryTarget();
+  }, [clearHistoryTarget, historyTarget, loadingHistory, open, pageId, selected, selectedId, stored]);
 
   useEffect(() => {
     onPreview(open ? selected?.snapshot ?? null : null);

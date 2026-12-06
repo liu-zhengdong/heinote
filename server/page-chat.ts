@@ -11,6 +11,7 @@ import {
   type ChatMessageSource,
   type ChatMode,
   type ChatPageListResponse,
+  type ChatQuoteSnapshot,
   type ChatReactionSummary,
   type ChatRealtimeEvent,
   type ChatReplyPreview,
@@ -45,12 +46,21 @@ const storedFileSchema = z.object({
   preview: z.string().min(1).max(512).optional(),
 });
 
+const quoteSnapshotSchema = z.object({
+  selected: z.string().trim().min(1).max(400),
+  blockText: z.string().trim().min(1).max(1200),
+  sectionTitle: z.string().trim().max(160).optional(),
+  before: z.string().trim().max(200).optional(),
+  after: z.string().trim().max(200).optional(),
+}).strict();
+
 const createMessageSchema = z.object({
   body: z.string().max(MAX_WORKSPACE_BODY).optional().default(""),
   attachments: z.array(storedFileSchema).max(MAX_ATTACHMENTS).optional().default([]),
   replyToId: z.string().min(1).max(128).nullable().optional(),
   quoteBlockId: z.string().min(1).max(128).nullable().optional(),
   quotePreview: z.string().max(400).nullable().optional(),
+  quoteSnapshot: quoteSnapshotSchema.nullable().optional(),
 }).strict();
 
 const patchMessageSchema = z.object({
@@ -71,6 +81,7 @@ const publicCreateMessageSchema = z.object({
   replyToId: z.string().min(1).max(128).nullable().optional(),
   quoteBlockId: z.string().min(1).max(128).nullable().optional(),
   quotePreview: z.string().max(400).nullable().optional(),
+  quoteSnapshot: quoteSnapshotSchema.nullable().optional(),
 }).strict();
 
 interface MessageRow extends Row {
@@ -88,6 +99,7 @@ interface MessageRow extends Row {
   reply_to_id: string | null;
   quote_block_id: string | null;
   quote_preview: string | null;
+  quote_snapshot_json: string | null;
   pinned: number;
   pinned_at: string | null;
   pinned_by: string | null;
@@ -469,6 +481,16 @@ function hydrateMessages(
       replyTo,
       quoteBlockId: row.quote_block_id ? String(row.quote_block_id) : null,
       quotePreview: row.quote_preview ? String(row.quote_preview) : null,
+      quoteSnapshot: (() => {
+        if (!row.quote_snapshot_json) return null;
+        try {
+          const raw = JSON.parse(String(row.quote_snapshot_json)) as ChatQuoteSnapshot | null;
+          if (!raw || typeof raw.selected !== "string" || typeof raw.blockText !== "string") return null;
+          return raw;
+        } catch {
+          return null;
+        }
+      })(),
       pinned: Number(row.pinned ?? 0) !== 0,
       pinnedAt: row.pinned_at ? String(row.pinned_at) : null,
       editedAt: row.edited_at ? String(row.edited_at) : null,
@@ -1017,13 +1039,17 @@ export function postWorkspaceMessage(
   const authorAvatar = who.tokenId ? (who.avatar ?? null) : (who.user.avatarUrl ?? null);
   const source: ChatMessageSource = perms.role === "viewer" ? "public" : "workspace";
 
+  const serializedQuoteSnapshot = input.quoteBlockId && input.quoteSnapshot
+    ? JSON.stringify(input.quoteSnapshot)
+    : null;
+
   store.transaction(() => {
     store.db.prepare(
       `INSERT INTO page_messages(
         id, scope, page_id, author_user_id, author_token_id, author_name, author_avatar,
         source, body, mentions_json, attachments_json, reply_to_id, quote_block_id, quote_preview,
-        pinned, created_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`,
+        quote_snapshot_json, pinned, created_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`,
     ).run(
       messageId,
       scope,
@@ -1039,6 +1065,7 @@ export function postWorkspaceMessage(
       input.replyToId ?? null,
       input.quoteBlockId ?? null,
       input.quotePreview?.trim() || null,
+      serializedQuoteSnapshot,
       createdAt,
     );
     // Mark read for the human sender immediately.
@@ -1556,13 +1583,17 @@ export function attachPageChat(
     const source: ChatMessageSource = isEditor ? "workspace" : "public";
     const mentions = extractMentionedPageIds(cleanBody).map((pid) => ({ kind: "page", pageId: pid }));
 
+    const serializedQuoteSnapshot = input.quoteBlockId && input.quoteSnapshot
+      ? JSON.stringify(input.quoteSnapshot)
+      : null;
+
     store.transaction(() => {
       store.db.prepare(
         `INSERT INTO page_messages(
           id, scope, page_id, author_user_id, author_token_id, author_name, author_avatar,
           source, body, mentions_json, attachments_json, reply_to_id, quote_block_id, quote_preview,
-          pinned, created_at
-        ) VALUES(?,?,?,?,NULL,?,?,?,?,?,'[]',?,?,?,0,?)`,
+          quote_snapshot_json, pinned, created_at
+        ) VALUES(?,?,?,?,NULL,?,?,?,?,?,'[]',?,?,?,?,0,?)`,
       ).run(
         messageId,
         ctx.scope,
@@ -1576,6 +1607,7 @@ export function attachPageChat(
         input.replyToId ?? null,
         input.quoteBlockId ?? null,
         input.quotePreview?.trim() || null,
+        serializedQuoteSnapshot,
         createdAt,
       );
       if (role) {

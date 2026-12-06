@@ -5,7 +5,7 @@ import { usePage, useWorkspaceState } from "../../app/workspace-store";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { inTrash, isPurging, pageAncestry } from "../../core/page-tree";
-import { extractQuotableBlocks, supportsPageChat, type ChatMessageDto } from "../../core/page-chat";
+import { buildQuoteSnapshot, extractQuotableBlocks, supportsPageChat, type ChatMessageDto } from "../../core/page-chat";
 import { useFold } from "../../hooks/useFold";
 import type { StoredFile } from "../../core/types";
 import { LAND_EVENT, requestLanding } from "../editor/landing";
@@ -31,11 +31,13 @@ export function WorkspaceChatHost({
     openInNewTab,
     canEdit,
     applyBlockMutations,
+    loadHistory,
   } = useWorkspace();
-  const { chatTarget, clearChatTarget, toast } = useUi();
+  const { chatTarget, clearChatTarget, openHistoryVersion, toast } = useUi();
 
   const mobile = useFold();
   const page = usePage(pageId);
+  const pageVersions = useWorkspaceState((state) => (pageId ? state.versions[pageId] : undefined));
   const supported = Boolean(page && supportsPageChat(page.kind));
   const activeOpen = open && supported;
   const pageBlocks = useMemo(
@@ -124,14 +126,26 @@ export function WorkspaceChatHost({
     toast("已插入到当前页面正文末尾", "success");
   }, [applyBlockMutations, editableDoc, page, toast]);
 
+  const handleEnsureHistory = useCallback(async () => {
+    if (!pageId) return;
+    await loadHistory([pageId]);
+  }, [loadHistory, pageId]);
+
+  const handleOpenHistoryVersion = useCallback((versionId: string, blockId: string, query?: string) => {
+    openHistoryVersion({ pageId, versionId, blockId, query });
+    if (mobile) onClose();
+  }, [mobile, onClose, openHistoryVersion, pageId]);
+
   const initialQuote = useMemo(() => {
     if (!chatTarget?.quoteBlockId) return null;
     if (chatTarget.pageId && chatTarget.pageId !== pageId) return null;
+    const preview = chatTarget.quotePreview || "正文段落";
     return {
       blockId: chatTarget.quoteBlockId,
-      preview: chatTarget.quotePreview || "正文段落",
+      preview,
+      snapshot: buildQuoteSnapshot(page, chatTarget.quoteBlockId, chatTarget.quotePreview),
     };
-  }, [chatTarget, pageId]);
+  }, [chatTarget, page, pageId]);
 
   const targetMessageId = chatTarget && (!chatTarget.pageId || chatTarget.pageId === pageId)
     ? (chatTarget.messageId ?? null)
@@ -144,6 +158,8 @@ export function WorkspaceChatHost({
       docked={docked}
       pageId={pageId}
       pageTitle={page ? (pageName(page) || "Untitled") : ""}
+      page={page}
+      pageVersions={pageVersions}
       controller={controller}
       pages={pageCandidates}
       members={members}
@@ -154,6 +170,8 @@ export function WorkspaceChatHost({
       onClose={onClose}
       onNavigatePage={handleNavigatePage}
       onLocateBlock={handleLocateBlock}
+      onEnsureHistory={handleEnsureHistory}
+      onOpenHistoryVersion={handleOpenHistoryVersion}
       onInsertToPage={editableDoc ? handleInsertToPage : undefined}
       onUploadFile={handleUploadFile}
       resolveFileUrl={resolveFileUrl}
