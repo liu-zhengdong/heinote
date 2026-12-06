@@ -78,6 +78,7 @@
 .settings-row__action.btn { min-height: 0; padding: 0; }
 .settings-row__action:hover:not(:disabled) { color: var(--blue-press); }
 .settings-row__hint { flex: none; color: var(--ink-3); font-size: 12.5px; }
+.settings-row__actions { display: flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; }
 .settings-row > [role="combobox"] { width: 160px; flex: none; }
 .account-settings .btn { min-height: 32px; }
 .account-settings .account-token-form { flex-wrap: wrap; }

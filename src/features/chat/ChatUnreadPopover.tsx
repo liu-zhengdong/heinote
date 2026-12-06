@@ -1,7 +1,13 @@
-import { AtSign, Globe, MessageSquare, Reply } from "lucide-react";
+import { AtSign, Bell, Globe, MessageSquare, Reply } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
 import { Popover } from "../../components/Popover";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { ChatUnreadSummary } from "../../core/page-chat";
+import {
+  getDesktopAlertState,
+  requestSystemNotificationPermission,
+  subscribeDesktopAlertState,
+} from "../../platform/desktop-alerts";
 import "./page-chat.css";
 
 export function ChatUnreadPopover({
@@ -17,6 +23,23 @@ export function ChatUnreadPopover({
   onClose(): void;
   onSelectPage(pageId: string, spaceId: string, messageId: string): void;
 }) {
+  const alerts = useSyncExternalStore(
+    subscribeDesktopAlertState,
+    getDesktopAlertState,
+    getDesktopAlertState,
+  );
+  const [requesting, setRequesting] = useState(false);
+
+  const handleEnableSystemNotifications = async () => {
+    if (requesting) return;
+    setRequesting(true);
+    try {
+      await requestSystemNotificationPermission();
+    } finally {
+      setRequesting(false);
+    }
+  };
+
   return (
     <Popover
       open={open}
@@ -77,6 +100,19 @@ export function ChatUnreadPopover({
             ))}
           </div>
         )}
+        {alerts.notificationPermission === "default" ? (
+          <div className="chat-unread-pop__foot">
+            <button
+              type="button"
+              className="chat-unread-pop__notify-btn"
+              disabled={requesting}
+              onClick={() => void handleEnableSystemNotifications()}
+            >
+              <Bell size={13} aria-hidden="true" />
+              <span>{requesting ? "正在请求通知权限…" : "开启后台桌面提醒"}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
     </Popover>
   );

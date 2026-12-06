@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { subscribeChatEvents } from "../../collaboration/client";
@@ -13,6 +13,15 @@ import type {
   PublicChatListResponse,
 } from "../../core/page-chat";
 import type { StoredFile } from "../../core/types";
+import {
+  getDesktopAlertState,
+  isWindowInBackground,
+  refreshNotificationPermission,
+  resolveChatBadgeCount,
+  showSystemNotification,
+  subscribeDesktopAlertState,
+  syncUnreadIndicators,
+} from "../../platform/desktop-alerts";
 import { api, errorMessage } from "../account/api";
 
 const EMPTY_SUMMARY: ChatUnreadSummary = { totalUnread: 0, totalMentions: 0, pages: [] };
@@ -119,12 +128,42 @@ export function useChatUnread(enabled = true): {
   return { summary, unreadByPage, refresh };
 }
 
-/** App-level WebSocket listener showing quiet Toasts on @mentions, replies,
+/** App-level WebSocket listener keeping Dock/Taskbar/tab unread badges in sync
+ *  and showing quiet Toasts or OS desktop notifications on @mentions, replies,
  *  or new external reader messages on public share links. */
 export function useChatNotifications(): void {
-  const { platform, shareToken, selectPage } = useWorkspace();
+  const { platform, shareToken, selectPage, openLocatedPage, preferences, setPreference } = useWorkspace();
   const { toast, openChat } = useUi();
   const userId = !shareToken ? (platform?.bootstrap.user.id ?? "") : "";
+  const { summary } = useChatUnread(Boolean(userId));
+  const alertState = useSyncExternalStore(
+    subscribeDesktopAlertState,
+    getDesktopAlertState,
+    getDesktopAlertState,
+  );
+  const alertStateRef = useRef(alertState);
+  alertStateRef.current = alertState;
+  const sidebarViewRef = useRef(preferences.sidebar_view);
+  sidebarViewRef.current = preferences.sidebar_view;
+
+  // Keep PWA app icon badge (Dock / Taskbar), tab title, and tab favicon synchronized.
+  const badgeCount = userId ? resolveChatBadgeCount(summary, alertState.badgeScope) : 0;
+  useEffect(() => {
+    if (shareToken) return;
+    syncUnreadIndicators(badgeCount);
+  }, [badgeCount, shareToken]);
+
+  useEffect(() => {
+    if (shareToken) return;
+    const onFocus = () => {
+      refreshNotificationPermission();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      syncUnreadIndicators(0);
+    };
+  }, [shareToken]);
 
   useEffect(() => {
     if (!userId) return;
@@ -135,10 +174,12 @@ export function useChatNotifications(): void {
       seen.add(event.messageId);
       if (seen.size > 200) seen.clear();
 
-      // Skip own human messages, and skip toast if already viewing this page's open chat drawer.
+      // Skip own human messages. When the window is focused on this page's open chat drawer,
+      // the user is already reading the thread in real time.
       const isOwnHuman = event.authorUserId === userId && !event.message?.author.isAgent;
       if (isOwnHuman) return;
-      if (activeOpenChatPageId === event.pageId) return;
+      const background = isWindowInBackground();
+      if (!background && activeOpenChatPageId === event.pageId) return;
 
       const mentionedMe = Boolean(event.mentionedUserIds?.includes(userId));
       const repliedMe = event.replyToAuthorId === userId;
@@ -153,18 +194,46 @@ export function useChatNotifications(): void {
         : repliedMe
           ? `${who} 回复了你的讨论`
           : `外部读者 ${who} 在公开页留言`;
+      const targetPageId = event.pageId;
+      const targetMessageId = event.messageId;
+
+      const jumpToChat = () => {
+        void (async () => {
+          const opened = await openLocatedPage(targetPageId);
+          if (!opened) selectPage(targetPageId);
+          if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") {
+            setPreference("sidebar_view", "files");
+          }
+          openChat({ pageId: targetPageId, messageId: targetMessageId });
+        })();
+      };
+
+      const alerts = alertStateRef.current;
+      if (background && alerts.systemNotificationsEnabled && alerts.notificationPermission === "granted") {
+        const title = mentionedMe
+          ? `${who} 提到了你`
+          : repliedMe
+            ? `${who} 回复了你`
+            : `外部读者 ${who} 留言`;
+        showSystemNotification({
+          title,
+          body: event.excerpt || "点击查看这条讨论",
+          icon: event.message?.author.avatarUrl ?? null,
+          tag: `heinote-chat-${targetMessageId}`,
+          url: `/?page=${encodeURIComponent(targetPageId)}&chat=${encodeURIComponent(targetMessageId)}`,
+          onClick: jumpToChat,
+        });
+        return;
+      }
 
       toast(`${prefix}${excerpt}`, "info", {
         action: {
           label: "查看讨论",
-          onClick: () => {
-            selectPage(event.pageId);
-            openChat({ pageId: event.pageId, messageId: event.messageId });
-          },
+          onClick: jumpToChat,
         },
       });
     });
-  }, [openChat, selectPage, toast, userId]);
+  }, [openChat, openLocatedPage, selectPage, setPreference, toast, userId]);
 }
 
 function sanitizeFileName(name: string): string {

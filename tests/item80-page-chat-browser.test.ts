@@ -351,3 +351,216 @@ test("ITEM-80 mobile (390px): chat drawer opens cleanly with zero horizontal ove
   expect(overflow).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
 });
+
+test("ITEM-80 desktop alerts: PWA app badge, tab title, badged favicon, settings toggle, and background OS notification", async ({ page, browser, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    const win = window as unknown as {
+      __badgeCalls: Array<{ kind: string; value?: number }>;
+      __notifications: Array<{ title: string; body?: string; tag?: string; click: () => void }>;
+      __mockBackground: boolean;
+      __mockPermission: NotificationPermission;
+    };
+    win.__badgeCalls = [];
+    win.__notifications = [];
+    win.__mockBackground = false;
+    win.__mockPermission = "default";
+
+    Object.defineProperty(navigator, "setAppBadge", {
+      configurable: true,
+      value: async (value?: number) => {
+        win.__badgeCalls.push({ kind: "set", value });
+      },
+    });
+    Object.defineProperty(navigator, "clearAppBadge", {
+      configurable: true,
+      value: async () => {
+        win.__badgeCalls.push({ kind: "clear" });
+      },
+    });
+
+    const realHasFocus = document.hasFocus.bind(document);
+    document.hasFocus = () => (win.__mockBackground ? false : realHasFocus());
+
+    class MockNotification {
+      static get permission(): NotificationPermission {
+        return win.__mockPermission;
+      }
+      static async requestPermission(): Promise<NotificationPermission> {
+        win.__mockPermission = "granted";
+        return "granted";
+      }
+      onclick: (() => void) | null = null;
+      close() {}
+      constructor(title: string, options?: NotificationOptions) {
+        const entry = {
+          title,
+          body: options?.body,
+          tag: options?.tag,
+          click: () => {
+            this.onclick?.();
+          },
+        };
+        win.__notifications.push(entry);
+      }
+    }
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      writable: true,
+      value: MockNotification,
+    });
+  });
+
+  await register(page, app, "badge_owner", "小黑主人");
+  const meRes = await page.request.get(`${app.url}/api/session`);
+  expect(meRes.status()).toBe(200);
+  const meData = await meRes.json();
+  const ownerId = meData.user.id as string;
+
+  const docRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "通知联动页", markdown: "正文" },
+  });
+  expect(docRes.status()).toBe(201);
+  const doc = await docRes.json();
+
+  // Create a shared knowledge base, share the page into it, and invite a teammate.
+  const spaceRes = await page.request.post(`${app.url}/api/spaces`, {
+    headers: { Origin: app.url },
+    data: { name: "提醒测试空间" },
+  });
+  expect(spaceRes.status()).toBe(201);
+  const space = await spaceRes.json();
+  const spaceId = String(space.spaceId ?? space.id);
+  const transferRes = await page.request.post(`${app.url}/api/pages/${encodeURIComponent(doc.id)}/transfer`, {
+    headers: { Origin: app.url },
+    data: { action: "share", spaceId },
+  });
+  expect(transferRes.status()).toBe(200);
+
+  const peerContext = await browser.newContext();
+  const peerPage = await peerContext.newPage();
+  try {
+    await register(peerPage, app, "badge_peer", "同事阿强");
+    const inviteRes = await page.request.post(`${app.url}/api/spaces/${encodeURIComponent(spaceId)}/invitations`, {
+      headers: { Origin: app.url },
+      data: { handle: "badge_peer", role: "editor" },
+    });
+    expect(inviteRes.status()).toBe(200);
+    const pendingInvsRes = await peerPage.request.get(`${app.url}/api/invitations`);
+    expect(pendingInvsRes.status()).toBe(200);
+    const pendingInvs = await pendingInvsRes.json() as Array<{ id: string }>;
+    expect(pendingInvs.length).toBeGreaterThanOrEqual(1);
+    const acceptRes = await peerPage.request.post(`${app.url}/api/invitations/${encodeURIComponent(pendingInvs[0].id)}`, {
+      headers: { Origin: app.url },
+      data: { accept: true },
+    });
+    expect(acceptRes.status()).toBe(200);
+
+    // Reload owner page cleanly so it sits on personal space (unread arrives from team space).
+    await page.goto(app.url);
+    await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+
+    // 1. Peer posts a normal message (no @mention) -> default badgeScope="all" should show (1) + setAppBadge(1) + badged PNG favicon.
+    const msg1 = await peerPage.request.post(`${app.url}/api/v1/pages/${encodeURIComponent(doc.id)}/messages`, {
+      headers: { Origin: app.url },
+      data: { body: "普通进度同步一条" },
+    });
+    expect(msg1.status()).toBe(201);
+
+    await expect(page).toHaveTitle("(1) 小黑笔记");
+    await expect.poll(async () => page.evaluate(() => {
+      const win = window as unknown as { __badgeCalls: Array<{ kind: string; value?: number }> };
+      return win.__badgeCalls[win.__badgeCalls.length - 1];
+    })).toEqual({ kind: "set", value: 1 });
+    await expect.poll(async () => page.evaluate(() => {
+      const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      return link?.getAttribute("href") ?? "";
+    })).toMatch(/^data:image\/png;base64,/);
+
+    // 2. Open Settings -> 偏好 -> switch badge scope to "仅提到我 (@)" => badge clears because msg1 wasn't a mention.
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "账号设置", exact: true });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole("tab", { name: "偏好", exact: true }).click();
+    const alertsSection = settingsDialog.locator('section[data-setting="desktop-notifications"]');
+    await expect(alertsSection).toBeVisible();
+
+    await alertsSection.getByRole("combobox", { name: "图标未读角标", exact: true }).click();
+    await page.getByRole("listbox", { name: "图标未读角标", exact: true }).getByRole("option", { name: "仅提到我 (@)", exact: true }).click();
+
+    await expect(page).toHaveTitle("小黑笔记");
+    await expect.poll(async () => page.evaluate(() => {
+      const win = window as unknown as { __badgeCalls: Array<{ kind: string; value?: number }> };
+      return win.__badgeCalls[win.__badgeCalls.length - 1];
+    })).toEqual({ kind: "clear" });
+
+    // Enable system notifications right inside Settings -> 偏好 and send a test notification.
+    await alertsSection.getByRole("button", { name: "开启桌面通知", exact: true }).click();
+    await expect(alertsSection.getByRole("button", { name: "发送测试", exact: true })).toBeVisible();
+    await alertsSection.getByRole("button", { name: "发送测试", exact: true }).click();
+    await expect.poll(async () => page.evaluate(() => {
+      const win = window as unknown as { __notifications: Array<{ title: string }> };
+      return win.__notifications.some((n) => n.title === "小黑笔记通知测试");
+    })).toBe(true);
+
+    // Close settings modal
+    await page.keyboard.press("Escape");
+    await expect(settingsDialog).toBeHidden();
+
+    // 3. Put owner window in background, peer sends an @mention -> OS Notification fires + badge becomes 1!
+    await page.evaluate(() => {
+      const win = window as unknown as { __mockBackground: boolean };
+      win.__mockBackground = true;
+    });
+
+    const msg2 = await peerPage.request.post(`${app.url}/api/v1/pages/${encodeURIComponent(doc.id)}/messages`, {
+      headers: { Origin: app.url },
+      data: { body: `麻烦看看 @[user:${ownerId}:小黑主人]` },
+    });
+    expect(msg2.status()).toBe(201);
+
+    await expect(page).toHaveTitle("(1) 小黑笔记");
+    await expect.poll(async () => page.evaluate(() => {
+      const win = window as unknown as { __notifications: Array<{ title: string; body?: string }> };
+      return win.__notifications.find((n) => n.title === "同事阿强 提到了你") ?? null;
+    })).toMatchObject({ title: "同事阿强 提到了你" });
+
+    // Clicking the OS notification jumps across spaces into the page's chat drawer and marks it read -> badge clears!
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __mockBackground: boolean;
+        __notifications: Array<{ title: string; click: () => void }>;
+      };
+      win.__mockBackground = false;
+      const target = win.__notifications.find((n) => n.title === "同事阿强 提到了你");
+      target?.click();
+    });
+
+    const drawer = page.getByRole("complementary", { name: /页面讨论：通知联动页/ });
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText("麻烦看看");
+    await expect(page).toHaveTitle("小黑笔记");
+    await expect.poll(async () => page.evaluate(() => {
+      const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      return link?.getAttribute("href") ?? "";
+    })).toBe("/brand/favicon.ico");
+
+    // 4. Verify responsive settings layout on mobile 390px has zero horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(app.url);
+    await page.getByRole("button", { name: "All pages", exact: true }).click();
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole("button", { name: "偏好", exact: true }).click();
+    await expect(settingsDialog.locator('section[data-setting="desktop-notifications"]')).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  } finally {
+    await peerContext.close();
+  }
+
+  expect(errors).toEqual([]);
+});

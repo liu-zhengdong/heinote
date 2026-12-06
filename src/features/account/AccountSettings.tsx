@@ -26,6 +26,7 @@ const sections = [
     fields: [
       { name: "外观 主题 浅色 深色 跟随系统 theme", target: "theme" },
       { name: "默认页面宽度 全宽 窄栏 铺满 full width", target: "default_full_width" },
+      { name: "通知 提醒 桌面 角标 红点 未读 @ 提到 聊天 notification badge", target: "desktop-notifications" },
       { name: "安装 应用 桌面 主屏 PWA install app", target: "pwa-install" },
     ] },
   { id: "invitations", label: "邀请", title: "邀请", group: "功能", description: "查看和处理空间邀请。", icon: Inbox,
