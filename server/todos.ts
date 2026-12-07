@@ -1,8 +1,16 @@
 import type { Express, Request } from "express";
 import { z } from "zod";
-import { createBlock, newPage, normalizePage } from "../src/core/block-tree.ts";
+import { linkifyContent } from "../src/core/autolink.ts";
+import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
+import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
+import { isImageType } from "../src/core/files.ts";
+import { inlineFromText, inlinePlainText, MENTION_CHAR, sliceInlineContent } from "../src/core/inline-content.ts";
+import { contentOfRuns } from "../src/core/stored-runs.ts";
+import { titleRuns } from "../src/core/title.ts";
 import { localDateKey, normalizeLinkedPageIds } from "../src/core/todos.ts";
-import type { BlockTree, LoadedNotePage } from "../src/core/types.ts";
+import type { Block, BlockTree, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
+import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
+import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 
@@ -16,7 +24,11 @@ export interface TodoLinkedPageDto {
 export interface TodoDto {
   id: string;
   title: string;
+  titleContent: InlineContent;
   note: string;
+  noteMarkdown: string;
+  blockTree: BlockTree;
+  attachments: StoredFile[];
   pinned: boolean;
   order: number;
   linkedPageIds: string[];
@@ -75,10 +87,39 @@ function parseIsoTimestamp(raw: string): string {
   return new Date(ms).toISOString();
 }
 
+const todoFileHref = (file: StoredFile) => `/api/v1/files/personal?path=${encodeURIComponent(file.path)}`;
+
+function trimTitleContent(content: InlineContent): InlineContent {
+  const normalized = titleRuns(content);
+  const plain = inlinePlainText(normalized);
+  const start = plain.length - plain.trimStart().length;
+  const end = plain.trimEnd().length;
+  if (start >= end) return [];
+  return titleRuns(sliceInlineContent(normalized, start, end));
+}
+
+function titleContentOfRow(row: Row): InlineContent {
+  const fromRuns = titleRuns(contentOfRuns(row.title_content));
+  if (fromRuns.length) return fromRuns;
+  if (typeof row.title === "string" && row.title) return titleRuns(inlineFromText(row.title));
+  return [];
+}
+
 function titleOfRow(row: Row): string {
-  const runs = Array.isArray(row.title_content) ? (row.title_content as Array<{ text?: unknown }>) : [];
-  const text = runs.map((run) => (typeof run.text === "string" ? run.text : "")).join("");
-  return text || (typeof row.title === "string" ? row.title : "");
+  const runs = titleContentOfRow(row);
+  return inlinePlainText(runs) || (typeof row.title === "string" ? row.title : "");
+}
+
+function pageTitleResolver(store: Store, who: Actor): (pageId: string) => string {
+  const cache = new Map<string, string>();
+  return (pageId: string) => {
+    if (cache.has(pageId)) return cache.get(pageId)!;
+    const record = store.pageRecord(who, pageId);
+    const runs = Array.isArray(record?.title_content) ? (record.title_content as Array<{ text?: string }>) : [];
+    const title = runs.map((run) => run.text ?? "").join("");
+    cache.set(pageId, title);
+    return title;
+  };
 }
 
 function findAccessiblePage(store: Store, who: Actor, pageId: string): { scope: string; record: Row } | undefined {
@@ -141,9 +182,30 @@ function createLinkedPageResolver(store: Store, who: Actor): (pageIds: readonly 
   return (pageIds) => normalizeLinkedPageIds(pageIds).map(resolveOne);
 }
 
-function loadNotesByTodoIds(store: Store, scope: string, todoIds: readonly string[]): Map<string, string> {
-  const notes = new Map<string, string>();
-  const grouped = new Map<string, Array<{ order: number; text: string }>>();
+function hasTodoTreeContent(tree: BlockTree): boolean {
+  return Object.values(tree.by_id).some((block) => (
+    block.kind === "divider"
+    || (block.kind === "file" && Boolean(block.file))
+    || (block.kind === "embed" && Boolean(block.embed))
+    || block.kind === "table"
+    || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
+  ));
+}
+
+function parseTodoBlockTree(rows: Array<{ id: string; value: Row }>): BlockTree {
+  if (!rows.length) return { by_id: {} };
+  const byId: Record<string, unknown> = {};
+  for (const row of rows) {
+    const { page: _page, ...rest } = row.value;
+    const rawId = typeof rest.id === "string" && rest.id ? rest.id : row.id;
+    byId[rawId] = { ...rest, id: rawId, content: contentOfRuns(rest.content) };
+  }
+  const tree = normalizeBlockTree({ by_id: byId });
+  return hasTodoTreeContent(tree) ? tree : { by_id: {} };
+}
+
+function loadBlockTreesByTodoIds(store: Store, scope: string, todoIds: readonly string[]): Map<string, BlockTree> {
+  const grouped = new Map<string, Array<{ id: string; value: Row }>>();
   for (const todoId of todoIds) grouped.set(todoId, []);
   const chunkSize = 400;
   for (let offset = 0; offset < todoIds.length; offset += chunkSize) {
@@ -151,7 +213,7 @@ function loadNotesByTodoIds(store: Store, scope: string, todoIds: readonly strin
     if (!slice.length) continue;
     const marks = slice.map(() => "?").join(",");
     const rows = store.all(
-      `SELECT value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
+      `SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (${marks})`,
       scope,
       ...slice,
     );
@@ -159,30 +221,179 @@ function loadNotesByTodoIds(store: Store, scope: string, todoIds: readonly strin
       const value = JSON.parse(String(row.value)) as Row;
       const pageId = typeof value.page === "string" ? value.page : "";
       if (!pageId) continue;
-      const content = Array.isArray(value.content) ? (value.content as Array<{ text?: unknown }>) : [];
-      const text = content.map((run) => (typeof run.text === "string" ? run.text : "")).join("");
-      const order = typeof value.order === "number" ? value.order : 0;
-      grouped.get(pageId)?.push({ order, text });
+      grouped.get(pageId)?.push({ id: String(row.id), value });
     }
   }
-  for (const [todoId, entries] of grouped) {
-    entries.sort((a, b) => a.order - b.order);
-    notes.set(todoId, entries.map((entry) => entry.text).filter(Boolean).join("\n"));
+  const trees = new Map<string, BlockTree>();
+  for (const [todoId, rows] of grouped) {
+    trees.set(todoId, parseTodoBlockTree(rows));
   }
-  return notes;
+  return trees;
 }
 
-function buildTodoNoteTree(todoId: string, note: string): BlockTree {
-  if (!note.trim()) return { by_id: {} };
-  const blockId = `block_${todoId}_note`;
-  return {
-    by_id: {
-      [blockId]: createBlock(blockId, "text", {
-        order: 1024,
-        content: [{ text: note }],
-      }),
-    },
-  };
+function attachmentsFromTree(tree: BlockTree): StoredFile[] {
+  const files: StoredFile[] = [];
+  const seen = new Set<string>();
+  for (const block of blocksInOrder(tree)) {
+    if (block.kind === "file" && block.file && !seen.has(block.file.path)) {
+      seen.add(block.file.path);
+      files.push(block.file);
+    }
+    for (const run of block.content) {
+      if (run.mention?.kind === "image" && !seen.has(run.mention.file.path)) {
+        seen.add(run.mention.file.path);
+        files.push(run.mention.file);
+      }
+    }
+  }
+  return files;
+}
+
+function pageMentionsFromTree(tree: BlockTree): Set<string> {
+  const ids = new Set<string>();
+  for (const block of blocksInOrder(tree)) {
+    for (const run of block.content) {
+      if (run.mention?.kind === "page") ids.add(run.mention.page_id);
+    }
+  }
+  return ids;
+}
+
+function plainTextOfTodoTree(tree: BlockTree, titleOf: (pageId: string) => string): string {
+  if (!hasTodoTreeContent(tree)) return "";
+  const describe = readableDescriber(titleOf);
+  const lines: string[] = [];
+  for (const block of blocksInOrder(tree)) {
+    const words = block.content.map((run) => (run.mention ? describe(run.mention).label : run.text)).join("");
+    if (block.kind === "todo") {
+      lines.push(`- [${block.checked ? "x" : " "}] ${words}`);
+    } else if (block.kind === "file" && block.file) {
+      lines.push(words ? `${words} (${block.file.name})` : block.file.name);
+    } else if (words) {
+      lines.push(words);
+    }
+  }
+  return lines.join("\n");
+}
+
+function nextRootOrder(byId: Readonly<Record<string, Block>>): number {
+  let maxOrder = 0;
+  for (const block of Object.values(byId)) {
+    if (block.parent_id === null && block.order > maxOrder) maxOrder = block.order;
+  }
+  return maxOrder + 1024;
+}
+
+function appendAttachmentsToTree(
+  store: Store,
+  who: Actor,
+  scope: string,
+  tree: BlockTree,
+  attachments: readonly unknown[] | undefined,
+): BlockTree {
+  if (!attachments?.length) return tree;
+  const byId: Record<string, Block> = { ...tree.by_id };
+  let order = nextRootOrder(byId);
+  for (const rawFile of attachments) {
+    const file = checkedStoredFile(store, who, scope, rawFile, false);
+    const blockId = id();
+    if (isImageType(file.type)) {
+      byId[blockId] = createBlock(blockId, "text", {
+        order,
+        content: [{ text: MENTION_CHAR, mention: { kind: "image", file } }],
+      });
+    } else {
+      byId[blockId] = createBlock(blockId, "file", {
+        order,
+        file,
+        content: [],
+      });
+    }
+    order += 1024;
+  }
+  return { by_id: byId };
+}
+
+function buildTodoDetailTree(
+  store: Store,
+  who: Actor,
+  scope: string,
+  noteMarkdown: string,
+  attachments: readonly unknown[] | undefined,
+): BlockTree {
+  const base: BlockTree = noteMarkdown.trim()
+    ? agentMarkdownToBlockTree(store, who, scope, noteMarkdown, id)
+    : { by_id: {} };
+  const withFiles = appendAttachmentsToTree(store, who, scope, base, attachments);
+  return hasTodoTreeContent(withFiles) ? withFiles : { by_id: {} };
+}
+
+function validateTodoBlockTree(
+  store: Store,
+  who: Actor,
+  scope: string,
+  rawTree: { by_id: Record<string, unknown> },
+): BlockTree {
+  const normalized = normalizeBlockTree(rawTree);
+  const nextById: Record<string, Block> = {};
+  for (const [blockId, block] of Object.entries(normalized.by_id)) {
+    const file = block.kind === "file" && block.file
+      ? checkedStoredFile(store, who, scope, block.file, false)
+      : block.file;
+    const content = block.content.map((run) => {
+      if (run.mention?.kind !== "image") return run;
+      const verified = checkedStoredFile(store, who, scope, run.mention.file, true);
+      return { ...run, mention: { ...run.mention, file: verified } };
+    });
+    nextById[blockId] = {
+      ...block,
+      content,
+      ...(file ? { file } : {}),
+    };
+  }
+  const tree: BlockTree = { by_id: nextById };
+  return hasTodoTreeContent(tree) ? tree : { by_id: {} };
+}
+
+function stripStandaloneAttachmentBlocks(tree: BlockTree): BlockTree {
+  const nextById: Record<string, Block> = {};
+  for (const [blockId, block] of Object.entries(tree.by_id)) {
+    if (block.kind === "file") continue;
+    const onlyImages = block.content.length > 0 && block.content.every(
+      (run) => run.mention?.kind === "image" || (!run.mention && !run.text.trim()),
+    );
+    if (onlyImages) continue;
+    nextById[blockId] = block;
+  }
+  return { by_id: nextById };
+}
+
+function normalizeTodoTitleInput(input: { title?: string; titleContent?: unknown }): InlineContent {
+  if (input.titleContent !== undefined) {
+    const runs = trimTitleContent(contentOfRuns(input.titleContent));
+    if (inlinePlainText(runs).length > 500) fail(400, "待办标题不能超过 500 个字符。", "bad_request");
+    return runs;
+  }
+  if (input.title !== undefined) {
+    const trimmed = input.title.trim();
+    if (!trimmed) return [];
+    const linked = linkifyContent(inlineFromText(trimmed), 0, trimmed.length);
+    return trimTitleContent(linked);
+  }
+  return [];
+}
+
+function fallbackTitleForTodo(tree: BlockTree, attachments: readonly StoredFile[], titleOf: (pageId: string) => string): InlineContent {
+  if (attachments.length > 0) {
+    const first = attachments[0];
+    const cleanName = first.name.trim();
+    const isGeneric = !cleanName || /^(?:image|pasted[-_ ]?image|blob|file)(?:\.[a-z0-9]{1,8})?$/i.test(cleanName);
+    const label = !isGeneric ? cleanName.slice(0, 120) : isImageType(first.type) ? "图片待办" : "附件待办";
+    return titleRuns(inlineFromText(label));
+  }
+  const text = plainTextOfTodoTree(tree, titleOf).split(/\r?\n/).find((line) => line.trim())?.trim() ?? "";
+  if (text) return titleRuns(inlineFromText(text.slice(0, 120)));
+  return titleRuns(inlineFromText("待办"));
 }
 
 function loadAllPersonalTodoRows(store: Store, scope: string): Row[] {
@@ -221,15 +432,28 @@ function compareCompletedTodos(left: Row, right: Row): number {
 
 function serializeTodo(
   row: Row,
-  note: string,
+  tree: BlockTree,
   resolveLinked: (pageIds: readonly string[]) => TodoLinkedPageDto[],
+  titleOf: (pageId: string) => string,
 ): TodoDto {
   const linkedPageIds = normalizeLinkedPageIds(row.linked_page_ids);
   const completedAt = typeof row.completed_at === "string" && row.completed_at ? row.completed_at : null;
+  const titleContent = titleContentOfRow(row);
+  const title = inlinePlainText(titleContent) || titleOfRow(row);
+  const effectiveTree: BlockTree = hasTodoTreeContent(tree) ? tree : { by_id: {} };
+  const note = plainTextOfTodoTree(effectiveTree, titleOf);
+  const noteMarkdown = hasTodoTreeContent(effectiveTree)
+    ? blockTreeToMarkdown(effectiveTree, titleOf, todoFileHref)
+    : "";
+  const attachments = attachmentsFromTree(effectiveTree);
   return {
     id: String(row.id),
-    title: titleOfRow(row),
+    title,
+    titleContent,
     note,
+    noteMarkdown,
+    blockTree: effectiveTree,
+    attachments,
     pinned: Boolean(row.pinned),
     order: todoOrderOf(row),
     linkedPageIds,
@@ -243,9 +467,15 @@ function serializeTodo(
   };
 }
 
+const rawBlockTreeSchema = z.object({ by_id: z.record(z.string(), z.unknown()) }).strict();
+const titleContentSchema = z.array(z.unknown()).max(200);
+
 const createTodoSchema = z.object({
-  title: z.string().max(500),
+  title: z.string().max(500).optional(),
+  titleContent: titleContentSchema.optional(),
   note: z.string().max(50000).optional(),
+  blockTree: rawBlockTreeSchema.optional(),
+  attachments: z.array(storedFileSchema).max(30).optional(),
   pinned: z.boolean().optional(),
   order: z.number().finite().optional(),
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
@@ -257,7 +487,10 @@ const createTodoSchema = z.object({
 
 const updateTodoSchema = z.object({
   title: z.string().max(500).optional(),
+  titleContent: titleContentSchema.optional(),
   note: z.string().max(50000).optional(),
+  blockTree: rawBlockTreeSchema.optional(),
+  attachments: z.array(storedFileSchema).max(30).optional(),
   pinned: z.boolean().optional(),
   order: z.number().finite().optional(),
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
@@ -347,27 +580,37 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
     });
   }
 
-  if (pageIdFilter) {
-    pool = pool.filter((row) => normalizeLinkedPageIds(row.linked_page_ids).includes(pageIdFilter));
-  }
-
   const resolveLinked = createLinkedPageResolver(store, who);
+  const titleOf = pageTitleResolver(store, who);
   const poolIds = pool.map((row) => String(row.id));
-  const notesMap = loadNotesByTodoIds(store, scope, poolIds);
+  const treesMap = loadBlockTreesByTodoIds(store, scope, poolIds);
+
+  if (pageIdFilter) {
+    pool = pool.filter((row) => {
+      if (normalizeLinkedPageIds(row.linked_page_ids).includes(pageIdFilter)) return true;
+      const tree = treesMap.get(String(row.id));
+      return tree ? pageMentionsFromTree(tree).has(pageIdFilter) : false;
+    });
+  }
 
   if (q) {
     pool = pool.filter((row) => {
       const rowId = String(row.id);
       if (fold(titleOfRow(row)).includes(q)) return true;
-      const note = notesMap.get(rowId) ?? "";
+      const tree = treesMap.get(rowId) ?? { by_id: {} };
+      const note = plainTextOfTodoTree(tree, titleOf);
       if (note && fold(note).includes(q)) return true;
+      const attachments = attachmentsFromTree(tree);
+      if (attachments.some((file) => fold(file.name).includes(q))) return true;
       const refs = resolveLinked(normalizeLinkedPageIds(row.linked_page_ids));
       return refs.some((ref) => fold(ref.title).includes(q));
     });
   }
 
   const sliced = pool.slice(0, limit);
-  const todos = sliced.map((row) => serializeTodo(row, notesMap.get(String(row.id)) ?? "", resolveLinked));
+  const todos = sliced.map((row) =>
+    serializeTodo(row, treesMap.get(String(row.id)) ?? { by_id: {} }, resolveLinked, titleOf),
+  );
   return { todos, counts, days };
 }
 
@@ -375,9 +618,10 @@ export function readPersonalTodo(store: Store, who: Actor, todoId: string): Todo
   const scope = requirePersonalScope(store, who, false);
   const existing = store.record(scope, "pages", todoId);
   if (!existing || existing.kind !== "todo" || existing.purging) fail(404, "待办不存在。", "not_found");
-  const notes = loadNotesByTodoIds(store, scope, [todoId]);
+  const trees = loadBlockTreesByTodoIds(store, scope, [todoId]);
   const resolveLinked = createLinkedPageResolver(store, who);
-  return serializeTodo(existing, notes.get(todoId) ?? "", resolveLinked);
+  const titleOf = pageTitleResolver(store, who);
+  return serializeTodo(existing, trees.get(todoId) ?? { by_id: {} }, resolveLinked, titleOf);
 }
 
 export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown): TodoDto {
@@ -385,18 +629,32 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
   if (input.scope && input.spaceId && input.scope !== input.spaceId) {
     fail(400, "指定空间不一致。", "bad_request");
   }
+  if (input.note !== undefined && input.blockTree !== undefined) {
+    fail(400, "note 与 blockTree 只能提供一个。", "bad_request");
+  }
   const scope = requirePersonalScope(store, who, true, input.scope ?? input.spaceId);
-  const title = input.title.trim();
-  if (!title) fail(400, "请输入待办内容。", "bad_request");
   if (input.completed === false && input.completedAt !== undefined && input.completedAt !== null) {
     fail(400, "未完成待办不能同时指定完成时间。", "bad_request");
   }
 
-  const note = (input.note ?? "").trimEnd();
   const resolveLinked = createLinkedPageResolver(store, who);
+  const titleOf = pageTitleResolver(store, who);
 
   return store.transaction(() => {
     const linkedPageIds = input.linkedPageIds?.length ? validateLinkedPageIds(store, who, input.linkedPageIds) : [];
+    const detailTree = input.blockTree !== undefined
+      ? appendAttachmentsToTree(store, who, scope, validateTodoBlockTree(store, who, scope, input.blockTree), input.attachments)
+      : buildTodoDetailTree(store, who, scope, (input.note ?? "").trimEnd(), input.attachments);
+    const parsedTitleRuns = normalizeTodoTitleInput(input);
+    const hasDetail = hasTodoTreeContent(detailTree);
+    if (!parsedTitleRuns.length && !hasDetail) {
+      fail(400, "请输入待办内容。", "bad_request");
+    }
+    const finalTitleContent = parsedTitleRuns.length
+      ? parsedTitleRuns
+      : fallbackTitleForTodo(detailTree, attachmentsFromTree(detailTree), titleOf);
+    const finalTitle = inlinePlainText(finalTitleContent);
+
     const nowIso = currentTime();
     let completedAt: string | undefined;
     if (typeof input.completedAt === "string") completedAt = parseIsoTimestamp(input.completedAt);
@@ -413,9 +671,9 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
 
     const todoId = id();
     const page = newPage(todoId, "todo", null, { author: asAuthor(who), now: nowIso }, id());
-    page.title = title;
-    page.title_content = [{ text: title }];
-    page.block_tree = buildTodoNoteTree(todoId, note);
+    page.title = finalTitle;
+    page.title_content = finalTitleContent;
+    page.block_tree = detailTree;
     page.todo_order = order;
     if (input.pinned) page.pinned = true;
     if (linkedPageIds.length) page.linked_page_ids = linkedPageIds;
@@ -423,8 +681,8 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
 
     store.savePage(scope, page, who, "创建了待办");
     const savedRow = store.record(scope, "pages", todoId)!;
-    recordTokenEvent(store.db, who.tokenId, { action: "create", pageId: todoId, pageTitle: title });
-    return serializeTodo(savedRow, note, resolveLinked);
+    recordTokenEvent(store.db, who.tokenId, { action: "create", pageId: todoId, pageTitle: finalTitle });
+    return serializeTodo(savedRow, detailTree, resolveLinked, titleOf);
   });
 }
 
@@ -433,7 +691,10 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
   const input = updateTodoSchema.parse(rawInput ?? {});
   if (
     input.title === undefined
+    && input.titleContent === undefined
     && input.note === undefined
+    && input.blockTree === undefined
+    && input.attachments === undefined
     && input.pinned === undefined
     && input.order === undefined
     && input.linkedPageIds === undefined
@@ -442,20 +703,46 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
   ) {
     fail(400, "没有要修改的内容。", "bad_request");
   }
+  if (input.note !== undefined && input.blockTree !== undefined) {
+    fail(400, "note 与 blockTree 只能提供一个。", "bad_request");
+  }
   if (input.completed === false && input.completedAt !== undefined && input.completedAt !== null) {
     fail(400, "未完成待办不能同时指定完成时间。", "bad_request");
   }
 
   const resolveLinked = createLinkedPageResolver(store, who);
+  const titleOf = pageTitleResolver(store, who);
   return store.transaction(() => {
     const existing = store.record(scope, "pages", todoId);
     if (!existing || existing.kind !== "todo" || existing.purging) fail(404, "待办不存在。", "not_found");
     if (existing.archived) fail(409, "回收站中的待办不能修改，请先恢复。", "archived");
 
-    const notes = loadNotesByTodoIds(store, scope, [todoId]);
-    const nextTitle = input.title !== undefined ? input.title.trim() : titleOfRow(existing);
+    const trees = loadBlockTreesByTodoIds(store, scope, [todoId]);
+    const currentTree = trees.get(todoId) ?? { by_id: {} };
+    const nextTitleContent = (input.title !== undefined || input.titleContent !== undefined)
+      ? normalizeTodoTitleInput(input)
+      : titleContentOfRow(existing);
+    const nextTitle = inlinePlainText(nextTitleContent);
     if (!nextTitle) fail(400, "待办内容不能为空。", "bad_request");
-    const nextNote = input.note !== undefined ? input.note.trimEnd() : (notes.get(todoId) ?? "");
+
+    let nextTree: BlockTree;
+    if (input.blockTree !== undefined) {
+      nextTree = appendAttachmentsToTree(
+        store,
+        who,
+        scope,
+        validateTodoBlockTree(store, who, scope, input.blockTree),
+        input.attachments,
+      );
+    } else if (input.note !== undefined) {
+      nextTree = buildTodoDetailTree(store, who, scope, input.note.trimEnd(), input.attachments);
+    } else if (input.attachments !== undefined) {
+      const stripped = stripStandaloneAttachmentBlocks(currentTree);
+      nextTree = appendAttachmentsToTree(store, who, scope, stripped, input.attachments);
+    } else {
+      nextTree = currentTree;
+    }
+
     const nextLinked = input.linkedPageIds !== undefined
       ? validateLinkedPageIds(store, who, input.linkedPageIds, new Set(normalizeLinkedPageIds(existing.linked_page_ids)))
       : normalizeLinkedPageIds(existing.linked_page_ids);
@@ -477,13 +764,13 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
       id: todoId,
       parent_id: null,
       title: nextTitle,
-      title_content: [{ text: nextTitle }],
-      block_tree: buildTodoNoteTree(todoId, nextNote),
+      title_content: nextTitleContent,
+      block_tree: nextTree,
     }) as LoadedNotePage;
 
     page.title = nextTitle;
-    page.title_content = [{ text: nextTitle }];
-    page.block_tree = buildTodoNoteTree(todoId, nextNote);
+    page.title_content = nextTitleContent;
+    page.block_tree = nextTree;
     page.todo_order = input.order !== undefined ? input.order : todoOrderOf(existing);
 
     if (input.pinned !== undefined) {
@@ -502,7 +789,7 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
     store.savePage(scope, page, who, "更新了待办");
     const savedRow = store.record(scope, "pages", todoId)!;
     recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId: todoId, pageTitle: nextTitle });
-    return serializeTodo(savedRow, nextNote, resolveLinked);
+    return serializeTodo(savedRow, nextTree, resolveLinked, titleOf);
   });
 }
 
@@ -538,6 +825,7 @@ export function trashPersonalTodo(
 export function restorePersonalTodo(store: Store, who: Actor, todoId: string): TodoDto {
   const scope = requirePersonalScope(store, who, true);
   const resolveLinked = createLinkedPageResolver(store, who);
+  const titleOf = pageTitleResolver(store, who);
   return store.transaction(() => {
     const existing = store.record(scope, "pages", todoId);
     if (!existing || existing.kind !== "todo" || existing.purging) fail(404, "待办不存在。", "not_found");
@@ -548,9 +836,9 @@ export function restorePersonalTodo(store: Store, who: Actor, todoId: string): T
     delete nextRow.archived_at;
     store.put(scope, "pages", todoId, nextRow);
 
-    const notes = loadNotesByTodoIds(store, scope, [todoId]);
+    const trees = loadBlockTreesByTodoIds(store, scope, [todoId]);
     recordTokenEvent(store.db, who.tokenId, { action: "restore", pageId: todoId, pageTitle: titleOfRow(nextRow) || "恢复待办" });
-    return serializeTodo(nextRow, notes.get(todoId) ?? "", resolveLinked);
+    return serializeTodo(nextRow, trees.get(todoId) ?? { by_id: {} }, resolveLinked, titleOf);
   });
 }
 

@@ -1,3 +1,4 @@
+import type { BlockTree, InlineContent, StoredFile } from "../../core/types";
 import { request } from "../../platform/http";
 
 export interface TodoLinkedPageDto {
@@ -10,7 +11,11 @@ export interface TodoLinkedPageDto {
 export interface TodoDto {
   id: string;
   title: string;
+  titleContent: InlineContent;
   note: string;
+  noteMarkdown: string;
+  blockTree: BlockTree;
+  attachments: StoredFile[];
   pinned: boolean;
   order: number;
   linkedPageIds: string[];
@@ -77,8 +82,11 @@ export function listTodos(options: ListTodosOptions = {}): Promise<TodoListRespo
 }
 
 export function createTodo(input: {
-  title: string;
+  title?: string;
+  titleContent?: InlineContent;
   note?: string;
+  blockTree?: BlockTree;
+  attachments?: StoredFile[];
   pinned?: boolean;
   order?: number;
   linkedPageIds?: string[];
@@ -95,7 +103,10 @@ export function updateTodo(
   todoId: string,
   patch: {
     title?: string;
+    titleContent?: InlineContent;
     note?: string;
+    blockTree?: BlockTree;
+    attachments?: StoredFile[];
     pinned?: boolean;
     order?: number;
     linkedPageIds?: string[];
@@ -107,6 +118,45 @@ export function updateTodo(
     method: "PATCH",
     body: JSON.stringify(patch),
   });
+}
+
+function readImageDimensions(file: File): Promise<{ width?: number; height?: number }> {
+  if (typeof Image === "undefined" || typeof URL === "undefined" || !file.type.startsWith("image/")) {
+    return Promise.resolve({});
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const dims = img.naturalWidth > 0 && img.naturalHeight > 0
+        ? { width: img.naturalWidth, height: img.naturalHeight }
+        : {};
+      URL.revokeObjectURL(objectUrl);
+      resolve(dims);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve({});
+    };
+    img.src = objectUrl;
+  });
+}
+
+export async function uploadTodoFile(file: File): Promise<StoredFile> {
+  const name = encodeURIComponent(file.name || (file.type.startsWith("image/") ? "image.png" : "file"));
+  const [stored, dims] = await Promise.all([
+    request<StoredFile>(`/api/v1/files/personal?name=${name}`, {
+      method: "PUT",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    }),
+    readImageDimensions(file),
+  ]);
+  return { ...stored, ...dims };
+}
+
+export function todoFileUrl(file: StoredFile): string {
+  return `/api/files/personal?path=${encodeURIComponent(file.path)}`;
 }
 
 export function trashTodo(todoId: string): Promise<{ ok: true; id: string; archived?: boolean }> {

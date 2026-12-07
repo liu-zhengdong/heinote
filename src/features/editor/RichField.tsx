@@ -25,6 +25,7 @@ import {
   rangeLink,
   replaceRange,
   sameInlineContent,
+  splitInlineContent,
   type ToggleableMark,
 } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
@@ -39,7 +40,7 @@ import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DismissReason } from "../../hooks/useDismiss";
 import { useFold } from "../../hooks/useFold";
 import { LinkForm, linkHref, selectedAddress } from "./FormatToolbar";
-import { hasCleanEditableDom, inlineFromNodes, keptOffset } from "./rich-text";
+import { hasCleanEditableDom, inlineFromNodes, keptOffset, singleLinePasteContent } from "./rich-text";
 import { focusRange, selectionOffsets, selectionRect } from "./selection";
 import { delimiterMark, markForKey, MARKS } from "./marks";
 
@@ -549,8 +550,9 @@ export function RichField({
     const element = ref.current;
     if (!element || readOnly) return;
     const text = event.clipboardData.getData("text/plain");
+    const html = event.clipboardData.getData("text/html");
     // A picture, or nothing: the field takes words only.
-    if (!text) return;
+    if (!text && !html) return;
     const words = shownWords(element, grammar);
     const length = inlinePlainText(words).length;
     const offsets = selectionOffsets(element) ?? { start: length, end: length };
@@ -564,11 +566,22 @@ export function RichField({
       draw(grammar.normalize(applyMarkToRange(words, start, end, "link", address)), start, end);
       return;
     }
+    // Preserve pasted links (HTML <a> or Markdown [text](url)) and marks allowed by the grammar.
+    const preparedText = grammar.lines
+      ? text.replace(/\r\n?/g, "\n").replace(/\n$/, "")
+      : text.replace(/\r?\n$/, "").replace(/\s*[\r\n]+\s*/g, " ");
+    const rich = grammar.normalize(singleLinePasteContent(preparedText, html));
+    if (rich.some((run) => Boolean(run.marks?.link) || (grammar.marks && Boolean(run.marks)))) {
+      const [head] = splitInlineContent(words, start);
+      const [, tail] = splitInlineContent(words, end);
+      const insertedLen = inlinePlainText(rich).length;
+      const merged = grammar.normalize([...head, ...rich, ...tail]);
+      draw(grammar.normalize(linkifyContent(merged, start, start + insertedLen)), start + insertedLen);
+      return;
+    }
     // Anything else is words — one line in a name — an address among them
     // linked, and an entity such as `&emsp;` read as the space it means.
-    const line = decodeHtmlEntities(grammar.lines
-      ? text.replace(/\r\n?/g, "\n").replace(/\n$/, "")
-      : text.replace(/\r?\n$/, "").replace(/\s*[\r\n]+\s*/g, " "));
+    const line = decodeHtmlEntities(preparedText);
     const inserted = grammar.lines ? replaceRange(words, start, end, line) : replaceInTitle(words, start, end, line);
     draw(grammar.normalize(linkifyContent(inserted, start, start + line.length)), start + line.length);
   };

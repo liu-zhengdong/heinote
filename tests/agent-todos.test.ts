@@ -274,3 +274,82 @@ test("ITEM-73 todos HTTP API lifecycle, multi-page linking, completion dates, ba
   const afterPurge = ok(await f.agent.request("/todos?status=trashed"));
   assert.equal(afterPurge.todos.length, 0);
 });
+
+test("todos support rich title links, blockTree, image & file attachments, preservation on toggle, and filename search", async (t) => {
+  const f = await fixture(t);
+
+  // Upload one image and one PDF file to personal scope
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const imgRes = await fetch(`${f.server.url}/api/v1/files/personal?name=${encodeURIComponent("screenshot-ui.png")}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${f.agent.token}`, "Content-Type": "image/png" },
+    body: pngBytes,
+  });
+  assert.equal(imgRes.status, 201);
+  const uploadedImg = await imgRes.json();
+
+  const pdfBytes = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+  const pdfRes = await fetch(`${f.server.url}/api/v1/files/personal?name=${encodeURIComponent("Q4-budget-report.pdf")}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${f.agent.token}`, "Content-Type": "application/pdf" },
+    body: pdfBytes,
+  });
+  assert.equal(pdfRes.status, 201);
+  const uploadedPdf = await pdfRes.json();
+
+  // 1. Auto-link URL in title + Markdown note + image & non-image attachments
+  const richTodo = ok(await f.agent.request("/todos", {
+    method: "POST",
+    body: {
+      title: "检查 https://example.com/docs 发布状态",
+      note: "参考 [发布清单](https://example.com/checklist)\n- [ ] 确认静态资源",
+      attachments: [uploadedImg, uploadedPdf],
+    },
+  }), 201);
+  assert.equal(richTodo.title, "检查 https://example.com/docs 发布状态");
+  assert.ok(richTodo.titleContent.some((r: Json) => r.text === "https://example.com/docs" && r.marks?.link === "https://example.com/docs"));
+  assert.equal(richTodo.attachments.length, 2);
+  assert.equal(richTodo.attachments[0].name, "screenshot-ui.png");
+  assert.equal(richTodo.attachments[1].name, "Q4-budget-report.pdf");
+  assert.ok(richTodo.noteMarkdown.includes("[发布清单](https://example.com/checklist)"));
+  assert.ok(Object.values(richTodo.blockTree.by_id).some((b: Json) => b.kind === "file" && b.file?.name === "Q4-budget-report.pdf"));
+
+  // 2. Patching unrelated fields (completed, pinned) preserves rich titleContent and blockTree/attachments
+  const customTitleContent = [
+    { text: "核对 " },
+    { text: "官方文档", marks: { link: "https://docs.example.com" } },
+  ];
+  const editedTitle = ok(await f.agent.request(`/todos/${richTodo.id}`, {
+    method: "PATCH",
+    body: { titleContent: customTitleContent },
+  }));
+  assert.equal(editedTitle.title, "核对 官方文档");
+  assert.deepEqual(editedTitle.titleContent, customTitleContent);
+  assert.equal(editedTitle.attachments.length, 2);
+
+  const toggled = ok(await f.agent.request(`/todos/${richTodo.id}`, {
+    method: "PATCH",
+    body: { pinned: true, completed: true },
+  }));
+  assert.equal(toggled.pinned, true);
+  assert.equal(toggled.completed, true);
+  assert.deepEqual(toggled.titleContent, customTitleContent);
+  assert.equal(toggled.attachments.length, 2);
+
+  // 3. Attachment-only creation synthesizes fallback title
+  const attachOnly = ok(await f.agent.request("/todos", {
+    method: "POST",
+    body: { attachments: [uploadedPdf] },
+  }), 201);
+  assert.equal(attachOnly.title, "Q4-budget-report.pdf");
+  assert.equal(attachOnly.attachments.length, 1);
+
+  // 4. Search by attachment filename hits in both /todos?q= and /search?q=
+  const todoSearch = ok(await f.agent.request(`/todos?q=${encodeURIComponent("Q4-budget-report")}`));
+  assert.ok(todoSearch.todos.some((item: Json) => item.id === richTodo.id));
+  const globalSearch = ok(await f.agent.request(`/search?q=${encodeURIComponent("Q4-budget-report")}`));
+  assert.ok(globalSearch.hits.some((h: Json) => h.id === richTodo.id && h.kind === "todo"));
+});

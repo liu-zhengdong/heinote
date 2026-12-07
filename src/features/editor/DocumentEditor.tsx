@@ -294,9 +294,11 @@ export interface StandaloneEditorOptions {
   onTreeChange(nextTree: BlockTree): void;
   autoFocus?: boolean;
   compact?: boolean;
+  ariaLabel?: string;
   onBlurOutside?(): void;
   onShortcut?(event: ReactKeyboardEvent): boolean;
   onFollowLink?(pageId: string, full: boolean): void;
+  onUploadingChange?(uploading: boolean): void;
 }
 
 export function DocumentEditor({
@@ -1677,6 +1679,17 @@ export function DocumentEditor({
     },
   };
   const { uploads, pictureUploads, retries, fileInput, placeFiles, pickMedia, pickFile, pickPictureReplacement, onFileInputChange } = useMedia(editor);
+  const standaloneUploading = Boolean(
+    standalone
+    && (
+      Object.values(uploads).some((state) => state === "uploading")
+      || Object.values(pictureUploads).some((state) => state === "uploading")
+    ),
+  );
+  useEffect(() => {
+    if (!standaloneRef.current?.onUploadingChange) return;
+    standaloneRef.current.onUploadingChange(standaloneUploading);
+  }, [standaloneUploading]);
   const typing = blockTyping({ ...editor, placeFiles, pickMedia });
   const { onBlockChange, chooseMention, onBlockPaste, nextEditable, runCommand } = typing;
   const { onBlockKeyDown, onBlockBeforeInput, onBlockCompositionCommit } = blockKeys({ ...editor, ...typing, latestTree });
@@ -3810,6 +3823,7 @@ export function DocumentEditor({
         ref={mountDocRef}
         className={`memo-doc ${standalone.compact ? "memo-doc--compact" : ""}`}
         data-page-id={page.id}
+        aria-label={standalone.ariaLabel}
         onKeyDownCapture={(event) => {
           if (imeComposing(event)) return;
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {

@@ -87,7 +87,7 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
   await expect(mentionList).toContainText("方案文档 A");
   await composerInput.press("Enter");
   await expect(mentionList).toBeHidden();
-  await expect(composerInput).toHaveValue("检查接口 ");
+  await expect(composerInput).toHaveText("检查接口 ");
   await expect(main.locator(".todo-composer__chips")).toContainText("@方案文档 A");
 
   await composerInput.pressSequentially("@会议");
@@ -172,9 +172,11 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
   await expect(secondRow).toBeVisible();
   await secondRow.hover();
   await secondRow.getByRole("button", { name: /展开备注 准备复盘材料/ }).click();
-  const noteBox = secondRow.getByLabel(/待办备注 准备复盘材料/);
-  await expect(noteBox).toBeVisible();
-  await noteBox.fill("附带验收要点");
+  const noteEditor = secondRow.getByLabel(/待办备注 准备复盘材料/);
+  await expect(noteEditor).toBeVisible();
+  const noteEditable = noteEditor.locator(".block__editable").first();
+  await noteEditable.click();
+  await noteEditable.pressSequentially("附带验收要点");
   await secondRow.getByRole("button", { name: "新建关联页", exact: true }).click();
   await expect(peek).toBeVisible();
   await peek.getByRole("button", { name: "Close side peek", exact: true }).click();
@@ -288,4 +290,149 @@ test("ITEM-73 mobile (390px): MobileDock todos pill, + composer focus, completio
   await expect(main.locator(".todo-row", { hasText: "手机记录极简待办" })).toBeVisible();
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("todos rich editing: paste links, images & file attachments in composer and expanded detail editor", async ({ page, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "todo_rich", "待办富媒体验收");
+
+  // Seed a regular page so we can verify pasting an internal page URL auto-links it
+  const seeded = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "设计规范页", markdown: "正文内容" },
+  });
+  expect(seeded.status()).toBe(201);
+  const seededDoc = await seeded.json();
+
+  await page.reload();
+  await todoRailTab(page).click();
+
+  const main = page.getByRole("main", { name: "极简待办", exact: true });
+  await expect(main).toBeVisible();
+
+  const composer = main.getByLabel("新建待办", { exact: true });
+
+  // 1. Select words in composer & paste URL -> turns selected words into a clickable link
+  await composer.click();
+  await composer.pressSequentially("查看 官方文档 细节");
+  await page.evaluate(() => {
+    const field = document.querySelector('[aria-label="新建待办"]') as HTMLElement;
+    const textNode = field.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 3);
+    range.setEnd(textNode, 7);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "https://example.com/spec");
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(composer.locator('a[href="https://example.com/spec"]')).toHaveText("官方文档");
+
+  // Paste an internal page link -> automatically attaches as @设计规范页
+  const pageUrl = `${app.url}/#${seededDoc.id}`;
+  await page.evaluate((url) => {
+    const field = document.querySelector('[aria-label="新建待办"]') as HTMLElement;
+    const sel = window.getSelection()!;
+    sel.collapseToEnd();
+    const dt = new DataTransfer();
+    dt.setData("text/plain", url);
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, pageUrl);
+  await expect(main.locator(".todo-composer__chips")).toContainText("@设计规范页");
+
+  await composer.press("Enter");
+  const linkedRow = main.locator(".todo-row", { hasText: "查看 官方文档 细节" }).first();
+  await expect(linkedRow).toBeVisible();
+  const titleLink = linkedRow.locator('.todo-row__title .name-link[data-href="https://example.com/spec"]');
+  await expect(titleLink).toHaveText("官方文档");
+  await expect(linkedRow).toContainText("@设计规范页");
+
+  // 2. Paste image + file attachment into the top composer (with empty title -> fallback title)
+  await composer.click();
+  await page.evaluate(() => {
+    const field = document.querySelector('[aria-label="新建待办"]') as HTMLElement;
+    const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const bin = Uint8Array.from(atob(pngBase64), (c) => c.charCodeAt(0));
+    const imgFile = new File([bin], "capture.png", { type: "image/png" });
+    const txtFile = new File(["hello attachment"], "spec-notes.txt", { type: "text/plain" });
+    const dt = new DataTransfer();
+    dt.items.add(imgFile);
+    dt.items.add(txtFile);
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(main.locator(".todo-composer__attachments img[alt='capture.png']")).toBeVisible();
+  await expect(main.locator(".todo-composer__attachments")).toContainText("spec-notes.txt");
+  await composer.press("Enter");
+
+  const mediaRow = main.locator(".todo-row", { hasText: "capture.png" }).first();
+  await expect(mediaRow).toBeVisible();
+  await expect(mediaRow.locator('[aria-label="包含 1 张图片"]')).toBeVisible();
+  await expect(mediaRow.locator('[aria-label="包含 1 个附件"]')).toBeVisible();
+
+  // Expand media row -> verify rich DocumentEditor renders image token + file block
+  await mediaRow.locator('[aria-label="包含 1 张图片"]').click();
+  const mediaEditor = mediaRow.locator(".todo-row__editor");
+  const mediaImageToken = mediaEditor.locator('.mention[data-mention="image"][data-label="capture.png"]');
+  await expect(mediaImageToken).toBeVisible();
+  await expect(mediaImageToken).toHaveCSS("background-image", /url\(/);
+  await expect(mediaEditor).toContainText("spec-notes.txt");
+
+  // 3. Expand linkedRow -> paste a URL, an image, and a PDF file inside DocumentEditor -> reload -> verify persistence
+  await linkedRow.hover();
+  await linkedRow.getByRole("button", { name: /展开备注/ }).click();
+  const detailEditor = linkedRow.locator(".todo-row__editor");
+  const editable = detailEditor.locator(".block__editable").first();
+  await editable.click();
+  await page.evaluate(() => {
+    const el = document.querySelector(".todo-row.is-expanded .todo-row__editor .block__editable") as HTMLElement;
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "参考 https://example.com/guide");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(detailEditor.locator('a[href="https://example.com/guide"]')).toBeVisible();
+
+  // Paste an image & a file inside the detail DocumentEditor
+  await page.evaluate(() => {
+    const el = document.querySelector(".todo-row.is-expanded .todo-row__editor .block__editable") as HTMLElement;
+    const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const bin = Uint8Array.from(atob(pngBase64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bin], "inline-shot.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(detailEditor.locator('.mention[data-mention="image"][data-label="inline-shot.png"]')).toBeVisible();
+  await expect(detailEditor.locator('.mention[data-mention="image"][data-label="inline-shot.png"]')).toHaveCSS("background-image", /url\(/);
+
+  await page.evaluate(() => {
+    const el = document.querySelector(".todo-row.is-expanded .todo-row__editor .block__editable") as HTMLElement;
+    const dt = new DataTransfer();
+    dt.items.add(new File(["%PDF-1.4\n%%EOF\n"], "detail-doc.pdf", { type: "application/pdf" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(detailEditor).toContainText("detail-doc.pdf");
+
+  // Trigger blur/save and wait for PATCH completion
+  await page.keyboard.press("Meta+Enter").catch(() => undefined);
+  await page.waitForTimeout(1200);
+
+  // Reload and verify title link + detail link + image + PDF attachment all persisted cleanly
+  await page.reload();
+  await todoRailTab(page).click();
+  const reloadedRow = main.locator(".todo-row", { hasText: "查看 官方文档 细节" }).first();
+  await expect(reloadedRow.locator('.todo-row__title .name-link[data-href="https://example.com/spec"]')).toHaveText("官方文档");
+  await expect(reloadedRow.locator('[aria-label="包含 1 张图片"]')).toBeVisible();
+  await expect(reloadedRow.locator('[aria-label="包含 1 个附件"]')).toBeVisible();
+  await reloadedRow.locator('[aria-label="包含 1 张图片"]').click();
+  const reloadedEditor = reloadedRow.locator(".todo-row__editor");
+  await expect(reloadedEditor.locator('a[href="https://example.com/guide"]')).toBeVisible();
+  const reloadedImageToken = reloadedEditor.locator('.mention[data-mention="image"][data-label="inline-shot.png"]');
+  await expect(reloadedImageToken).toBeVisible();
+  await expect(reloadedImageToken).toHaveCSS("background-image", /url\(/);
+  await expect(reloadedEditor).toContainText("detail-doc.pdf");
+
+  expect(errors).toEqual([]);
 });

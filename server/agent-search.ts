@@ -115,7 +115,11 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
       if (!scope.startsWith("user:")) continue;
       const rawTitle = pageName(page);
       const foldedTitle = fold(rawTitle);
-      const noteLines = orderedBlocks(page.block_tree).map((block) => inlineReadableText(block.content, readable));
+      const noteLines = orderedBlocks(page.block_tree).map((block) => {
+        const text = inlineReadableText(block.content, readable);
+        if (block.kind === "file" && block.file) return text ? `${text} ${block.file.name}` : block.file.name;
+        return text;
+      });
       const linkedTitles = Array.isArray(page.linked_page_ids)
         ? page.linked_page_ids.map((pid) => {
           const target = pages[pid];
