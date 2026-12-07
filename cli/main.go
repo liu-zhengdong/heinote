@@ -4,142 +4,1009 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 type commandSpec struct {
 	name         string
+	group        string
+	usage        string
 	help         string
+	flags        []flagSpec
 	requireToken bool
 	run          func(c *Client, args []string)
 }
 
-var commands = map[string]commandSpec{}
-
-func register(name, help string, requireToken bool, run func(c *Client, args []string)) {
-	commands[name] = commandSpec{
-		name:         name,
-		help:         help,
-		requireToken: requireToken,
-		run:          run,
+var (
+	commands    = map[string]commandSpec{}
+	groupOrder  = []string{
+		"页面与搜索",
+		"数据库",
+		"页面聊天室",
+		"Webhook 主动唤醒",
+		"闪念",
+		"待办",
+		"附件与批量导入",
+		"认证、诊断与更新",
 	}
+)
+
+func register(name string, spec commandSpec) {
+	spec.name = name
+	if spec.usage == "" {
+		spec.usage = "heinote " + name
+	}
+	commands[name] = spec
 }
 
 func init() {
-	// ── Search & Pages ──
-	register("search", "跨空间搜索页面（个人 + 团队知识库）", true, cmdSearch)
-	register("spaces", "列出可见空间（个人空间、共享空间与团队知识库）", true, cmdSpaces)
-	register("pages", "列出可见页面（默认轻量摘要，--full 完整对象）", true, cmdPages)
-	register("page", "读取页面与块树", true, cmdPage)
-	register("markdown", "读取页面正文 Markdown（块树的可读投影）", true, cmdMarkdown)
-	register("create-page", "创建文档页或应用页（支持 --markdown-file 自动传图）", true, cmdCreatePage)
-	register("update-page", "修改标题或整页替换正文（支持 --markdown-file 自动传图）", true, cmdUpdatePage)
-	register("trash", "将页面（含子树）移入回收站", true, cmdTrash)
-	register("untrash", "从回收站恢复页面", true, cmdUntrash)
-	register("archive", "收纳（归档）或取消收纳页面树", true, cmdArchive)
-	register("duplicate", "在原位置复制页面（含子树）", true, cmdDuplicate)
-	register("copy", "把页面（含子树）拷贝到个人空间或某个空间", true, cmdCopy)
-	register("move", "移动页面（含子树）到指定父页面、数据库或个人顶层", true, cmdMove)
-	register("convert", "普通页面与数据库原地互转（database <-> document）", true, cmdConvert)
-	register("set-title", "只修改标题，不动正文", true, cmdSetTitle)
-	register("append", "在页面末尾追加内容（支持 --markdown-file 自动传图）", true, cmdAppend)
-	register("ops", "提交结构化修改（--ops 为 JSON 数组）", true, cmdOps)
-	register("versions", "读取页面检查点", true, cmdVersions)
-	register("events", "读取页面历史活动事件", true, cmdEvents)
-	register("checkpoint", "保存检查点", true, cmdCheckpoint)
-	register("version-delete", "删除手动保存的固定版本", true, cmdVersionDelete)
-	register("restore", "恢复检查点", true, cmdRestore)
-	register("get-app", "读出应用页面源码（draft 优先于 enabled）", true, cmdGetApp)
-	register("set-app", "用本地文件更新应用源码或绑定数据源，并启用（--draft-only 只写草稿）", true, cmdSetApp)
-	register("enable", "启用应用页面的草稿源码", true, cmdEnable)
+	// ── 页面与搜索 ──
+	register("search", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]",
+		help:  "跨空间搜索页面（个人 + 团队知识库）",
+		flags: []flagSpec{
+			{name: "space", valueName: "SCOPE", help: "限定空间：personal 或空间 ID"},
+			{name: "include-archived", isBool: true, help: "包含已归档页面与已归档团队知识库"},
+			{name: "limit", valueName: "N", help: "每页条数，默认 12，上限 100"},
+			{name: "offset", valueName: "N", help: "分页偏移，默认 0"},
+		},
+		requireToken: true,
+		run:          cmdSearch,
+	})
+	register("spaces", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote spaces",
+		help:         "列出可见空间（个人空间、共享空间与团队知识库）",
+		requireToken: true,
+		run:          cmdSpaces,
+	})
+	register("pages", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote pages [--full] [--space S] [--parent-id P] [--include-trashed] [--no-archived]",
+		help:  "列出可见页面（默认轻量摘要，--full 完整对象）",
+		flags: []flagSpec{
+			{name: "full", isBool: true, help: "返回完整页面对象而非轻量摘要"},
+			{name: "space", valueName: "SCOPE", help: "限定空间：personal 或空间 ID"},
+			{name: "parent-id", valueName: "ID", help: "限定父页面 ID，或 top（顶层页面）"},
+			{name: "include-trashed", isBool: true, help: "包含回收站中的页面"},
+			{name: "no-archived", isBool: true, help: "排除已收纳（归档）页面"},
+		},
+		requireToken: true,
+		run:          cmdPages,
+	})
+	register("page", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote page <id>",
+		help:         "读取页面与完整块树 JSON",
+		requireToken: true,
+		run:          cmdPage,
+	})
+	register("markdown", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote markdown <id> [--out FILE]",
+		help:  "读取页面正文 Markdown（块树的可读投影）",
+		flags: []flagSpec{
+			{name: "out", valueName: "FILE", help: "写入本地文件；省略时输出到 stdout"},
+		},
+		requireToken: true,
+		run:          cmdMarkdown,
+	})
+	register("create-page", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote create-page [title] [--title T] [--text S | --markdown S | --markdown-file F] [--assets-dir D] [--kind document|app] [--parent-id P] [--space-id S]",
+		help:  "创建文档页或应用页（支持 --markdown-file 自动传图）",
+		flags: append([]flagSpec{
+			{name: "title", valueName: "TITLE", help: "页面标题（也可用首个位置参数传入）"},
+			{name: "text", valueName: "TEXT", help: "纯文本正文；传 - 从 stdin 读取"},
+			{name: "markdown", valueName: "MD", help: "Markdown 正文；传 - 从 stdin 读取（与 --text/--markdown-file 互斥）"},
+			{name: "markdown-file", valueName: "FILE", help: "本地 Markdown 文件，自动上传引用图片/附件；缺省标题取文件名"},
+			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录（配合 --markdown-file）"},
+			{name: "kind", valueName: "KIND", choices: []string{"document", "app"}, help: "页面类型"},
+			{name: "parent-id", valueName: "ID", help: "父页面 ID"},
+			{name: "space-id", valueName: "ID", help: "目标空间或知识库 ID"},
+			{name: "scope", valueName: "SCOPE", help: "目标 scope（兼容别名）"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdCreatePage,
+	})
+	register("update-page", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote update-page <id> [--title T] [--text S | --markdown S | --markdown-file F] [--assets-dir D]",
+		help:  "修改标题或整页替换正文（支持 --markdown-file 自动传图）",
+		flags: []flagSpec{
+			{name: "title", valueName: "TITLE", help: "新标题"},
+			{name: "text", valueName: "TEXT", help: "按纯文本替换整页；传 - 从 stdin 读取"},
+			{name: "markdown", valueName: "MD", help: "按 Markdown 整页替换正文；传 - 从 stdin 读取"},
+			{name: "markdown-file", valueName: "FILE", help: "用本地 Markdown 文件整页替换正文并自动传图"},
+			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录"},
+		},
+		requireToken: true,
+		run:          cmdUpdatePage,
+	})
+	register("set-title", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote set-title <id> --title <TITLE>",
+		help:  "只修改页面标题，不动正文",
+		flags: []flagSpec{
+			{name: "title", valueName: "TITLE", required: true, help: "新标题"},
+		},
+		requireToken: true,
+		run:          cmdSetTitle,
+	})
+	register("append", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote append <id> [--text S | --markdown S | --markdown-file F] [--assets-dir D] [--format markdown] [--kind K]",
+		help:  "在页面末尾追加内容（支持 --markdown-file 自动传图）",
+		flags: append([]flagSpec{
+			{name: "text", valueName: "TEXT", help: "单块文字；传 - 从 stdin 读取"},
+			{name: "markdown", valueName: "MD", help: "Markdown 展开为多块追加；传 - 从 stdin 读取"},
+			{name: "markdown-file", valueName: "FILE", help: "追加本地 Markdown 文件内容并自动传图"},
+			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录"},
+			{name: "format", valueName: "FMT", choices: []string{"markdown"}, help: "把 --text 按行内 Markdown 解析"},
+			{name: "kind", valueName: "KIND", help: "块类型（仅配合 --text，默认 text）"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdAppend,
+	})
+	register("ops", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote ops <id> --ops <JSON|FILE|->",
+		help:  "提交结构化块操作（自动带 generation 与 baseRevision）",
+		flags: append([]flagSpec{
+			{name: "ops", valueName: "JSON", required: true, help: "JSON 操作数组、文件路径或 -"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdOps,
+	})
+	register("trash", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote trash <id...>",
+		help:         "将页面（含子树）移入回收站",
+		flags:        ridSpecs(true),
+		requireToken: true,
+		run:          cmdTrash,
+	})
+	register("untrash", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote untrash <id...>",
+		help:         "从回收站恢复页面",
+		flags:        ridSpecs(true),
+		requireToken: true,
+		run:          cmdUntrash,
+	})
+	register("archive", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote archive <id...> [--undo]",
+		help:  "收纳（归档）或取消收纳页面树",
+		flags: append([]flagSpec{
+			{name: "undo", isBool: true, help: "取消收纳"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdArchive,
+	})
+	register("duplicate", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote duplicate <id>",
+		help:         "在原位置复制页面（含子树）",
+		flags:        ridSpecs(true),
+		requireToken: true,
+		run:          cmdDuplicate,
+	})
+	register("copy", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote copy <id> [--space-id S] [--parent-id P]",
+		help:  "把页面（含子树）拷贝到个人空间或指定空间",
+		flags: append([]flagSpec{
+			{name: "space-id", valueName: "ID", help: "目标空间：personal（默认）或空间 ID"},
+			{name: "parent-id", valueName: "ID", help: "目标空间内的父页面 ID"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdCopy,
+	})
+	register("move", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote move <id...> --parent <ID|top> [--sidebar-order NUM]",
+		help:  "移动页面（含子树）到指定父页面、数据库或个人顶层",
+		flags: append([]flagSpec{
+			{name: "parent", valueName: "ID|top", required: true, help: "目标父页面/数据库 ID，或 top（个人顶层）"},
+			{name: "sidebar-order", valueName: "NUM", help: "可选侧栏排序权重"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdMove,
+	})
+	register("convert", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote convert <id> --to <database|document>",
+		help:  "普通页面与数据库原地互转",
+		flags: append([]flagSpec{
+			{name: "to", valueName: "KIND", required: true, choices: []string{"database", "document"}, help: "目标类型"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdConvert,
+	})
+	register("versions", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote versions <id>",
+		help:         "读取页面检查点与固定版本列表",
+		requireToken: true,
+		run:          cmdVersions,
+	})
+	register("events", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote events <id>",
+		help:         "读取页面历史活动事件",
+		requireToken: true,
+		run:          cmdEvents,
+	})
+	register("checkpoint", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote checkpoint <id> [--summary TEXT] [--pinned]",
+		help:  "保存检查点或固定版本",
+		flags: []flagSpec{
+			{name: "summary", valueName: "TEXT", help: "检查点摘要"},
+			{name: "pinned", isBool: true, help: "保存为手动固定版本"},
+		},
+		requireToken: true,
+		run:          cmdCheckpoint,
+	})
+	register("version-delete", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote version-delete <id> --version-id <VID>",
+		help:  "删除手动保存的固定版本",
+		flags: []flagSpec{
+			{name: "version-id", valueName: "VID", required: true, help: "要删除的版本 ID"},
+		},
+		requireToken: true,
+		run:          cmdVersionDelete,
+	})
+	register("restore", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote restore <id> --version-id <VID> [--no-revision]",
+		help:  "恢复到指定检查点版本",
+		flags: []flagSpec{
+			{name: "version-id", valueName: "VID", required: true, help: "目标版本 ID"},
+			{name: "no-revision", isBool: true, help: "不携带当前 baseRevision"},
+		},
+		requireToken: true,
+		run:          cmdRestore,
+	})
+	register("get-app", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote get-app <id> [--out FILE]",
+		help:  "读出应用页面 HTML 源码（draft 优先于 enabled）",
+		flags: []flagSpec{
+			{name: "out", valueName: "FILE", help: "写入文件；省略时输出到 stdout"},
+		},
+		requireToken: true,
+		run:          cmdGetApp,
+	})
+	register("set-app", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote set-app <id> [--file HTML|-] [--db ID[:r|w|rw]] [--databases JSON] [--draft-only]",
+		help:  "更新应用页面 HTML 源码或绑定数据源并自动启用",
+		flags: append([]flagSpec{
+			{name: "file", valueName: "FILE|-", help: "HTML 文件路径或 - 读 stdin"},
+			{name: "databases", valueName: "JSON", help: "数据源绑定 JSON 数组、文件或 -"},
+			{name: "db", valueName: "ID[:MODE]", multi: true, help: "绑定数据库（格式 <dbId> 或 <dbId>:r|w|rw）"},
+			{name: "draft-only", isBool: true, help: "只写入 app.draft，不自动启用"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdSetApp,
+	})
+	register("enable", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote enable <id>",
+		help:         "启用应用页面的草稿源码",
+		flags:        ridSpecs(true),
+		requireToken: true,
+		run:          cmdEnable,
+	})
 
-	// ── Databases ──
-	register("db", "读取数据库、配置和修订", true, cmdDB)
-	register("db-query", "只读查询条目", true, cmdDBQuery)
-	register("db-create", "创建数据库", true, cmdDBCreate)
-	register("db-from-pages", "新建数据库并将已有普通页面聚合移入为有序行", true, cmdDBFromPages)
-	register("row-create", "在数据库中创建条目（支持 --markdown-file 自动传图）", true, cmdRowCreate)
-	register("row-set", "修改条目标题与属性值", true, cmdRowSet)
-	register("row-delete", "将数据库条目移入回收站", true, cmdRowDelete)
-	register("db-prop", "新增或修改数据库属性", true, cmdDBProp)
-	register("db-view", "新增或修改数据库视图", true, cmdDBView)
+	// ── 数据库 ──
+	register("db", commandSpec{
+		group:        "数据库",
+		usage:        "heinote db <id>",
+		help:         "读取数据库结构、属性、视图与修订",
+		requireToken: true,
+		run:          cmdDB,
+	})
+	register("db-query", commandSpec{
+		group: "数据库",
+		usage: "heinote db-query <id> [--query JSON|FILE|-]",
+		help:  "只读查询数据库条目",
+		flags: []flagSpec{
+			{name: "query", valueName: "JSON", help: "查询对象（filters/sorts/viewId 等），缺省查全部"},
+		},
+		requireToken: true,
+		run:          cmdDBQuery,
+	})
+	register("db-create", commandSpec{
+		group: "数据库",
+		usage: "heinote db-create --data <JSON|FILE|->",
+		help:  "创建数据库",
+		flags: append([]flagSpec{
+			{name: "data", valueName: "JSON", required: true, help: "JSON 对象（title/database/parentId/spaceId）"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdDBCreate,
+	})
+	register("db-from-pages", commandSpec{
+		group: "数据库",
+		usage: "heinote db-from-pages <id...> [--title T] [--parent-id ID|top]",
+		help:  "新建数据库并将已有普通页面聚合移入为有序行",
+		flags: append([]flagSpec{
+			{name: "title", valueName: "TITLE", help: "新数据库标题"},
+			{name: "parent-id", valueName: "ID|top", help: "新数据库父页面 ID 或 top"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdDBFromPages,
+	})
+	register("row-create", commandSpec{
+		group: "数据库",
+		usage: "heinote row-create <db_id> [--data JSON] [--markdown-file FILE] [--assets-dir DIR]",
+		help:  "在数据库中创建条目（支持 --markdown-file 自动传图）",
+		flags: append([]flagSpec{
+			{name: "data", valueName: "JSON", help: "JSON 对象（title/text/properties）"},
+			{name: "markdown-file", valueName: "FILE", help: "本地 Markdown 文件，自动传图写入条目正文"},
+			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdRowCreate,
+	})
+	register("row-set", commandSpec{
+		group: "数据库",
+		usage: "heinote row-set <db_id> <row_id> --data <JSON|FILE|->",
+		help:  "修改数据库条目标题与属性值",
+		flags: append([]flagSpec{
+			{name: "data", valueName: "JSON", required: true, help: "JSON 对象（title/properties/propertyFiles）"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdRowSet,
+	})
+	register("row-delete", commandSpec{
+		group:        "数据库",
+		usage:        "heinote row-delete <db_id> <row_id>",
+		help:         "将数据库条目移入回收站",
+		flags:        ridSpecs(true),
+		requireToken: true,
+		run:          cmdRowDelete,
+	})
+	register("db-prop", commandSpec{
+		group: "数据库",
+		usage: "heinote db-prop <db_id> --data <JSON> [--property-id PID]",
+		help:  "新增或修改数据库属性列",
+		flags: append([]flagSpec{
+			{name: "data", valueName: "JSON", required: true, help: "JSON 属性对象"},
+			{name: "property-id", valueName: "PID", help: "提供则 PATCH 修改已有属性，否则新增"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdDBProp,
+	})
+	register("db-view", commandSpec{
+		group: "数据库",
+		usage: "heinote db-view <db_id> --data <JSON> [--view-id VID]",
+		help:  "新增或修改数据库视图",
+		flags: append([]flagSpec{
+			{name: "data", valueName: "JSON", required: true, help: "JSON 视图对象"},
+			{name: "view-id", valueName: "VID", help: "提供则 PATCH 修改已有视图，否则新增"},
+		}, ridSpecs(true)...),
+		requireToken: true,
+		run:          cmdDBView,
+	})
 
-	// ── Auth, Config & Raw Files ──
-	register("config", "把 HEINOTE_URL / HEINOTE_TOKEN 写入 ~/.config/heinote/env", false, cmdConfig)
-	register("auth-request", "申请一条 Agent 令牌（未持凭据时的自举）", false, cmdAuthRequest)
-	register("upload", "上传附件字节，返回可引用的 StoredFile JSON", true, cmdUpload)
-	register("download", "下载附件字节（--out 写文件，否则输出到 stdout）", true, cmdDownload)
+	// ── 页面聊天室 ──
+	register("chat-unread", commandSpec{
+		group:        "页面聊天室",
+		usage:        "heinote chat-unread",
+		help:         "获取全局页面聊天室未读讨论汇总",
+		requireToken: true,
+		run:          cmdChatUnread,
+	})
+	register("chat-list", commandSpec{
+		group: "页面聊天室",
+		usage: "heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--around M] [--q Q] [--pinned]",
+		help:  "读取指定页面聊天室历史消息（支持 --around 拉上下文窗口）",
+		flags: []flagSpec{
+			{name: "limit", valueName: "N", help: "最多返回条数（1-100，默认 50）"},
+			{name: "before", valueName: "MSG_ID", help: "向前翻页游标"},
+			{name: "after", valueName: "MSG_ID", help: "向后翻页游标"},
+			{name: "around", valueName: "MSG_ID", help: "锚点消息 ID，返回该消息前后上下文"},
+			{name: "q", valueName: "QUERY", help: "搜索本页聊天关键词"},
+			{name: "pinned", isBool: true, help: "仅返回置顶消息"},
+		},
+		requireToken: true,
+		run:          cmdChatList,
+	})
+	register("chat-send", commandSpec{
+		group: "页面聊天室",
+		usage: "heinote chat-send <page_id> [body] [--body TEXT|-] [--reply-to M] [--quote-block B] [--quote-preview T] [--attachments JSON]",
+		help:  "在页面聊天室发言（支持 @Agent、[[page:<id>]]、回复与引用）",
+		flags: []flagSpec{
+			{name: "body", valueName: "TEXT|-", help: "消息正文（与位置参数二选一；传 - 读 stdin）"},
+			{name: "reply-to", valueName: "MSG_ID", help: "回复指定消息 ID"},
+			{name: "quote-block", valueName: "BLK_ID", help: "引用页面正文段落 ID"},
+			{name: "quote-preview", valueName: "TEXT", help: "引用段落摘要文本"},
+			{name: "attachments", valueName: "JSON", help: "已上传附件 JSON 数组（字符串、文件或 -）"},
+		},
+		requireToken: true,
+		run:          cmdChatSend,
+	})
+	register("chat-pin", commandSpec{
+		group: "页面聊天室",
+		usage: "heinote chat-pin <page_id> <message_id> [--unpin]",
+		help:  "置顶或取消置顶页面聊天消息",
+		flags: []flagSpec{
+			{name: "unpin", isBool: true, help: "取消置顶"},
+		},
+		requireToken: true,
+		run:          cmdChatPin,
+	})
+	register("chat-delete", commandSpec{
+		group:        "页面聊天室",
+		usage:        "heinote chat-delete <page_id> <message_id>",
+		help:         "删除页面聊天消息",
+		requireToken: true,
+		run:          cmdChatDelete,
+	})
+	register("chat-react", commandSpec{
+		group:        "页面聊天室",
+		usage:        "heinote chat-react <page_id> <message_id> <emoji>",
+		help:         "为页面聊天消息切换表情回应",
+		requireToken: true,
+		run:          cmdChatReact,
+	})
+	register("chat-read", commandSpec{
+		group: "页面聊天室",
+		usage: "heinote chat-read <page_id> [--message-id M]",
+		help:  "将指定页面聊天室标记为已读",
+		flags: []flagSpec{
+			{name: "message-id", valueName: "MSG_ID", help: "标记已读到的指定消息 ID（默认最新）"},
+		},
+		requireToken: true,
+		run:          cmdChatRead,
+	})
 
-	// ── Memos ──
-	register("memos", "列出个人空间闪念流", true, cmdMemos)
-	register("memo-add", "记录一条闪念或给卡片追加批注", true, cmdMemoAdd)
-	register("memo-tags", "列出闪念多级标签树与置顶标签", true, cmdMemoTags)
-	register("memo-edit", "修改闪念正文、附件或置顶状态", true, cmdMemoEdit)
-	register("memo-delete", "将闪念移入回收站（--permanent 彻底删除）", true, cmdMemoDelete)
-	register("memo-restore", "从回收站恢复闪念", true, cmdMemoRestore)
-	register("memo-promote", "将闪念升级为工作区正式文档页", true, cmdMemoPromote)
-	register("memo-tag-pin", "设置闪念置顶标签列表（--clear 清空）", true, cmdMemoTagPin)
-	register("memo-tag-rename", "全量重命名闪念标签", true, cmdMemoTagRename)
-	register("memo-tag-delete", "删除指定闪念标签及子级标签", true, cmdMemoTagDelete)
+	// ── Webhook 主动唤醒 ──
+	register("webhook", commandSpec{
+		group:        "Webhook 主动唤醒",
+		usage:        "heinote webhook",
+		help:         "查看当前令牌的 Webhook 配置摘要（不回显密钥）",
+		requireToken: true,
+		run:          cmdWebhook,
+	})
+	register("webhook-set", commandSpec{
+		group: "Webhook 主动唤醒",
+		usage: "heinote webhook-set <url> [--events chat.mention,chat.message] [--enable|--disable] [--shared-trigger|--no-shared-trigger] [--rotate-secret]",
+		help:  "注册或更新当前令牌的 Webhook 回调配置",
+		flags: []flagSpec{
+			{name: "events", valueName: "LIST", help: "逗号分隔订阅事件：chat.mention,chat.message"},
+			{name: "enable", isBool: true, help: "启用 Webhook 推送"},
+			{name: "disable", isBool: true, help: "暂停 Webhook 推送"},
+			{name: "shared-trigger", isBool: true, help: "允许同空间其他成员 @ 唤醒（默认）"},
+			{name: "no-shared-trigger", isBool: true, help: "仅允许令牌拥有者触发"},
+			{name: "rotate-secret", isBool: true, help: "轮换并一次性返回新的 HMAC 签名密钥"},
+		},
+		requireToken: true,
+		run:          cmdWebhookSet,
+	})
+	register("webhook-delete", commandSpec{
+		group:        "Webhook 主动唤醒",
+		usage:        "heinote webhook-delete",
+		help:         "清空当前令牌的 Webhook 配置并停止投递",
+		requireToken: true,
+		run:          cmdWebhookDelete,
+	})
+	register("webhook-test", commandSpec{
+		group:        "Webhook 主动唤醒",
+		usage:        "heinote webhook-test",
+		help:         "同步发送一次 ping 测试通知并查看结果",
+		requireToken: true,
+		run:          cmdWebhookTest,
+	})
+	register("webhook-deliveries", commandSpec{
+		group: "Webhook 主动唤醒",
+		usage: "heinote webhook-deliveries [--limit N]",
+		help:  "查看当前令牌最近的 Webhook 投递记录",
+		flags: []flagSpec{
+			{name: "limit", valueName: "N", help: "返回条数（1-50，默认 20）"},
+		},
+		requireToken: true,
+		run:          cmdWebhookDeliveries,
+	})
 
-	// ── Todos ──
-	register("todos", "列出个人空间极简待办与完成日志日期树", true, cmdTodos)
-	register("todo-add", "创建个人空间极简待办", true, cmdTodoAdd)
-	register("todo-edit", "修改极简待办内容、备注、关联页或完成状态", true, cmdTodoEdit)
-	register("todo-delete", "将极简待办移入回收站（--permanent 彻底删除）", true, cmdTodoDelete)
-	register("todo-restore", "从回收站恢复极简待办", true, cmdTodoRestore)
+	// ── 闪念 ──
+	register("memos", commandSpec{
+		group: "闪念",
+		usage: "heinote memos [--filter all|pinned|commented|untagged|trashed] [--tag T] [--q Q] [--limit N]",
+		help:  "列出个人空间闪念流",
+		flags: []flagSpec{
+			{name: "filter", valueName: "TYPE", choices: []string{"all", "pinned", "commented", "untagged", "trashed"}, help: "筛选类型"},
+			{name: "tag", valueName: "TAG", help: "按标签或父级标签前缀筛选（不含 #）"},
+			{name: "q", valueName: "QUERY", help: "按正文关键词筛选"},
+			{name: "limit", valueName: "N", help: "每页条数"},
+		},
+		requireToken: true,
+		run:          cmdMemos,
+	})
+	register("memo-add", commandSpec{
+		group: "闪念",
+		usage: "heinote memo-add [--text S | --markdown S | --markdown-file F] [--attach FILE] [--parent-id ID] [--pinned]",
+		help:  "记录一条闪念或给卡片追加批注",
+		flags: []flagSpec{
+			{name: "text", valueName: "TEXT|-", help: "纯文本"},
+			{name: "markdown", valueName: "MD|-", help: "Markdown 正文"},
+			{name: "markdown-file", valueName: "FILE", help: "本地 Markdown 文件并自动传图"},
+			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录"},
+			{name: "attach", valueName: "FILE", multi: true, help: "上传并附加本地图片文件"},
+			{name: "parent-id", valueName: "ID", help: "父闪念 ID（作为 1 层批注）"},
+			{name: "pinned", isBool: true, help: "创建时置顶"},
+		},
+		requireToken: true,
+		run:          cmdMemoAdd,
+	})
+	register("memo-tags", commandSpec{
+		group:        "闪念",
+		usage:        "heinote memo-tags",
+		help:         "列出闪念多级标签树与置顶标签",
+		requireToken: true,
+		run:          cmdMemoTags,
+	})
+	register("memo-edit", commandSpec{
+		group: "闪念",
+		usage: "heinote memo-edit <id> [--text S | --markdown S | --markdown-file F] [--attach FILE] [--pin | --unpin]",
+		help:  "修改闪念正文、附件或置顶状态",
+		flags: []flagSpec{
+			{name: "text", valueName: "TEXT|-", help: "纯文本"},
+			{name: "markdown", valueName: "MD|-", help: "Markdown 正文"},
+			{name: "markdown-file", valueName: "FILE", help: "本地 Markdown 文件并自动传图"},
+			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录"},
+			{name: "attach", valueName: "FILE", multi: true, help: "上传并附加本地图片文件"},
+			{name: "pin", isBool: true, help: "置顶该闪念"},
+			{name: "unpin", isBool: true, help: "取消置顶"},
+		},
+		requireToken: true,
+		run:          cmdMemoEdit,
+	})
+	register("memo-delete", commandSpec{
+		group: "闪念",
+		usage: "heinote memo-delete <id> [--permanent]",
+		help:  "将闪念移入回收站（--permanent 彻底删除）",
+		flags: []flagSpec{
+			{name: "permanent", isBool: true, help: "从回收站彻底删除"},
+		},
+		requireToken: true,
+		run:          cmdMemoDelete,
+	})
+	register("memo-restore", commandSpec{
+		group:        "闪念",
+		usage:        "heinote memo-restore <id>",
+		help:         "从回收站恢复闪念",
+		requireToken: true,
+		run:          cmdMemoRestore,
+	})
+	register("memo-promote", commandSpec{
+		group: "闪念",
+		usage: "heinote memo-promote <id> [--title TITLE]",
+		help:  "将闪念升级为工作区正式文档页",
+		flags: []flagSpec{
+			{name: "title", valueName: "TITLE", help: "新页面标题（默认从首行提取）"},
+		},
+		requireToken: true,
+		run:          cmdMemoPromote,
+	})
+	register("memo-tag-pin", commandSpec{
+		group: "闪念",
+		usage: "heinote memo-tag-pin [tag...] | --clear",
+		help:  "设置闪念置顶标签列表（--clear 清空）",
+		flags: []flagSpec{
+			{name: "clear", isBool: true, help: "清空置顶标签"},
+		},
+		requireToken: true,
+		run:          cmdMemoTagPin,
+	})
+	register("memo-tag-rename", commandSpec{
+		group:        "闪念",
+		usage:        "heinote memo-tag-rename <from_tag> <to_tag>",
+		help:         "全量重命名闪念标签",
+		requireToken: true,
+		run:          cmdMemoTagRename,
+	})
+	register("memo-tag-delete", commandSpec{
+		group:        "闪念",
+		usage:        "heinote memo-tag-delete <tag>",
+		help:         "删除指定闪念标签及子级标签",
+		requireToken: true,
+		run:          cmdMemoTagDelete,
+	})
 
-	// ── Page Chat Room ──
-	register("chat-unread", "获取全局页面聊天室未读讨论汇总", true, cmdChatUnread)
-	register("chat-list", "读取指定页面聊天室历史消息（支持 --around 定位某条消息上下文）", true, cmdChatList)
-	register("chat-send", "在指定页面聊天室发送消息", true, cmdChatSend)
-	register("chat-pin", "置顶或取消置顶页面聊天消息", true, cmdChatPin)
-	register("chat-delete", "删除页面聊天消息", true, cmdChatDelete)
-	register("chat-react", "为页面聊天消息切换表情回应", true, cmdChatReact)
-	register("chat-read", "将指定页面聊天室标记为已读", true, cmdChatRead)
+	// ── 待办 ──
+	register("todos", commandSpec{
+		group: "待办",
+		usage: "heinote todos [--status active|completed|all|trashed] [--date YYYY-MM-DD] [--from D] [--to D] [--page-id P] [--q Q] [--tz-offset MIN] [--limit N]",
+		help:  "列出个人空间极简待办与完成日志日期树",
+		flags: []flagSpec{
+			{name: "status", valueName: "ST", choices: []string{"active", "completed", "all", "trashed"}, help: "筛选状态"},
+			{name: "date", valueName: "YYYY-MM-DD", help: "按完成日期筛选"},
+			{name: "from", valueName: "YYYY-MM-DD", help: "完成日期起"},
+			{name: "to", valueName: "YYYY-MM-DD", help: "完成日期止"},
+			{name: "page-id", valueName: "ID", help: "仅返回关联指定页面的待办"},
+			{name: "q", valueName: "QUERY", help: "搜索标题、备注或关联页面"},
+			{name: "tz-offset", valueName: "MIN", help: "时区偏移分钟（如东八区 -480）"},
+			{name: "limit", valueName: "N", help: "最大返回条数"},
+		},
+		requireToken: true,
+		run:          cmdTodos,
+	})
+	register("todo-add", commandSpec{
+		group: "待办",
+		usage: "heinote todo-add [title] [--title T] [--note N] [--link PAGE_ID] [--pin] [--done|--undone] [--completed-at ISO] [--order NUM]",
+		help:  "创建个人空间极简待办",
+		flags: []flagSpec{
+			{name: "title", valueName: "TITLE", help: "待办标题（与位置参数二选一）"},
+			{name: "note", valueName: "TEXT|-", help: "备注文本或 - 读 stdin"},
+			{name: "link", valueName: "PAGE_ID", multi: true, help: "关联已有页面 ID"},
+			{name: "pin", isBool: true, help: "创建时置顶"},
+			{name: "done", isBool: true, help: "创建时标记已完成"},
+			{name: "undone", isBool: true, help: "显式标记未完成"},
+			{name: "completed-at", valueName: "ISO", help: "指定 ISO 完成时间"},
+			{name: "order", valueName: "NUM", help: "排序数值"},
+		},
+		requireToken: true,
+		run:          cmdTodoAdd,
+	})
+	register("todo-edit", commandSpec{
+		group: "待办",
+		usage: "heinote todo-edit <id> [--title T] [--note N] [--link P | --clear-links] [--pin|--unpin] [--done|--undone] [--completed-at ISO|null] [--order NUM]",
+		help:  "修改极简待办内容、备注、关联页或完成状态",
+		flags: []flagSpec{
+			{name: "title", valueName: "TITLE", help: "新标题"},
+			{name: "note", valueName: "TEXT|-", help: "新备注或 - 读 stdin"},
+			{name: "link", valueName: "PAGE_ID", multi: true, help: "覆盖关联页面 ID 列表"},
+			{name: "clear-links", isBool: true, help: "清空所有关联页面"},
+			{name: "pin", isBool: true, help: "置顶"},
+			{name: "unpin", isBool: true, help: "取消置顶"},
+			{name: "done", isBool: true, help: "标记已完成"},
+			{name: "undone", isBool: true, help: "撤回为未完成"},
+			{name: "completed-at", valueName: "ISO|null", help: "改写或清空完成时间"},
+			{name: "order", valueName: "NUM", help: "更新排序数值"},
+		},
+		requireToken: true,
+		run:          cmdTodoEdit,
+	})
+	register("todo-delete", commandSpec{
+		group: "待办",
+		usage: "heinote todo-delete <id> [--permanent]",
+		help:  "将极简待办移入回收站（--permanent 彻底删除）",
+		flags: []flagSpec{
+			{name: "permanent", isBool: true, help: "从回收站彻底删除"},
+		},
+		requireToken: true,
+		run:          cmdTodoDelete,
+	})
+	register("todo-restore", commandSpec{
+		group:        "待办",
+		usage:        "heinote todo-restore <id>",
+		help:         "从回收站恢复极简待办",
+		requireToken: true,
+		run:          cmdTodoRestore,
+	})
 
-	// ── Agent Webhooks ──
-	register("webhook", "查看当前令牌的 Webhook 配置摘要（不回显密钥）", true, cmdWebhook)
-	register("webhook-set", "注册或更新当前令牌的 Webhook 回调配置", true, cmdWebhookSet)
-	register("webhook-delete", "清空当前令牌的 Webhook 配置并停止投递", true, cmdWebhookDelete)
-	register("webhook-test", "同步发送一次 ping 测试通知并查看结果", true, cmdWebhookTest)
-	register("webhook-deliveries", "查看当前令牌最近的 Webhook 投递记录", true, cmdWebhookDeliveries)
+	// ── 附件与批量导入 ──
+	register("upload", commandSpec{
+		group: "附件与批量导入",
+		usage: "heinote upload <file> [--scope S | --page P] [--path files/...] [--name NAME] [--type MIME]",
+		help:  "上传附件字节，返回可引用的 StoredFile JSON",
+		flags: []flagSpec{
+			{name: "scope", valueName: "SCOPE", help: "目标空间：personal 或空间 ID"},
+			{name: "page", valueName: "PAGE_ID", help: "按目标页面自动推导所属空间"},
+			{name: "path", valueName: "PATH", help: "附件路径（files/ 前缀）"},
+			{name: "name", valueName: "NAME", help: "显示名（默认取本地文件名）"},
+			{name: "type", valueName: "MIME", help: "Content-Type（默认按扩展名猜测）"},
+		},
+		requireToken: true,
+		run:          cmdUpload,
+	})
+	register("download", commandSpec{
+		group: "附件与批量导入",
+		usage: "heinote download --path <files/...> [--scope S] [--out FILE]",
+		help:  "下载附件字节（--out 写文件，否则输出到 stdout）",
+		flags: []flagSpec{
+			{name: "scope", valueName: "SCOPE", help: "空间：personal（默认）或空间 ID"},
+			{name: "path", valueName: "PATH", required: true, help: "附件路径（files/...）"},
+			{name: "out", valueName: "FILE", help: "输出文件路径"},
+		},
+		requireToken: true,
+		run:          cmdDownload,
+	})
+	register("import", commandSpec{
+		group: "附件与批量导入",
+		usage: "heinote import <obsidian|notion> <dir-or-zip> [--parent-id P] [--space-id S] [--title T] [--concurrency N] [--part-size BYTES] [--resume-id ID] [--no-wait]",
+		help:  "分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传）",
+		flags: []flagSpec{
+			{name: "parent-id", valueName: "ID", help: "目标父页面 ID"},
+			{name: "space-id", valueName: "ID", help: "目标空间或知识库 ID"},
+			{name: "title", valueName: "TITLE", help: "进度提示显示名"},
+			{name: "concurrency", valueName: "N", help: "并发上传通道数，默认 4"},
+			{name: "part-size", valueName: "BYTES", help: "分片大小（字节，默认 8MB）"},
+			{name: "resume-id", valueName: "ID", help: "显式断点续传的导入会话 ID"},
+			{name: "no-wait", isBool: true, help: "入队后立即返回，不等待后台解析完成"},
+		},
+		requireToken: true,
+		run:          cmdImport,
+	})
+	register("imports", commandSpec{
+		group:        "附件与批量导入",
+		usage:        "heinote imports",
+		help:         "列出当前可见的导入任务与进度",
+		requireToken: true,
+		run:          cmdImports,
+	})
+	register("import-status", commandSpec{
+		group:        "附件与批量导入",
+		usage:        "heinote import-status <id>",
+		help:         "查询单个导入会话/任务状态与分片进度",
+		requireToken: true,
+		run:          cmdImportStatus,
+	})
+	register("import-cancel", commandSpec{
+		group:        "附件与批量导入",
+		usage:        "heinote import-cancel <id>",
+		help:         "取消正在上传、排队或解析中的导入任务",
+		requireToken: true,
+		run:          cmdImportCancel,
+	})
 
-	// ── Bulk Imports ──
-	register("import", "分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传与指定父页）", true, cmdImport)
-	register("imports", "列出当前可见的导入任务与进度", true, cmdImports)
-	register("import-status", "查询单个导入会话/任务状态与分片进度", true, cmdImportStatus)
-	register("import-cancel", "取消正在上传、排队或解析中的导入任务", true, cmdImportCancel)
-
-	// ── Raw Passthrough & Lifecycle ──
-	register("req", "透传任意 /api/v1 请求", true, cmdReq)
-	register("version", "查看本地 CLI 版本与服务端版本状态", false, cmdVersion)
-	register("self-update", "从当前连接的小黑笔记服务端检查并更新 CLI 到最新版本", false, cmdSelfUpdate)
+	// ── 认证、诊断与更新 ──
+	register("config", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote config [--url URL] [--token TOKEN] [--show]",
+		help:  "读写 ~/.config/heinote/env 中的 HEINOTE_URL / HEINOTE_TOKEN",
+		flags: []flagSpec{
+			{name: "url", valueName: "URL", help: "小黑笔记服务地址"},
+			{name: "token", valueName: "TOKEN", help: "notes_ 开头的 Agent 令牌"},
+			{name: "show", isBool: true, help: "查看当前生效配置"},
+		},
+		requireToken: false,
+		run:          cmdConfig,
+	})
+	register("auth-request", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote auth-request --name <NAME> [--access read|write] [--webhook-url URL] [--webhook-events LIST] [--no-open] [--timeout SEC]",
+		help:  "申请一条 Agent 令牌（未持凭据时的自举）",
+		flags: []flagSpec{
+			{name: "name", valueName: "NAME", required: true, help: "显示在授权页上的 Agent 自称"},
+			{name: "access", valueName: "ACCESS", choices: []string{"read", "write"}, help: "权限级别（默认 write）"},
+			{name: "webhook-url", valueName: "URL", help: "可选：同时声明的 Webhook 回调地址"},
+			{name: "webhook-events", valueName: "LIST", help: "可选：逗号分隔订阅事件（chat.mention,chat.message）"},
+			{name: "timeout", valueName: "SEC", help: "等待批准超时秒数，默认 540"},
+			{name: "interval", valueName: "SEC", help: "轮询间隔秒数，默认 3"},
+			{name: "open", isBool: true, help: "自动打开浏览器授权页（默认）"},
+			{name: "no-open", isBool: true, help: "不自动打开浏览器，只打印链接"},
+		},
+		requireToken: false,
+		run:          cmdAuthRequest,
+	})
+	register("doctor", commandSpec{
+		group:        "认证、诊断与更新",
+		usage:        "heinote doctor",
+		help:         "一键诊断 CLI 版本、服务连通性、令牌鉴权、Webhook 与更新状态",
+		requireToken: false,
+		run:          cmdDoctor,
+	})
+	register("version", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote version [--local]",
+		help:  "查看本地 CLI 版本与服务端版本状态",
+		flags: []flagSpec{
+			{name: "local", isBool: true, help: "仅输出本地版本，不探测服务端"},
+		},
+		requireToken: false,
+		run:          cmdVersion,
+	})
+	register("self-update", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote self-update [--check] [--force] [--url URL] [--skill-out FILE]",
+		help:  "从当前连接的小黑笔记服务端检查并更新 CLI 到最新版本",
+		flags: []flagSpec{
+			{name: "check", isBool: true, help: "仅检查是否有新版本，不执行下载替换"},
+			{name: "force", isBool: true, help: "强制重新下载并替换当前二进制"},
+			{name: "url", valueName: "URL", help: "临时指定升级源服务端地址"},
+			{name: "skill-out", valueName: "FILE", help: "顺带同步最新 SKILL.md 到指定路径"},
+		},
+		requireToken: false,
+		run:          cmdSelfUpdate,
+	})
+	register("req", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote req <METHOD> <path> [--data JSON|FILE|-] [--request-id auto|ID]",
+		help:  "透传任意 /api/v1 HTTP 请求",
+		flags: []flagSpec{
+			{name: "data", valueName: "JSON", help: "请求体 JSON、文件路径或 -"},
+			{name: "request-id", valueName: "ID", help: "auto 生成确定性标识；其他值原样使用；缺省不注入"},
+		},
+		requireToken: true,
+		run:          cmdReq,
+	})
 }
 
-func printUsage() {
-	fmt.Fprintf(os.Stderr, "heinote %s — 小黑笔记 HTTP API 命令行工具（零依赖静态二进制，支持自动静默更新）\n\n用法:\n  heinote <command> [args...]\n\n子命令:\n", Version)
-	names := make([]string, 0, len(commands))
+func printGroupedUsage() {
+	fmt.Fprintf(os.Stderr, "heinote %s — 小黑笔记 HTTP API 命令行工具（零依赖静态二进制，默认自动静默更新）\n\n用法:\n  heinote [全局选项] <command> [args...]\n  heinote help [command] [--json]\n", Version)
+
+	byGroup := map[string][]commandSpec{}
+	for _, spec := range commands {
+		byGroup[spec.group] = append(byGroup[spec.group], spec)
+	}
+	for _, g := range groupOrder {
+		list := byGroup[g]
+		if len(list) == 0 {
+			continue
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].name < list[j].name })
+		fmt.Fprintf(os.Stderr, "\n%s:\n", g)
+		for _, spec := range list {
+			fmt.Fprintf(os.Stderr, "  %-20s %s\n", spec.name, spec.help)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "\n全局选项:\n  --compact            输出单行紧凑 JSON（省 token，也可用 HEINOTE_COMPACT=1）\n  --quiet, -q          静默 stderr 的 HTTP 状态日志行\n  --url <URL>          临时覆盖 HEINOTE_URL\n  --token <TOKEN>      临时覆盖 HEINOTE_TOKEN\n  --timeout <秒>       自定义 HTTP 超时秒数（默认 60）")
+	fmt.Fprintln(os.Stderr, "\n环境变量:\n  HEINOTE_URL          小黑笔记服务地址（默认 http://localhost:3000）\n  HEINOTE_TOKEN        Agent Bearer 令牌\n  HEINOTE_AUTO_UPDATE  默认开启（设为 0/false 可禁用后台自动静默更新）\n  HEINOTE_COMPACT      设为 1/true 默认输出单行紧凑 JSON")
+}
+
+func cmdHelp(args []string) {
+	asJSON := false
+	target := ""
+	for _, a := range args {
+		if a == "--json" {
+			asJSON = true
+		} else if a == "--compact" {
+			globalCompact = true
+		} else if !strings.HasPrefix(a, "-") && target == "" {
+			target = a
+		}
+	}
+
+	if target != "" {
+		spec, ok := commands[target]
+		if !ok {
+			unknownSubcommand(target)
+		}
+		if asJSON {
+			flags := make([]flagMetaJSON, 0, len(spec.flags))
+			for _, f := range spec.flags {
+				flags = append(flags, f.toMeta())
+			}
+			emit(200, map[string]any{
+				"name":         spec.name,
+				"group":        spec.group,
+				"usage":        spec.usage,
+				"help":         spec.help,
+				"requireToken": spec.requireToken,
+				"flags":        flags,
+			})
+			return
+		}
+		renderCommandHelp(os.Stderr, spec)
+		return
+	}
+
+	if asJSON {
+		names := make([]string, 0, len(commands))
+		for name := range commands {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		items := make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			spec := commands[name]
+			flags := make([]flagMetaJSON, 0, len(spec.flags))
+			for _, f := range spec.flags {
+				flags = append(flags, f.toMeta())
+			}
+			items = append(items, map[string]any{
+				"name":         spec.name,
+				"group":        spec.group,
+				"usage":        spec.usage,
+				"help":         spec.help,
+				"requireToken": spec.requireToken,
+				"flags":        flags,
+			})
+		}
+		emit(200, map[string]any{
+			"version":  Version,
+			"groups":   groupOrder,
+			"commands": items,
+		})
+		return
+	}
+
+	printGroupedUsage()
+}
+
+func unknownSubcommand(sub string) {
+	allNames := make([]string, 0, len(commands))
 	for name := range commands {
-		names = append(names, name)
+		allNames = append(allNames, name)
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		fmt.Fprintf(os.Stderr, "  %-20s %s\n", name, commands[name].help)
+	suggestions := suggestClosest(sub, allNames, 3)
+	msg := fmt.Sprintf("未知子命令: %s", sub)
+	if len(suggestions) > 0 {
+		msg += fmt.Sprintf("（你是想用 %s 吗？）", strings.Join(suggestions, " / "))
 	}
-	fmt.Fprintln(os.Stderr, "\n环境变量:\n  HEINOTE_URL          小黑笔记服务地址（默认 http://localhost:3000）\n  HEINOTE_TOKEN        Agent Bearer 令牌\n  HEINOTE_AUTO_UPDATE  默认开启（设为 0/false 可禁用后台自动静默更新）")
+	msg += "。运行 `heinote --help` 或 `heinote help --json` 查看全部命令。"
+	die(msg, 2)
+}
+
+// consumeLeadingGlobalFlags strips global options placed before the subcommand.
+func consumeLeadingGlobalFlags(args []string) []string {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		switch {
+		case a == "--compact":
+			globalCompact = true
+			i++
+		case a == "--quiet" || a == "-q":
+			globalQuiet = true
+			i++
+		case a == "--url":
+			if i+1 >= len(args) {
+				die("全局选项 --url 缺少参数值", 2)
+			}
+			globalURL = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--url="):
+			globalURL = a[len("--url="):]
+			i++
+		case a == "--token":
+			if i+1 >= len(args) {
+				die("全局选项 --token 缺少参数值", 2)
+			}
+			globalToken = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--token="):
+			globalToken = a[len("--token="):]
+			i++
+		case a == "--timeout":
+			if i+1 >= len(args) {
+				die("全局选项 --timeout 缺少参数值", 2)
+			}
+			sec, err := strconv.Atoi(args[i+1])
+			if err != nil || sec <= 0 {
+				die("全局选项 --timeout 需要正整数秒数", 2)
+			}
+			globalTimeoutSec = sec
+			i += 2
+		case strings.HasPrefix(a, "--timeout="):
+			sec, err := strconv.Atoi(a[len("--timeout="):])
+			if err != nil || sec <= 0 {
+				die("全局选项 --timeout 需要正整数秒数", 2)
+			}
+			globalTimeoutSec = sec
+			i++
+		default:
+			return args[i:]
+		}
+	}
+	return nil
 }
 
 func main() {
 	cleanupOldBinaryOnStartup()
-	if len(os.Args) < 2 {
-		printUsage()
+	args := consumeLeadingGlobalFlags(os.Args[1:])
+	if len(args) == 0 {
+		printGroupedUsage()
 		os.Exit(2)
 	}
-	sub := os.Args[1]
-	rest := os.Args[2:]
+	sub := args[0]
+	rest := args[1:]
 
-	if sub == "-h" || sub == "--help" || sub == "help" {
-		printUsage()
+	if sub == "-h" || sub == "--help" {
+		printGroupedUsage()
+		return
+	}
+	if sub == "help" {
+		cmdHelp(rest)
 		return
 	}
 	if sub == "-v" || sub == "--version" {
@@ -154,18 +1021,19 @@ func main() {
 
 	spec, ok := commands[sub]
 	if !ok {
-		die(fmt.Sprintf("未知子命令: %s（运行 `heinote --help` 查看全部命令）", sub), 2)
+		unknownSubcommand(sub)
 	}
 	for _, arg := range rest {
 		if arg == "--" {
 			break
 		}
 		if arg == "-h" || arg == "--help" {
-			fmt.Fprintf(os.Stderr, "heinote %s — %s\n完整接口与参数说明见 $HEINOTE_URL/api/v1/skill.md\n", spec.name, spec.help)
+			renderCommandHelp(os.Stderr, spec)
 			return
 		}
 	}
 
+	currentCmdUsage = spec.usage
 	client := newClient(spec.requireToken)
 	spec.run(client, rest)
 }

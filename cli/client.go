@@ -18,6 +18,15 @@ import (
 
 const defaultURL = "http://localhost:3000"
 
+var (
+	globalCompact    bool
+	globalQuiet      bool
+	globalURL        string
+	globalToken      string
+	globalTimeoutSec = 60
+	currentCmdUsage  string
+)
+
 func envFilePath() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -50,6 +59,13 @@ func die(message string, code int) {
 	os.Exit(code)
 }
 
+func logStatus(format string, args ...any) {
+	if globalQuiet {
+		return
+	}
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+}
+
 func loadConfig() map[string]string {
 	cfg := map[string]string{}
 	envPath := envFilePath()
@@ -70,7 +86,7 @@ func loadConfig() map[string]string {
 	} else if !os.IsNotExist(err) {
 		die(fmt.Sprintf("无法读取 %s: %v", envPath, err), 2)
 	}
-	for _, key := range []string{"HEINOTE_URL", "HEINOTE_TOKEN", "HEINOTE_AUTO_UPDATE"} {
+	for _, key := range []string{"HEINOTE_URL", "HEINOTE_TOKEN", "HEINOTE_AUTO_UPDATE", "HEINOTE_COMPACT"} {
 		if val := os.Getenv(key); val != "" {
 			cfg[key] = val
 		}
@@ -165,7 +181,7 @@ func emit(status int, payload any) {
 	if payload == nil {
 		fmt.Println("null")
 	} else {
-		b, err := marshalJSONNoEscape(payload, true)
+		b, err := marshalJSONNoEscape(payload, !globalCompact)
 		if err != nil {
 			die(fmt.Sprintf("JSON 序列化失败: %v", err), 2)
 		}
@@ -202,23 +218,36 @@ type Client struct {
 
 func newClient(requireToken bool) *Client {
 	cfg := loadConfig()
+	if raw := strings.ToLower(strings.TrimSpace(cfg["HEINOTE_COMPACT"])); raw == "1" || raw == "true" || raw == "yes" {
+		globalCompact = true
+	}
 	baseURL := strings.TrimRight(cfg["HEINOTE_URL"], "/")
+	if globalURL != "" {
+		baseURL = strings.TrimRight(globalURL, "/")
+	}
 	if baseURL == "" {
 		baseURL = defaultURL
 	}
 	token := cfg["HEINOTE_TOKEN"]
+	if globalToken != "" {
+		token = globalToken
+	}
 	if requireToken && token == "" {
-		die("缺少 HEINOTE_TOKEN。先用 `heinote auth-request` 申请一条，或在账号 → Agent 令牌创建后 export HEINOTE_TOKEN=notes_... 或写入 "+envFilePath(), 2)
+		die("缺少 HEINOTE_TOKEN。先用 `heinote auth-request --name \"MyAgent\"` 申请一条，或在账号 → Agent 令牌创建后 export HEINOTE_TOKEN=notes_... 或写入 "+envFilePath(), 2)
 	}
 	auto := true
 	if raw := strings.ToLower(strings.TrimSpace(cfg["HEINOTE_AUTO_UPDATE"])); raw == "0" || raw == "false" || raw == "off" || raw == "no" {
 		auto = false
 	}
+	timeout := time.Duration(globalTimeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
 	return &Client{
 		URL:        baseURL,
 		Token:      token,
 		AutoUpdate: auto,
-		HTTP:       &http.Client{Timeout: 60 * time.Second},
+		HTTP:       &http.Client{Timeout: timeout},
 	}
 }
 
@@ -247,32 +276,80 @@ func decodePayload(raw []byte) any {
 	return out
 }
 
+func isRetryableStatus(status int) bool {
+	return status == 502 || status == 503 || status == 504
+}
+
+func isSafeToRetry(method string, body any) bool {
+	if method == "GET" || method == "HEAD" {
+		return true
+	}
+	if m, ok := body.(map[string]any); ok {
+		if rid, ok := m["requestId"].(string); ok && rid != "" {
+			return true
+		}
+	}
+	return false
+}
+
+var retryBackoffs = []time.Duration{300 * time.Millisecond, 900 * time.Millisecond}
+
 func (c *Client) request(method, path string, body any) (int, any) {
-	var bodyReader io.Reader
+	var bodyBytes []byte
 	if body != nil {
 		b, err := marshalJSONNoEscape(body, false)
 		if err != nil {
 			die(fmt.Sprintf("请求体序列化失败: %v", err), 2)
 		}
-		bodyReader = bytes.NewReader(b)
+		bodyBytes = b
 	}
-	req, err := http.NewRequest(method, c.URL+path, bodyReader)
-	if err != nil {
-		die(fmt.Sprintf("构造请求失败: %v", err), 2)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "heinote-cli/"+Version)
 
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		die(fmt.Sprintf("无法连接 %s: %v", c.URL, err), 2)
+	maxAttempts := 1
+	if isSafeToRetry(method, body) {
+		maxAttempts = 1 + len(retryBackoffs)
 	}
-	defer res.Body.Close()
-	c.observeServerVersion(res.Header)
-	raw, _ := io.ReadAll(res.Body)
-	fmt.Fprintf(os.Stderr, "# %s %s -> %d\n", method, path, res.StatusCode)
-	return res.StatusCode, decodePayload(raw)
+
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(retryBackoffs[attempt-1])
+		}
+		var reader io.Reader
+		if bodyBytes != nil {
+			reader = bytes.NewReader(bodyBytes)
+		}
+		req, err := http.NewRequest(method, c.URL+path, reader)
+		if err != nil {
+			die(fmt.Sprintf("构造请求失败: %v", err), 2)
+		}
+		if c.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.Token)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "heinote-cli/"+Version)
+
+		res, err := c.HTTP.Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt+1 < maxAttempts {
+				logStatus("# %s %s 网络抖动，正在第 %d 次重试…", method, path, attempt+1)
+				continue
+			}
+			die(fmt.Sprintf("无法连接 %s: %v", c.URL, err), 2)
+		}
+		c.observeServerVersion(res.Header)
+		raw, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+
+		if isRetryableStatus(res.StatusCode) && attempt+1 < maxAttempts {
+			logStatus("# %s %s -> %d（瞬时错误，正在第 %d 次重试…）", method, path, res.StatusCode, attempt+1)
+			continue
+		}
+		logStatus("# %s %s -> %d", method, path, res.StatusCode)
+		return res.StatusCode, decodePayload(raw)
+	}
+	die(fmt.Sprintf("无法连接 %s: %v", c.URL, lastErr), 2)
+	return 0, nil
 }
 
 func anonRequest(baseURL, method, path string, body any) (int, any, http.Header) {
@@ -298,7 +375,7 @@ func anonRequest(baseURL, method, path string, body any) (int, any, http.Header)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
-	fmt.Fprintf(os.Stderr, "# %s %s -> %d\n", method, path, res.StatusCode)
+	logStatus("# %s %s -> %d", method, path, res.StatusCode)
 	return res.StatusCode, decodePayload(raw), res.Header
 }
 
@@ -315,7 +392,7 @@ func mutate(c *Client, method, path string, body map[string]any, seed any, reqID
 	}
 	status, payload := c.request(method, path, body)
 	if status == 409 && isDuplicateConflict(payload) {
-		fmt.Fprintf(os.Stderr, "# %s %s -> 409（相同命令已应用，未重复写入）\n", method, path)
+		logStatus("# %s %s -> 409（相同命令已应用，未重复写入）", method, path)
 		out := map[string]any{
 			"deduplicated": true,
 			"requestId":    body["requestId"],
