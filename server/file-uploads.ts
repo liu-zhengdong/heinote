@@ -18,7 +18,7 @@ import {
 import { join } from "node:path";
 import { pipeline, type Readable } from "node:stream";
 import { z } from "zod";
-import { downloadFileName, fileCategory, validStoredFilePath, type FileCategory } from "../src/core/files.ts";
+import { downloadFileName, fileCategory, normalizeMediaType, validStoredFilePath, type FileCategory } from "../src/core/files.ts";
 import type { StoredFile } from "../src/core/types.ts";
 import {
   FileTooLargeError,
@@ -221,10 +221,11 @@ export async function streamDirectFileUpload(
     fail(400, "需要附件内容。", "bad_request");
   }
 
+  const normalizedType = normalizeMediaType(type);
   const displayName = options.name ?? path.split("/").at(-1) ?? "file";
   try {
     return store.transaction((): StoredFile => {
-      if (!store.files.writePrepared(scope, path, type, prepared)) {
+      if (!store.files.writePrepared(scope, path, normalizedType, prepared)) {
         fail(409, "附件路径已存在。", "conflict");
       }
       const stored: StoredFile = {
@@ -233,7 +234,7 @@ export async function streamDirectFileUpload(
         ...(scope.startsWith("user:") ? {} : { space: scope }),
         name: displayName,
         size: prepared.size,
-        type,
+        type: normalizedType,
       };
       if (options.auditToken) {
         recordTokenEvent(store.db, who.tokenId, { action: "upload", pageId: path, pageTitle: displayName });
@@ -337,7 +338,7 @@ export function createFileUploadSession(
   const totalParts = Math.ceil(input.size / partSize);
   const name = input.name ?? input.path?.split("/").at(-1) ?? "file";
   const path = input.path ?? generatedUploadPath(pathPrefix, name);
-  const type = input.type.toLowerCase();
+  const type = normalizeMediaType(input.type);
   const id = randomUUID();
   const now = Date.now();
   const meta: UploadSessionMeta = {

@@ -1,7 +1,8 @@
 import { FileText } from "lucide-react";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { AudioPlayer } from "../../components/AudioPlayer";
 import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
-import { downloadFileName, filePreviewKind, formatFileSize } from "../../core/files";
+import { downloadFileName, fileCategory, filePreviewKind, formatFileSize } from "../../core/files";
 import { alignOf, CELL_FILLS, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
 import { FileCategoryIcon } from "../editor/FileIcon";
@@ -194,6 +195,18 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
     case "file": {
       const file = block.file;
       if (!file) return <div>文件不可用</div>;
+      const href = context.fileHref(file);
+      if (fileCategory(file) === "audio") {
+        const downloadHref = href.includes("?")
+          ? `${href}&download=1&name=${encodeURIComponent(downloadFileName(file))}`
+          : href;
+        return (
+          <div className="public-reader__audio-block">
+            <AudioPlayer file={file} src={href} downloadHref={downloadHref} />
+            {block.content.length ? <p>{text}</p> : null}
+          </div>
+        );
+      }
       const canPreview = Boolean(context.onFileClick && filePreviewKind(file));
       return (
         <div>
@@ -204,7 +217,7 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
               <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
             </button>
           ) : (
-            <a className="public-reader__file" href={context.fileHref(file)} download={downloadFileName(file)} target="_blank" rel="noopener noreferrer">
+            <a className="public-reader__file" href={href} download={downloadFileName(file)} target="_blank" rel="noopener noreferrer">
               <FileCategoryIcon file={file} size={16} />
               <span>{file.name}</span>
               <span className="public-reader__file-size">{formatFileSize(file.size)}</span>

@@ -1,6 +1,7 @@
 import { Check, Copy, Download, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { AudioPlayer } from "../../components/AudioPlayer";
 import { copyText } from "../../core/clipboard";
 import { downloadFileName, filePreviewKind, formatFileSize } from "../../core/files";
 import type { StoredFile } from "../../core/types";
@@ -162,8 +163,12 @@ export function FilePreviewModal({
             <video className="file-preview__video" controls playsInline preload="metadata" src={streamUrl} />
           ) : kind === "audio" ? (
             <div className="file-preview__audio-wrap">
-              <FileCategoryIcon file={file} size={36} />
-              <audio className="file-preview__audio" controls preload="metadata" src={streamUrl} />
+              <AudioPlayer
+                file={file}
+                src={streamUrl}
+                downloadHref={downloadUrl}
+                onDownload={onDownload}
+              />
             </div>
           ) : kind === "text" && textContent !== null ? (
             <pre className="file-preview__code"><code>{textContent}</code></pre>

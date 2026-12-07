@@ -1,4 +1,5 @@
 import type { MemoQuickFilter } from "../../app/ui-context";
+import { getFileUploadLimits, normalizeAudioDuration, normalizeMediaType } from "../../core/files";
 import type { MemoTagNode } from "../../core/memos";
 import type { BlockTree, StoredFile } from "../../core/types";
 import { request } from "../../platform/http";
@@ -150,13 +151,55 @@ export function setPinnedMemoTags(tags: string[]): Promise<{ pinnedTags: string[
   });
 }
 
+export async function uploadMemoFile(
+  file: File,
+  options: { duration?: number } = {},
+): Promise<StoredFile> {
+  const mediaType = normalizeMediaType(file.type || "application/octet-stream");
+  const displayName = file.name || "attachment";
+  const limits = getFileUploadLimits();
+  let stored: StoredFile;
+  if (file.size > limits.chunkThresholdBytes) {
+    const session = await request<{
+      id: string;
+      partSize: number;
+      totalParts: number;
+    }>("/api/v1/files/uploads", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: "personal",
+        name: displayName,
+        type: mediaType,
+        size: file.size,
+      }),
+    });
+    for (let index = 0; index < session.totalParts; index += 1) {
+      const start = index * session.partSize;
+      const chunk = file.slice(start, Math.min(file.size, start + session.partSize));
+      await request(`/api/v1/files/uploads/${encodeURIComponent(session.id)}/parts/${index}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: chunk,
+      });
+    }
+    stored = await request<StoredFile>(`/api/v1/files/uploads/${encodeURIComponent(session.id)}/complete`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  } else {
+    const name = encodeURIComponent(displayName);
+    stored = await request<StoredFile>(`/api/v1/files/personal?name=${name}`, {
+      method: "PUT",
+      headers: { "Content-Type": mediaType },
+      body: file,
+    });
+  }
+  const duration = normalizeAudioDuration(options.duration);
+  return duration !== undefined ? { ...stored, duration } : stored;
+}
+
 export function uploadMemoImage(file: File): Promise<StoredFile> {
-  const name = encodeURIComponent(file.name || "image.png");
-  return request<StoredFile>(`/api/v1/files/personal?name=${name}`, {
-    method: "PUT",
-    headers: { "Content-Type": file.type || "image/png" },
-    body: file,
-  });
+  return uploadMemoFile(file);
 }
 
 export function memoFileUrl(file: StoredFile): string {

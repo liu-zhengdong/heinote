@@ -2,7 +2,7 @@ import express, { type Express, type Request, type Response } from "express";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import schema from "../schema.ts";
-import { isImageType, normalizeStoredFile, validStoredFilePath } from "../src/core/files.ts";
+import { isImageType, normalizeMediaType, normalizeStoredFile, validStoredFilePath } from "../src/core/files.ts";
 import type { StoredFile } from "../src/core/types.ts";
 import {
   abortFileUploadSession,
@@ -39,6 +39,7 @@ export const storedFileSchema = schema.definition.collections.pages.fields.cover
   space: z.string().min(1).max(256).refine((value) => !["__proto__", "prototype", "constructor"].includes(value), "标识无效。").optional(),
   name: z.string().min(1).max(255), size: z.number().int().min(0), type: z.string().max(125),
   width: z.number().int().min(1).max(50000).optional(), height: z.number().int().min(1).max(50000).optional(),
+  duration: z.number().positive().max(86400).optional(),
   preview: pathSchema.optional(),
 });
 
@@ -100,7 +101,7 @@ export function attachAgentFiles(app: Express, store: Store, actor: (req: Reques
     const requested = scopeParam.parse(req.params.scope);
     const scope = store.scope(who, requested, true);
     const input = z.object({ path: pathSchema.optional(), name: nameParam.optional() }).strict().parse(req.query);
-    const type = (req.get("content-type") ?? "application/octet-stream").toLowerCase();
+    const type = normalizeMediaType(req.get("content-type"));
     const path = input.path ?? generatedUploadPath("agent", input.name ?? "file");
     const name = input.name ?? input.path?.split("/").at(-1) ?? path.split("/").at(-1)!;
     const file = await streamDirectFileUpload(req, store, who, scope, path, type, {

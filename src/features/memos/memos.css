@@ -1042,3 +1042,192 @@
 .memo-math-block .katex-display {
   margin: 0;
 }
+
+/* ── Voice Recorder Bar & Audio Blocks ───────────────────────────────────── */
+
+.memo-audio-block {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.memo-audio-block__caption {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.memo-composer__tools .btn.is-recording,
+.memo-inline-edit__left .btn.is-recording,
+.memo-comment-mic.is-recording {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.memo-inline-edit__left {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.memo-inline-edit__left .btn {
+  min-height: 24px;
+  padding: 0 7px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.memo-inline-edit__left .btn:hover {
+  color: var(--ink);
+}
+
+.memo-comment-draft-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.memo-comment-mic {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.memo-comment-mic:hover {
+  color: var(--ink);
+}
+
+.memo-recorder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(235, 87, 87, 0.28);
+  border-radius: var(--r-md);
+  margin-top: 8px;
+  background: var(--danger-tint);
+}
+
+.memo-recorder.is-paused {
+  border-color: var(--hairline-strong);
+  background: var(--fill);
+}
+
+.memo-recorder--compact {
+  gap: 8px;
+  padding: 6px 8px;
+  margin-top: 6px;
+}
+
+.memo-recorder--error {
+  border-color: rgba(235, 87, 87, 0.32);
+  background: var(--danger-tint);
+}
+
+.memo-recorder__err-text {
+  min-width: 0;
+  flex: 1 1 220px;
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.memo-recorder__lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.memo-recorder__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: memo-rec-pulse 1.15s ease-in-out infinite;
+}
+
+.memo-recorder__dot.is-paused {
+  background: var(--ink-3);
+  animation: none;
+}
+
+@keyframes memo-rec-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.84); }
+}
+
+.memo-recorder__label {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.memo-recorder__timer {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.memo-recorder__wave {
+  display: inline-flex;
+  height: 22px;
+  flex: 1 1 96px;
+  min-width: 72px;
+  max-width: 180px;
+  align-items: center;
+  gap: 2px;
+}
+
+.memo-recorder__bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 999px;
+  background: var(--danger);
+  opacity: 0.72;
+  transition: height 80ms linear;
+}
+
+.memo-recorder.is-paused .memo-recorder__bar {
+  background: var(--ink-3);
+  opacity: 0.4;
+}
+
+.memo-recorder__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.memo-recorder__actions .btn {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 559.98px) {
+  .memo-inline-edit__hint {
+    display: none;
+  }
+
+  .memo-recorder {
+    gap: 8px;
+  }
+
+  .memo-recorder__wave {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memo-recorder__dot {
+    animation: none;
+  }
+}
