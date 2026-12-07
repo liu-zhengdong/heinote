@@ -269,3 +269,28 @@ test("ITEM-80 迁移 012：为 shares 补齐 chat_mode='open' 并创建页面聊
   const share = store.one("SELECT chat_mode FROM shares WHERE id='s-chat-old'");
   assert.equal(share?.chat_mode, "open");
 });
+
+test("ITEM-84 迁移 015：为既有 users/sessions 补齐治理与活跃列并创建登录、日活与审计表", async () => {
+  const dataDir = dir();
+  createOldDatabase(dataDir);
+  await migrateDatabase(dataDir);
+
+  assert.equal(LATEST_VERSION >= 15, true);
+  assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
+  const userCols = columnsOf(dbPath(dataDir), "users");
+  assert.ok(userCols.includes("disabled"));
+  assert.ok(userCols.includes("disabled_at"));
+  assert.ok(userCols.includes("last_login_at"));
+  assert.ok(userCols.includes("last_active_at"));
+  const sessionCols = columnsOf(dbPath(dataDir), "sessions");
+  assert.ok(sessionCols.includes("created_at"));
+  assert.ok(sessionCols.includes("last_seen_at"));
+  assert.ok(sessionCols.includes("user_agent"));
+  assert.ok(columnsOf(dbPath(dataDir), "login_events").includes("method"));
+  assert.ok(columnsOf(dbPath(dataDir), "user_daily_activity").includes("web_hits"));
+  assert.ok(columnsOf(dbPath(dataDir), "admin_audit_logs").includes("action"));
+
+  const store = new Store(dataDir);
+  const user = store.one("SELECT disabled FROM users WHERE id='u1'");
+  assert.equal(Number(user?.disabled), 0);
+});

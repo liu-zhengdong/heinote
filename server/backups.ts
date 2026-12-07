@@ -520,7 +520,12 @@ async function sha256File(path: string): Promise<string> {
 
 /* ————— admin routes ————— */
 
-export function attachAdminBackupRoutes(app: import("express").Express, backups: Backups, admin: (req: Request) => unknown): void {
+export function attachAdminBackupRoutes(
+  app: import("express").Express,
+  backups: Backups,
+  admin: (req: Request) => unknown,
+  onAudit?: (req: Request, action: string, detail: string) => void,
+): void {
   const settingsSchema = z.object({
     enabled: z.boolean().optional(),
     webdav: z.object({ url: z.string().max(2048).optional(), user: z.string().max(512).optional(), password: z.string().max(512).optional() }).optional(),
@@ -538,6 +543,7 @@ export function attachAdminBackupRoutes(app: import("express").Express, backups:
     admin(req);
     const input = settingsSchema.parse(req.body ?? {});
     backups.updateSettings(input);
+    onAudit?.(req, "backup.settings", input.enabled !== undefined ? `自动备份=${input.enabled ? "开启" : "关闭"}` : "更新备份配置");
     res.json({ config: backups.maskedConfig() });
   });
 
@@ -550,6 +556,7 @@ export function attachAdminBackupRoutes(app: import("express").Express, backups:
 
   app.post("/api/admin/backups/run", async (req: Request, res: Response) => {
     admin(req);
+    onAudit?.(req, "backup.run", "手动触发备份");
     const result = await backups.run("manual");
     if (result.kind === "ok" || result.kind === "skipped") res.json({ result, state: backups.state() });
     else throw new HttpError(502, result.error ?? "备份失败。", result.kind);

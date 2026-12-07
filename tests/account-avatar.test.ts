@@ -362,10 +362,14 @@ test("account avatar is consistent across session, bootstrap, admin, search, ros
   assert.deepEqual(await session(secondSession), a);
   const checkUsers = async (expected: Json[]) => {
     const adminUsers = status(await alice.request("/api/admin/users"), 200);
-    assert.deepEqual(adminUsers.map((row: Json) => {
-      const { storageBytes: _a, storageLimit: _b, storageSource: _c, storageOver: _d, teamCount: _e, teamLimit: _f, teamLimitSource: _g, ...user } = row;
-      return user;
-    }), expected);
+    assert.deepEqual(adminUsers.map((row: Json) => ({
+      id: row.id,
+      handle: row.handle,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+      siteRole: row.siteRole,
+      createdAt: row.createdAt,
+    })), expected);
     for (const person of expected) {
       const { siteRole: _role, createdAt: _created, ...publicPerson } = person;
       assert.deepEqual(status(await alice.request(`/api/users?query=${person.handle}`), 200), [publicPerson]);
@@ -461,5 +465,5 @@ test("account avatar opens existing five-column users and preserves old files ac
   const old = await readAvatar(f.url(), browser, "/api/files/personal?path=files%2Fold.bin");
   assert.equal(old.status, 200);
   assert.deepEqual(old.bytes, legacyBytes);
-  assert.deepEqual(f.database((db) => db.prepare("PRAGMA table_info(users)").all()).map((column) => column.name), ["id", "handle", "display_name", "password", "site_role", "created_at", "storage_limit", "team_creation_limit"]);
+  assert.deepEqual(f.database((db) => db.prepare("PRAGMA table_info(users)").all()).map((column) => column.name), ["id", "handle", "display_name", "password", "site_role", "created_at", "storage_limit", "team_creation_limit", "disabled", "disabled_at", "last_login_at", "last_active_at"]);
 });

@@ -72,7 +72,7 @@ export function createEmbed(store: Store, options: { now?: () => number } = {}) 
          t.access AS token_access, t.display_name AS token_display_name,
          t.avatar AS token_avatar, t.embed AS token_embed
        FROM sessions s JOIN tokens t ON t.id = s.token_id JOIN users u ON u.id = s.user_id
-       WHERE s.hash = ? AND s.token_id IS NOT NULL`, key);
+       WHERE s.hash = ? AND s.token_id IS NOT NULL AND COALESCE(u.disabled, 0) = 0`, key);
     if (!row || Number(row.session_expires) <= now() || Number(row.token_embed) !== 1) return undefined;
     const tokenId = String(row.token_id);
     const avatar = row.token_avatar == null ? undefined : tokenAvatarUrl(tokenId, String(row.token_avatar)) ?? String(row.token_avatar);

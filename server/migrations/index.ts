@@ -14,6 +14,7 @@ import migration011 from "./011-share-join-requests.ts";
 import migration012 from "./012-page-chat.ts";
 import migration013 from "./013-page-chat-quote-snapshot.ts";
 import migration014 from "./014-agent-webhooks.ts";
+import migration015 from "./015-admin-analytics-and-governance.ts";
 
 /** A migration mutates the open database inside the runner's transaction. */
 export interface Migration {
@@ -26,7 +27,7 @@ export interface Migration {
  * The ordered migration chain. Versions must be contiguous starting at 2;
  * version 1 is the baseline every pre-migration database already carries.
  */
-export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014];
+export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015];
 export const LATEST_VERSION = MIGRATIONS.length ? Math.max(...MIGRATIONS.map((m) => m.version)) : 1;
 
 const SNAPSHOTS_KEPT = 3;

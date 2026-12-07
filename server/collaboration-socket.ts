@@ -473,6 +473,13 @@ export function attachCollaborationSocket(
         }
       }
     },
+    stats() {
+      const users = new Set<string>();
+      for (const client of clients) {
+        if (client.socket.readyState === WebSocket.OPEN) users.add(client.creds.userId);
+      }
+      return { connections: clients.size, onlineUsers: users.size };
+    },
     close() {
       clearInterval(heartbeat);
       clearInterval(safetyTimer);

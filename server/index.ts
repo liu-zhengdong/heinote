@@ -64,7 +64,7 @@ import { attachMcpOAuth, type CimdFetcher } from "./mcp-oauth.ts";
 import { attachMcp } from "./mcp.ts";
 import { activePage, mutation } from "./mutation.ts";
 import { attachKnowledgeBases, spaceSummary } from "./knowledge-bases.ts";
-import { LIMIT_BYTES, TEAM_LIMIT } from "./quotas.ts";
+import { ActivityTracker, attachAdminRoutes, clientUserAgent } from "./admin.ts";
 import { MAX_AVATAR_BYTES, prepareAvatar } from "./avatars.ts";
 import { AVATAR_PRESETS, eventDto, parseTokenAvatar, recordTokenEvent, tokenAvatarRef, tokenAvatarScope, tokenAvatarUrl, tokenDto } from "./token-identity.ts";
 import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from "./github-auth.ts";
@@ -164,8 +164,17 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.use(compression());
   app.disable("x-powered-by");
   const secure = publicUrl?.startsWith("https://") ?? false;
-  const registrationOpen = options.registrationOpen ?? process.env.REGISTRATION_OPEN !== "false";
-  const registrationAllowed = () => registrationOpen || !store.one("SELECT id FROM users LIMIT 1");
+  const defaultRegistrationOpen = options.registrationOpen ?? process.env.REGISTRATION_OPEN !== "false";
+  const isRegistrationOpen = (): boolean => {
+    const saved = store.one("SELECT value FROM site_settings WHERE key='registrationOpen'");
+    if (saved) return String(saved.value) === "true";
+    return defaultRegistrationOpen;
+  };
+  const setRegistrationOpen = (open: boolean): void => {
+    store.db.prepare("INSERT OR REPLACE INTO site_settings(key,value) VALUES('registrationOpen',?)").run(open ? "true" : "false");
+  };
+  const registrationAllowed = () => isRegistrationOpen() || !store.one("SELECT id FROM users LIMIT 1");
+  const tracker = new ActivityTracker(store);
   const attempts = new Map<string, { count: number; until: number }>();
   const presenceHub = new PresenceHub();
   const embed = createEmbed(store);
@@ -248,8 +257,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const sessionUser = (req: Request): User | undefined => {
     const token = cookie(req);
     if (!token) return;
-    const row = store.one("SELECT u.* FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.hash=? AND s.expires>?", hash(token), Date.now());
-    return row && store.user(row);
+    const tokenHash = hash(token);
+    const row = store.one("SELECT u.* FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.hash=? AND s.expires>? AND COALESCE(u.disabled,0)=0", tokenHash, Date.now());
+    if (!row) return;
+    const user = store.user(row);
+    tracker.touch(user.id, "web", tokenHash);
+    return user;
   };
   const actor = (req: Request): Actor => {
     if (req.headers.authorization) {
@@ -263,7 +276,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       }
       const user = store.userById(String(row.user_id));
       if (!user) fail(401, "账号不存在。");
+      if (store.isUserDisabled(user.id)) fail(403, "此账号已被管理员停用。", "account_disabled");
       store.db.prepare("UPDATE tokens SET last_used_at=? WHERE id=?").run(currentTime(), tokenId);
+      tracker.touch(user.id, "agent");
       const avatar = String(row.avatar ?? "initial");
       return { user, tokenId, tokenAccess: row.access as "read" | "write",
         displayName: row.display_name == null ? String(row.name) : String(row.display_name),
@@ -284,9 +299,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   };
   // UC-31: scheduled site backups to a WebDAV target, admin-console managed.
   const backups = new Backups(dataDir, store, undefined, { retryDelays: options.backupRetryDelays });
-  attachAdminBackupRoutes(app, backups, admin);
+  attachAdminBackupRoutes(app, backups, admin, (req, action, detail) => {
+    tracker.audit(admin(req), action, "backup", "webdav", "WebDAV 备份", detail);
+  });
   backups.startScheduler();
-  const establish = (req: Request, res: Response, userId: string) => {
+  const establish = (req: Request, res: Response, userId: string, method: "password" | "github" | "register" = "password") => {
     const previous = cookie(req);
     if (previous) {
       const prevHash = hash(previous);
@@ -294,7 +311,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       store.collaboration.notifyPermissionChange({ sessionHash: prevHash });
     }
     const token = secret();
-    store.db.prepare("INSERT INTO sessions(hash,user_id,expires) VALUES(?,?,?)").run(hash(token), userId, Date.now() + 30 * 86400000);
+    const nowIso = currentTime();
+    store.db.prepare(
+      "INSERT INTO sessions(hash,user_id,expires,created_at,last_seen_at,user_agent) VALUES(?,?,?,?,?,?)",
+    ).run(hash(token), userId, Date.now() + 30 * 86400000, nowIso, nowIso, clientUserAgent(req));
+    tracker.recordLogin(userId, method, req);
     res.cookie("notes_session", token, { httpOnly: true, sameSite: "lax", secure, maxAge: 30 * 86400000, path: "/" });
   };
   const throttle = (req: Request) => {
@@ -332,7 +353,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.post("/api/auth/register", async (req, res) => {
     throttle(req);
     const input = parse(z.object({ handle, displayName: z.string().trim().min(1).max(100), password: z.string().min(10).max(256) }), req.body);
-    if (!registrationOpen && store.one("SELECT id FROM users LIMIT 1")) fail(403, "注册已关闭。");
+    if (!registrationAllowed()) fail(403, "注册已关闭。");
     if (store.one("SELECT id FROM users WHERE handle=?", input.handle)) fail(409, "此用户名已注册。");
     const password = await passwordHash(input.password);
     const userId = id();
@@ -341,14 +362,15 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       const siteRole = store.one("SELECT id FROM users LIMIT 1") ? "user" : "admin";
       store.db.prepare("INSERT INTO users(id,handle,display_name,password,site_role,created_at) VALUES(?,?,?,?,?,?)").run(userId, input.handle, input.displayName, password, siteRole, currentTime());
     });
-    establish(req, res, userId); res.status(201).json({ user: store.userById(userId) });
+    establish(req, res, userId, "register"); res.status(201).json({ user: store.userById(userId) });
   });
   app.post("/api/auth/login", async (req, res) => {
     throttle(req);
     const input = parse(z.object({ handle, password: z.string().min(1).max(256) }), req.body);
     const row = store.one("SELECT * FROM users WHERE handle=?", input.handle);
     if (!row || !await passwordMatches(input.password, String(row.password))) fail(401, "用户名或密码错误。");
-    establish(req, res, String(row.id)); res.json({ user: store.user(row) });
+    if (Number(row.disabled ?? 0) !== 0) fail(403, "此账号已被管理员停用，请联系站点管理员。", "account_disabled");
+    establish(req, res, String(row.id), "password"); res.json({ user: store.user(row) });
   });
   app.post("/api/auth/logout", (req, res) => {
     const embedded = embed.resolve(req);
@@ -366,132 +388,15 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (embedded) clearEmbedCookie(res);
     res.json({ ok: true });
   });
-  const quotaUser = (row: Row) => {
-    const user = store.user(row);
-    const id = String(row.id);
-    const storage = store.quotas.quota(`user:${id}`);
-    const teams = store.quotas.teamCount(id);
-    const teamLimit = store.quotas.teamLimitOf(id);
-    return { ...user, storageBytes: storage.used, storageLimit: storage.limit, storageSource: storage.source, storageOver: storage.over, teamCount: teams, teamLimit: teamLimit.limit, teamLimitSource: teamLimit.source };
-  };
-  const quotaKb = (row: Row) => {
-    const spaceId = String(row.id);
-    const meta = store.knowledgeBases.get(spaceId)!;
-    const storage = store.quotas.quota(`kb:${spaceId}`);
-    const members = Number(store.one("SELECT count(*) AS n FROM members WHERE space_id=?", spaceId)?.n ?? 0);
-    return {
-      spaceId, name: String(row.name), ownerId: String(row.owner_id),
-      ownerName: String(store.one("SELECT display_name FROM users WHERE id=?", String(row.owner_id))?.display_name ?? ""),
-      memberCount: members, archived: meta.archived, createdAt: meta.createdAt,
-      storageBytes: storage.used, storageLimit: storage.limit, storageSource: storage.source, storageOver: storage.over,
-    };
-  };
-  app.get("/api/admin/overview", (req, res) => {
-    admin(req);
-    const today = store.quotas.today();
-    const users = Number(store.one("SELECT count(*) AS n FROM users")?.n ?? 0);
-    // Registration times are ISO strings; the site timezone fixes the boundary.
-    const newToday = store.all("SELECT created_at FROM users WHERE created_at IS NOT NULL")
-      .filter((row) => { try { return new Intl.DateTimeFormat("en-CA", { timeZone: store.quotas.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(String(row.created_at))) === today; } catch { return false; } }).length;
-    const active = Number(store.one("SELECT count(*) AS n FROM knowledge_bases WHERE archived=0")?.n ?? 0);
-    const archived = Number(store.one("SELECT count(*) AS n FROM knowledge_bases WHERE archived=1")?.n ?? 0);
-    const rows = store.quotas.usageRows();
-    const personal = rows.filter((row) => row.kind === "user").reduce((sum, row) => sum + row.used, 0);
-    const teams = rows.filter((row) => row.kind === "kb").reduce((sum, row) => sum + row.used, 0);
-    const disk = store.quotas.diskUsage();
-    const over = rows.filter((row) => row.over > 0).map((row) => ({ ...row, label: store.quotas.describe(`${row.kind}:${row.id}`) }));
-    res.json({ timezone: store.quotas.timezone, users, newToday, teams: { active, archived }, quotaBytes: { personal, teams, total: personal + teams }, disk, over });
-  });
-  app.get("/api/admin/users", (req, res) => { admin(req); res.json(store.all("SELECT * FROM users ORDER BY handle").map((row) => quotaUser(row))); });
-  app.patch("/api/admin/users/:id", (req, res) => {
-    admin(req); const input = parse(z.object({ siteRole: z.enum(["admin", "user"]) }), req.body);
-    const target = store.one("SELECT * FROM users WHERE id=?", text(req.params.id)); if (!target) fail(404, "用户不存在。");
-    store.transaction(() => {
-      const user = store.userById(String(target.id)); if (!user) fail(404, "用户不存在。");
-      if (user.siteRole === "admin" && input.siteRole === "user" && Number(store.one("SELECT count(*) AS count FROM users WHERE site_role='admin'")?.count) <= 1) fail(409, "至少保留一位站点管理员。");
-      store.db.prepare("UPDATE users SET site_role=? WHERE id=?").run(input.siteRole, user.id);
-    });
-    res.json(store.userById(String(target.id)));
-  });
-  const limitInput = z.object({
-    storageLimit: z.union([LIMIT_BYTES, z.null()]).optional(),
-    teamCreationLimit: z.union([TEAM_LIMIT, z.null()]).optional(),
-  }).refine((input) => input.storageLimit !== undefined || input.teamCreationLimit !== undefined, "请提供限额修改。");
-  app.patch("/api/admin/users/:id/limits", (req, res) => {
-    admin(req);
-    const input = parse(limitInput, req.body);
-    const row = store.one("SELECT * FROM users WHERE id=?", text(req.params.id));
-    if (!row) fail(404, "用户不存在。", "not_found");
-    // E6: refuse to overwrite a stale base with the client's blind write.
-    const expected = parse(z.object({
-      storageLimit: z.union([LIMIT_BYTES, z.null()]),
-      teamCreationLimit: z.union([TEAM_LIMIT, z.null()]),
-    }), req.body.base ?? {});
-    if (Number(row.storage_limit ?? -1) !== (expected.storageLimit ?? -1) || Number(row.team_creation_limit ?? -1) !== (expected.teamCreationLimit ?? -1)) {
-      res.status(409).json({ error: "限额已被其他管理员修改。", code: "conflict", current: quotaUser(row) });
-      return;
-    }
-    const storage = input.storageLimit === undefined ? (row.storage_limit == null ? null : Number(row.storage_limit)) : input.storageLimit;
-    const teams = input.teamCreationLimit === undefined ? (row.team_creation_limit == null ? null : Number(row.team_creation_limit)) : input.teamCreationLimit;
-    store.transaction(() => store.quotas.setUserLimits(String(row.id), storage, teams));
-    res.json(quotaUser(store.one("SELECT * FROM users WHERE id=?", String(row.id))!));
-  });
-  app.get("/api/admin/teams", (req, res) => {
-    admin(req);
-    res.json(store.all("SELECT s.* FROM spaces s JOIN knowledge_bases k ON k.space_id=s.id ORDER BY s.name").map(quotaKb));
-  });
-  app.patch("/api/admin/teams/:id/limits", (req, res) => {
-    admin(req);
-    const input = parse(z.object({ storageLimit: z.union([LIMIT_BYTES, z.null()]), base: z.object({ storageLimit: z.union([LIMIT_BYTES, z.null()]) }).optional() }), req.body);
-    const row = store.one("SELECT s.* FROM spaces s JOIN knowledge_bases k ON k.space_id=s.id WHERE s.id=?", text(req.params.id));
-    if (!row) fail(404, "知识库不存在。", "not_found");
-    const current = store.one("SELECT storage_limit FROM knowledge_bases WHERE space_id=?", String(row.id))?.storage_limit;
-    if (input.base && Number(current ?? -1) !== (input.base.storageLimit ?? -1)) {
-      res.status(409).json({ error: "限额已被其他管理员修改。", code: "conflict", current: quotaKb(row) });
-      return;
-    }
-    store.transaction(() => store.quotas.setKbLimit(String(row.id), input.storageLimit));
-    res.json(quotaKb(store.one("SELECT * FROM spaces WHERE id=?", String(row.id))!));
-  });
-  app.get("/api/admin/quota-settings", (req, res) => {
-    admin(req);
-    const defaults = store.quotas.defaults();
-    res.json({ personalStorageBytes: defaults.personalStorageBytes, teamStorageBytes: defaults.teamStorageBytes, teamCreation: defaults.teamCreation });
-  });
-  app.post("/api/admin/quota-settings/preview", (req, res) => {
-    admin(req);
-    const input = parse(z.object({ key: z.enum(["personal", "team", "creation"]), value: z.number().int().min(0).max(1_000_000_000_000_000) }), req.body);
-    if (input.key !== "creation" && input.value <= 0) fail(400, "存储限额必须为正值。", "bad_request");
-    res.json(store.quotas.impact(input.key, input.value));
-  });
-  app.put("/api/admin/quota-settings", (req, res) => {
-    admin(req);
-    const input = parse(z.object({
-      key: z.enum(["personal", "team", "creation"]),
-      value: z.number().int().min(0).max(1_000_000_000_000_000),
-      base: z.object({ personalStorageBytes: z.number(), teamStorageBytes: z.number(), teamCreation: z.number() }).optional(),
-    }), req.body);
-    if (input.key !== "creation" && input.value <= 0) fail(400, "存储限额必须为正值。", "bad_request");
-    if (input.base) {
-      const current = store.quotas.defaults();
-      const stale = current.personalStorageBytes !== input.base.personalStorageBytes
-        || current.teamStorageBytes !== input.base.teamStorageBytes
-        || current.teamCreation !== input.base.teamCreation;
-      if (stale) { res.status(409).json({ error: "默认限额已被其他管理员修改。", code: "conflict", current }); return; }
-    }
-    store.transaction(() => store.quotas.setDefault(input.key, input.value));
-    res.json(store.quotas.defaults());
-  });
-  app.get("/api/admin/about", (req, res) => {
-    admin(req);
-    res.json({
-      name: packageMeta.name,
-      version: appVersion,
-      repository: packageMeta.repository,
-      node: process.versions.node,
-      timezone: store.quotas.timezone,
-      startedAt: startedAt.toISOString(),
-    });
+  attachAdminRoutes(app, {
+    store,
+    admin,
+    tracker,
+    passwordHash,
+    isRegistrationOpen,
+    setRegistrationOpen,
+    getOnlineStats: () => collaborationSocket?.stats() ?? { connections: 0, onlineUsers: 0 },
+    aboutMeta: { name: packageMeta.name, version: appVersion, repository: packageMeta.repository, startedAt },
   });
   // UC-32: one-click update. The runner reports progress through state.json,
   // which update-status reads even while this process is restarting.
@@ -501,10 +406,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   });
   app.post("/api/admin/update-apply", async (req, res, next) => {
     try {
-      admin(req);
+      const who = admin(req);
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
-      res.status(202).json(await applyUpdate(updateConfig, port));
+      const result = await applyUpdate(updateConfig, port);
+      tracker.audit(who, "site.update", "site", "update", "版本更新", result.version ? `更新到 ${result.version}` : "发起在线更新");
+      res.status(202).json(result);
     } catch (error) { next(error); }
   });
   app.get("/api/admin/update-status", (req, res) => {
@@ -519,14 +426,6 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     });
     const teams = { count: store.quotas.teamCount(who.user.id), ...store.quotas.teamLimitOf(who.user.id) };
     res.json({ storage: { used: storage.used, limit: storage.limit, source: storage.source, over: storage.over }, teams, managed });
-  });
-  app.patch("/api/admin/users/:id", (req, res) => {
-    admin(req); const input = parse(z.object({ siteRole: z.enum(["admin", "user"]) }), req.body);
-    store.transaction(() => {
-      const user = store.userById(text(req.params.id)); if (!user) fail(404, "用户不存在。");
-      if (user.siteRole === "admin" && input.siteRole === "user" && Number(store.one("SELECT count(*) AS count FROM users WHERE site_role='admin'")?.count) <= 1) fail(409, "至少保留一位站点管理员。");
-      store.db.prepare("UPDATE users SET site_role=? WHERE id=?").run(input.siteRole, user.id);
-    }); res.json({ ok: true });
   });
   app.get("/api/users", (req, res) => {
     actor(req); const query = text(req.query.query).trim().replace(/^@/, "").toLowerCase();
@@ -1230,7 +1129,13 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentFiles(app, store, actor);
   attachAgentImports(app, store, actor);
   attachPublicApp(app, store);
-  const mcpOAuth = attachMcpOAuth(app, { store, sessionUser, publicUrl, cimdFetcher: options.cimdFetcher });
+  const mcpOAuth = attachMcpOAuth(app, {
+    store,
+    sessionUser,
+    publicUrl,
+    cimdFetcher: options.cimdFetcher,
+    onAgentActivity: (userId) => tracker.touch(userId, "agent"),
+  });
   attachMcp(app, {
     store,
     authenticateMcp: mcpOAuth.authenticateMcp,

@@ -16,6 +16,7 @@ export const githubMessages = {
   identity_in_use: "此 GitHub 身份已绑定其他小黑笔记账号。",
   already_linked: "当前账号已绑定其他 GitHub 身份，请先解除原关联。",
   session_changed: "登录状态已变化，请重新进入目标账号后发起授权。",
+  account_disabled: "此账号已被管理员停用，请联系站点管理员。",
   disabled: "GitHub 登录尚未启用。",
   linked: "GitHub 已绑定。",
 } as const;
