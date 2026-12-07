@@ -1433,6 +1433,14 @@ export function withFilters(view: DatabaseView, items: readonly ViewFilter[]): D
 
 /* ── Rows as a view sees them ──────────────────────────────────────────── */
 
+const naturalTextCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Compare display text naturally: case-insensitive, with numeric runs ordered
+ *  by value so `001-2` sorts before `001-10`. */
+export function compareNaturalText(left: string, right: string): number {
+  return naturalTextCollator.compare(left, right);
+}
+
 /* Each type sorts by what it means, not by the string that holds it: a
  *  Number as a number, a Date by its start day, a Checkbox by checked —
  *  unchecked first, so ascending reads the open items first, as Notion's
@@ -1465,7 +1473,7 @@ function compareValues(property: DatabaseProperty | undefined, left: string, rig
     left = dateRange(left)?.start ?? left;
     right = dateRange(right)?.start ?? right;
   }
-  return left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
+  return compareNaturalText(left, right);
 }
 
 /* ── Rows ──────────────────────────────────────────────────────────────── */
@@ -1684,7 +1692,7 @@ export function viewGroups(rows: readonly NotePage[], view: DatabaseView, proper
   if (property.type === "checkbox") order.push("false", "true");
   else if (optioned) order.push(...propertyOptions(property));
   else if (property.type === "date") order.push(...[...bucket.keys()].filter(isDay).sort());
-  else order.push(...[...bucket.keys()].filter((key) => key !== "").sort((a, b) => a.localeCompare(b)));
+  else order.push(...[...bucket.keys()].filter((key) => key !== "").sort(compareNaturalText));
   // Keys the property's own order does not know — an option since renamed
   // away — keep their rows, just ahead of the no-value group.
   for (const key of bucket.keys()) if (key !== "" && !order.includes(key)) order.push(key);

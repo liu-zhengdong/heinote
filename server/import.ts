@@ -9,6 +9,7 @@ import { indexVault, noteToBlocks, planVault } from "../src/core/obsidian.ts";
 import { indexNotion, notionPageToBlocks, notionTitle } from "../src/core/notion.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
 import type { Block } from "../src/core/types.ts";
+import { compareNaturalText } from "../src/features/database/database-model.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
 import { openZipFile, readZip, type ZipEntryRead } from "./import-zip.ts";
 import { externalScope } from "./mutation.ts";
@@ -1410,7 +1411,7 @@ async function importObsidian(
         if (Array.isArray(value)) { multi = true; for (const item of value) discrete.add(String(item)); }
         else if (value !== null) discrete.add(String(value));
       }
-      if (!multi && discrete.size && discrete.size <= 12) return { type: "select", options: [...discrete].sort() };
+      if (!multi && discrete.size && discrete.size <= 12) return { type: "select", options: [...discrete].sort(compareNaturalText) };
       return { type: "text" };
     };
     const display = (key: string): string => spec.displayNames[key] ?? (key.startsWith("file.") ? fileFieldLabel(key) : key);

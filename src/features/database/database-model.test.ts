@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DatabaseConfig, DatabaseProperty, NotePage } from "../../core/types";
-import { moveProperty, moveRowOrder } from "./database-model";
+import type { DatabaseConfig, DatabaseProperty, DatabaseView, NotePage } from "../../core/types";
+import { compareNaturalText, moveProperty, moveRowOrder, viewGroups, viewRows } from "./database-model";
 
 const prop = (id: string, type: DatabaseProperty["type"]): DatabaseProperty => ({ id, name: id, type });
 
@@ -143,5 +143,42 @@ describe("moveRowOrder", () => {
     const moved = moveRowOrder(thin, "a", null, "after", NOW);
     expect(moved!.rewrite).toBeUndefined();
     expect(moved!.row_order).toBe(NOW);
+  });
+});
+
+const itemRow = (id: string, title: string, properties: Record<string, string> = {}): NotePage =>
+  ({ id, title, properties }) as unknown as NotePage;
+
+describe("natural text ordering", () => {
+  it("orders multi-segment codes numerically in text columns and keeps empties last", () => {
+    const code = prop("code", "text");
+    const rows = [
+      itemRow("r10", "第十条", { code: "001-10" }),
+      itemRow("empty", "空编号", {}),
+      itemRow("r2", "第二条", { code: "001-2" }),
+      itemRow("r20", "第二十条", { code: "001-20" }),
+      itemRow("r1", "第一条", { code: "001-1" }),
+      itemRow("r201", "二号首条", { code: "002-1" }),
+    ];
+    const asc: DatabaseView = { id: "v", name: "Table", kind: "table", sorts: [{ property_id: "code", direction: "asc" }] };
+    const desc: DatabaseView = { id: "v", name: "Table", kind: "table", sorts: [{ property_id: "code", direction: "desc" }] };
+
+    expect(viewRows(rows, asc, [code], "").map((item) => item.id)).toEqual(["r1", "r2", "r10", "r20", "r201", "empty"]);
+    expect(viewRows(rows, desc, [code], "").map((item) => item.id)).toEqual(["r201", "r20", "r10", "r2", "r1", "empty"]);
+    expect(compareNaturalText("001-2", "001-10")).toBeLessThan(0);
+    expect(compareNaturalText("001-2", "001-02")).toBe(0);
+  });
+
+  it("orders text-derived group headers naturally", () => {
+    const owner = prop("owner", "person");
+    const rows = [
+      itemRow("a", "A", { owner: "Team 10" }),
+      itemRow("b", "B", { owner: "Team 2" }),
+      itemRow("c", "C", { owner: "Team 1" }),
+      itemRow("d", "D", {}),
+    ];
+    const view: DatabaseView = { id: "v", name: "Table", kind: "table", group_by: "owner" };
+
+    expect(viewGroups(rows, view, [owner]).map((group) => group.key)).toEqual(["Team 1", "Team 2", "Team 10", ""]);
   });
 });
