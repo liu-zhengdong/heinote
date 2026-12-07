@@ -18,7 +18,7 @@ import {
 import { join } from "node:path";
 import { pipeline, type Readable } from "node:stream";
 import { z } from "zod";
-import { downloadFileName, validStoredFilePath } from "../src/core/files.ts";
+import { downloadFileName, fileCategory, validStoredFilePath, type FileCategory } from "../src/core/files.ts";
 import type { StoredFile } from "../src/core/types.ts";
 import {
   FileTooLargeError,
@@ -569,4 +569,261 @@ export function cloneStoredFile(store: Store, who: Actor, rawInput: unknown): { 
     if (result === "conflict") fail(409, "目标附件路径已存在不同内容。", "conflict");
   });
   return { ok: true, scope: externalScope(toScope), path: targetPath };
+}
+
+/* ── Space attachment inventory & page reference reverse-lookup (M3) ──────── */
+
+const listFilesQuerySchema = z.object({
+  sort: z.enum(["size_desc", "created_desc"]).optional().default("size_desc"),
+  category: z.enum(["all", "image", "pdf", "document", "media", "archive", "other"]).optional().default("all"),
+  q: z.string().max(200).optional().default(""),
+  offset: z.coerce.number().int().min(0).optional().default(0),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+});
+
+export interface ScopeFilePageRef {
+  id: string;
+  title: string;
+  archived: boolean;
+}
+
+export interface ScopeFileItemDto {
+  path: string;
+  name: string;
+  type: string;
+  category: FileCategory;
+  size: number;
+  createdAt: string | null;
+  pages: ScopeFilePageRef[];
+  inChat: boolean;
+  onlyInHistory: boolean;
+}
+
+export interface ScopeFileListDto {
+  scope: string;
+  totalCount: number;
+  filteredCount: number;
+  totalBytes: number;
+  items: ScopeFileItemDto[];
+  hasMore: boolean;
+  nextOffset: number | null;
+}
+
+const FILE_PATH_RE = /"path":"((?:\\.|[^"\\])*)"/g;
+
+function extractMentionedFileRefs(
+  raw: unknown,
+  onRef: (path: string, name?: string) => void,
+): void {
+  if (!raw || typeof raw !== "object") return;
+  if (Array.isArray(raw)) {
+    for (const item of raw) extractMentionedFileRefs(item, onRef);
+    return;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.path === "string" && (obj.path.startsWith("files/") || obj.path.startsWith("chat/"))) {
+    onRef(obj.path, typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : undefined);
+  }
+  for (const value of Object.values(obj)) {
+    if (value && typeof value === "object") extractMentionedFileRefs(value, onRef);
+  }
+}
+
+function pageTitleFromValue(value: Record<string, unknown>): string {
+  if (typeof value.title === "string" && value.title.trim()) return value.title.trim();
+  const runs = value.title_content;
+  if (Array.isArray(runs)) {
+    const joined = runs
+      .map((run) => (run && typeof run === "object" && typeof (run as { text?: unknown }).text === "string" ? (run as { text: string }).text : ""))
+      .join("")
+      .trim();
+    if (joined) return joined;
+  }
+  return "未命名页面";
+}
+
+function matchesCategoryFilter(category: FileCategory, filter: z.infer<typeof listFilesQuerySchema>["category"]): boolean {
+  if (filter === "all") return true;
+  if (filter === "image") return category === "image";
+  if (filter === "pdf") return category === "pdf";
+  if (filter === "document") return category === "pdf" || category === "document" || category === "spreadsheet" || category === "text" || category === "code";
+  if (filter === "media") return category === "video" || category === "audio";
+  if (filter === "archive") return category === "archive";
+  return category === "other";
+}
+
+export function listScopeFiles(
+  store: Store,
+  who: Actor,
+  requestedScope: string,
+  rawQuery: unknown = {},
+): ScopeFileListDto {
+  const scope = store.scope(who, requestedScope, false);
+  const query = listFilesQuerySchema.parse(rawQuery);
+  const rows = store.all(
+    "SELECT path, type, size, hash, created_at FROM files WHERE scope=?",
+    scope,
+  ).map((row) => ({
+    path: String(row.path),
+    type: String(row.type),
+    size: Number(row.size),
+    hash: String(row.hash),
+    createdAt: row.created_at == null ? null : String(row.created_at),
+  })).filter((row) => !row.path.endsWith(".page"));
+
+  // Deduplicated storage bytes by content hash (matches server/quotas.ts).
+  const hashBytes = new Map<string, number>();
+  for (const row of rows) {
+    if (!hashBytes.has(row.hash)) hashBytes.set(row.hash, row.size);
+  }
+  let totalBytes = 0;
+  for (const size of hashBytes.values()) totalBytes += size;
+
+  const knownPaths = new Set(rows.map((row) => row.path));
+  const displayNames = new Map<string, string>();
+  const pageRefs = new Map<string, Map<string, ScopeFilePageRef>>();
+  const chatRefs = new Set<string>();
+  const historyRefs = new Set<string>();
+
+  const recordName = (path: string, name?: string) => {
+    if (name && !displayNames.has(path)) displayNames.set(path, name);
+  };
+  const recordPageRef = (path: string, page: ScopeFilePageRef) => {
+    let map = pageRefs.get(path);
+    if (!map) { map = new Map(); pageRefs.set(path, map); }
+    map.set(page.id, page);
+  };
+
+  if (rows.length) {
+    // 1. Scan active pages in this scope.
+    const pageMeta = new Map<string, ScopeFilePageRef>();
+    for (const row of store.all("SELECT id, value FROM records WHERE scope=? AND collection='pages'", scope)) {
+      const pageId = String(row.id);
+      try {
+        const parsed = JSON.parse(String(row.value)) as Record<string, unknown>;
+        const info: ScopeFilePageRef = {
+          id: pageId,
+          title: pageTitleFromValue(parsed),
+          archived: Boolean(parsed.archived),
+        };
+        pageMeta.set(pageId, info);
+        extractMentionedFileRefs(parsed, (path, name) => {
+          if (!knownPaths.has(path)) return;
+          recordName(path, name);
+          recordPageRef(path, info);
+        });
+      } catch { /* ignore corrupt JSON */ }
+    }
+
+    // 2. Scan active blocks in this scope.
+    for (const row of store.all("SELECT value FROM records WHERE scope=? AND collection='blocks'", scope)) {
+      const text = String(row.value);
+      if (!text.includes("files/") && !text.includes("chat/")) continue;
+      try {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        const pageId = typeof parsed.page === "string" ? parsed.page : "";
+        const info = pageMeta.get(pageId);
+        extractMentionedFileRefs(parsed, (path, name) => {
+          if (!knownPaths.has(path)) return;
+          recordName(path, name);
+          if (info) recordPageRef(path, info);
+        });
+      } catch { /* ignore */ }
+    }
+
+    // 3. Scan page chat messages in this scope.
+    const hasChat = Boolean(store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_messages'"));
+    if (hasChat) {
+      for (const row of store.all("SELECT page_id, attachments_json FROM page_messages WHERE scope=? AND attachments_json != '[]'", scope)) {
+        const pageId = String(row.page_id);
+        const info = pageMeta.get(pageId);
+        try {
+          const attachments = JSON.parse(String(row.attachments_json)) as unknown;
+          extractMentionedFileRefs(attachments, (path, name) => {
+            if (!knownPaths.has(path)) return;
+            recordName(path, name);
+            chatRefs.add(path);
+            if (info) recordPageRef(path, info);
+          });
+        } catch { /* ignore */ }
+      }
+    }
+
+    // 4. Scan historical version snapshots (reassembling multi-part payloads so
+    //    escaped JSON inside `payload` and part boundaries are decoded cleanly).
+    const versionGroups = new Map<string, Array<{ part: number; payload: string }>>();
+    for (const row of store.all("SELECT value FROM records WHERE scope=? AND collection='versions'", scope)) {
+      const raw = String(row.value);
+      try {
+        const parsed = JSON.parse(raw) as { page?: string; version?: string; generation?: string; part?: number; payload?: string };
+        if (typeof parsed.payload !== "string") continue;
+        const key = `${parsed.page ?? ""}\0${parsed.version ?? ""}\0${parsed.generation ?? ""}`;
+        const list = versionGroups.get(key);
+        if (list) list.push({ part: Number(parsed.part ?? 0), payload: parsed.payload });
+        else versionGroups.set(key, [{ part: Number(parsed.part ?? 0), payload: parsed.payload }]);
+      } catch {
+        // Ignore malformed legacy version record.
+      }
+    }
+    for (const parts of versionGroups.values()) {
+      parts.sort((a, b) => a.part - b.part);
+      const joined = parts.map((entry) => entry.payload).join("");
+      if (!joined.includes("files/") && !joined.includes("chat/")) continue;
+      FILE_PATH_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = FILE_PATH_RE.exec(joined)) !== null) {
+        let candidate = match[1];
+        if (candidate.includes("\\")) {
+          try { candidate = JSON.parse(`"${candidate}"`) as string; } catch { /* keep raw */ }
+        }
+        if (knownPaths.has(candidate)) historyRefs.add(candidate);
+      }
+    }
+  }
+
+  const needle = query.q.trim().toLowerCase();
+  const mapped: ScopeFileItemDto[] = rows.map((row) => {
+    const name = displayNames.get(row.path) ?? row.path.split("/").at(-1) ?? "file";
+    const category = fileCategory({ name, path: row.path, type: row.type });
+    const pages = [...(pageRefs.get(row.path)?.values() ?? [])];
+    const inChat = chatRefs.has(row.path);
+    const onlyInHistory = pages.length === 0 && !inChat && historyRefs.has(row.path);
+    return {
+      path: row.path,
+      name,
+      type: row.type,
+      category,
+      size: row.size,
+      createdAt: row.createdAt,
+      pages,
+      inChat,
+      onlyInHistory,
+    };
+  });
+
+  const filtered = mapped.filter((item) => {
+    if (!matchesCategoryFilter(item.category, query.category)) return false;
+    if (needle && !item.name.toLowerCase().includes(needle) && !item.path.toLowerCase().includes(needle)) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (query.sort === "created_desc") {
+      return (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || b.size - a.size || a.path.localeCompare(b.path);
+    }
+    return b.size - a.size || (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.path.localeCompare(b.path);
+  });
+
+  const pageSlice = filtered.slice(query.offset, query.offset + query.limit);
+  const hasMore = query.offset + pageSlice.length < filtered.length;
+
+  return {
+    scope: externalScope(scope),
+    totalCount: mapped.length,
+    filteredCount: filtered.length,
+    totalBytes,
+    items: pageSlice,
+    hasMore,
+    nextOffset: hasMore ? query.offset + pageSlice.length : null,
+  };
 }

@@ -13,6 +13,7 @@ import { PreferenceSettings } from "./PreferenceSettings";
 import { Invitations } from "./Invitations";
 import { AgentTokens } from "./AgentTokens";
 import { DataExport } from "./DataExport";
+import { SpaceAttachmentsPanel } from "./SpaceAttachmentsPanel";
 import { GithubLoginMethods } from "./GithubLoginMethods";
 import "./settings.css";
 
@@ -33,8 +34,11 @@ const sections = [
     fields: [{ name: "邀请 空间 接受 拒绝", target: "invitations" }] },
   { id: "tokens", label: "Agent 令牌", title: "Agent 令牌", group: "功能", description: "管理 Agent 调用小黑笔记 API 的访问凭据。", icon: KeyRound,
     fields: [{ name: "令牌 token API 权限 名称 接入", target: "tokens" }] },
-  { id: "data", label: "数据", title: "数据", group: "功能", description: "把你的笔记打包带走。", icon: Archive,
-    fields: [{ name: "导出 备份 zip Markdown 数据 下载 export backup 导入 Obsidian Notion 迁移 import", target: "export-download" }] },
+  { id: "data", label: "数据", title: "数据", group: "功能", description: "导入导出笔记，并查看各空间附件占用。", icon: Archive,
+    fields: [
+      { name: "导出 备份 zip Markdown 数据 下载 export backup 导入 Obsidian Notion 迁移 import", target: "export-download" },
+      { name: "附件 文件 空间 占用 大文件 存储 配额 attachments files storage", target: "attachments" },
+    ] },
   { id: "users", label: "后台管理", title: "后台管理", group: "站点管理", description: "管理站点用户、团队知识库与存储限额。", icon: ShieldCheck,
     fields: [{ name: "管理员 用户 角色 站点 限额 存储 后台 admin", target: "users" }] },
 ] satisfies { id: SectionId; label: string; title: string; group: string; description: string; icon: typeof Inbox | null; fields: { name: string; target: string }[] }[];
@@ -43,7 +47,11 @@ const exitsSettings = (action: Action) => action.type === "close" || action.type
 export function AccountSettings({ onClose, notice }: { onClose(): void; notice: GithubResult | null }) {
   const { user, logout, refresh } = useSession();
   const { openAdmin } = useUi();
-  const { document: workspaceDocument, selectPage } = useWorkspace();
+  const { document: workspaceDocument, spaces, selectPage } = useWorkspace();
+  const attachmentSpaces = [
+    { id: "personal", label: "个人空间" },
+    ...Object.values(spaces).map((space) => ({ id: space.spaceId, label: space.name || "共享空间" })),
+  ];
   const [section, setSection] = useState<SectionId>("profile");
   const [visited, setVisited] = useState<SectionId[]>(["profile"]);
   const [busy, setBusy] = useState(false);
@@ -228,7 +236,19 @@ export function AccountSettings({ onClose, notice }: { onClose(): void; notice: 
                 </> : key === "preferences" ? <PreferenceSettings onBusyChange={setBusy} />
                   : key === "invitations" ? <div data-setting="invitations" tabIndex={-1}><Invitations active={active} onBusyChange={setBusy} /></div>
                   : key === "tokens" ? <div data-setting="tokens" tabIndex={-1}><AgentTokens active={active} onBusyChange={setBusy} secret={secret} onSecretChange={setSecret} onOpenPage={(id) => { selectPage(id); perform({ type: "close" }); }} /></div>
-                  : key === "data" ? <div data-setting="data" tabIndex={-1}><DataExport onBusyChange={setBusy} onOpenPage={(id) => { selectPage(id); perform({ type: "close" }); }} /></div>
+                  : key === "data" ? (
+                    <div data-setting="data" tabIndex={-1}>
+                      <DataExport onBusyChange={setBusy} onOpenPage={(id) => { selectPage(id); perform({ type: "close" }); }} />
+                      <section className="settings-group" aria-label="空间附件" tabIndex={-1} data-setting="attachments">
+                        <h2>空间附件</h2>
+                        <SpaceAttachmentsPanel
+                          scope="personal"
+                          spaces={attachmentSpaces}
+                          onOpenPage={(pageId) => { selectPage(pageId); perform({ type: "close" }); }}
+                        />
+                      </section>
+                    </div>
+                  )
                   : <div data-setting="users" tabIndex={-1} className="account-admin-link">
                     <p className="account-muted">在独立页面中查看站点概览、管理用户与团队知识库、调整存储限额。</p>
                     <button type="button" className="btn btn--primary" onClick={() => { onClose(); openAdmin(); }}>打开后台管理</button>

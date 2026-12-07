@@ -47,6 +47,7 @@ Authorization: Bearer notes_...
 | --- | --- | --- |
 | PUT | `/files/:scope?path=&name=` | 流式直传附件字节（默认单文件上限 500 MB），返回 `StoredFile` |
 | GET | `/files/:scope?path=&download=&name=` | 流式读取或下载附件（支持 `Range` 206、ETag 304 与 `?download=1` 强制下载） |
+| GET | `/files/:scope/list?sort=&category=&q=&offset=&limit=` | 列出指定空间附件清单、去重占用字节数与引用页面反查结果 |
 | POST | `/files/uploads` | 创建大文件分片上传会话（`{ scope, size, path?, name?, type?, partSize? }`） |
 | GET | `/files/uploads/:id` | 查询分片上传会话状态与已接收分片序号（用于断点续传） |
 | PUT | `/files/uploads/:id/parts/:index` | 流式上传指定分片原始字节（`0`-based，默认每片 8 MB） |

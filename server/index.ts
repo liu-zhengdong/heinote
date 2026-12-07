@@ -17,6 +17,7 @@ import {
   completeFileUploadSession,
   createFileUploadSession,
   getFileUploadSession,
+  listScopeFiles,
   serveStoredFile,
   streamDirectFileUpload,
   uploadFilePart,
@@ -776,6 +777,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.post("/api/files/clone", fileJson, (req, res) => {
     const who = actor(req);
     res.json(cloneStoredFile(store, who, req.body ?? {}));
+  });
+  app.get("/api/files/:scope/list", (req, res) => {
+    const who = actor(req);
+    res.json(listScopeFiles(store, who, text(req.params.scope), req.query));
   });
   app.put("/api/files/:scope", async (req, res) => {
     const { who, scope, path } = fileInput(req, true);

@@ -9,6 +9,7 @@ import { uuid } from "../../core/ids";
 import { ApiError, request } from "../../platform/http";
 import { useKnowledgeBaseModal } from "./KnowledgeBaseDialog";
 import { formatBytes } from "../admin/types";
+import { SpaceAttachmentsPanel } from "../account/SpaceAttachmentsPanel";
 import "./knowledge-base.css";
 
 type Change =
@@ -17,7 +18,7 @@ type Change =
   | { kind: "transfer"; requestId: string; revision: number; userId: string };
 
 export function KnowledgeBaseSettings({ space, onClose }: { space: SpaceSummary; onClose(): void }) {
-  const { platform, spaces, rosters, knowledgeBases, refreshSpaces } = useWorkspace();
+  const { platform, spaces, rosters, knowledgeBases, refreshSpaces, selectPage } = useWorkspace();
   const current = spaces[space.spaceId] ?? space;
   const metadata = current.knowledgeBase;
   const owner = current.role === "owner";
@@ -165,6 +166,14 @@ export function KnowledgeBaseSettings({ space, onClose }: { space: SpaceSummary;
           </label>
           {editable ? <div className="knowledge-base-actions"><button type="submit" className="btn btn--primary" disabled={locked || conflict || !name.trim()}>{pending ? "正在保存…" : "保存"}</button></div> : null}
         </form>
+
+        <section className="knowledge-base-management" aria-label="知识库附件">
+          <h2>知识库附件</h2>
+          <SpaceAttachmentsPanel
+            scope={space.spaceId}
+            onOpenPage={(pageId) => { selectPage(pageId); onClose(); }}
+          />
+        </section>
 
         {owner ? <section className="knowledge-base-management" aria-label="归档管理">
           <h2>{metadata?.archived ? "恢复知识库" : "归档知识库"}</h2>

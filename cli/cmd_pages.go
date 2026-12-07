@@ -710,26 +710,70 @@ func cmdDownload(c *Client, rawArgs []string) {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("User-Agent", "heinote-cli/"+Version)
 
-	httpClient := &http.Client{Timeout: 120 * time.Second}
+	httpClient := &http.Client{Timeout: 600 * time.Second}
 	res, err := httpClient.Do(req)
 	if err != nil {
 		die(fmt.Sprintf("无法连接 %s: %v", c.URL, err), 2)
 	}
 	defer res.Body.Close()
 	c.observeServerVersion(res.Header)
-	data, _ := io.ReadAll(res.Body)
 	logStatus("# GET /api/v1/files/%s -> %d", scope, res.StatusCode)
 	if res.StatusCode != 200 {
+		data, _ := io.ReadAll(res.Body)
 		emit(res.StatusCode, decodePayload(data))
 		return
 	}
 	if outPath := a.str("out"); outPath != "" {
 		target := expandHome(outPath)
-		if err := os.WriteFile(target, data, 0o644); err != nil {
-			die(fmt.Sprintf("写入文件失败: %v", err), 2)
+		f, err := os.Create(target)
+		if err != nil {
+			die(fmt.Sprintf("创建文件失败: %v", err), 2)
 		}
-		emit(200, map[string]any{"saved": target, "bytes": len(data)})
+		written, copyErr := io.Copy(f, res.Body)
+		closeErr := f.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(target)
+			die(fmt.Sprintf("写入文件失败: %v", copyErr), 2)
+		}
+		emit(200, map[string]any{"saved": target, "bytes": written})
 		return
 	}
-	_, _ = os.Stdout.Write(data)
+	_, _ = io.Copy(os.Stdout, res.Body)
+}
+
+func cmdFiles(c *Client, rawArgs []string) {
+	a, err := parseFlags(rawArgs, []flagSpec{
+		{name: "scope"},
+		{name: "sort"},
+		{name: "category"},
+		{name: "q"},
+		{name: "limit"},
+		{name: "offset"},
+	})
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	scope := a.strDefault("scope", "personal")
+	q := url.Values{}
+	if v := a.str("sort"); v != "" {
+		q.Set("sort", v)
+	}
+	if v := a.str("category"); v != "" {
+		q.Set("category", v)
+	}
+	if v := a.str("q"); v != "" {
+		q.Set("q", v)
+	}
+	if v, ok := a.intOpt("limit"); ok {
+		q.Set("limit", strconv.Itoa(v))
+	}
+	if v, ok := a.intOpt("offset"); ok {
+		q.Set("offset", strconv.Itoa(v))
+	}
+	path := fmt.Sprintf("/api/v1/files/%s/list", url.PathEscape(scope))
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	st, payload := c.request("GET", path, nil)
+	emit(st, payload)
 }
