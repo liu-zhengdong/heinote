@@ -1050,7 +1050,7 @@ function TodoRow({
     return Object.values(todo.blockTree.by_id).some((block) => {
       if (block.kind === "file") return block.content.some((r) => Boolean(r.text.trim()));
       if (block.kind === "divider" || block.kind === "table" || block.kind === "embed") return true;
-      return block.content.some((r) => (r.mention && r.mention.kind !== "image") || (!r.mention && Boolean(r.text.trim())));
+      return block.content.some((r) => (r.mention && r.mention.kind !== "image" && r.mention.kind !== "file") || (!r.mention && Boolean(r.text.trim())));
     });
   }, [hasDetailText, todo.attachments.length, todo.blockTree.by_id]);
 

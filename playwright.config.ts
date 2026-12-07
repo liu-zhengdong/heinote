@@ -43,6 +43,7 @@ const FUNCTIONAL_SPECS = [
   "public-join-browser.test.ts",
   "item80-page-chat-browser.test.ts",
   "item81-agent-webhooks-browser.test.ts",
+  "item83-files-browser.test.ts",
   "page-find-browser.test.ts",
   "context-menus-browser.test.ts",
   "outline-browser.test.ts",

@@ -13,15 +13,17 @@ import type { UploadState } from "./MediaBlocks";
    screen while it is drawn, and lets go once it is gone. */
 
 type Picture = Extract<Mention, { kind: "image" }>;
+type InlineFile = Extract<Mention, { kind: "file" }>;
 
 const TOKEN = '.mention[data-mention="image"]';
+const FILE_TOKEN = '.mention[data-mention="file"]';
 /** A page mention whose icon is a picture — its file is an attribute, its
  *  bytes painted into the mention's mark as a picture's are into its box. */
 const ICON_TOKEN = '.mention[data-mention="page"][data-icon-file]';
-/** What a press carries: a picture, or a link to a page — a sub-page's own
- *  line is nothing but one, and its mark at the start of the line carries
- *  it too. */
-const CARRIED = '.mention:is([data-mention="image"], [data-mention="page"])';
+/** What a press carries: a picture, an inline file, or a link to a page — a
+ *  sub-page's own line is nothing but one, and its mark at the start of the
+ *  line carries it too. */
+const CARRIED = '.mention:is([data-mention="image"], [data-mention="file"], [data-mention="page"])';
 const LINE_MARK = ".is-link-line .block__page-toggle";
 /** How near its left or right edge a press on a picture sizes it: the room
  *  its side bar stands in. */
@@ -46,6 +48,11 @@ function pictureOf(token: HTMLElement): Picture | null {
   return mention?.kind === "image" ? mention : null;
 }
 
+function fileMentionOf(token: HTMLElement): InlineFile | null {
+  const mention = mentionFromAttributes((name) => token.getAttribute(`data-${name}`) ?? undefined);
+  return mention?.kind === "file" ? mention : null;
+}
+
 /** The side of a picture a point is on — where its bars stand, the handles
  *  that size it, as Notion's and a card's do — or null. A picture too narrow
  *  to keep a middle to carry it by between its two has none. */
@@ -57,30 +64,34 @@ function edgeAt(token: HTMLElement, x: number): "left" | "right" | null {
   return null;
 }
 
-export function usePictures({ root, readOnly, uploads, show, resize, resetWidth, move, hover }: {
+export function usePictures({ root, readOnly, uploads, progress, show, resize, resetWidth, move, hover, hoverFile }: {
   root: RefObject<HTMLElement | null>;
   readOnly: boolean;
-  /** Pictures on their way up, by their file's path. */
+  /** Pictures and inline files on their way up, by their file's path. */
   uploads: Readonly<Record<string, UploadState>>;
+  /** Live percentage progress (0..100) by file path. */
+  progress?: Readonly<Record<string, number>>;
   show(file: StoredFile): ShownFile;
   /** A picture let go at a new width: the editor writes it. */
   resize(token: HTMLElement, picture: Picture, width: number): void;
   /** Double-clicking a resize edge bar clears the custom width back to original. */
   resetWidth?(token: HTMLElement, picture: Picture): void;
-  /** A picture, or a link, carried to where it lands: the editor moves it. */
+  /** A picture, inline file, or link carried to where it lands: the editor moves it. */
   move(token: HTMLElement, mention: Mention, to: Spot): void;
   /** The picture the pointer is on, or null once it has left it: the
    *  editor shows its tools. */
   hover(token: HTMLElement | null): void;
+  /** The inline file token the pointer is on, or null once it has left it. */
+  hoverFile?(token: HTMLElement | null): void;
 }) {
-  const context = useRef({ show, resize, resetWidth, move, hover, readOnly, uploads });
+  const context = useRef({ show, resize, resetWidth, move, hover, hoverFile, readOnly, uploads, progress });
   const repaint = useRef<() => void>(() => {});
   useEffect(() => {
-    context.current = { show, resize, resetWidth, move, hover, readOnly, uploads };
+    context.current = { show, resize, resetWidth, move, hover, hoverFile, readOnly, uploads, progress };
   });
-  // An upload's state is drawn on its picture: faded on its way, marked
-  // when it failed (a click tries it again).
-  useEffect(() => repaint.current(), [uploads]);
+  // An upload's state or progress is drawn on its token: faded on its way,
+  // marked when it failed (a click tries it again).
+  useEffect(() => repaint.current(), [uploads, progress]);
 
   /* Paints every picture drawn under `root` — whenever the words are drawn
      again, which replaces the tokens — and lets go of the ones gone. */
@@ -113,6 +124,21 @@ export function usePictures({ root, readOnly, uploads, show, resize, resetWidth,
         view.ready
           .then((url) => { token.style.backgroundImage = `url("${url}")`; })
           .catch(() => { token.dataset.state = "missing"; });
+      }
+      for (const token of element.querySelectorAll<HTMLElement>(FILE_TOKEN)) {
+        if (token.closest(".blocks") !== element) continue;
+        const editable = token.closest(".block__editable");
+        const words = editable?.textContent?.replaceAll(MENTION_CHAR, "").trim();
+        const siblingCount = editable?.querySelectorAll(".mention[data-mention]").length ?? 1;
+        if (!words && siblingCount === 1) token.dataset.alone = "";
+        else delete token.dataset.alone;
+        const path = fileMentionOf(token)?.file.path ?? "";
+        const upload = context.current.uploads[path];
+        if (upload) token.dataset.upload = upload;
+        else if (token.dataset.upload) delete token.dataset.upload;
+        const pct = context.current.progress?.[path];
+        if (upload === "uploading" && typeof pct === "number") token.dataset.progress = `${pct}%`;
+        else if (token.dataset.progress) delete token.dataset.progress;
       }
       /* A page mention marked by a picture icon: the mark wears its file's
          bytes the same way, and lets them go once the icon is drawn another
@@ -160,15 +186,30 @@ export function usePictures({ root, readOnly, uploads, show, resize, resetWidth,
     const element = root.current;
     if (!element) return;
     const over = (event: PointerEvent) => {
-      const token = (event.target as Element | null)?.closest<HTMLElement>(TOKEN);
-      if (token && token.closest(".blocks") === element) context.current.hover(token);
+      const target = event.target as Element | null;
+      const pic = target?.closest<HTMLElement>(TOKEN);
+      if (pic && pic.closest(".blocks") === element) {
+        context.current.hover(pic);
+        return;
+      }
+      const fileTok = target?.closest<HTMLElement>(FILE_TOKEN);
+      if (fileTok && fileTok.closest(".blocks") === element) {
+        context.current.hoverFile?.(fileTok);
+      }
     };
     const out = (event: PointerEvent) => {
-      const from = (event.target as Element | null)?.closest<HTMLElement>(TOKEN);
-      const to = (event.relatedTarget as Element | null)?.closest?.(TOKEN);
-      if (from && !to) {
+      const target = event.target as Element | null;
+      const related = event.relatedTarget as Element | null;
+      const fromPic = target?.closest<HTMLElement>(TOKEN);
+      const toPic = related?.closest?.(TOKEN);
+      if (fromPic && !toPic) {
         context.current.hover(null);
-        if (!from.classList.contains("is-resizing")) sizing(from, null);
+        if (!fromPic.classList.contains("is-resizing")) sizing(fromPic, null);
+      }
+      const fromFile = target?.closest<HTMLElement>(FILE_TOKEN);
+      const toFile = related?.closest?.(FILE_TOKEN);
+      if (fromFile && !toFile) {
+        context.current.hoverFile?.(null);
       }
     };
     /* The bar under the pointer answers it — and says which: the picture

@@ -110,7 +110,7 @@ function attachmentsFromTree(tree: BlockTree): StoredFile[] {
       files.push(block.file);
     }
     for (const run of block.content) {
-      if (run.mention?.kind === "image" && !seen.has(run.mention.file.path)) {
+      if ((run.mention?.kind === "image" || run.mention?.kind === "file") && !seen.has(run.mention.file.path)) {
         seen.add(run.mention.file.path);
         files.push(run.mention.file);
       }
@@ -440,8 +440,8 @@ function validateMemoBlockTree(
       ? checkedStoredFile(store, who, scope, block.file, false)
       : block.file;
     const content = block.content.map((run) => {
-      if (run.mention?.kind !== "image") return run;
-      const verified = checkedStoredFile(store, who, scope, run.mention.file, true);
+      if (run.mention?.kind !== "image" && run.mention?.kind !== "file") return run;
+      const verified = checkedStoredFile(store, who, scope, run.mention.file, run.mention.kind === "image");
       return { ...run, mention: { ...run.mention, file: verified } };
     });
     nextById[blockId] = {

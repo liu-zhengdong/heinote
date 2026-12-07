@@ -34,7 +34,7 @@ describe("mediaLanding", () => {
     expect(mediaLanding(emptyFile, "file")).toEqual({ kind: "line", blockId: "b3", edge: "fill" });
   });
 
-  it("places images inline inside non-empty text blocks and files on a line after", () => {
+  it("places both images and files inline inside non-empty text blocks", () => {
     const line = createBlock("b1", "text", { content: [{ text: "hello world" }] });
 
     expect(mediaLanding(line, "image", line.content, { start: 6, end: 6 })).toEqual({
@@ -44,7 +44,10 @@ describe("mediaLanding", () => {
       kind: "words", blockId: "b1", start: 11, end: 11,
     });
     expect(mediaLanding(line, "file", line.content, { start: 6, end: 6 })).toEqual({
-      kind: "line", blockId: "b1", edge: "after",
+      kind: "words", blockId: "b1", start: 6, end: 6,
+    });
+    expect(mediaLanding(line, "file", line.content)).toEqual({
+      kind: "words", blockId: "b1", start: 11, end: 11,
     });
   });
 

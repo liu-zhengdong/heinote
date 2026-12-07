@@ -4,7 +4,7 @@ import { normalizeStoredFile } from "../../core/files";
 import { inlinePlainText, insertToken, mentionAt, MENTION_CHAR, updateMentionAt } from "../../core/inline-content";
 import { updateBlockContent } from "./editor-commands";
 import { createId } from "../../core/ids";
-import type { Block, BlockKind, BlockMutation, InlineContent, StoredFile } from "../../core/types";
+import type { Block, BlockMutation, InlineContent, StoredFile } from "../../core/types";
 import { blockDefinition } from "./block-registry";
 import { composeTree } from "./composite";
 import { homeFile, isImageType, refuseFiles, stageFile, type StagedFile } from "./file-store";
@@ -20,15 +20,17 @@ export type MediaInsertKind = "image" | "file";
 export type Landing =
   | { kind: "words"; blockId: string; start: number; end: number }
   | { kind: "line"; blockId: string; edge: "before" | "after" | "fill"; inside?: boolean }
-  | { kind: "replace-picture"; blockId: string; offset: number };
+  | { kind: "replace-picture"; blockId: string; offset: number }
+  | { kind: "replace-file"; blockId: string; offset: number };
 
 /** Where newly picked images or files land relative to `block`:
  *  - an empty text/list/heading/quote/callout/file block is filled in place;
- *  - images picked inside a non-empty editable line go inline at the caret;
- *  - files (or images from a code/file/non-editable block) go on a new line after. */
+ *  - images and files picked inside a non-empty editable line go inline at the
+ *    caret so multiple files and text sit side by side;
+ *  - code/file/non-editable blocks place them on a new line after. */
 export function mediaLanding(
   block: Block,
-  kind: MediaInsertKind,
+  _kind: MediaInsertKind,
   content: InlineContent = block.content,
   range?: { start: number; end: number } | null,
 ): Landing {
@@ -36,7 +38,7 @@ export function mediaLanding(
   const editable = blockDefinition(block.kind).editable;
   const canFill = !text && (block.kind === "file" ? !block.file : block.kind !== "code" && editable);
   if (canFill) return { kind: "line", blockId: block.id, edge: "fill" };
-  if (kind === "image" && block.kind !== "code" && block.kind !== "file" && editable) {
+  if (block.kind !== "code" && block.kind !== "file" && editable) {
     const length = text.length;
     const start = range ? Math.min(Math.max(0, range.start), length) : length;
     const end = range ? Math.min(Math.max(start, range.end), length) : start;
@@ -55,9 +57,12 @@ export function useMedia(editor: Editor) {
     toast,
   } = editor;
   const [uploads, setUploads] = useState<Record<string, UploadState>>({});
-  /** Pictures on their way up, by their file's path. */
+  /** Pictures and inline files on their way up, by their file's path. */
   const [pictureUploads, setPictureUploads] = useState<Record<string, UploadState>>({});
+  /** Live percentage progress (0..100) keyed by blockId (legacy) or file.path (inline). */
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
   const retries = useRef(new Map<string, () => void>());
+  const controllers = useRef(new Map<string, AbortController>());
   const fileInput = useRef<HTMLInputElement | null>(null);
   const pickLanding = useRef<Landing | null>(null);
 
@@ -82,55 +87,101 @@ export function useMedia(editor: Editor) {
 
   const upload = useCallback((blockId: string, staged: StagedFile) => {
     const run = () => {
+      const controller = new AbortController();
+      controllers.current.set(blockId, controller);
       setUploads((current) => ({ ...current, [blockId]: "uploading" }));
-      staged.transfer()
+      setUploadProgress((current) => ({ ...current, [blockId]: 0 }));
+      staged.transfer({
+        signal: controller.signal,
+        onProgress: (loaded, total) => {
+          const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
+          setUploadProgress((current) => (current[blockId] === pct ? current : { ...current, [blockId]: pct }));
+        },
+      })
         .then((stored) => {
+          controllers.current.delete(blockId);
           retries.current.delete(blockId);
           setUploads(({ [blockId]: _done, ...rest }) => rest);
+          setUploadProgress(({ [blockId]: _done, ...rest }) => rest);
           if (stored.preview) settleFile(blockId, staged.file.path, stored);
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          controllers.current.delete(blockId);
+          setUploadProgress(({ [blockId]: _done, ...rest }) => rest);
+          if (controller.signal.aborted) {
+            retries.current.delete(blockId);
+            setUploads(({ [blockId]: _done, ...rest }) => rest);
+            toast("已取消上传", "info");
+            return;
+          }
           retries.current.set(blockId, run);
           setUploads((current) => ({ ...current, [blockId]: "failed" }));
+          if (error instanceof Error && error.message) toast(error.message, "error");
         });
     };
     run();
-  }, [settleFile]);
+  }, [settleFile, toast]);
 
-  /** A picture's file as stored — its page copy made, or its bytes moved to
-   *  a shared space — in every line that holds it. Bookkeeping, so it is not
-   *  a step of undo. */
+  /** A picture's or inline file's record as stored — its page copy made, or its
+   *  bytes moved to a shared space — in every line that holds it. Bookkeeping,
+   *  so it is not a step of undo. */
   const settlePicture = useCallback((path: string, stored: StoredFile) => {
     const current = latestTree();
     for (const block of Object.values(current.by_id)) {
-      if (!block.content.some((run) => run.mention?.kind === "image" && run.mention.file.path === path)) continue;
+      if (!block.content.some((run) => (run.mention?.kind === "image" || run.mention?.kind === "file") && run.mention.file.path === path)) continue;
       const settled = block.content.map((run) => (
-        run.mention?.kind === "image" && run.mention.file.path === path ? { ...run, mention: { ...run.mention, file: stored } } : run
+        (run.mention?.kind === "image" || run.mention?.kind === "file") && run.mention.file.path === path
+          ? { ...run, mention: { ...run.mention, file: stored } }
+          : run
       ));
       const change = updateBlockContent(current, block.id, settled);
       if (change) write(change, { record: false });
     }
   }, [latestTree, write]);
 
-  /** A picture's bytes written behind it; one that fails waits, drawn from
-   *  the bytes in hand, to be tried again (a click on it). */
+  /** A picture's or inline file's bytes written behind it; one that fails waits,
+   *  drawn from the bytes in hand, to be tried again (a click on it). */
   const sendPicture = useCallback((staged: StagedFile) => {
     const { path } = staged.file;
     const run = () => {
+      const controller = new AbortController();
+      controllers.current.set(path, controller);
       setPictureUploads((current) => ({ ...current, [path]: "uploading" }));
-      staged.transfer()
+      setUploadProgress((current) => ({ ...current, [path]: 0 }));
+      staged.transfer({
+        signal: controller.signal,
+        onProgress: (loaded, total) => {
+          const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
+          setUploadProgress((current) => (current[path] === pct ? current : { ...current, [path]: pct }));
+        },
+      })
         .then((stored) => {
+          controllers.current.delete(path);
           retries.current.delete(path);
           setPictureUploads(({ [path]: _done, ...rest }) => rest);
+          setUploadProgress(({ [path]: _done, ...rest }) => rest);
           if (stored.preview) settlePicture(path, stored);
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          controllers.current.delete(path);
+          setUploadProgress(({ [path]: _done, ...rest }) => rest);
+          if (controller.signal.aborted) {
+            retries.current.delete(path);
+            setPictureUploads(({ [path]: _done, ...rest }) => rest);
+            toast("已取消上传", "info");
+            return;
+          }
           retries.current.set(path, run);
           setPictureUploads((current) => ({ ...current, [path]: "failed" }));
+          if (error instanceof Error && error.message) toast(error.message, "error");
         });
     };
     run();
-  }, [settlePicture]);
+  }, [settlePicture, toast]);
+
+  const cancelUpload = useCallback((key: string) => {
+    controllers.current.get(key)?.abort();
+  }, []);
 
   /** Files into the page, where they were put: pictures among a line's words
    *  stand in them; anywhere else — beside a line, in place of an empty one —
@@ -166,6 +217,36 @@ export function useMedia(editor: Editor) {
       sendPicture(stagedOne);
       return;
     }
+    if (landing.kind === "replace-file") {
+      const replacement = files[0];
+      if (!replacement) return;
+      const singleRefusal = refuseFiles([replacement]);
+      if (singleRefusal) {
+        toast(singleRefusal, "error");
+        return;
+      }
+      const holder = ownerOf(landing.blockId);
+      const place = { pageId: holder, owner: platform.bootstrap.user.id, space: spaceOfPage(pagesRef.current, holder) };
+      let stagedOne: StagedFile;
+      try {
+        stagedOne = await stageFile(platform.files, replacement, place);
+      } catch {
+        toast("无法读取该文件", "error");
+        return;
+      }
+      const current = latestTree();
+      const anchor = current.by_id[landing.blockId];
+      const existing = anchor ? mentionAt(anchor.content, landing.offset) : undefined;
+      if (!anchor || existing?.kind !== "file") return;
+      const next = updateMentionAt(anchor.content, landing.offset, () => (
+        isImageType(stagedOne.file.type)
+          ? { kind: "image", file: stagedOne.file }
+          : { kind: "file", file: stagedOne.file, ...(existing.display ? { display: existing.display } : {}) }
+      ));
+      execute(updateBlockContent(current, anchor.id, next));
+      sendPicture(stagedOne);
+      return;
+    }
     const refusal = refuseFiles(files);
     if (refusal) {
       toast(refusal, "error");
@@ -178,21 +259,24 @@ export function useMedia(editor: Editor) {
     try {
       staged = await Promise.all(files.map((file) => stageFile(platform.files, file, place)));
     } catch {
-      toast("Could not read that file", "error");
+      toast("无法读取该文件", "error");
       return;
     }
     const current = latestTree();
     const anchor = current.by_id[landing.blockId];
     if (!anchor) return;
     const picture = (item: StagedFile) => isImageType(item.file.type);
+    const tokenOf = (item: StagedFile) => (picture(item)
+      ? ({ kind: "image", file: item.file } as const)
+      : ({ kind: "file", file: item.file } as const));
 
-    if (landing.kind === "words" && staged.every(picture)) {
+    if (landing.kind === "words") {
       const length = inlinePlainText(anchor.content).length;
       let content = anchor.content;
       let caret = Math.min(landing.start, length);
       let to = Math.min(Math.max(landing.end, caret), length);
       for (const item of staged) {
-        const placed = insertToken(content, caret, to, { kind: "image", file: item.file });
+        const placed = insertToken(content, caret, to, tokenOf(item));
         content = placed.content;
         caret = placed.caret;
         to = caret;
@@ -202,60 +286,91 @@ export function useMedia(editor: Editor) {
       return;
     }
 
-    // A file among words stands on a line of its own after them — or in
-    // place of a line with none.
+    // Legacy empty file block: fill it directly with the first file, and place
+    // any remaining files on a new inline line after it.
     const edge = landing.kind === "line" ? landing.edge : inlinePlainText(anchor.content) ? "after" : "fill";
-    const lineOf = (item: StagedFile): Partial<Block> & { kind: BlockKind } => (picture(item)
-      ? { kind: "text", content: [{ text: MENTION_CHAR, mention: { kind: "image", file: item.file } }] }
-      : { kind: "file", file: item.file, content: [] });
-    const mutations: BlockMutation[] = [];
-    const placed: Array<{ id: string; staged: StagedFile }> = [];
-    let rest = staged;
-    if (edge === "fill") {
+    if (anchor.kind === "file" && edge === "fill") {
       const [first, ...others] = staged;
-      const made = lineOf(first);
+      const mutations: BlockMutation[] = [{
+        action: "put",
+        block: {
+          ...anchor,
+          kind: picture(first) ? "text" : "file",
+          ...(picture(first)
+            ? { file: undefined, content: [{ text: MENTION_CHAR, mention: { kind: "image", file: first.file } }] }
+            : { file: first.file, content: [] }),
+          language: undefined,
+          width: undefined,
+        },
+      }];
+      const placed: Array<{ id: string; staged: StagedFile; inline: boolean }> = [
+        { id: anchor.id, staged: first, inline: picture(first) },
+      ];
+      if (others.length) {
+        const siblings = orderedBlocks(current, anchor.parent_id);
+        const index = siblings.findIndex((item) => item.id === anchor.id);
+        const after = siblings[index + 1];
+        const id = createId("block");
+        const order = after ? (anchor.order + after.order) / 2 : anchor.order + BLOCK_ORDER_STEP;
+        const inlineRuns: InlineContent = [];
+        others.forEach((item, idx) => {
+          if (idx > 0) inlineRuns.push({ text: " " });
+          inlineRuns.push({ text: MENTION_CHAR, mention: tokenOf(item) });
+        });
+        mutations.push({ action: "put", block: createBlock(id, "text", { content: inlineRuns, parent_id: anchor.parent_id, order }) });
+        others.forEach((item) => placed.push({ id, staged: item, inline: true }));
+      }
+      execute({ mutations });
+      for (const item of placed) {
+        if (item.inline) sendPicture(item.staged);
+        else upload(item.id, item.staged);
+      }
+      return;
+    }
+
+    // New files & images dropped/pasted onto an empty line or between lines
+    // become inline mentions on one shared line so multiple files sit side by
+    // side automatically, while a single file alone gets `data-alone` card look.
+    const inlineRuns: InlineContent = [];
+    staged.forEach((item, idx) => {
+      if (idx > 0) inlineRuns.push({ text: " " });
+      inlineRuns.push({ text: MENTION_CHAR, mention: tokenOf(item) });
+    });
+    const mutations: BlockMutation[] = [];
+    let targetId = anchor.id;
+    if (edge === "fill") {
       mutations.push({
         action: "put",
         block: {
           ...anchor,
-          ...made,
-          // An empty list item keeps its kind and holds the picture.
-          kind: made.kind === "text" && anchor.kind !== "file" ? anchor.kind : made.kind,
-          ...(made.kind === "file" ? {} : { file: undefined }),
+          kind: anchor.kind === "file" ? "text" : anchor.kind,
+          content: inlineRuns,
+          file: undefined,
           checked: anchor.kind === "todo" ? anchor.checked : undefined,
           language: undefined,
           width: undefined,
         },
       });
-      placed.push({ id: anchor.id, staged: first });
-      rest = others;
-    }
-    if (rest.length) {
-      // Under a list item, they are its first lines.
+    } else {
       const inside = landing.kind === "line" && landing.inside;
       const parent = inside ? anchor.id : anchor.parent_id;
       const siblings = orderedBlocks(current, parent);
       const index = siblings.findIndex((item) => item.id === anchor.id);
       const before = inside ? undefined : edge === "before" ? siblings[index - 1] : anchor;
       const after = inside ? siblings[0] : edge === "before" ? anchor : siblings[index + 1];
-      const span = BLOCK_ORDER_STEP * (rest.length + 1);
-      const low = before?.order ?? (after ? after.order - span : 0);
-      const step = ((after?.order ?? low + span) - low) / (rest.length + 1);
-      rest.forEach((item, offset) => {
-        const id = createId("block");
-        const { kind, ...fields } = lineOf(item);
-        mutations.push({ action: "put", block: createBlock(id, kind, { ...fields, parent_id: parent, order: low + step * (offset + 1) }) });
-        placed.push({ id, staged: item });
-      });
+      const order = before && after
+        ? (before.order + after.order) / 2
+        : before
+          ? before.order + BLOCK_ORDER_STEP
+          : after
+            ? after.order - BLOCK_ORDER_STEP
+            : BLOCK_ORDER_STEP;
+      targetId = createId("block");
+      mutations.push({ action: "put", block: createBlock(targetId, "text", { content: inlineRuns, parent_id: parent, order }) });
     }
     execute({ mutations });
-    const first = placed[0]?.id;
-    const last = placed.at(-1)?.id;
-    if (first && last) selectBlocks(first, last);
-    for (const item of placed) {
-      if (picture(item.staged)) sendPicture(item.staged);
-      else upload(item.id, item.staged);
-    }
+    selectBlocks(targetId, targetId);
+    for (const item of staged) sendPicture(item);
   }, [execute, latestTree, ownerOf, pagesRef, platform, readOnly, selectBlocks, sendPicture, toast, upload]);
 
   /** Opens the native file picker and places whatever is chosen at `landing`. */
@@ -279,6 +394,11 @@ export function useMedia(editor: Editor) {
     pickMedia({ kind: "replace-picture", blockId, offset }, { accept: "image/*", multiple: false });
   }, [pickMedia]);
 
+  /** Opens the file picker to replace an existing inline file mention in place. */
+  const pickFileReplacement = useCallback((blockId: string, offset: number) => {
+    pickMedia({ kind: "replace-file", blockId, offset }, { accept: "", multiple: false });
+  }, [pickMedia]);
+
   const onFileInputChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = "";
@@ -296,9 +416,9 @@ export function useMedia(editor: Editor) {
     for (const block of Object.values(tree.by_id)) {
       const space = spaceOfPage(pages, ownerOf(block.id));
       for (const run of block.content) {
-        if (run.mention?.kind !== "image" || pictureUploads[run.mention.file.path]) continue;
+        if ((run.mention?.kind !== "image" && run.mention?.kind !== "file") || pictureUploads[run.mention.file.path]) continue;
         const { path } = run.mention.file;
-        homeFile(platform.files, platform.bootstrap.user.id, run.mention.file, space, `picture ${block.id} ${path}`, (copy) => settlePicture(path, copy));
+        homeFile(platform.files, platform.bootstrap.user.id, run.mention.file, space, `media ${block.id} ${path}`, (copy) => settlePicture(path, copy));
       }
       const file = normalizeStoredFile(block.file);
       if (block.kind !== "file" || uploads[block.id] || !file) continue;
@@ -320,5 +440,18 @@ export function useMedia(editor: Editor) {
     };
   }, []);
 
-  return { uploads, pictureUploads, retries, fileInput, placeFiles, pickMedia, pickFile, pickPictureReplacement, onFileInputChange };
+  return {
+    uploads,
+    pictureUploads,
+    uploadProgress,
+    retries,
+    fileInput,
+    placeFiles,
+    pickMedia,
+    pickFile,
+    pickPictureReplacement,
+    pickFileReplacement,
+    cancelUpload,
+    onFileInputChange,
+  };
 }

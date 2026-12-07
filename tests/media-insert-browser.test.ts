@@ -139,8 +139,8 @@ test("desktop slash commands insert images and files with upload persistence", a
     buffer: Buffer.from("HeiNote desktop slash attachment"),
   });
 
-  await expect(page.locator(".block__file-name", { hasText: "release-notes.txt" })).toBeVisible();
-  await expect(page.locator(".block__file-status")).toHaveCount(0);
+  await expect(page.locator('.mention[data-mention="file"][data-label="release-notes.txt"]')).toBeVisible();
+  await expect(page.locator('.mention[data-mention="file"][data-upload]')).toHaveCount(0);
   await expect(page.locator(".doc")).not.toContainText("/file");
 
   // Wait for uploads to settle, reload, and verify persistence.
@@ -150,7 +150,7 @@ test("desktop slash commands insert images and files with upload persistence", a
   }).toContain("release-notes.txt");
   await page.reload();
   await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(2);
-  await expect(page.locator(".block__file-name", { hasText: "release-notes.txt" })).toBeVisible();
+  await expect(page.locator('.mention[data-mention="file"][data-label="release-notes.txt"]')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -214,7 +214,7 @@ test("mobile edit bar and insert sheet support uploading images and files", asyn
       mimeType: "text/plain",
       buffer: Buffer.from("Mobile quick toolbar attachment"),
     });
-    await expect(page.locator(".block__file-name", { hasText: "meeting-minutes.txt" })).toBeVisible();
+    await expect(page.locator('.mention[data-mention="file"][data-label="meeting-minutes.txt"]')).toBeVisible();
     await expect(firstEditable).toContainText("现场照片：");
 
     // 3. Insert another file from the "+ 块" BottomSheet (Image & File options at top).
@@ -235,8 +235,8 @@ test("mobile edit bar and insert sheet support uploading images and files", asyn
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4\n%HeiNote test\n"),
     });
-    await expect(page.locator(".block__file-name", { hasText: "spec-sheet.pdf" })).toBeVisible();
-    await expect(page.locator(".block__file-status")).toHaveCount(0);
+    await expect(page.locator('.mention[data-mention="file"][data-label="spec-sheet.pdf"]')).toBeVisible();
+    await expect(page.locator('.mention[data-mention="file"][data-upload]')).toHaveCount(0);
     await saveShot(page, "04-mobile-after-insert.png");
 
     // Reload and verify both image and attachments persisted.
@@ -246,8 +246,8 @@ test("mobile edit bar and insert sheet support uploading images and files", asyn
     }).toContain("spec-sheet.pdf");
     await page.reload();
     await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(1);
-    await expect(page.locator(".block__file-name", { hasText: "meeting-minutes.txt" })).toBeVisible();
-    await expect(page.locator(".block__file-name", { hasText: "spec-sheet.pdf" })).toBeVisible();
+    await expect(page.locator('.mention[data-mention="file"][data-label="meeting-minutes.txt"]')).toBeVisible();
+    await expect(page.locator('.mention[data-mention="file"][data-label="spec-sheet.pdf"]')).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     await context.close();
