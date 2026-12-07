@@ -749,7 +749,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     actor(req);
     const location = store.avatars.current(text(req.params.userId), text(req.params.revision));
     if (!location) fail(404, "头像不存在。", "not_found");
-    sendFile(req, res, location.scope, location.path);
+    sendFile(req, res, location.scope, location.path, { immutable: false });
   });
   app.post("/api/files/uploads", fileJson, (req, res) => {
     const who = actor(req);
@@ -972,7 +972,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (!row) fail(404, "头像不存在。", "not_found");
     const avatar = parseTokenAvatar(String(row.avatar));
     if (avatar.kind !== "upload" || avatar.path !== text(req.params.path)) fail(404, "头像不存在。", "not_found");
-    sendFile(req, res, tokenAvatarScope(tokenId), avatar.path);
+    sendFile(req, res, tokenAvatarScope(tokenId), avatar.path, { immutable: false });
   });
   app.delete("/api/tokens/:id", (req, res) => {
     const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
