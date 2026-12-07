@@ -145,7 +145,9 @@ export function serveStoredFile(
   res.setHeader("ETag", etag);
   res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  if (options.immutable !== false) {
+  if (options.immutable === false) {
+    res.setHeader("Cache-Control", "no-store");
+  } else {
     res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
   }
   res.setHeader(
