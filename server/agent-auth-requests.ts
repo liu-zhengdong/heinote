@@ -3,18 +3,18 @@ import { z } from "zod";
 import type { Actor, Row, Store } from "./store.ts";
 import { fail, hash, id, secret } from "./store.ts";
 import { presetForName } from "./token-identity.ts";
+import {
+  DEFAULT_WEBHOOK_EVENTS,
+  generateWebhookSecret,
+  parseWebhookEvents,
+  webhookEventsSchema,
+  type WebhookManager,
+} from "./webhooks.ts";
 
-/** UC-41: an anonymous agent asks for a token. The site's logged-in user sees
- *  the request in the app and approves or denies it; the agent polls its own
- *  request URL and gets the bearer token back exactly once, on approval.
- *
- *  Requests carry no target user: the requester cannot name one, and on this
- *  single-occupant install the approver is the only logged-in user anyway —
- *  approval binds the minted token to the approver's account.
- *
- *  The requester is anonymous, so creation is rate-limited in two places:
- *  per-source-IP creates (in-memory, per process) and a global ceiling on
- *  rows still pending. Expired rows are judged at read time, never swept. */
+/** UC-41 + ITEM-81: an anonymous agent asks for a token (optionally declaring a
+ *  webhook callback URL and desired events). The site's logged-in user reviews
+ *  and approves or denies it; the agent polls its request URL and receives the
+ *  bearer token (and one-time `webhookSecret`, if approved) exactly once. */
 
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const CREATE_WINDOW_MS = 10 * 60 * 1000;
@@ -24,6 +24,14 @@ const MAX_PENDING = 50;
 const requestBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
   access: z.enum(["read", "write"]).default("write"),
+  webhookUrl: z.string().trim().min(1).max(2048).optional(),
+  webhookEvents: webhookEventsSchema.optional(),
+}).strict();
+
+const approveBodySchema = z.object({
+  webhookEnabled: z.boolean().optional(),
+  webhookEvents: webhookEventsSchema.optional(),
+  webhookSharedTrigger: z.boolean().optional(),
 }).strict();
 
 const windowFor = (log: Map<string, number[]>, ip: string, now: number): number[] => {
@@ -46,6 +54,7 @@ interface AuthRequestRow extends Row {
   id: string; name: string; access: string; ip: string;
   status: "pending" | "approved" | "denied";
   user_id: string | null; token_id: string | null; granted_token: string | null;
+  webhook_url: string | null; webhook_events: string | null; granted_webhook_secret: string | null;
   created_at: string; expires: number; resolved_at: string | null;
 }
 
@@ -54,23 +63,30 @@ type Status = "pending" | "approved" | "denied" | "expired";
 const statusOf = (row: AuthRequestRow): Status =>
   row.status === "pending" && row.expires <= Date.now() ? "expired" : row.status;
 
-/** DTO for the requester: never carries the token beyond the one-time grant. */
-const agentDto = (row: AuthRequestRow, includeToken: boolean) => ({
+/** DTO for the requester: never carries secrets beyond the one-time grant. */
+const agentDto = (row: AuthRequestRow, includeSecrets: boolean) => ({
   id: String(row.id),
   status: statusOf(row),
   name: String(row.name),
   access: String(row.access),
   createdAt: String(row.created_at),
   expiresAt: new Date(Number(row.expires)).toISOString(),
-  ...(includeToken && row.granted_token ? { token: String(row.granted_token) } : {}),
+  ...(row.webhook_url ? {
+    webhookUrl: String(row.webhook_url),
+    webhookEvents: parseWebhookEvents(row.webhook_events),
+  } : {}),
+  ...(includeSecrets && row.granted_token ? { token: String(row.granted_token) } : {}),
+  ...(includeSecrets && row.granted_webhook_secret ? { webhookSecret: String(row.granted_webhook_secret) } : {}),
 });
 
-/** DTO for the approver: who claims to be asking, where from, and a handle. */
+/** DTO for the approver: who claims to be asking, where from, and optional webhook request. */
 const pendingDto = (row: AuthRequestRow) => ({
   id: String(row.id),
   name: String(row.name),
   access: String(row.access),
   ip: String(row.ip),
+  webhookUrl: row.webhook_url ? String(row.webhook_url) : null,
+  webhookEvents: row.webhook_url ? parseWebhookEvents(row.webhook_events) : [],
   createdAt: String(row.created_at),
   expiresAt: new Date(Number(row.expires)).toISOString(),
 });
@@ -88,12 +104,20 @@ export function attachAgentAuthRequests(
   actor: (req: Request) => Actor,
   broadcastPending: (userId: string) => void,
   ttlMs: number = REQUEST_TTL_MS,
+  webhooks?: WebhookManager,
 ): void {
 
   /** Agent-facing. Anonymous: the requester holds no credentials by design. */
   const createLog = new Map<string, number[]>();
   app.post("/api/v1/auth/requests", (req, res) => {
     const input = parse(requestBodySchema, req.body);
+    const normalizedWebhookUrl = input.webhookUrl
+      ? (webhooks ? webhooks.validateUrl(input.webhookUrl) : input.webhookUrl)
+      : null;
+    const webhookEventsJson = normalizedWebhookUrl
+      ? JSON.stringify(input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS)
+      : null;
+
     const ip = sourceIp(req);
     if (windowFor(createLog, ip, Date.now()).length >= CREATE_PER_IP) fail(429, "请求过于频繁，请稍后再试。", "rate_limited");
 
@@ -106,28 +130,34 @@ export function attachAgentAuthRequests(
     const requestId = id();
     const expires = Date.now() + ttlMs;
     store.db.prepare(
-      "INSERT INTO agent_auth_requests(id,name,access,ip,status,created_at,expires) VALUES(?,?,?,?,'pending',?,?)",
-    ).run(requestId, input.name, input.access, ip, now(), expires);
+      `INSERT INTO agent_auth_requests(
+        id, name, access, ip, status, webhook_url, webhook_events, created_at, expires
+      ) VALUES(?,?,?,?,'pending',?,?,?,?)`,
+    ).run(requestId, input.name, input.access, ip, normalizedWebhookUrl, webhookEventsJson, now(), expires);
     windowFor(createLog, ip, Date.now()).push(Date.now());
-    // No broadcast: the request is anonymous and user-unbound until someone
-    // opens its verificationUrl. There is nobody to notify yet.
     const base = `${req.protocol}://${req.get("host")}`;
     res.status(201).json({
       id: requestId,
       status: "pending",
       verificationUrl: `${base}/?auth_request=${requestId}`,
       expiresAt: new Date(expires).toISOString(),
+      ...(normalizedWebhookUrl ? {
+        webhookUrl: normalizedWebhookUrl,
+        webhookEvents: input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS,
+      } : {}),
     });
   });
 
-  /** Agent-facing. First response after approval hands back the token once;
-   *  later reads (and any other reader) only ever see the status. */
+  /** Agent-facing. First response after approval hands back the token (and
+   *  `webhookSecret`, when enabled) once; later reads only see the status. */
   app.get("/api/v1/auth/requests/:id", (req, res) => {
     const row = store.one("SELECT * FROM agent_auth_requests WHERE id=?", String(req.params.id)) as AuthRequestRow | undefined;
     if (!row) fail(404, "请求不存在。", "not_found");
-    const fresh = row.status === "approved" && row.granted_token;
-    if (fresh) store.db.prepare("UPDATE agent_auth_requests SET granted_token=NULL WHERE id=?").run(row.id);
-    res.json(agentDto(row, Boolean(fresh)));
+    const fresh = row.status === "approved" && Boolean(row.granted_token);
+    if (fresh) {
+      store.db.prepare("UPDATE agent_auth_requests SET granted_token=NULL, granted_webhook_secret=NULL WHERE id=?").run(row.id);
+    }
+    res.json(agentDto(row, fresh));
   });
 
   /** User-facing: the calling user's own pending requests (bound ones). */
@@ -160,6 +190,10 @@ export function attachAgentAuthRequests(
       return { status: "denied" };
     }
 
+    const approveOpts = req.body && typeof req.body === "object" && Object.keys(req.body as object).length > 0
+      ? parse(approveBodySchema, req.body)
+      : {};
+
     return store.transaction(() => {
       // A second approve on the same row must hit the conflict above, so the
       // transaction also re-reads before minting — no double grant.
@@ -168,10 +202,30 @@ export function attachAgentAuthRequests(
       const tokenId = id();
       const token = `notes_${secret()}`;
       const avatar = presetForName(row.name) ? `preset:${presetForName(row.name)}` : "initial";
-      store.db.prepare("INSERT INTO tokens(id,hash,user_id,name,display_name,avatar,access,created_at) VALUES(?,?,?,?,?,?,?,?)")
-        .run(tokenId, hash(token), who.user.id, row.name, row.name, avatar, row.access, now());
-      store.db.prepare("UPDATE agent_auth_requests SET status='approved',user_id=?,token_id=?,granted_token=?,resolved_at=? WHERE id=?")
-        .run(who.user.id, tokenId, token, now(), row.id);
+
+      const hasWebhook = Boolean(again.webhook_url) && approveOpts.webhookEnabled !== false;
+      const webhookUrl = hasWebhook ? String(again.webhook_url) : null;
+      const webhookSecret = hasWebhook ? generateWebhookSecret() : null;
+      const webhookEvents = hasWebhook
+        ? JSON.stringify(approveOpts.webhookEvents ?? parseWebhookEvents(again.webhook_events))
+        : JSON.stringify(DEFAULT_WEBHOOK_EVENTS);
+      const webhookEnabled = hasWebhook ? 1 : 0;
+      const webhookSharedTrigger = approveOpts.webhookSharedTrigger === false ? 0 : 1;
+
+      store.db.prepare(
+        `INSERT INTO tokens(
+          id, hash, user_id, name, display_name, avatar, access, created_at,
+          webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        tokenId, hash(token), who.user.id, row.name, row.name, avatar, row.access, now(),
+        webhookUrl, webhookSecret, webhookEvents, webhookEnabled, webhookSharedTrigger,
+      );
+      store.db.prepare(
+        `UPDATE agent_auth_requests
+         SET status='approved', user_id=?, token_id=?, granted_token=?, granted_webhook_secret=?, resolved_at=?
+         WHERE id=?`,
+      ).run(who.user.id, tokenId, token, webhookSecret, now(), row.id);
       return { status: "approved", tokenId };
     });
   };

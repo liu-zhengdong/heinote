@@ -40,6 +40,7 @@ import "../../styles/panel.css";
 import "./page-chat.css";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
+import { TokenAvatar } from "../../components/AgentMark";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { useLayer } from "../../components/layer-stack";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -53,6 +54,7 @@ import {
   findQuoteHistoryVersion,
   formatChatAgentReference,
   parseChatBodySegments,
+  type ChatAgentCandidate,
   type ChatBlockCandidate,
   type ChatMessageDto,
   type ChatMode,
@@ -175,9 +177,11 @@ function renderTextWithLinks(text: string, keyPrefix: string): ReactNode[] {
 
 type DraftMentionToken =
   | { kind: "page"; id: string; label: string }
-  | { kind: "user"; id: string; label: string };
+  | { kind: "user"; id: string; label: string }
+  | { kind: "agent"; id: string; label: string };
 
 type MentionOption =
+  | { kind: "agent"; agent: ChatAgentCandidate }
   | { kind: "user"; member: ChatMemberCandidate }
   | { kind: "page"; page: ChatPageCandidate };
 
@@ -425,6 +429,14 @@ export function PageChatDrawer({
     return pageBlocks.filter((b) => !q || b.preview.toLowerCase().includes(q)).slice(0, 30);
   }, [pageBlocks, quoteFilter, quotePickerOpen]);
 
+  const filteredAgents = useMemo(() => {
+    if (!mentionPicker || mode === "public" || !controller.canMentionMembers || controller.agents.length === 0) return [];
+    const q = mentionPicker.query.trim().toLowerCase();
+    return controller.agents
+      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.ownerName.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [controller.agents, controller.canMentionMembers, mentionPicker, mode]);
+
   const filteredMembers = useMemo(() => {
     if (!mentionPicker || !controller.canMentionMembers || members.length === 0) return [];
     const q = mentionPicker.query.trim().toLowerCase();
@@ -442,9 +454,10 @@ export function PageChatDrawer({
   }, [mentionPicker, pages]);
 
   const mentionOptions = useMemo<MentionOption[]>(() => [
+    ...filteredAgents.map((agent): MentionOption => ({ kind: "agent", agent })),
     ...filteredMembers.map((member): MentionOption => ({ kind: "user", member })),
     ...filteredPages.map((page): MentionOption => ({ kind: "page", page })),
-  ], [filteredMembers, filteredPages]);
+  ], [filteredAgents, filteredMembers, filteredPages]);
 
   const mentionItemsCount = mentionOptions.length;
 
@@ -505,6 +518,25 @@ export function PageChatDrawer({
     });
   }, [mentionPicker]);
 
+  const insertAgentMention = useCallback((agent: ChatAgentCandidate) => {
+    const ta = textareaRef.current;
+    const label = agent.name || "Agent";
+    const visible = `@${label} `;
+    setMentionTokens((prev) => ({ ...prev, [label]: { kind: "agent", id: agent.tokenId, label } }));
+    let nextCaret = 0;
+    setDraft((prev) => {
+      const caret = ta?.selectionStart ?? prev.length;
+      const start = mentionPicker ? mentionPicker.startIndex : caret;
+      nextCaret = start + visible.length;
+      return prev.slice(0, start) + visible + prev.slice(caret);
+    });
+    setMentionPicker(null);
+    window.requestAnimationFrame(() => {
+      ta?.focus();
+      ta?.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, [mentionPicker]);
+
   const insertEmoji = useCallback((emoji: string) => {
     const ta = textareaRef.current;
     setDraft((prev) => {
@@ -523,9 +555,9 @@ export function PageChatDrawer({
     return raw.replace(pattern, (matched) => {
       const entry = lookup.get(matched);
       if (!entry) return matched;
-      return entry.kind === "page"
-        ? `[[page:${entry.id}]]`
-        : `@[user:${entry.id}:${entry.label}]`;
+      if (entry.kind === "page") return `[[page:${entry.id}]]`;
+      if (entry.kind === "agent") return `@[agent:${entry.id}:${entry.label}]`;
+      return `@[user:${entry.id}:${entry.label}]`;
     });
   }, [mentionTokens]);
 
@@ -640,7 +672,9 @@ export function PageChatDrawer({
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
         const chosen = mentionOptions[mentionIndex];
-        if (chosen?.kind === "page") {
+        if (chosen?.kind === "agent") {
+          insertAgentMention(chosen.agent);
+        } else if (chosen?.kind === "page") {
           insertPageMention(chosen.page);
         } else if (chosen?.kind === "user") {
           insertUserMention(chosen.member);
@@ -657,7 +691,7 @@ export function PageChatDrawer({
       event.preventDefault();
       void submitMessage();
     }
-  }, [insertPageMention, insertUserMention, mentionIndex, mentionItemsCount, mentionOptions, mentionPicker, submitMessage]);
+  }, [insertAgentMention, insertPageMention, insertUserMention, mentionIndex, mentionItemsCount, mentionOptions, mentionPicker, submitMessage]);
 
   const renderMessageBody = useCallback((msg: ChatMessageDto) => {
     const segments = parseChatBodySegments(msg.body);
@@ -695,6 +729,24 @@ export function PageChatDrawer({
           </button>
         );
       }
+      if (seg.kind === "agent") {
+        const resolved = msg.resolvedAgents?.[seg.tokenId];
+        const agentName = resolved?.name || seg.fallbackName || "Agent";
+        return (
+          <span
+            key={idx}
+            className="chat-mention chat-mention--agent"
+            title={resolved?.active === false ? `${agentName}（未启用 Webhook 或已撤销）` : `Agent · ${agentName}`}
+          >
+            {resolved?.tokenId && mode === "workspace" ? (
+              <TokenAvatar tokenId={resolved.tokenId} avatar={resolved.avatar} name={agentName} size={14} />
+            ) : (
+              <Bot size={11} aria-hidden="true" />
+            )}
+            <span>@{agentName}</span>
+          </span>
+        );
+      }
       const user = msg.resolvedUsers[seg.userId];
       return (
         <span key={idx} className="chat-mention chat-mention--user">
@@ -702,7 +754,7 @@ export function PageChatDrawer({
         </span>
       );
     });
-  }, [onNavigatePage]);
+  }, [mode, onNavigatePage]);
 
   const effectiveChatMode = chatMode ?? controller.chatMode;
   const { mounted, shown } = useMountTransition(open && !docked, 320);
@@ -1210,32 +1262,55 @@ export function PageChatDrawer({
               ) : null}
 
               {mentionPicker && mentionItemsCount > 0 ? (
-                <div className="chat-mention-picker scroller" role="listbox" aria-label="提及页面或成员">
+                <div className="chat-mention-picker scroller" role="listbox" aria-label="提及 Agent、成员或页面">
+                  {filteredAgents.length > 0 ? (
+                    <>
+                      <div className="chat-mention-picker__group">Agent</div>
+                      {filteredAgents.map((a, idx) => (
+                        <button
+                          key={`agent-${a.tokenId}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === mentionIndex}
+                          className={`chat-mention-picker__item ${idx === mentionIndex ? "is-active" : ""}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => insertAgentMention(a)}
+                        >
+                          <TokenAvatar tokenId={a.tokenId} avatar={a.avatar} name={a.name} size={18} />
+                          <span className="chat-mention-picker__label">{a.name}</span>
+                          <span className="chat-mention-picker__sub">{a.isOwn ? "我的 Agent" : `${a.ownerName} 的 Agent`}</span>
+                        </button>
+                      ))}
+                    </>
+                  ) : null}
                   {filteredMembers.length > 0 ? (
                     <>
                       <div className="chat-mention-picker__group">成员</div>
-                      {filteredMembers.map((m, index) => (
-                        <button
-                          key={`user-${m.id}`}
-                          type="button"
-                          role="option"
-                          aria-selected={index === mentionIndex}
-                          className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => insertUserMention(m)}
-                        >
-                          <ProfileAvatar src={m.avatarUrl ?? undefined} name={m.displayName} size={18} />
-                          <span className="chat-mention-picker__label">{m.displayName}</span>
-                          <span className="chat-mention-picker__sub">@{m.handle}</span>
-                        </button>
-                      ))}
+                      {filteredMembers.map((m, idx) => {
+                        const index = filteredAgents.length + idx;
+                        return (
+                          <button
+                            key={`user-${m.id}`}
+                            type="button"
+                            role="option"
+                            aria-selected={index === mentionIndex}
+                            className={`chat-mention-picker__item ${index === mentionIndex ? "is-active" : ""}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertUserMention(m)}
+                          >
+                            <ProfileAvatar src={m.avatarUrl ?? undefined} name={m.displayName} size={18} />
+                            <span className="chat-mention-picker__label">{m.displayName}</span>
+                            <span className="chat-mention-picker__sub">@{m.handle}</span>
+                          </button>
+                        );
+                      })}
                     </>
                   ) : null}
                   {filteredPages.length > 0 ? (
                     <>
                       <div className="chat-mention-picker__group">页面</div>
                       {filteredPages.map((p, idx) => {
-                        const index = filteredMembers.length + idx;
+                        const index = filteredAgents.length + filteredMembers.length + idx;
                         return (
                           <button
                             key={`page-${p.id}`}

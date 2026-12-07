@@ -872,8 +872,14 @@ def cmd_auth_request(client, a):
     import subprocess
     import time
     url = client.url  # Client() 已读取配置；token 缺省不会阻断此命令
-    status, created = anon_request(url, "POST", "/api/v1/auth/requests",
-                                   {"name": a.name, "access": a.access})
+    req_body = {"name": a.name, "access": a.access}
+    if a.webhook_url:
+        req_body["webhookUrl"] = a.webhook_url
+    if a.webhook_events:
+        events = [e.strip() for e in a.webhook_events.split(",") if e.strip()]
+        if events:
+            req_body["webhookEvents"] = events
+    status, created = anon_request(url, "POST", "/api/v1/auth/requests", req_body)
     if status != 201 or not isinstance(created, dict):
         emit(status, created)
     request_id_ = created["id"]
@@ -903,7 +909,14 @@ def cmd_auth_request(client, a):
                     "若你之前已拿过，直接用它；否则请用户在设置里重建。")
             save_config(url=url, token=token)
             print(f"# 令牌已保存到 {ENV_FILE}", file=sys.stderr)
-            emit(status, {"status": "approved", "savedTo": ENV_FILE})
+            out = {"status": "approved", "savedTo": ENV_FILE}
+            if polled.get("webhookSecret"):
+                out["webhookSecret"] = polled["webhookSecret"]
+            if polled.get("webhookUrl"):
+                out["webhookUrl"] = polled["webhookUrl"]
+            if polled.get("webhookEvents"):
+                out["webhookEvents"] = polled["webhookEvents"]
+            emit(status, out)
         emit(status, polled)  # denied / expired / 其他
 
     die(f"超时未获处理（{a.timeout} 秒）。用户未及时打开链接，或请求已过期。", 1)
@@ -1244,6 +1257,47 @@ def cmd_chat_read(client, a):
         f"/api/v1/pages/{urllib.parse.quote(a.page_id, safe='')}/chat/read",
         body,
     )
+    emit(status, payload)
+
+
+def cmd_webhook(client, _a):
+    status, payload = client.request("GET", "/api/v1/webhook")
+    emit(status, payload)
+
+
+def cmd_webhook_set(client, a):
+    body = {"url": a.url}
+    if a.events:
+        events = [e.strip() for e in a.events.split(",") if e.strip()]
+        if events:
+            body["events"] = events
+    if a.disable:
+        body["enabled"] = False
+    elif a.enable:
+        body["enabled"] = True
+    if a.no_shared_trigger:
+        body["sharedTrigger"] = False
+    elif a.shared_trigger:
+        body["sharedTrigger"] = True
+    if a.rotate_secret:
+        body["rotateSecret"] = True
+    status, payload = client.request("PUT", "/api/v1/webhook", body)
+    emit(status, payload)
+
+
+def cmd_webhook_delete(client, _a):
+    status, payload = client.request("DELETE", "/api/v1/webhook")
+    emit(status, payload)
+
+
+def cmd_webhook_test(client, _a):
+    status, payload = client.request("POST", "/api/v1/webhook/test")
+    emit(status, payload)
+
+
+def cmd_webhook_deliveries(client, a):
+    qs = f"?limit={a.limit}" if a.limit is not None else ""
+    status, payload = client.request("GET", f"/api/v1/webhook/deliveries{qs}")
     emit(status, payload)
 
 
@@ -1713,6 +1767,8 @@ def build_parser():
     sp = sub.add_parser("auth-request", help="申请一条 Agent 令牌（未持凭据时的自举）")
     sp.add_argument("--name", required=True, help="显示在用户批准页上的 Agent 自称")
     sp.add_argument("--access", choices=["read", "write"], default="write")
+    sp.add_argument("--webhook-url", help="可选：同时声明的 Webhook 回调 URL")
+    sp.add_argument("--webhook-events", help="可选：逗号分隔的订阅事件（chat.mention,chat.message）")
     sp.add_argument("--timeout", type=int, default=540, help="等待批准的最长秒数，默认 540")
     sp.add_argument("--interval", type=float, default=3, help="轮询间隔秒，默认 3")
     sp.add_argument("--open", action="store_true", default=True, help="自动在浏览器打开授权页（默认）")
@@ -1882,6 +1938,29 @@ def build_parser():
     sp.add_argument("page_id")
     sp.add_argument("--message-id", help="可选：标记已读到的指定消息 ID")
     sp.set_defaults(fn=cmd_chat_read)
+
+    sp = sub.add_parser("webhook", help="查看当前令牌的 Webhook 配置摘要（不回显密钥）")
+    sp.set_defaults(fn=cmd_webhook)
+
+    sp = sub.add_parser("webhook-set", help="注册或更新当前令牌的 Webhook 回调配置")
+    sp.add_argument("url", help="接收 POST JSON 的 http(s) 回调地址")
+    sp.add_argument("--events", help="逗号分隔的订阅事件：chat.mention,chat.message（默认 chat.mention）")
+    sp.add_argument("--enable", action="store_true", help="启用 Webhook（新建时默认启用）")
+    sp.add_argument("--disable", action="store_true", help="暂停 Webhook 推送")
+    sp.add_argument("--shared-trigger", action="store_true", help="允许共享空间其他成员 @ 唤醒（默认允许）")
+    sp.add_argument("--no-shared-trigger", action="store_true", help="仅允许令牌拥有者触发")
+    sp.add_argument("--rotate-secret", action="store_true", help="轮换并一次性返回新的 HMAC 签名密钥")
+    sp.set_defaults(fn=cmd_webhook_set)
+
+    sp = sub.add_parser("webhook-delete", help="清空当前令牌的 Webhook 配置并停止投递")
+    sp.set_defaults(fn=cmd_webhook_delete)
+
+    sp = sub.add_parser("webhook-test", help="同步发送一次 ping 测试通知并查看结果")
+    sp.set_defaults(fn=cmd_webhook_test)
+
+    sp = sub.add_parser("webhook-deliveries", help="查看当前令牌最近的 Webhook 投递记录")
+    sp.add_argument("--limit", type=int, help="返回条数（1-50，默认 20）")
+    sp.set_defaults(fn=cmd_webhook_deliveries)
 
     sp = sub.add_parser("import", help="分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传与指定父页）")
     sp.add_argument("source", choices=["obsidian", "notion"], help="导入来源")

@@ -591,6 +591,21 @@
   font-weight: 500;
 }
 
+.chat-mention--agent {
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--hairline));
+  background: color-mix(in srgb, var(--blue) 10%, var(--paper));
+  color: var(--ink);
+  font-weight: 500;
+  gap: 4px;
+  padding: 0 6px 0 3px;
+}
+
+.chat-mention--agent .agent-mark,
+.chat-mention--agent .avatar {
+  flex: none;
+  border-radius: 4px;
+}
+
 .chat-msg__attachments {
   display: flex;
   flex-wrap: wrap;

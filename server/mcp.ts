@@ -20,6 +20,7 @@ import {
   updateWorkspaceMessage,
 } from "./page-chat.ts";
 import type { ChatRealtimeEvent } from "../src/core/page-chat.ts";
+import type { ChatWebhookEventInput } from "./webhooks.ts";
 import { activePage, externalScope } from "./mutation.ts";
 import { HttpError, fail, id, type Actor, type Store } from "./store.ts";
 
@@ -74,6 +75,7 @@ type ToolDefinition = {
 
 type McpToolContext = {
   notifyChat?: (canonicalScope: string, event: ChatRealtimeEvent, ownerUserId?: string) => void;
+  onWebhookEvent?: (event: ChatWebhookEventInput) => void;
 };
 
 const readOnlyAnnotations = {
@@ -812,7 +814,7 @@ const TOOLS: ToolDefinition[] = [
           replyToId: input.replyToId,
           quoteBlockId: input.quoteBlockId,
           quotePreview: input.quotePreview,
-        }, context?.notifyChat);
+        }, context?.notifyChat, context?.onWebhookEvent);
       }
       if (input.action === "read") {
         return markPageChatRead(store, who, input.pageId, input.messageId ? { messageId: input.messageId } : {});
@@ -837,6 +839,7 @@ export interface AttachMcpOptions {
   authenticateMcp: (req: Request, res: Response) => Actor | null;
   packageMeta: { name: string; version: string };
   notifyChat?: (canonicalScope: string, event: ChatRealtimeEvent, ownerUserId?: string) => void;
+  onWebhookEvent?: (event: ChatWebhookEventInput) => void;
 }
 
 export function attachMcp(app: Express, options: AttachMcpOptions): void {
@@ -931,7 +934,7 @@ export function attachMcp(app: Express, options: AttachMcpOptions): void {
       }
 
       try {
-        const output = tool.execute(store, who, args, { notifyChat: options.notifyChat });
+        const output = tool.execute(store, who, args, { notifyChat: options.notifyChat, onWebhookEvent: options.onWebhookEvent });
         return rpcResult(reqId, toolTextResult(output, false));
       } catch (error) {
         if (error instanceof z.ZodError) {

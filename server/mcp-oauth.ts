@@ -462,7 +462,8 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
   const revokeTokenById = (tokenId: string) => {
     store.transaction(() => {
       store.db.prepare("DELETE FROM token_events WHERE token_id=?").run(tokenId);
-      store.db.prepare("UPDATE agent_auth_requests SET token_id=NULL, granted_token=NULL WHERE token_id=?").run(tokenId);
+      store.db.prepare("DELETE FROM webhook_deliveries WHERE token_id=?").run(tokenId);
+      store.db.prepare("UPDATE agent_auth_requests SET token_id=NULL, granted_token=NULL, granted_webhook_secret=NULL WHERE token_id=?").run(tokenId);
       store.db.prepare("UPDATE oauth_codes SET token_id=NULL WHERE token_id=?").run(tokenId);
       store.db.prepare("DELETE FROM oauth_grants WHERE token_id=?").run(tokenId);
       store.db.prepare("DELETE FROM sessions WHERE token_id=?").run(tokenId);

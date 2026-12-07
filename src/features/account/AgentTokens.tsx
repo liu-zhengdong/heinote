@@ -1,4 +1,4 @@
-import { ChevronDown, Copy, ImagePlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AVATAR_PRESETS, AgentMark, TokenAvatar } from "../../components/AgentMark";
 import { copyText } from "../../core/clipboard";
@@ -6,6 +6,20 @@ import type { AccountPanelProps, TokenSecret } from "./account-panel";
 import { api, ApiError, errorMessage } from "./api";
 import { ListStatus } from "./ListStatus";
 import { formatDate, useAccountList } from "./useAccountList";
+
+type WebhookEventType = "chat.mention" | "chat.message";
+
+interface WebhookConfig {
+  url: string;
+  events: WebhookEventType[];
+  enabled: boolean;
+  sharedTrigger: boolean;
+  failCount: number;
+  pausedReason: string | null;
+  lastStatus: number | null;
+  lastAt: string | null;
+  hasSecret: boolean;
+}
 
 interface AgentToken {
   id: string;
@@ -16,6 +30,34 @@ interface AgentToken {
   embed: boolean;
   createdAt: string;
   lastUsedAt: string | null;
+  webhook: WebhookConfig | null;
+}
+
+interface WebhookDelivery {
+  id: string;
+  tokenId: string;
+  event: string;
+  scope: string;
+  pageId: string;
+  messageId: string | null;
+  targetUrl: string;
+  status: "pending" | "delivering" | "delivered" | "failed" | "cancelled";
+  attempts: number;
+  httpStatus: number | null;
+  durationMs: number | null;
+  errorMessage: string | null;
+  responseExcerpt: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+interface WebhookPingResult {
+  ok: boolean;
+  deliveryId: string;
+  httpStatus: number | null;
+  durationMs: number;
+  error: string | null;
+  responseExcerpt: string | null;
 }
 
 interface TokenEvent {
@@ -35,6 +77,16 @@ const ACTIONS: Record<string, string> = {
   restore: "恢复",
   database: "数据库",
   delete: "删除",
+  webhook_update: "修改 Webhook",
+  webhook_delete: "删除 Webhook",
+};
+
+const DELIVERY_STATUS_LABEL: Record<WebhookDelivery["status"], string> = {
+  pending: "待发送",
+  delivering: "发送中",
+  delivered: "已送达",
+  failed: "失败",
+  cancelled: "已取消",
 };
 
 function formatTime(value: string): string {
@@ -44,6 +96,22 @@ function formatTime(value: string): string {
 
 function activityLabel(item: TokenEvent): string {
   return ACTIONS[item.action] ?? item.action;
+}
+
+interface WebhookDraft {
+  url: string;
+  events: WebhookEventType[];
+  enabled: boolean;
+  sharedTrigger: boolean;
+}
+
+function draftFromToken(item: AgentToken): WebhookDraft {
+  return {
+    url: item.webhook?.url ?? "",
+    events: item.webhook?.events.length ? [...item.webhook.events] : ["chat.mention"],
+    enabled: item.webhook ? item.webhook.enabled : true,
+    sharedTrigger: item.webhook ? item.webhook.sharedTrigger : true,
+  };
 }
 
 export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setSecret, onOpenPage }: AccountPanelProps & {
@@ -57,6 +125,9 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [displayName, setDisplayName] = useState("");
   const [access, setAccess] = useState<AgentToken["access"]>("write");
   const [embed, setEmbed] = useState(false);
+  const [createWebhookUrl, setCreateWebhookUrl] = useState("");
+  const [createWebhookEvents, setCreateWebhookEvents] = useState<WebhookEventType[]>(["chat.mention"]);
+  const [createWebhookShared, setCreateWebhookShared] = useState(true);
   const [preset, setPreset] = useState("");
   const [customFile, setCustomFile] = useState<File | null>(null);
   const [pending, setPending] = useState("");
@@ -68,6 +139,12 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [notice, setNotice] = useState("");
   const [activities, setActivities] = useState<Record<string, TokenEvent[]>>({});
   const [activityLoading, setActivityLoading] = useState("");
+  const [webhookDrafts, setWebhookDrafts] = useState<Record<string, WebhookDraft>>({});
+  const [webhookSecrets, setWebhookSecrets] = useState<Record<string, string>>({});
+  const [pingResults, setPingResults] = useState<Record<string, WebhookPingResult>>({});
+  const [deliveriesOpen, setDeliveriesOpen] = useState<Record<string, boolean>>({});
+  const [deliveriesMap, setDeliveriesMap] = useState<Record<string, WebhookDelivery[]>>({});
+  const [deliveriesLoading, setDeliveriesLoading] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
 
@@ -82,11 +159,34 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     return () => controller.abort();
   }, [open, activities]);
 
+  const loadDeliveries = async (tokenId: string) => {
+    setDeliveriesLoading(tokenId);
+    try {
+      const res = await api<{ deliveries: WebhookDelivery[] }>(`/api/tokens/${encodeURIComponent(tokenId)}/webhook/deliveries?limit=20`);
+      setDeliveriesMap((current) => ({ ...current, [tokenId]: res.deliveries }));
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setDeliveriesLoading((current) => current === tokenId ? "" : current);
+    }
+  };
+
   const toggle = (item: AgentToken) => {
-    setOpen((current) => current === item.id ? "" : item.id);
+    const nextOpen = open === item.id ? "" : item.id;
+    setOpen(nextOpen);
     setConfirming("");
     setEditing("");
     setDraft("");
+    if (nextOpen) {
+      setWebhookDrafts((current) => ({ ...current, [item.id]: draftFromToken(item) }));
+    }
+  };
+
+  const toggleCreateEvent = (evt: WebhookEventType) => {
+    setCreateWebhookEvents((prev) => {
+      if (prev.includes(evt)) return prev.length > 1 ? prev.filter((v) => v !== evt) : prev;
+      return [...prev, evt];
+    });
   };
 
   const create = async (event: FormEvent<HTMLFormElement>) => {
@@ -97,7 +197,8 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     setError("");
     setNotice("");
     try {
-      const created = await api<AgentToken & { token: string }>("/api/tokens", {
+      const trimmedWebhook = createWebhookUrl.trim();
+      const created = await api<AgentToken & { token: string; webhookSecret?: string }>("/api/tokens", {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
@@ -105,20 +206,28 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           access,
           embed,
           ...(preset ? { avatar: `preset:${preset}` } : {}),
+          ...(trimmedWebhook ? {
+            webhookUrl: trimmedWebhook,
+            webhookEvents: createWebhookEvents,
+            webhookSharedTrigger: createWebhookShared,
+          } : {}),
         }),
       });
       let final = created;
       if (customFile) {
-        final = await api<AgentToken & { token: string }>(`/api/tokens/${encodeURIComponent(created.id)}/avatar`, {
+        final = await api<AgentToken & { token: string; webhookSecret?: string }>(`/api/tokens/${encodeURIComponent(created.id)}/avatar`, {
           method: "PUT", headers: { "Content-Type": customFile.type }, body: customFile,
         });
       }
-      setSecret({ value: created.token, name: created.name });
-      const { token: _token, ...metadata } = final;
+      setSecret({ value: created.token, name: created.name, webhookSecret: created.webhookSecret });
+      const { token: _token, webhookSecret: _whs, ...metadata } = final;
       setItems((current) => [metadata, ...current]);
       setName("");
       setDisplayName("");
       setEmbed(false);
+      setCreateWebhookUrl("");
+      setCreateWebhookEvents(["chat.mention"]);
+      setCreateWebhookShared(true);
       setPreset("");
       setCustomFile(null);
       setCreating(false);
@@ -168,6 +277,93 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     finally { setPending(""); onBusyChange(false); }
   };
 
+  const saveWebhook = async (
+    item: AgentToken,
+    payload: {
+      webhookUrl?: string | null;
+      webhookEvents?: WebhookEventType[];
+      webhookEnabled?: boolean;
+      webhookSharedTrigger?: boolean;
+      rotateWebhookSecret?: boolean;
+    },
+    successMsg: string,
+  ) => {
+    if (pending) return;
+    setPending(`wh:${item.id}`);
+    onBusyChange(true);
+    setError("");
+    setNotice("");
+    try {
+      const next = await api<AgentToken & { webhookSecret?: string }>(`/api/tokens/${encodeURIComponent(item.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      const { webhookSecret, ...metadata } = next;
+      setItems((current) => current.map((token) => token.id === item.id ? metadata : token));
+      setWebhookDrafts((current) => ({ ...current, [item.id]: draftFromToken(metadata) }));
+      if (webhookSecret) {
+        setWebhookSecrets((current) => ({ ...current, [item.id]: webhookSecret }));
+      } else if (payload.webhookUrl === null || payload.webhookUrl === "") {
+        setWebhookSecrets((current) => {
+          const copy = { ...current };
+          delete copy[item.id];
+          return copy;
+        });
+      }
+      setNotice(successMsg);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending("");
+      onBusyChange(false);
+    }
+  };
+
+  const sendWebhookPing = async (item: AgentToken) => {
+    if (pending) return;
+    setPending(`ping:${item.id}`);
+    onBusyChange(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<WebhookPingResult>(`/api/tokens/${encodeURIComponent(item.id)}/webhook/test`, {
+        method: "POST",
+      });
+      setPingResults((current) => ({ ...current, [item.id]: result }));
+      setNotice(result.ok
+        ? `测试通知已送达（HTTP ${result.httpStatus} · ${result.durationMs}ms）`
+        : `测试通知失败：${result.error || `HTTP ${result.httpStatus}`}`);
+      if (deliveriesOpen[item.id]) {
+        void loadDeliveries(item.id);
+      }
+      // Refresh token metadata to pick up latest webhook lastStatus/lastAt
+      const refreshed = await api<AgentToken[]>("/api/tokens").catch(() => null);
+      if (refreshed) setItems(refreshed);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending("");
+      onBusyChange(false);
+    }
+  };
+
+  const retryDelivery = async (item: AgentToken, deliveryId: string) => {
+    if (pending) return;
+    setPending(`retry:${deliveryId}`);
+    setError("");
+    try {
+      await api(`/api/tokens/${encodeURIComponent(item.id)}/webhook/deliveries/${encodeURIComponent(deliveryId)}/retry`, {
+        method: "POST",
+      });
+      setNotice("已重新入队投递");
+      window.setTimeout(() => void loadDeliveries(item.id), 400);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending("");
+    }
+  };
+
   const uploadAvatar = async (item: AgentToken, file: File) => {
     if (pending) return;
     setPending(item.id);
@@ -204,23 +400,42 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     finally { setPending(""); onBusyChange(false); }
   };
 
-  const copy = async () => {
-    if (!secret) return;
-    try { await copyText(secret.value); setNotice("已复制令牌"); }
-    catch { setNotice("复制失败，请选中令牌复制"); }
+  const copyValue = async (value: string, label: string) => {
+    try { await copyText(value); setNotice(`已复制${label}`); }
+    catch { setNotice(`复制失败，请选中${label}复制`); }
+  };
+
+  const updateWebhookDraft = (tokenId: string, item: AgentToken, updater: (prev: WebhookDraft) => WebhookDraft) => {
+    setWebhookDrafts((current) => {
+      const prev = current[tokenId] ?? draftFromToken(item);
+      return { ...current, [tokenId]: updater(prev) };
+    });
   };
 
   return <>
-    <p className="account-muted">令牌供 Agent 调用 API。每个令牌携带一个 Agent 身份，写操作以此身份署名。</p>
+    <p className="account-muted">令牌供 Agent 调用 API。每个令牌携带一个 Agent 身份，可配置 Webhook 在页面聊天室 @ 唤醒。</p>
     <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
     {items.length ? <ul className="account-token-list" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
       {items.map((item) => {
         const isOpen = open === item.id;
+        const wh = item.webhook;
+        const whDraft = webhookDrafts[item.id] ?? draftFromToken(item);
+        const whSecret = webhookSecrets[item.id];
+        const ping = pingResults[item.id];
+        const logsOpen = Boolean(deliveriesOpen[item.id]);
+        const logs = deliveriesMap[item.id] ?? [];
+        const isPaused = Boolean(wh && !wh.enabled && wh.pausedReason);
+
         return <li key={item.id}>
           <button type="button" className={`token-row${isOpen ? " is-open" : ""}`} aria-expanded={isOpen} aria-label={`令牌「${item.name}」`} onClick={() => toggle(item)}>
             <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={26} />
             <span className="token-row__main">
               <span className="token-row__name">{item.displayName || item.name}</span>
+              {wh ? (
+                <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
+                  {isPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}
+                </span>
+              ) : null}
             </span>
             <span className="token-row__tail">
               <span className="tag">{item.access === "write" ? "读写" : "只读"}</span>
@@ -233,14 +448,238 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
               <input type="checkbox" aria-label={`嵌入工作台「${item.name}」`} checked={item.embed} disabled={Boolean(pending)} onChange={(event) => void saveEmbed(item, event.target.checked)} />
               <span>允许嵌入工作台<span className="account-muted">（iframe 中打开小黑笔记；关闭后已有嵌入会话随即失效）</span></span>
             </label>
+
+            <section className="token-webhook" aria-label={`Webhook 配置「${item.name}」`}>
+              <div className="token-webhook__head">
+                <span className="group-title">
+                  <Bell size={12} aria-hidden="true" /> Webhook 主动通知
+                </span>
+                {wh?.lastAt ? (
+                  <span className="account-muted">
+                    最近投递 {formatTime(wh.lastAt)}{wh.lastStatus ? ` · HTTP ${wh.lastStatus}` : ""}
+                  </span>
+                ) : null}
+              </div>
+
+              {isPaused ? (
+                <div className="token-webhook__alert" role="alert">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>{wh?.pausedReason}</span>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={Boolean(pending)}
+                    onClick={() => void saveWebhook(item, { webhookEnabled: true }, `已重新启用「${item.name}」的 Webhook`)}
+                  >
+                    重新启用
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="token-webhook__form">
+                <label className="account-field">
+                  回调地址（POST JSON）
+                  <input
+                    type="url"
+                    name={`webhookUrl-${item.id}`}
+                    placeholder="https://agent.example.com/heinote/webhook"
+                    value={whDraft.url}
+                    disabled={Boolean(pending)}
+                    maxLength={2048}
+                    onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, url: event.target.value }))}
+                  />
+                </label>
+
+                <div className="token-webhook__checks">
+                  <label className="token-webhook__check">
+                    <input
+                      type="checkbox"
+                      checked={whDraft.events.includes("chat.mention")}
+                      disabled={Boolean(pending) || (whDraft.events.length === 1 && whDraft.events.includes("chat.mention"))}
+                      onChange={() => updateWebhookDraft(item.id, item, (prev) => ({
+                        ...prev,
+                        events: prev.events.includes("chat.mention")
+                          ? prev.events.filter((e) => e !== "chat.mention")
+                          : [...prev.events, "chat.mention"],
+                      }))}
+                    />
+                    <span>页面聊天室 @提及与回复（chat.mention）</span>
+                  </label>
+                  <label className="token-webhook__check">
+                    <input
+                      type="checkbox"
+                      checked={whDraft.events.includes("chat.message")}
+                      disabled={Boolean(pending) || (whDraft.events.length === 1 && whDraft.events.includes("chat.message"))}
+                      onChange={() => updateWebhookDraft(item.id, item, (prev) => ({
+                        ...prev,
+                        events: prev.events.includes("chat.message")
+                          ? prev.events.filter((e) => e !== "chat.message")
+                          : [...prev.events, "chat.message"],
+                      }))}
+                    />
+                    <span>页面聊天室全部新消息（chat.message）</span>
+                  </label>
+                  <label className="token-webhook__check">
+                    <input
+                      type="checkbox"
+                      aria-label={`允许同空间成员触发「${item.name}」`}
+                      checked={whDraft.sharedTrigger}
+                      disabled={Boolean(pending)}
+                      onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, sharedTrigger: event.target.checked }))}
+                    />
+                    <span>允许同空间成员在聊天室 @ 唤醒</span>
+                  </label>
+                  {wh ? (
+                    <label className="token-webhook__check">
+                      <input
+                        type="checkbox"
+                        aria-label={`启用 Webhook「${item.name}」`}
+                        checked={whDraft.enabled}
+                        disabled={Boolean(pending)}
+                        onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, enabled: event.target.checked }))}
+                      />
+                      <span>启用 Webhook 推送</span>
+                    </label>
+                  ) : null}
+                </div>
+
+                <div className="token-webhook__actions">
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={Boolean(pending) || !whDraft.url.trim()}
+                    onClick={() => void saveWebhook(
+                      item,
+                      {
+                        webhookUrl: whDraft.url.trim(),
+                        webhookEvents: whDraft.events,
+                        webhookEnabled: wh ? whDraft.enabled : true,
+                        webhookSharedTrigger: whDraft.sharedTrigger,
+                      },
+                      `已保存「${item.name}」的 Webhook 配置`,
+                    )}
+                  >
+                    {pending === `wh:${item.id}` ? "保存中…" : "保存 Webhook"}
+                  </button>
+                  {wh ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={Boolean(pending)}
+                        onClick={() => void sendWebhookPing(item)}
+                      >
+                        <Send size={12} aria-hidden="true" />
+                        {pending === `ping:${item.id}` ? "发送中…" : "发送测试通知"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={Boolean(pending)}
+                        onClick={() => void saveWebhook(item, { rotateWebhookSecret: true }, `已为「${item.name}」轮换签名密钥`)}
+                      >
+                        <RefreshCw size={12} aria-hidden="true" />
+                        轮换密钥
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={Boolean(pending)}
+                        onClick={() => void saveWebhook(item, { webhookUrl: null }, `已清空「${item.name}」的 Webhook 配置`)}
+                      >
+                        清空
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+
+              {whSecret ? (
+                <div className="token-webhook__secret" role="region" aria-label="Webhook 签名密钥">
+                  <div className="account-secret__head">
+                    <strong>Webhook 签名密钥（HMAC-SHA256）</strong>
+                    <span className="account-muted">仅显示这一次</span>
+                  </div>
+                  <div className="account-secret__line">
+                    <input className="account-secret__value" aria-label="Webhook 签名密钥值" value={whSecret} readOnly spellCheck={false} onFocus={(e) => e.target.select()} />
+                    <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(whSecret, "Webhook 密钥")}>
+                      <Copy size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {ping ? (
+                <div className={`token-webhook__ping ${ping.ok ? "is-ok" : "is-fail"}`} role="status">
+                  <span>
+                    {ping.ok
+                      ? `测试通过 · HTTP ${ping.httpStatus} · ${ping.durationMs}ms`
+                      : `测试失败 · ${ping.error || `HTTP ${ping.httpStatus}`} · ${ping.durationMs}ms`}
+                  </span>
+                </div>
+              ) : null}
+
+              {wh ? (
+                <div className="token-webhook__logs">
+                  <button
+                    type="button"
+                    className="token-webhook__logs-toggle"
+                    aria-expanded={logsOpen}
+                    onClick={() => {
+                      const next = !logsOpen;
+                      setDeliveriesOpen((current) => ({ ...current, [item.id]: next }));
+                      if (next) void loadDeliveries(item.id);
+                    }}
+                  >
+                    <span>最近投递记录</span>
+                    <ChevronDown size={13} className={logsOpen ? "is-open" : ""} aria-hidden="true" />
+                  </button>
+                  {logsOpen ? (
+                    deliveriesLoading === item.id ? <p className="feed__empty">读取中…</p>
+                      : logs.length ? (
+                        <ul className="webhook-log-list" aria-label={`投递记录「${item.name}」`}>
+                          {logs.map((dlv) => (
+                            <li key={dlv.id} className={`webhook-log webhook-log--${dlv.status}`}>
+                              <span className="webhook-log__status">{DELIVERY_STATUS_LABEL[dlv.status] ?? dlv.status}</span>
+                              <span className="webhook-log__event">{dlv.event}</span>
+                              <span className="webhook-log__meta">
+                                {dlv.httpStatus ? `HTTP ${dlv.httpStatus}` : ""}
+                                {dlv.durationMs != null ? ` · ${dlv.durationMs}ms` : ""}
+                                {dlv.attempts > 1 ? ` · 第 ${dlv.attempts} 次` : ""}
+                              </span>
+                              <time className="feed__time" dateTime={dlv.createdAt}>{formatTime(dlv.createdAt)}</time>
+                              {(dlv.status === "failed" || dlv.status === "cancelled") ? (
+                                <button
+                                  type="button"
+                                  className="webhook-log__retry"
+                                  disabled={Boolean(pending)}
+                                  title="重试此投递"
+                                  onClick={() => void retryDelivery(item, dlv.id)}
+                                >
+                                  <RotateCcw size={11} aria-hidden="true" />
+                                  重试
+                                </button>
+                              ) : null}
+                              {dlv.errorMessage ? (
+                                <div className="webhook-log__err">{dlv.errorMessage}</div>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <p className="feed__empty">还没有投递记录。</p>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+
             <div className="token-detail__feed">
-              <div className="group-title">最近写操作 <span className="account-muted">创建于 {formatDate(item.createdAt)}</span></div>
+              <div className="group-title">最近写操作与审计 <span className="account-muted">创建于 {formatDate(item.createdAt)}</span></div>
               {activityLoading === item.id ? <p className="feed__empty">读取中…</p>
                 : (activities[item.id]?.length ? <ul className="feed">
                   {activities[item.id].slice(0, 8).map((event) => <li className="feed__item" key={event.id}>
                     <span className={`feed__dot feed__dot--${event.action}`} aria-hidden="true" />
                     <span className="feed__act">{activityLabel(event)}</span>
-                    {onOpenPage ? <button type="button" className="feed__page" onClick={() => onOpenPage(event.pageId)}>{event.pageTitle || "未命名"}</button>
+                    {onOpenPage && event.pageId ? <button type="button" className="feed__page" onClick={() => onOpenPage(event.pageId)}>{event.pageTitle || "未命名"}</button>
                       : <span className="feed__page">{event.pageTitle || "未命名"}</span>}
                     <time className="feed__time" dateTime={event.createdAt}>{formatTime(event.createdAt)}</time>
                   </li>)}
@@ -248,7 +687,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
                 </ul> : <p className="feed__empty">还没有写操作。Agent 使用令牌写入后，这里记录时间、动作与页面。</p>)}
             </div>
             {confirming === item.id ? <div className="confirm-strip">
-              <span>撤销「{item.name}」？该令牌将立即失效，页面历史中的署名保留。</span>
+              <span>撤销「{item.name}」？该令牌及关联 Webhook 将立即失效，页面历史中的署名保留。</span>
               <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => setConfirming("")}>取消</button>
               <button type="button" className="btn btn--danger" aria-label={`确认撤销令牌「${item.name}」`} disabled={Boolean(pending)} onClick={() => void revoke(item)}>
                 {pending === item.id ? "撤销中…" : `确认撤销`}
@@ -304,10 +743,22 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       </div>
       <div className="account-secret__line">
         <input className="account-secret__value" aria-label="令牌" value={secret.value} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
-        <button type="button" className="account-icon-btn" aria-label="复制令牌" onClick={() => void copy()}><Copy size={14} aria-hidden="true" /></button>
+        <button type="button" className="account-icon-btn" aria-label="复制令牌" onClick={() => void copyValue(secret.value, "令牌")}><Copy size={14} aria-hidden="true" /></button>
       </div>
+      {secret.webhookSecret ? (
+        <>
+          <div className="account-secret__head" style={{ marginTop: 10 }}>
+            <strong>Webhook 签名密钥</strong>
+            <span className="account-muted">HMAC-SHA256</span>
+          </div>
+          <div className="account-secret__line">
+            <input className="account-secret__value" aria-label="Webhook 签名密钥" value={secret.webhookSecret} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
+            <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(secret.webhookSecret!, "Webhook 密钥")}><Copy size={14} aria-hidden="true" /></button>
+          </div>
+        </>
+      ) : null}
       <div className="account-secret__foot">
-        <span className="account-muted">令牌只显示这一次，请妥善保存。</span>
+        <span className="account-muted">密钥只显示这一次，请妥善保存。</span>
         <button type="button" className="btn" onClick={() => { setSecret(null); setNotice(""); }}>已保存</button>
       </div>
     </section> : creating ? <form className="create-block" onSubmit={(event) => void create(event)}>
@@ -350,6 +801,51 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           <input type="checkbox" name="tokenEmbed" checked={embed} disabled={Boolean(pending)} onChange={(event) => setEmbed(event.target.checked)} />
           <span>允许嵌入工作台<span className="account-muted">（可用此令牌在 iframe 中打开小黑笔记）</span></span>
         </label>
+      </div>
+      <div className="create-block__webhook">
+        <label className="account-field">
+          Webhook 地址（可选，用于页面聊天室 @ 唤醒）
+          <input
+            type="url"
+            name="tokenWebhookUrl"
+            placeholder="https://agent.example.com/heinote/webhook"
+            value={createWebhookUrl}
+            onChange={(event) => setCreateWebhookUrl(event.target.value)}
+            disabled={Boolean(pending)}
+            maxLength={2048}
+          />
+        </label>
+        {createWebhookUrl.trim() ? (
+          <div className="token-webhook__checks">
+            <label className="token-webhook__check">
+              <input
+                type="checkbox"
+                checked={createWebhookEvents.includes("chat.mention")}
+                disabled={Boolean(pending) || (createWebhookEvents.length === 1 && createWebhookEvents.includes("chat.mention"))}
+                onChange={() => toggleCreateEvent("chat.mention")}
+              />
+              <span>页面聊天室 @提及与回复</span>
+            </label>
+            <label className="token-webhook__check">
+              <input
+                type="checkbox"
+                checked={createWebhookEvents.includes("chat.message")}
+                disabled={Boolean(pending) || (createWebhookEvents.length === 1 && createWebhookEvents.includes("chat.message"))}
+                onChange={() => toggleCreateEvent("chat.message")}
+              />
+              <span>页面聊天室全部新消息</span>
+            </label>
+            <label className="token-webhook__check">
+              <input
+                type="checkbox"
+                checked={createWebhookShared}
+                disabled={Boolean(pending)}
+                onChange={(event) => setCreateWebhookShared(event.target.checked)}
+              />
+              <span>允许同空间成员在聊天室 @ 唤醒</span>
+            </label>
+          </div>
+        ) : null}
       </div>
       <div className="create-block__foot">
         <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => setCreating(false)}>取消</button>

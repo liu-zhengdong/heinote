@@ -162,7 +162,7 @@ test("ITEM-80 desktop: workspace chat room (unified @ mention, immutable message
   // Type message with unified @ page mention picker (and verify email addresses don't trigger picker)
   await input.click();
   await input.pressSequentially("联系 dev@example.com 并先看 @公开");
-  const picker = drawer.getByRole("listbox", { name: "提及页面或成员", exact: true });
+  const picker = drawer.getByRole("listbox", { name: "提及 Agent、成员或页面", exact: true });
   await expect(picker).toBeVisible();
   await expect(picker).toContainText("公开里程碑");
   await picker.getByRole("option", { name: /公开里程碑/ }).click();
