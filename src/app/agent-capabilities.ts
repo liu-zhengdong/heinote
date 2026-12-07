@@ -252,6 +252,11 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   // ── Files & Bulk Imports ──
   "PUT /api/v1/files/:scope": { cli: "upload", docPath: "/files/:scope" },
   "GET /api/v1/files/:scope": { cli: "download", docPath: "/files/:scope" },
+  "POST /api/v1/files/uploads": { cli: "upload", docPath: "/files/uploads" },
+  "GET /api/v1/files/uploads/:id": { cli: "upload", docPath: "/files/uploads/:id" },
+  "PUT /api/v1/files/uploads/:id/parts/:index": { cli: "upload", docPath: "/files/uploads/:id/parts/:index" },
+  "POST /api/v1/files/uploads/:id/complete": { cli: "upload", docPath: "/files/uploads/:id/complete" },
+  "DELETE /api/v1/files/uploads/:id": { cli: "upload", docPath: "/files/uploads/:id" },
   "POST /api/v1/imports": { cli: "import" },
   "PUT /api/v1/imports/:id/parts/:index": { cli: "import" },
   "POST /api/v1/imports/:id/complete": { cli: "import" },

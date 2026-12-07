@@ -3,6 +3,7 @@ import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { subscribeChatEvents } from "../../collaboration/client";
 import { createId } from "../../core/ids";
+import { formatFileSize, getFileUploadLimits } from "../../core/files";
 import type {
   ChatAgentCandidate,
   ChatMessageDto,
@@ -267,29 +268,53 @@ export async function uploadChatAttachment(
   scope: string,
   ownerId: string,
 ): Promise<StoredFile> {
-  if (file.size > 8 * 1024 * 1024) {
-    throw new Error("单个聊天附件不能超过 8 MB。");
+  const limits = getFileUploadLimits();
+  if (file.size > limits.maxFileBytes) {
+    throw new Error(`单个聊天附件不能超过 ${formatFileSize(limits.maxFileBytes)}。`);
   }
   const safe = sanitizeFileName(file.name);
   const path = `chat/${createId("att")}-${safe}`;
   const targetScope = scope || "personal";
   const mediaType = file.type || "application/octet-stream";
-  const response = await fetch(
-    `/api/files/${encodeURIComponent(targetScope)}?path=${encodeURIComponent(path)}`,
-    {
-      method: "PUT",
-      credentials: "same-origin",
-      headers: { "Content-Type": mediaType },
-      body: file,
-    },
-  );
-  if (!response.ok) {
-    let message = "附件上传失败。";
-    try {
-      const body = (await response.json()) as { error?: string };
-      if (body.error) message = body.error;
-    } catch { /* ignore */ }
-    throw new Error(message);
+  if (file.size > limits.chunkThresholdBytes) {
+    const init = await api<{ id: string; partSize: number; totalParts: number }>("/api/files/uploads", {
+      method: "POST",
+      body: JSON.stringify({ scope: targetScope, path, name: file.name || safe, type: mediaType, size: file.size, partSize: limits.partSizeBytes }),
+    });
+    for (let index = 0; index < init.totalParts; index += 1) {
+      const start = index * init.partSize;
+      const end = Math.min(file.size, start + init.partSize);
+      const partRes = await fetch(`/api/files/uploads/${encodeURIComponent(init.id)}/parts/${index}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file.slice(start, end),
+      });
+      if (!partRes.ok) {
+        let message = "附件上传失败。";
+        try { const body = (await partRes.json()) as { error?: string }; if (body.error) message = body.error; } catch { /* ignore */ }
+        throw new Error(message);
+      }
+    }
+    await api(`/api/files/uploads/${encodeURIComponent(init.id)}/complete`, { method: "POST", body: JSON.stringify({}) });
+  } else {
+    const response = await fetch(
+      `/api/files/${encodeURIComponent(targetScope)}?path=${encodeURIComponent(path)}`,
+      {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": mediaType },
+        body: file,
+      },
+    );
+    if (!response.ok) {
+      let message = "附件上传失败。";
+      try {
+        const body = (await response.json()) as { error?: string };
+        if (body.error) message = body.error;
+      } catch { /* ignore */ }
+      throw new Error(message);
+    }
   }
   const dims = await measureImageFile(file);
   return {

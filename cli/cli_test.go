@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -205,5 +208,58 @@ func TestTransientRetryOnlyOnSafeRequests(t *testing.T) {
 	st3, _ := c.request("POST", "/api/v1/idempotent", map[string]any{"requestId": "req-1", "title": "x"})
 	if st3 != 201 || postIdemHits.Load() != 2 {
 		t.Fatalf("expected idempotent POST to retry (status=%d hits=%d)", st3, postIdemHits.Load())
+	}
+}
+
+func TestUploadFileSwitchesToChunkedAboveThreshold(t *testing.T) {
+	origThreshold := uploadChunkThresholdBytes
+	origPartSize := uploadPartSizeBytes
+	uploadChunkThresholdBytes = 100
+	uploadPartSizeBytes = 64
+	defer func() {
+		uploadChunkThresholdBytes = origThreshold
+		uploadPartSizeBytes = origPartSize
+	}()
+
+	tmp := t.TempDir()
+	local := filepath.Join(tmp, "big.bin")
+	payload := bytes.Repeat([]byte("abcdef0123"), 15) // 150 bytes -> 3 parts (64, 64, 22)
+	if err := os.WriteFile(local, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	parts := map[string][]byte{}
+	completed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/v1/files/uploads":
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"id":"u-1","partSize":64,"totalParts":3}`))
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/v1/files/uploads/u-1/parts/"):
+			idx := strings.TrimPrefix(r.URL.Path, "/api/v1/files/uploads/u-1/parts/")
+			body, _ := io.ReadAll(r.Body)
+			parts[idx] = body
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/files/uploads/u-1/complete":
+			completed = true
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"path":"files/agent/u-1/big.bin","owner":"u1","name":"big.bin","size":150,"type":"application/octet-stream"}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_test", AutoUpdate: false, HTTP: srv.Client()}
+	st, resp := uploadFile(c, "personal", local, "", "big.bin", "application/octet-stream")
+	if st != 201 || !completed {
+		t.Fatalf("expected 201 completed chunked upload, got status=%d completed=%v resp=%v", st, completed, resp)
+	}
+	reassembled := append(append([]byte{}, parts["0"]...), parts["1"]...)
+	reassembled = append(reassembled, parts["2"]...)
+	if !bytes.Equal(reassembled, payload) {
+		t.Fatalf("chunked bytes mismatch: got %d bytes", len(reassembled))
 	}
 }

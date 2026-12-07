@@ -12,6 +12,7 @@ import type { Block } from "../src/core/types.ts";
 import { compareNaturalText } from "../src/features/database/database-model.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
 import { openZipFile, readZip, type ZipEntryRead } from "./import-zip.ts";
+import { formatLimitLabel, maxAttachmentBytes } from "./files.ts";
 import { externalScope } from "./mutation.ts";
 import { fail, HttpError, type Actor, type Row, type Store, type Write } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -29,7 +30,6 @@ export const MAX_PART_SIZE = 16 * 1024 * 1024;
 export const IMPORT_SESSION_TTL_MS = 24 * 3600_000;
 export const COMPLETED_JOB_WINDOW_MS = 10 * 60_000;
 const DISK_RESERVE_BYTES = 32 * 1024 * 1024;
-const MAX_ATTACHMENT = 7.5 * 1024 * 1024;
 const WORKER_MAX_HEAP_MB = Math.max(128, Number(process.env.IMPORT_WORKER_MAX_HEAP_MB ?? 512) || 512);
 
 export type ImportSource = "obsidian" | "notion";
@@ -1243,8 +1243,9 @@ function makeHooks(
       const entry = entryOf(file.path);
       if (!entry) return undefined;
       const name = entry.path.split("/").at(-1) ?? "file";
-      if (entry.size > MAX_ATTACHMENT) {
-        warnings.push(`附件 ${entry.path} 超过 7.5 MB 上限，已跳过。`);
+      const maxAttachment = maxAttachmentBytes();
+      if (entry.size > maxAttachment) {
+        warnings.push(`附件 ${entry.path} 超过 ${formatLimitLabel(maxAttachment)} 上限，已跳过。`);
         return undefined;
       }
       job.phase = `写入附件 ${file.path}…`;

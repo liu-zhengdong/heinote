@@ -1,15 +1,71 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { Readable } from "node:stream";
 import type { DatabaseSync } from "node:sqlite";
+
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 500 * 1024 * 1024;
+export const DEFAULT_UPLOAD_CHUNK_THRESHOLD_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_UPLOAD_PART_SIZE_BYTES = 8 * 1024 * 1024;
+export const MIN_UPLOAD_PART_SIZE_BYTES = 64 * 1024;
+export const MAX_UPLOAD_PART_SIZE_BYTES = 16 * 1024 * 1024;
+
+export interface FileUploadLimits {
+  maxFileBytes: number;
+  chunkThresholdBytes: number;
+  partSizeBytes: number;
+}
+
+export function maxAttachmentBytes(): number {
+  const raw = Number(process.env.MAX_ATTACHMENT_BYTES);
+  return Number.isFinite(raw) && raw >= 1024 ? Math.floor(raw) : DEFAULT_MAX_ATTACHMENT_BYTES;
+}
+
+export function fileUploadLimits(): FileUploadLimits {
+  const maxFileBytes = maxAttachmentBytes();
+  const rawThreshold = Number(process.env.UPLOAD_CHUNK_THRESHOLD_BYTES);
+  const chunkThresholdBytes = Number.isFinite(rawThreshold) && rawThreshold >= MIN_UPLOAD_PART_SIZE_BYTES
+    ? Math.floor(rawThreshold)
+    : DEFAULT_UPLOAD_CHUNK_THRESHOLD_BYTES;
+  const rawPart = Number(process.env.UPLOAD_PART_SIZE_BYTES);
+  const partSizeBytes = Number.isFinite(rawPart) && rawPart >= MIN_UPLOAD_PART_SIZE_BYTES && rawPart <= MAX_UPLOAD_PART_SIZE_BYTES
+    ? Math.floor(rawPart)
+    : DEFAULT_UPLOAD_PART_SIZE_BYTES;
+  return { maxFileBytes, chunkThresholdBytes, partSizeBytes };
+}
+
+export class FileTooLargeError extends Error {
+  readonly status = 413;
+  readonly code = "too_large";
+  constructor(readonly limitBytes: number) {
+    super(`附件不能超过 ${formatLimitLabel(limitBytes)}。`);
+  }
+}
+
+export function formatLimitLabel(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 1) return `${Number.isInteger(mib) ? mib : mib.toFixed(1)} MB`;
+  const kib = bytes / 1024;
+  if (kib >= 1) return `${Math.round(kib)} KB`;
+  return `${bytes} B`;
+}
+
+export interface PreparedBlob {
+  tempPath: string;
+  size: number;
+  hash: string;
+}
 
 // This module owns both the attachment index and its immutable files.
 export class FileStore {
-  private readonly directory: string;
+  readonly directory: string;
+  readonly uploadsDirectory: string;
 
   constructor(private readonly db: DatabaseSync, dataDir: string) {
     this.directory = resolve(dataDir, "attachments");
+    this.uploadsDirectory = join(this.directory, ".uploads");
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    mkdirSync(this.uploadsDirectory, { recursive: true, mode: 0o700 });
     this.db.exec("CREATE TABLE IF NOT EXISTS files(scope TEXT NOT NULL, path TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, created_at TEXT, PRIMARY KEY(scope,path))");
     this.reconcileOrphans();
   }
@@ -173,7 +229,97 @@ export class FileStore {
     return true;
   }
 
-  read(scope: string, path: string) {
+  /** Streams incoming bytes directly onto disk while hashing with SHA-256 and
+   *  enforcing `maxBytes` without buffering the whole payload in Node memory.
+   *  Callers own `tempPath` cleanup if they do not pass it to `writePrepared`. */
+  async streamToTemp(readable: Readable, maxBytes: number): Promise<PreparedBlob> {
+    mkdirSync(this.uploadsDirectory, { recursive: true, mode: 0o700 });
+    const tempPath = join(this.uploadsDirectory, `.stream-${randomUUID()}.tmp`);
+    const hash = createHash("sha256");
+    let size = 0;
+    const out = createWriteStream(tempPath, { flags: "wx", mode: 0o600 });
+    try {
+      for await (const rawChunk of readable) {
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk as Uint8Array);
+        size += chunk.length;
+        if (size > maxBytes) {
+          throw new FileTooLargeError(maxBytes);
+        }
+        hash.update(chunk);
+        if (!out.write(chunk)) {
+          await new Promise<void>((resolveWrite, rejectWrite) => {
+            const onDrain = () => { out.off("error", onErr); resolveWrite(); };
+            const onErr = (err: Error) => { out.off("drain", onDrain); rejectWrite(err); };
+            out.once("drain", onDrain);
+            out.once("error", onErr);
+          });
+        }
+      }
+      await new Promise<void>((resolveEnd, rejectEnd) => {
+        out.once("error", rejectEnd);
+        out.end(() => resolveEnd());
+      });
+      const fd = openSync(tempPath, "r");
+      try { fsyncSync(fd); } finally { closeSync(fd); }
+      return { tempPath, size, hash: hash.digest("hex") };
+    } catch (error) {
+      out.destroy();
+      rmSync(tempPath, { force: true });
+      throw error;
+    }
+  }
+
+  /** Commits a pre-streamed temp file into content-addressed storage and the
+   *  SQLite index. Always consumes/cleans `prepared.tempPath`. Runs in O(1)
+   *  memory so callers can hold a short SQLite transaction for index + quota. */
+  writePrepared(scope: string, path: string, type: string, prepared: PreparedBlob): boolean {
+    const { tempPath, size, hash } = prepared;
+    try {
+      const known = (this.checkStmt ??= this.db.prepare("SELECT hash FROM files WHERE scope=? AND path=?")).get(scope, path);
+      if (known && known.hash !== hash) return false;
+      const queued = this.pendingKeys.get(`${scope}\0${path}`);
+      if (queued !== undefined) return queued === hash;
+      const directory = join(this.directory, hash.slice(0, 2));
+      const destination = join(directory, hash);
+      if (!existsSync(destination)) {
+        try {
+          mkdirSync(directory, { recursive: true, mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+        renameSync(tempPath, destination);
+        if (this.batched) {
+          this.touchedDirs.add(directory);
+          this.newBlobs.set(hash, destination);
+        } else if (process.platform !== "win32") {
+          for (const folder of [directory, this.directory]) {
+            const descriptor = openSync(folder, "r");
+            try { fsyncSync(descriptor); }
+            finally { closeSync(descriptor); }
+          }
+        }
+      }
+      if (known) return true;
+      const createdAt = new Date().toISOString();
+      if (this.batched) { this.pending.push({ scope, path, type, size, hash, createdAt }); this.pendingKeys.set(`${scope}\0${path}`, hash); }
+      else (this.insertStmt ??= this.db.prepare("INSERT INTO files(scope,path,type,size,hash,created_at) VALUES(?,?,?,?,?,?)")).run(scope, path, type, size, hash, createdAt);
+      return true;
+    } finally {
+      rmSync(tempPath, { force: true });
+    }
+  }
+
+  /** Looks up attachment metadata and verifies the on-disk blob exists. */
+  stat(scope: string, path: string): { type: string; size: number; hash: string; location: string } | undefined {
+    const row = this.db.prepare("SELECT type,size,hash FROM files WHERE scope=? AND path=?").get(scope, path);
+    if (!row) return;
+    const hash = String(row.hash);
+    const location = join(this.directory, hash.slice(0, 2), hash);
+    if (!existsSync(location)) return;
+    return { type: String(row.type), size: Number(row.size), hash, location };
+  }
+
+  read(scope: string, path: string, range?: { start: number; end: number }) {
     const row = this.db.prepare("SELECT type,size,hash FROM files WHERE scope=? AND path=?").get(scope, path);
     if (!row) return;
     const hash = String(row.hash);
@@ -184,6 +330,9 @@ export class FileStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
     }
-    return { type: String(row.type), size: Number(row.size), stream: createReadStream(location, { fd: descriptor }) };
+    const stream = range
+      ? createReadStream(location, { fd: descriptor, start: range.start, end: range.end })
+      : createReadStream(location, { fd: descriptor });
+    return { type: String(row.type), size: Number(row.size), hash, stream };
   }
 }
