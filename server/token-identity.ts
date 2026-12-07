@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Row } from "./store.ts";
 import { fail } from "./store.ts";
+import { webhookConfigFromRow } from "./webhooks.ts";
 
 /** Agent 令牌的身份：一个 displayName 加一个头像引用。
  *  头像只存形态引用，不存路径：`preset:<id>` 用内置品牌标，
@@ -65,6 +66,7 @@ export function tokenDto(row: Row) {
     createdAt: String(row.created_at),
     lastUsedAt: row.last_used_at == null ? null : String(row.last_used_at),
     embed: Number(row.embed) === 1,
+    webhook: webhookConfigFromRow(row),
   };
 }
 

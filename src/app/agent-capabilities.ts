@@ -291,6 +291,13 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/pages/:id/messages/:messageId/reactions": { cli: "chat-react", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId/reactions" },
   "POST /api/v1/pages/:id/chat/read": { cli: "chat-read", mcp: "post_page_chat", docPath: "/pages/:id/chat/read" },
 
+  // ── Agent Webhooks (ITEM-81) ──
+  "GET /api/v1/webhook": { cli: "webhook", docPath: "/webhook" },
+  "PUT /api/v1/webhook": { cli: "webhook-set", docPath: "/webhook" },
+  "DELETE /api/v1/webhook": { cli: "webhook-delete", docPath: "/webhook" },
+  "POST /api/v1/webhook/test": { cli: "webhook-test", docPath: "/webhook/test" },
+  "GET /api/v1/webhook/deliveries": { cli: "webhook-deliveries", docPath: "/webhook/deliveries" },
+
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
     cli: null,

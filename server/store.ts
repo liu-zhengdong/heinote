@@ -23,6 +23,7 @@ import { SEMANTIC_COLLAB_DDL } from "./migrations/009-semantic-collaboration.ts"
 import { MCP_OAUTH_DDL } from "./migrations/010-mcp-oauth.ts";
 import { SHARE_JOIN_REQUESTS_DDL } from "./migrations/011-share-join-requests.ts";
 import { PAGE_CHAT_DDL } from "./migrations/012-page-chat.ts";
+import { WEBHOOKS_DDL } from "./migrations/014-agent-webhooks.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -95,12 +96,12 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_parent ON records(scope,collection,json_extract(value,'$.parent_id'));
       CREATE INDEX IF NOT EXISTS records_memo_kind ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.created_at'));
       CREATE INDEX IF NOT EXISTS records_todo_completed ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.completed_at'));
-      CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0, webhook_url TEXT, webhook_secret TEXT, webhook_events TEXT NOT NULL DEFAULT '["chat.mention"]', webhook_enabled INTEGER NOT NULL DEFAULT 0, webhook_shared_trigger INTEGER NOT NULL DEFAULT 1, webhook_fail_count INTEGER NOT NULL DEFAULT 0, webhook_paused_reason TEXT, webhook_last_status INTEGER, webhook_last_at TEXT);
       CREATE TABLE IF NOT EXISTS token_events(id TEXT PRIMARY KEY, token_id TEXT NOT NULL REFERENCES tokens(id), action TEXT NOT NULL, page_id TEXT NOT NULL, page_title TEXT NOT NULL, version_id TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS token_events_token ON token_events(token_id,created_at);
       CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL, page_id TEXT NOT NULL, created_at TEXT NOT NULL, allow_join INTEGER NOT NULL DEFAULT 1, chat_mode TEXT NOT NULL DEFAULT 'open');
       CREATE TABLE IF NOT EXISTS requests(user_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT, PRIMARY KEY(user_id,request_id));
-      CREATE TABLE IF NOT EXISTS agent_auth_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL, access TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', user_id TEXT REFERENCES users(id), token_id TEXT REFERENCES tokens(id), granted_token TEXT, created_at TEXT NOT NULL, expires INTEGER NOT NULL, resolved_at TEXT);
+      CREATE TABLE IF NOT EXISTS agent_auth_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL, access TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', user_id TEXT REFERENCES users(id), token_id TEXT REFERENCES tokens(id), granted_token TEXT, webhook_url TEXT, webhook_events TEXT, granted_webhook_secret TEXT, created_at TEXT NOT NULL, expires INTEGER NOT NULL, resolved_at TEXT);
       CREATE INDEX IF NOT EXISTS idx_agent_auth_requests_status ON agent_auth_requests(status);
       ${PURGE_QUEUE_DDL}
       ${DELTA_DDL}
@@ -119,6 +120,7 @@ export class Store {
       ${MCP_OAUTH_DDL}
       ${SHARE_JOIN_REQUESTS_DDL}
       ${PAGE_CHAT_DDL}
+      ${WEBHOOKS_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);

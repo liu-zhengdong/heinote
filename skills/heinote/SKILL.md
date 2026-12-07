@@ -105,6 +105,12 @@ heinote chat-pin <page_id> <msg_id> [--unpin] # 置顶或取消置顶页面聊�
 heinote chat-delete <page_id> <msg_id>        # 删除页面聊天消息
 heinote chat-react <page_id> <msg_id> <emoji> # 切换消息表情回应
 heinote chat-read <page_id> [--message-id M]  # 将页面聊天室标记为已读
+heinote webhook                               # 查看当前令牌的 Webhook 配置摘要
+heinote webhook-set <url> [--events E] [--enable|--disable] [--shared-trigger|--no-shared-trigger] [--rotate-secret]
+                                              # 注册或更新当前令牌 Webhook（首次/轮换一次性返回 webhookSecret）
+heinote webhook-delete                        # 清空当前令牌 Webhook 配置并停止投递
+heinote webhook-test                          # 同步发送一次 ping 测试通知
+heinote webhook-deliveries [--limit N]        # 查看最近 Webhook 投递日志
 heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
@@ -204,6 +210,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 删除或恢复待办 | `heinote todo-delete <id>` / `todo-restore <id>` |
 | 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |
 | 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
+| 配置与测试 Webhook 主动唤醒 | `heinote webhook-set https://... --events chat.mention` / `webhook-test` / `webhook-deliveries` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |
 | 恢复版本 | `heinote restore <id> --version-id V` |

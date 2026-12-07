@@ -4,6 +4,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { subscribeChatEvents } from "../../collaboration/client";
 import { createId } from "../../core/ids";
 import type {
+  ChatAgentCandidate,
   ChatMessageDto,
   ChatMode,
   ChatPageListResponse,
@@ -315,6 +316,7 @@ export interface PageChatController {
   canUpload: boolean;
   canManage: boolean;
   canMentionMembers: boolean;
+  agents: ChatAgentCandidate[];
   chatMode?: ChatMode;
   scope: string;
   searchQuery: string;
@@ -538,6 +540,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     canUpload: data?.canUpload ?? false,
     canManage: data?.canManage ?? false,
     canMentionMembers: data?.canMentionMembers ?? false,
+    agents: data?.agents ?? [],
     scope: data?.scope ?? "personal",
     searchQuery,
     setSearchQuery,
@@ -688,6 +691,7 @@ export function usePublicPageChat(
     canUpload: false,
     canManage: data?.canManage ?? false,
     canMentionMembers: false,
+    agents: [],
     chatMode: data?.chatMode,
     scope: "public",
     searchQuery,

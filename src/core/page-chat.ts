@@ -30,6 +30,24 @@ export interface ChatResolvedUser {
   avatarUrl: string | null;
 }
 
+export interface ChatResolvedAgent {
+  tokenId: string;
+  name: string;
+  avatar: string;
+  ownerUserId: string;
+  active: boolean;
+}
+
+export interface ChatAgentCandidate {
+  tokenId: string;
+  name: string;
+  avatar: string;
+  ownerUserId: string;
+  ownerName: string;
+  isOwn: boolean;
+  sharedTrigger: boolean;
+}
+
 export interface ChatReplyPreview {
   id: string;
   authorName: string;
@@ -77,6 +95,7 @@ export interface ChatMessageDto {
   reactions: ChatReactionSummary[];
   resolvedPages: Record<string, ChatResolvedPage>;
   resolvedUsers: Record<string, ChatResolvedUser>;
+  resolvedAgents?: Record<string, ChatResolvedAgent>;
   canEdit: boolean;
   canDelete: boolean;
   canPin: boolean;
@@ -98,6 +117,7 @@ export interface ChatPageListResponse {
   canManage: boolean;
   canMentionMembers: boolean;
   publicChatOpen: boolean;
+  agents: ChatAgentCandidate[];
 }
 
 export interface PublicChatListResponse {
@@ -150,6 +170,7 @@ export interface ChatRealtimeEvent {
   authorName?: string;
   excerpt?: string;
   mentionedUserIds?: string[];
+  mentionedAgentTokenIds?: string[];
   replyToAuthorId?: string | null;
 }
 
@@ -170,13 +191,15 @@ export const CHAT_COMPOSER_EMOJIS = [
 export const PAGE_MENTION_RE = /\[\[page:([A-Za-z0-9_-]+)\]\]/g;
 export const PRIVATE_PAGE_TOKEN = "[[private-page]]";
 export const USER_MENTION_RE = /@\[user:([A-Za-z0-9_-]+)(?::([^\]]+))?\]/g;
-const COMBINED_TOKEN_RE = /\[\[page:([A-Za-z0-9_-]+)\]\]|\[\[private-page\]\]|@\[user:([A-Za-z0-9_-]+)(?::([^\]]+))?\]/g;
+export const AGENT_MENTION_RE = /@\[agent:([A-Za-z0-9_-]+)(?::([^\]]+))?\]/g;
+const COMBINED_TOKEN_RE = /\[\[page:([A-Za-z0-9_-]+)\]\]|\[\[private-page\]\]|@\[user:([A-Za-z0-9_-]+)(?::([^\]]+))?\]|@\[agent:([A-Za-z0-9_-]+)(?::([^\]]+))?\]/g;
 
 export type ChatBodySegment =
   | { kind: "text"; text: string }
   | { kind: "page"; pageId: string }
   | { kind: "private-page" }
-  | { kind: "user"; userId: string; fallbackName?: string };
+  | { kind: "user"; userId: string; fallbackName?: string }
+  | { kind: "agent"; tokenId: string; fallbackName?: string };
 
 export function parseChatBodySegments(body: string): ChatBodySegment[] {
   const out: ChatBodySegment[] = [];
@@ -190,6 +213,8 @@ export function parseChatBodySegments(body: string): ChatBodySegment[] {
       out.push({ kind: "page", pageId: match[1] });
     } else if (match[2]) {
       out.push({ kind: "user", userId: match[2], fallbackName: match[3] || undefined });
+    } else if (match[4]) {
+      out.push({ kind: "agent", tokenId: match[4], fallbackName: match[5] || undefined });
     }
     cursor = index + match[0].length;
   }
@@ -213,10 +238,23 @@ export function extractMentionedUserIds(body: string): string[] {
   return [...ids];
 }
 
+export function extractMentionedAgentTokenIds(body: string): string[] {
+  const ids = new Set<string>();
+  for (const match of body.matchAll(AGENT_MENTION_RE)) {
+    if (match[1]) ids.add(match[1]);
+  }
+  return [...ids];
+}
+
+export function stripAgentMentions(body: string): string {
+  return body.replace(AGENT_MENTION_RE, (_m, _id: string, fallback: string | undefined) => (fallback ? `@${fallback}` : ""));
+}
+
 export function formatChatPlainText(
   body: string,
   resolvePageTitle: (pageId: string) => string | null,
   resolveUserName: (userId: string, fallbackName?: string) => string,
+  resolveAgentName?: (tokenId: string, fallbackName?: string) => string,
 ): string {
   return parseChatBodySegments(body)
     .map((seg) => {
@@ -225,6 +263,10 @@ export function formatChatPlainText(
       if (seg.kind === "page") {
         const title = resolvePageTitle(seg.pageId);
         return title ? `「${title}」` : "「未公开页面」";
+      }
+      if (seg.kind === "agent") {
+        const name = resolveAgentName ? resolveAgentName(seg.tokenId, seg.fallbackName) : (seg.fallbackName || "Agent");
+        return `@${name}`;
       }
       return `@${resolveUserName(seg.userId, seg.fallbackName)}`;
     })

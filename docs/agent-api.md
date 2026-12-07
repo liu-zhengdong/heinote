@@ -737,10 +737,37 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 当用户右键复制聊天消息并粘贴 `[HeiNote 讨论消息]`（含 `page_id` 与 `msg_id`）给 Agent 时，Agent 可直接调用 `GET /api/v1/pages/:id/messages?around=<msg_id>`（或 MCP `list_page_chat` / CLI `heinote chat-list <page_id> --around <msg_id>`）获取该条消息及前后完整讨论上下文，再结合 `GET /api/v1/pages/:id/markdown` 读取页面正文处理任务。
 
 - `GET /api/v1/chat/unread`：获取当前账号在个人空间与所有可见共享空间中的未读聊天室汇总（`totalUnread`、`totalMentions` 与按最新发言排序的 `pages` 列表）。
-- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`around`（锚点消息 ID，返回该消息及其前后上下文窗口）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount` 与当前权限标记。
-- `POST /api/v1/pages/:id/messages`：向页面聊天室发送消息。请求体：`{ body, attachments?, replyToId?, quoteBlockId?, quotePreview?, quoteSnapshot? }`。`quoteSnapshot` 为可选的轻量引用原文快照（`{ selected, blockText, sectionTitle?, before?, after? }`），随消息永久保存以便原文修改或删除后仍可对照。正文支持使用 `[[page:<id>]]` 提及页面、`@[user:<id>]` 提及空间成员；附件须先经 `PUT /api/v1/files/:scope` 上传至页面所属空间。
+- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`around`（锚点消息 ID，返回该消息及其前后上下文窗口）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount`、`agents`（当前空间可 `@` 唤醒的活跃 Agent 列表）与当前权限标记。
+- `POST /api/v1/pages/:id/messages`：向页面聊天室发送消息。请求体：`{ body, attachments?, replyToId?, quoteBlockId?, quotePreview?, quoteSnapshot? }`。`quoteSnapshot` 为可选的轻量引用原文快照（`{ selected, blockText, sectionTitle?, before?, after? }`），随消息永久保存以便原文修改或删除后仍可对照。正文支持使用 `[[page:<id>]]` 提及页面、`@[user:<id>]` 提及空间成员、`@[agent:<tokenId>:<name>]` 提及并唤醒已启用 Webhook 的 Agent；附件须先经 `PUT /api/v1/files/:scope` 上传至页面所属空间。
 - `PATCH /api/v1/pages/:id/messages/:messageId`：置顶或取消置顶消息（`{ pinned: boolean }`，需编辑权限；不支持修改消息正文）。
 - `DELETE /api/v1/pages/:id/messages/:messageId`：删除自己发的消息（拥有者/管理员可删除任意消息）。
 - `POST /api/v1/pages/:id/messages/:messageId/reactions`：切换指定表情回应（`{ emoji }`，重复调用取消）。
 - `POST /api/v1/pages/:id/chat/read`：将指定页面聊天室标记为已读（可选 `{ messageId }`，缺省标记至最新一条）。
+
+## Agent Webhook 主动唤醒（ITEM-81）
+
+为 Agent 令牌配置可选的 Webhook 回调 URL 后，小黑笔记可在页面聊天室发生 `@Agent`、回复 Agent 或新消息时向 Agent 服务端主动推送标准 JSON POST 请求，唤醒 Agent 回查上下文并回复。
+
+### 配置入口
+
+1. **授权申请时声明**：`POST /api/v1/auth/requests` 可选携带 `webhookUrl` 与 `webhookEvents`（默认 `["chat.mention"]`）。用户在授权页确认后，首次轮询 `GET /api/v1/auth/requests/:id` 随 `token` 一次性返回 `webhookSecret`（`whsec_` 前缀）。
+2. **令牌自助管理**：Agent 可持 Bearer 令牌（含 `read` 权限令牌）自主管理当前令牌自身的 Webhook；所有变更均写入令牌活动审计日志，用户可在设置页随时审查、修改或暂停。
+3. **设置页人工管理**：用户可在「设置 → Agent 令牌」配置回调地址、勾选事件、开关「允许同空间成员 @ 唤醒」、发送测试通知（`ping`）、轮换密钥、查看投递日志与重试。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/webhook` | 读取当前令牌的 Webhook 配置摘要（不回显密钥明文） |
+| PUT | `/webhook` | 注册或更新当前令牌的 Webhook（`{ url, events?, enabled?, sharedTrigger?, rotateSecret? }`；首次配置或轮换时一次性返回 `webhookSecret`） |
+| DELETE | `/webhook` | 清空当前令牌的 Webhook 配置、密钥并取消待投递任务 |
+| POST | `/webhook/test` | 同步发送一次 `ping` 测试通知，返回 HTTP 状态码、耗时与错误摘要 |
+| GET | `/webhook/deliveries` | 查看当前令牌最近投递日志（`?limit=20`，最多保留最近 50 条） |
+
+### 订阅事件、签名与投递规范
+
+- **订阅事件**：
+  - `chat.mention`（默认）：工作区成员在页面聊天室 `@[agent:<tokenId>:<name>]` 提及该令牌，或回复该令牌发出的消息。
+  - `chat.message`（可选）：令牌所属账号可见的页面聊天室收到任意新工作区消息。同一条消息同时命中两者时仅投递一条 `chat.mention`。
+- **请求头与验签**：每次 POST 携带 `Content-Type: application/json; charset=utf-8`、`X-HeiNote-Event`、`X-HeiNote-Delivery`（幂等去重 ID）、`X-HeiNote-Timestamp`（Unix 秒级时间戳）、`X-HeiNote-Token-Id` 与 `X-HeiNote-Signature: sha256=<hex(HMAC_SHA256(webhookSecret, "${timestamp}.${rawBody}"))>`。
+- **标准 Payload**：包含顶层字段 `event`、`deliveryId`、`occurredAt`、`siteUrl`、`agent`（`tokenId`/`name`/`ownerUserId`）与 `data`（聊天事件含 `trigger`、`scope`、`spaceName`、`page`、`message` 及可直接回查上下文的 `contextHints`；`ping` 事件为 `{ "message": "ok" }`）。
+- **可靠性与安全边界**：异步投递不阻塞聊天发言；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身发言绝不回推给自己；单令牌每分钟最多投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管内网可通过 `WEBHOOK_ALLOW_PRIVATE_NET=true` 或 `WEBHOOK_ALLOWED_HOSTS` 放行。
 

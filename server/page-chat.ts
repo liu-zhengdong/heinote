@@ -1,12 +1,15 @@
 import type { Express, Request } from "express";
 import { z } from "zod";
 import {
+  extractMentionedAgentTokenIds,
   extractMentionedPageIds,
   extractMentionedUserIds,
   formatChatPlainText,
   normalizeChatMode,
   redactPrivatePagesInBody,
+  stripAgentMentions,
   supportsPageChat,
+  type ChatAgentCandidate,
   type ChatMessageDto,
   type ChatMessageSource,
   type ChatMode,
@@ -15,6 +18,7 @@ import {
   type ChatReactionSummary,
   type ChatRealtimeEvent,
   type ChatReplyPreview,
+  type ChatResolvedAgent,
   type ChatResolvedPage,
   type ChatResolvedUser,
   type ChatUnreadItem,
@@ -24,6 +28,7 @@ import {
 import { pageName } from "../src/core/block-tree.ts";
 import type { NotePage, StoredFile } from "../src/core/types.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store, type User } from "./store.ts";
+import type { ChatWebhookEventInput } from "./webhooks.ts";
 
 const MAX_WORKSPACE_BODY = 8000;
 const MAX_PUBLIC_BODY = 2000;
@@ -385,6 +390,43 @@ function hydrateMessages(
     };
   };
 
+  const agentCache = new Map<string, Row | null>();
+  const resolveAgentForBody = (tokenId: string, fallbackName?: string): ChatResolvedAgent => {
+    if (context.publicMode) {
+      return {
+        tokenId: "",
+        name: fallbackName || "Agent",
+        avatar: "initial",
+        ownerUserId: "",
+        active: false,
+      };
+    }
+    if (!agentCache.has(tokenId)) {
+      const row = store.one(
+        "SELECT id, user_id, name, display_name, avatar, webhook_enabled, webhook_url FROM tokens WHERE id=?",
+        tokenId,
+      );
+      agentCache.set(tokenId, row ?? null);
+    }
+    const row = agentCache.get(tokenId);
+    if (!row) {
+      return {
+        tokenId,
+        name: fallbackName || "Agent",
+        avatar: "initial",
+        ownerUserId: "",
+        active: false,
+      };
+    }
+    return {
+      tokenId: String(row.id),
+      name: String(row.display_name || row.name),
+      avatar: row.avatar == null ? "initial" : String(row.avatar),
+      ownerUserId: String(row.user_id),
+      active: Number(row.webhook_enabled ?? 0) === 1 && Boolean(row.webhook_url),
+    };
+  };
+
   return rows.map((row) => {
     const mid = String(row.id);
     const rawBody = String(row.body ?? "");
@@ -394,6 +436,7 @@ function hydrateMessages(
 
     const mentionedPageIds = extractMentionedPageIds(safeBody);
     const mentionedUserIds = extractMentionedUserIds(safeBody);
+    const mentionedAgentIds = extractMentionedAgentTokenIds(safeBody);
     const resolvedPages: Record<string, ChatResolvedPage> = {};
     for (const pid of mentionedPageIds) {
       resolvedPages[pid] = resolvePageForBody(pid);
@@ -402,11 +445,16 @@ function hydrateMessages(
     for (const uid of mentionedUserIds) {
       resolvedUsers[uid] = resolveUserForBody(uid);
     }
+    const resolvedAgents: Record<string, ChatResolvedAgent> = {};
+    for (const tid of mentionedAgentIds) {
+      resolvedAgents[tid] = resolveAgentForBody(tid);
+    }
 
     const plainText = formatChatPlainText(
       safeBody,
       (pid) => resolvedPages[pid]?.accessible ? resolvedPages[pid].title : null,
       (uid, fb) => resolvedUsers[uid]?.displayName || fb || "用户",
+      (tid, fb) => resolvedAgents[tid]?.name || fb || "Agent",
     );
 
     const attachments = safeJsonParse<StoredFile[]>(row.attachments_json, []);
@@ -430,6 +478,7 @@ function hydrateMessages(
             return resolvePageForBody(pid).accessible ? resolvePageForBody(pid).title : null;
           },
           (uid, fb) => resolveUserForBody(uid, fb).displayName,
+          (tid, fb) => resolveAgentForBody(tid, fb).name,
         );
         const targetFiles = safeJsonParse<StoredFile[]>(target.attachments_json, []);
         const fallbackExcerpt = targetFiles.length ? `[附件] ${targetFiles[0].name}` : "";
@@ -498,6 +547,7 @@ function hydrateMessages(
       reactions,
       resolvedPages,
       resolvedUsers,
+      resolvedAgents,
       canEdit: false,
       canDelete: Boolean(context.canManage || (context.canEditOwn && isOwn)),
       canPin: context.canPin,
@@ -793,6 +843,56 @@ export function getChatUnreadSummary(store: Store, who: Actor): ChatUnreadSummar
   return { totalUnread, totalMentions, pages };
 }
 
+/** Active webhook-enabled Agents that `who` is permitted to `@mention` in `scope`. */
+export function listMentionableAgentsForScope(
+  store: Store,
+  who: Actor,
+  scope: string,
+  canMentionMembers: boolean,
+): ChatAgentCandidate[] {
+  if (!canMentionMembers) return [];
+  let rows: Row[];
+  if (scope.startsWith("user:")) {
+    const ownerId = scope.slice("user:".length);
+    if (ownerId !== who.user.id) return [];
+    rows = store.all(
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.webhook_shared_trigger, u.display_name AS owner_name
+       FROM tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.user_id = ?
+         AND t.webhook_enabled = 1
+         AND t.webhook_url IS NOT NULL AND t.webhook_url != ''
+         AND t.webhook_secret IS NOT NULL AND t.webhook_secret != ''
+       ORDER BY t.created_at ASC`,
+      ownerId,
+    );
+  } else {
+    rows = store.all(
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.webhook_shared_trigger, u.display_name AS owner_name
+       FROM tokens t
+       JOIN members m ON m.user_id = t.user_id AND m.space_id = ?
+       JOIN users u ON u.id = t.user_id
+       WHERE t.webhook_enabled = 1
+         AND t.webhook_url IS NOT NULL AND t.webhook_url != ''
+         AND t.webhook_secret IS NOT NULL AND t.webhook_secret != ''
+         AND (t.user_id = ? OR t.webhook_shared_trigger = 1)
+       ORDER BY CASE WHEN t.user_id = ? THEN 0 ELSE 1 END, t.created_at ASC`,
+      scope,
+      who.user.id,
+      who.user.id,
+    );
+  }
+  return rows.map((row) => ({
+    tokenId: String(row.id),
+    name: String(row.display_name || row.name),
+    avatar: row.avatar == null ? "initial" : String(row.avatar),
+    ownerUserId: String(row.user_id),
+    ownerName: String(row.owner_name || ""),
+    isOwn: String(row.user_id) === who.user.id,
+    sharedTrigger: Number(row.webhook_shared_trigger ?? 1) === 1,
+  }));
+}
+
 /** Core service functions usable both by HTTP routes and MCP tools. */
 export function listPageMessages(
   store: Store,
@@ -990,6 +1090,7 @@ export function listPageMessages(
     canManage: perms.canManage,
     canMentionMembers: perms.canMentionMembers,
     publicChatOpen: perms.publicChatOpen,
+    agents: listMentionableAgentsForScope(store, who, scope, perms.canMentionMembers),
   };
 }
 
@@ -999,6 +1100,7 @@ export function postWorkspaceMessage(
   pageId: string,
   rawInput: unknown,
   emit?: (canonicalScope: string, event: ChatRealtimeEvent) => void,
+  onWebhookEvent?: (event: ChatWebhookEventInput) => void,
 ): ChatMessageDto {
   const input = parse(createMessageSchema, rawInput ?? {});
   const { scope, page } = store.page(who, pageId);
@@ -1019,18 +1121,22 @@ export function postWorkspaceMessage(
   }
 
   let replyToAuthorId: string | null = null;
+  let replyToTokenId: string | null = null;
   if (input.replyToId) {
-    const target = store.one("SELECT id, author_user_id FROM page_messages WHERE scope=? AND page_id=? AND id=?", scope, pageId, input.replyToId);
+    const target = store.one("SELECT id, author_user_id, author_token_id FROM page_messages WHERE scope=? AND page_id=? AND id=?", scope, pageId, input.replyToId);
     if (!target) fail(404, "被回复的消息不存在。", "reply_not_found");
     replyToAuthorId = String(target.author_user_id);
+    replyToTokenId = target.author_token_id ? String(target.author_token_id) : null;
   }
 
   const attachments = validateAndNormalizeAttachments(store, who, scope, input.attachments);
   const mentionedPages = extractMentionedPageIds(trimmedBody);
   const mentionedUsers = perms.canMentionMembers ? extractMentionedUserIds(trimmedBody) : [];
+  const mentionedAgents = perms.canMentionMembers ? extractMentionedAgentTokenIds(trimmedBody) : [];
   const mentions = [
     ...mentionedPages.map((pid) => ({ kind: "page", pageId: pid })),
     ...mentionedUsers.map((uid) => ({ kind: "user", userId: uid })),
+    ...mentionedAgents.map((tid) => ({ kind: "agent", tokenId: tid })),
   ];
 
   const messageId = id();
@@ -1101,7 +1207,21 @@ export function postWorkspaceMessage(
     authorName: dto.author.name,
     excerpt: (dto.plainText || (dto.attachments[0] ? `[附件] ${dto.attachments[0].name}` : "")).slice(0, 100),
     mentionedUserIds: mentionedUsers,
+    mentionedAgentTokenIds: mentionedAgents,
     replyToAuthorId,
+  });
+
+  onWebhookEvent?.({
+    canonicalScope: scope,
+    pageId,
+    pageTitle: pageName(page) || "Untitled",
+    pageKind: page.kind,
+    message: dto,
+    source,
+    senderUserId: who.user.id,
+    senderTokenId: who.tokenId ?? null,
+    mentionedAgentTokenIds: mentionedAgents,
+    replyToTokenId,
   });
 
   return dto;
@@ -1307,11 +1427,13 @@ export function attachPageChat(
     actor,
     sessionUser,
     notifyChat,
+    onWebhookEvent,
   }: {
     store: Store;
     actor: (req: Request) => Actor;
     sessionUser: (req: Request) => User | undefined;
     notifyChat?: (canonicalScope: string, event: ChatRealtimeEvent, ownerUserId?: string) => void;
+    onWebhookEvent?: (event: ChatWebhookEventInput, req?: Request) => void;
   },
 ): void {
   const postRateLog = new Map<string, number[]>();
@@ -1352,7 +1474,9 @@ export function attachPageChat(
   app.post("/api/v1/pages/:id/messages", (req, res) => {
     const who = actor(req);
     const pageId = String(req.params.id ?? "");
-    res.status(201).json(postWorkspaceMessage(store, who, pageId, req.body, emitWorkspace));
+    res.status(201).json(
+      postWorkspaceMessage(store, who, pageId, req.body, emitWorkspace, (evt) => onWebhookEvent?.(evt, req)),
+    );
   });
 
   app.patch("/api/v1/pages/:id/messages/:messageId", (req, res) => {
@@ -1569,7 +1693,9 @@ export function attachPageChat(
     }
     const cleanBody = isEditor
       ? rawTrimmed
-      : rawTrimmed.replace(/@\[user:[A-Za-z0-9_-]+(?::([^\]]+))?\]/g, (_m, fallback: string | undefined) => (fallback ? `@${fallback}` : ""));
+      : stripAgentMentions(
+        rawTrimmed.replace(/@\[user:[A-Za-z0-9_-]+(?::([^\]]+))?\]/g, (_m, fallback: string | undefined) => (fallback ? `@${fallback}` : "")),
+      );
 
     let replyToAuthorId: string | null = null;
     if (input.replyToId) {

@@ -379,6 +379,7 @@ export class MaintenanceManager {
     sweepExpiredImports(this.store, options.importTtlMs);
     this.pruneOAuthExpired();
     this.pruneShareJoinRequests();
+    this.pruneWebhookDeliveries();
     const files = this.sweepFiles({ graceMs: options.fileGraceMs });
     const prunedRequests = this.pruneRequests({ ttlMs: options.requestTtlMs });
     const compactedTombstones = this.compactTombstones({ maxTombstones: options.maxTombstones });
@@ -403,5 +404,25 @@ export class MaintenanceManager {
     const expiredCutoff = Date.now() - 7 * 86_400_000;
     this.store.db.prepare("DELETE FROM share_join_requests WHERE status != 'pending' AND resolved_at IS NOT NULL AND resolved_at < ?").run(resolvedCutoff);
     this.store.db.prepare("DELETE FROM share_join_requests WHERE status = 'pending' AND expires <= ?").run(expiredCutoff);
+  }
+
+  private pruneWebhookDeliveries(): void {
+    if (this.stopped || !this.store.db.isOpen || this.store.inTransaction) return;
+    if (!this.store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='webhook_deliveries'")) return;
+    const expiredCutoff = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    this.store.db.prepare(
+      "DELETE FROM webhook_deliveries WHERE status IN ('delivered','failed','cancelled') AND created_at < ?",
+    ).run(expiredCutoff);
+    const tokenRows = this.store.all("SELECT DISTINCT token_id FROM webhook_deliveries");
+    for (const row of tokenRows) {
+      const tokenId = String(row.token_id);
+      this.store.db.prepare(
+        `DELETE FROM webhook_deliveries
+         WHERE token_id = ?
+           AND id NOT IN (
+             SELECT id FROM webhook_deliveries WHERE token_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50
+           )`,
+      ).run(tokenId, tokenId);
+    }
   }
 }

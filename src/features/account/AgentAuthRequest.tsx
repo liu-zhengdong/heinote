@@ -4,17 +4,26 @@ import { syncThemeColor } from "../../platform/pwa";
 import { api, errorMessage } from "./api";
 import { useSession } from "./AuthGate";
 
-/** UC-41: ?auth_request=<id> 打开的独立授权页。认领即绑定，批准即签发。
- *  页面上不显示令牌——令牌只经申请方下一次轮询下发一次。 */
+/** UC-41 + ITEM-81: ?auth_request=<id> 打开的独立授权页。认领即绑定，批准即签发。
+ *  页面上不显示令牌与 Webhook 密钥——两者只经申请方下一次轮询下发一次。 */
+
+type WebhookEventType = "chat.mention" | "chat.message";
+
+const WEBHOOK_EVENT_LABELS: ReadonlyArray<{ id: WebhookEventType; title: string; desc: string }> = [
+  { id: "chat.mention", title: "页面聊天室 @提及与回复", desc: "有人在聊天室 @ 该 Agent 或回复它的消息时通知" },
+  { id: "chat.message", title: "页面聊天室全部新消息", desc: "可见页面的聊天室有任意新消息时通知" },
+];
 
 interface PendingRequest {
   id: string; name: string; access: "read" | "write";
   ip: string; createdAt: string; expiresAt: string;
+  webhookUrl?: string | null;
+  webhookEvents?: WebhookEventType[];
 }
 type View =
   | { kind: "loading" }
   | { kind: "pending"; request: PendingRequest }
-  | { kind: "done"; approved: boolean; name: string }
+  | { kind: "done"; approved: boolean; name: string; webhookEnabled?: boolean }
   | { kind: "gone"; message: string };
 
 const KNOWN: Array<[RegExp, string]> = [
@@ -60,21 +69,52 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
   const { user, logout } = useSession();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
+  const [webhookEnabled, setWebhookEnabled] = useState(true);
+  const [webhookEvents, setWebhookEvents] = useState<WebhookEventType[]>(["chat.mention"]);
+  const [webhookSharedTrigger, setWebhookSharedTrigger] = useState(true);
 
   useStandaloneTheme();
 
   useEffect(() => {
     api<{ request: PendingRequest; status: string }>(`/api/auth/requests/${encodeURIComponent(requestId)}/claim`, { method: "POST" })
-      .then(({ request, status }) => setView(status === "pending" ? { kind: "pending", request } : { kind: "gone", message: "这个链接已被处理。" }))
+      .then(({ request, status }) => {
+        if (status === "pending") {
+          setWebhookEnabled(Boolean(request.webhookUrl));
+          setWebhookEvents(request.webhookEvents?.length ? request.webhookEvents : ["chat.mention"]);
+          setWebhookSharedTrigger(true);
+          setView({ kind: "pending", request });
+        } else {
+          setView({ kind: "gone", message: "这个链接已被处理。" });
+        }
+      })
       .catch((reason) => setView({ kind: "gone", message: errorMessage(reason) }));
   }, [requestId]);
+
+  const toggleWebhookEvent = (evt: WebhookEventType) => {
+    setWebhookEvents((prev) => {
+      if (prev.includes(evt)) {
+        return prev.length > 1 ? prev.filter((item) => item !== evt) : prev;
+      }
+      return [...prev, evt];
+    });
+  };
 
   const resolve = async (approve: boolean) => {
     if (view.kind !== "pending" || busy) return;
     setBusy(approve ? "approve" : "deny");
     try {
-      await api(`/api/auth/requests/${encodeURIComponent(requestId)}/${approve ? "approve" : "deny"}`, { method: "POST" });
-      setView({ kind: "done", approved: approve, name: view.request.name });
+      const hasWebhook = Boolean(view.request.webhookUrl);
+      const body = approve && hasWebhook
+        ? JSON.stringify({
+          webhookEnabled,
+          ...(webhookEnabled ? { webhookEvents, webhookSharedTrigger } : {}),
+        })
+        : undefined;
+      await api(`/api/auth/requests/${encodeURIComponent(requestId)}/${approve ? "approve" : "deny"}`, {
+        method: "POST",
+        ...(body ? { body } : {}),
+      });
+      setView({ kind: "done", approved: approve, name: view.request.name, webhookEnabled: hasWebhook && webhookEnabled });
     } catch (reason) {
       setView({ kind: "gone", message: errorMessage(reason) });
     } finally { setBusy(null); }
@@ -102,9 +142,53 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
             <p className="agent-auth__body">
               它可以<b>{req.access === "read" ? "读取你的页面" : "读取、创建和修改你的页面"}</b>。身份自称未验证。
             </p>
+            {req.webhookUrl ? (
+              <div className="agent-auth__webhook">
+                <label className="agent-auth__wh-toggle">
+                  <input
+                    type="checkbox"
+                    checked={webhookEnabled}
+                    disabled={Boolean(busy)}
+                    onChange={(e) => setWebhookEnabled(e.target.checked)}
+                  />
+                  <span>同时启用 Webhook 主动通知</span>
+                </label>
+                <div className="agent-auth__wh-url" title={req.webhookUrl}>{req.webhookUrl}</div>
+                {webhookEnabled ? (
+                  <div className="agent-auth__wh-opts">
+                    {WEBHOOK_EVENT_LABELS.map((item) => (
+                      <label key={item.id} className="agent-auth__wh-opt">
+                        <input
+                          type="checkbox"
+                          checked={webhookEvents.includes(item.id)}
+                          disabled={Boolean(busy) || (webhookEvents.length === 1 && webhookEvents.includes(item.id))}
+                          onChange={() => toggleWebhookEvent(item.id)}
+                        />
+                        <span>
+                          <strong>{item.title}</strong>
+                          <small>{item.desc}</small>
+                        </span>
+                      </label>
+                    ))}
+                    <label className="agent-auth__wh-opt">
+                      <input
+                        type="checkbox"
+                        checked={webhookSharedTrigger}
+                        disabled={Boolean(busy)}
+                        onChange={(e) => setWebhookSharedTrigger(e.target.checked)}
+                      />
+                      <span>
+                        <strong>允许同空间成员 @ 唤醒</strong>
+                        <small>共享空间协作者也可在聊天室 @ 该 Agent</small>
+                      </span>
+                    </label>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <ul className="agent-auth__hint">
-              <li>批准后可在「设置 · 令牌」里撤销</li>
-              <li>令牌只经它的下一次轮询下发一次</li>
+              <li>批准后可在「设置 · 令牌」里随时修改或撤销</li>
+              <li>令牌{req.webhookUrl && webhookEnabled ? "与 Webhook 签名密钥" : ""}只经它的下一次轮询下发一次</li>
             </ul>
             <div className="agent-auth__act">
               <button type="button" className="btn btn--danger" disabled={Boolean(busy)} onClick={() => void resolve(false)}>
@@ -120,7 +204,13 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
         {view.kind === "done" ? (
           <div className="agent-auth__state">
             <h3>{view.approved ? "已授权" : "已拒绝"}</h3>
-            <p>{view.name} 的下一次轮询{view.approved ? "会收到它的令牌" : "只会看到被拒绝"}，这页可以关了。</p>
+            <p>
+              {view.name} 的下一次轮询
+              {view.approved
+                ? (view.webhookEnabled ? "会收到它的令牌与 Webhook 签名密钥" : "会收到它的令牌")
+                : "只会看到被拒绝"}
+              ，这页可以关了。
+            </p>
             <button type="button" className="agent-auth__link" onClick={leave}>回到小黑笔记</button>
           </div>
         ) : null}

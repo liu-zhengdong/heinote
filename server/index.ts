@@ -36,6 +36,15 @@ import { attachTodos } from "./todos.ts";
 import { attachPageChat, chatCountsForPages, publicChatFileRefs } from "./page-chat.ts";
 import { normalizeChatMode } from "../src/core/page-chat.ts";
 import { attachAgentAuthRequests, pendingAuthRequests } from "./agent-auth-requests.ts";
+import {
+  attachAgentWebhooks,
+  DEFAULT_WEBHOOK_EVENTS,
+  generateWebhookSecret,
+  parseWebhookEvents,
+  webhookEventsSchema,
+  WebhookManager,
+  type WebhookManagerOptions,
+} from "./webhooks.ts";
 import { attachShareJoinRequests, pendingJoinRequestsForOwner, viewerStateForPublicShare } from "./share-join-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
 import { attachPublicApp } from "./public-app.ts";
@@ -95,7 +104,7 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
   const publicUrl = githubConfig?.publicUrl ?? process.env.PUBLIC_URL;
   const startedAt = new Date();
@@ -125,6 +134,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const dataDir = resolve(options.dataDir ?? process.env.DATA_DIR ?? "data");
   await migrateDatabase(dataDir);
   const store = new Store(dataDir);
+  const webhooks = new WebhookManager(store, { siteUrl: publicUrl, ...options.webhooks });
   initializeImports(store);
   store.purge.setPaused(importActive);
   store.purge.start();
@@ -772,12 +782,31 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       avatar: z.string().max(100).optional(),
       avatarPreset: z.string().max(40).optional(),
       embed: z.boolean().optional(),
+      webhookUrl: z.string().trim().min(1).max(2048).optional(),
+      webhookEvents: webhookEventsSchema.optional(),
+      webhookSharedTrigger: z.boolean().optional(),
     }).strict(), req.body);
     const avatar = tokenAvatarRef(input);
+    const normalizedWebhookUrl = input.webhookUrl ? webhooks.validateUrl(input.webhookUrl) : null;
+    const webhookSecret = normalizedWebhookUrl ? generateWebhookSecret() : null;
+    const webhookEventsJson = JSON.stringify(input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS);
+    const webhookEnabled = normalizedWebhookUrl ? 1 : 0;
+    const webhookSharedTrigger = input.webhookSharedTrigger === false ? 0 : 1;
     const tokenId = id(); const token = `notes_${secret()}`; const createdAt = currentTime();
-    store.db.prepare("INSERT INTO tokens(id,hash,user_id,name,display_name,avatar,access,created_at,last_used_at,embed) VALUES(?,?,?,?,?,?,?,?,NULL,?)")
-      .run(tokenId, hash(token), who.user.id, input.name, input.displayName ?? null, avatar, input.access, createdAt, input.embed ? 1 : 0);
-    res.status(201).json({ ...tokenDto(store.one("SELECT * FROM tokens WHERE id=?", tokenId)!), token });
+    store.db.prepare(
+      `INSERT INTO tokens(
+        id, hash, user_id, name, display_name, avatar, access, created_at, last_used_at, embed,
+        webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
+      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)`,
+    ).run(
+      tokenId, hash(token), who.user.id, input.name, input.displayName ?? null, avatar, input.access, createdAt, input.embed ? 1 : 0,
+      normalizedWebhookUrl, webhookSecret, webhookEventsJson, webhookEnabled, webhookSharedTrigger,
+    );
+    res.status(201).json({
+      ...tokenDto(store.one("SELECT * FROM tokens WHERE id=?", tokenId)!),
+      token,
+      ...(webhookSecret ? { webhookSecret } : {}),
+    });
   });
   const ownedToken = (who: Actor, tokenId: string): Row => {
     const row = store.one("SELECT * FROM tokens WHERE id=? AND user_id=?", tokenId, who.user.id);
@@ -789,21 +818,94 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json(store.all("SELECT * FROM token_events WHERE token_id=? ORDER BY created_at DESC LIMIT 100", tokenId).map(eventDto));
   });
   app.patch("/api/tokens/:id", (req, res) => {
-    const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
+    const who = actor(req); const tokenId = text(req.params.id); const currentRow = ownedToken(who, tokenId);
     const input = parse(z.object({
       displayName: z.string().trim().min(1).max(100).optional(),
       avatar: z.string().max(100).optional(),
       embed: z.boolean().optional(),
+      webhookUrl: z.string().trim().max(2048).nullable().optional(),
+      webhookEvents: webhookEventsSchema.optional(),
+      webhookEnabled: z.boolean().optional(),
+      webhookSharedTrigger: z.boolean().optional(),
+      rotateWebhookSecret: z.boolean().optional(),
     }).strict(), req.body);
     if (input.avatar !== undefined) parseTokenAvatar(input.avatar);
-    const fields: string[] = []; const params: (string | number)[] = [];
+    const fields: string[] = []; const params: (string | number | null)[] = [];
+    let generatedWebhookSecret: string | null = null;
     if (input.displayName !== undefined) { fields.push("display_name=?"); params.push(input.displayName); }
     if (input.avatar !== undefined) { fields.push("avatar=?"); params.push(input.avatar); }
     if (input.embed !== undefined) { fields.push("embed=?"); params.push(input.embed ? 1 : 0); }
+
+    const clearingWebhook = input.webhookUrl === null || input.webhookUrl === "";
+    if (clearingWebhook) {
+      fields.push("webhook_url=NULL", "webhook_secret=NULL", "webhook_enabled=0", "webhook_fail_count=0", "webhook_paused_reason=NULL", "webhook_events=?");
+      params.push(JSON.stringify(DEFAULT_WEBHOOK_EVENTS));
+    } else {
+      let hasUrlAfter = Boolean(currentRow.webhook_url);
+      if (typeof input.webhookUrl === "string" && input.webhookUrl.length > 0) {
+        const normalizedUrl = webhooks.validateUrl(input.webhookUrl);
+        fields.push("webhook_url=?"); params.push(normalizedUrl);
+        fields.push("webhook_fail_count=0", "webhook_paused_reason=NULL");
+        hasUrlAfter = true;
+        if (!currentRow.webhook_secret) {
+          generatedWebhookSecret = generateWebhookSecret();
+          fields.push("webhook_secret=?"); params.push(generatedWebhookSecret);
+        }
+        if (input.webhookEnabled === undefined && !currentRow.webhook_url) {
+          fields.push("webhook_enabled=1");
+        }
+      }
+      if (input.rotateWebhookSecret) {
+        if (!hasUrlAfter) fail(400, "请先配置 Webhook 地址再轮换密钥。", "webhook_not_configured");
+        if (!generatedWebhookSecret) {
+          generatedWebhookSecret = generateWebhookSecret();
+          fields.push("webhook_secret=?"); params.push(generatedWebhookSecret);
+        }
+      }
+      if (input.webhookEvents !== undefined) {
+        fields.push("webhook_events=?");
+        params.push(JSON.stringify(parseWebhookEvents(input.webhookEvents)));
+      }
+      if (input.webhookEnabled !== undefined) {
+        if (input.webhookEnabled && !hasUrlAfter) {
+          fail(400, "请先配置 Webhook 地址再启用。", "webhook_not_configured");
+        }
+        fields.push("webhook_enabled=?"); params.push(input.webhookEnabled ? 1 : 0);
+        if (input.webhookEnabled) {
+          fields.push("webhook_fail_count=0", "webhook_paused_reason=NULL");
+        }
+      }
+      if (input.webhookSharedTrigger !== undefined) {
+        fields.push("webhook_shared_trigger=?"); params.push(input.webhookSharedTrigger ? 1 : 0);
+      }
+    }
+
     if (!fields.length) fail(400, "没有要修改的字段。", "bad_request");
-    store.db.prepare(`UPDATE tokens SET ${fields.join(",")} WHERE id=?`).run(...params, tokenId);
+    store.transaction(() => {
+      store.db.prepare(`UPDATE tokens SET ${fields.join(",")} WHERE id=?`).run(...params, tokenId);
+      if (clearingWebhook) webhooks.cancelDeliveriesForToken(tokenId);
+    });
     if (input.embed === false) store.collaboration.notifyPermissionChange({ tokenId });
-    res.json(tokenDto(ownedToken(who, tokenId)));
+    res.json({
+      ...tokenDto(ownedToken(who, tokenId)),
+      ...(generatedWebhookSecret ? { webhookSecret: generatedWebhookSecret } : {}),
+    });
+  });
+  app.post("/api/tokens/:id/webhook/test", async (req, res) => {
+    const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
+    const siteBase = publicUrl || `${req.protocol}://${req.get("host")}`;
+    const result = await webhooks.sendTestPing(tokenId, siteBase);
+    res.json(result);
+  });
+  app.get("/api/tokens/:id/webhook/deliveries", (req, res) => {
+    const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
+    const limit = req.query.limit ? Number(req.query.limit) : 20;
+    res.json({ deliveries: webhooks.listDeliveries(tokenId, limit) });
+  });
+  app.post("/api/tokens/:id/webhook/deliveries/:deliveryId/retry", (req, res) => {
+    const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
+    const deliveryId = text(req.params.deliveryId);
+    res.json(webhooks.retryDelivery(tokenId, deliveryId));
   });
   app.put("/api/tokens/:id/avatar", (req, _res, next) => { actor(req); next(); }, express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
     const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
@@ -828,9 +930,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
     store.transaction(() => {
       store.db.prepare("DELETE FROM token_events WHERE token_id=?").run(tokenId);
+      store.db.prepare("DELETE FROM webhook_deliveries WHERE token_id=?").run(tokenId);
       // UC-41 rows keep an FK pointer to the token they minted. Detach it so
       // the audit row survives the revoke while the token itself goes away.
-      store.db.prepare("UPDATE agent_auth_requests SET token_id=NULL, granted_token=NULL WHERE token_id=?").run(tokenId);
+      store.db.prepare("UPDATE agent_auth_requests SET token_id=NULL, granted_token=NULL, granted_webhook_secret=NULL WHERE token_id=?").run(tokenId);
       // UC-69: kill OAuth grant (access + refresh) and detach code FK before deleting the token row.
       store.db.prepare("DELETE FROM oauth_grants WHERE token_id=?").run(tokenId);
       store.db.prepare("UPDATE oauth_codes SET token_id=NULL WHERE token_id=?").run(tokenId);
@@ -1052,11 +1155,16 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     notifyChat: (scope, event, ownerUserId) => {
       collaborationSocket?.notifyChat(scope, event, ownerUserId);
     },
+    onWebhookEvent: (event, req) => {
+      const siteUrlOverride = publicUrl || (req?.get("host") ? `${req.protocol}://${req.get("host")}` : undefined);
+      webhooks.enqueueChatMessageEvent({ ...event, siteUrlOverride });
+    },
   });
   attachAgentSearch(app, store, actor);
   attachAgentAuthRequests(app, store, actor, (userId) => {
     collaborationSocket?.notifyAuthRequests(userId, pendingAuthRequests(store, userId));
-  }, options.authRequestTtlMs);
+  }, options.authRequestTtlMs, webhooks);
+  attachAgentWebhooks(app, { store, actor, webhooks, publicUrl });
   attachShareJoinRequests(app, {
     store,
     actor,
@@ -1081,6 +1189,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     packageMeta,
     notifyChat: (scope, event, ownerUserId) => {
       collaborationSocket?.notifyChat(scope, event, ownerUserId);
+    },
+    onWebhookEvent: (event) => {
+      webhooks.enqueueChatMessageEvent(event);
     },
   });
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "接口不存在。", "not_found")));
@@ -1210,7 +1321,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   reconcileUpdateOnBoot(updateConfig);
   const address = server.address();
   const url = `http://${options.host && options.host !== "0.0.0.0" ? options.host : "127.0.0.1"}:${typeof address === "object" && address ? address.port : 3000}`;
-  return { url, async close() { setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
+  webhooks.setDefaultSiteUrl(url);
+  webhooks.start();
+  return { url, webhooks, async close() { webhooks.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

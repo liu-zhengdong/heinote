@@ -7,4 +7,5 @@ export interface AccountPanelProps {
 export interface TokenSecret {
   value: string;
   name: string;
+  webhookSecret?: string;
 }
