@@ -122,4 +122,16 @@ test("ITEM-83 M2: inline files sit side by side with text, toggle chip/card, and
   expect(mobileBox!.width).toBeLessThanOrEqual(392);
   await page.keyboard.press("Escape");
   await expect(pdfDialog).toBeHidden();
+
+  // M3: Space attachment overview in Settings -> 数据 lists files sorted by size and jumps to referencing page.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("tab", { name: "数据", exact: true }).click();
+  const panel = page.getByTestId("space-attachments-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("spec.pdf");
+  await expect(panel).toContainText("guide.md");
+  await expect(panel.getByRole("button", { name: "行内附件并排演示" }).first()).toBeVisible();
+  await panel.getByRole("button", { name: "行内附件并排演示" }).first().click();
+  await expect(page.getByRole("dialog", { name: "设置" })).toBeHidden();
 });

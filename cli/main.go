@@ -713,7 +713,7 @@ func init() {
 	register("download", commandSpec{
 		group: "附件与批量导入",
 		usage: "heinote download --path <files/...> [--scope S] [--out FILE]",
-		help:  "下载附件字节（--out 写文件，否则输出到 stdout）",
+		help:  "下载附件字节（--out 流式写文件，否则输出到 stdout）",
 		flags: []flagSpec{
 			{name: "scope", valueName: "SCOPE", help: "空间：personal（默认）或空间 ID"},
 			{name: "path", valueName: "PATH", required: true, help: "附件路径（files/...）"},
@@ -721,6 +721,21 @@ func init() {
 		},
 		requireToken: true,
 		run:          cmdDownload,
+	})
+	register("files", commandSpec{
+		group: "附件与批量导入",
+		usage: "heinote files [--scope S] [--sort size_desc|created_desc] [--category all|image|pdf|document|media|archive|other] [--q Q] [--limit N] [--offset N]",
+		help:  "列出指定空间附件清单、占用大小与引用页面",
+		flags: []flagSpec{
+			{name: "scope", valueName: "SCOPE", help: "空间：personal（默认）或空间 ID"},
+			{name: "sort", valueName: "SORT", help: "排序：size_desc（默认）或 created_desc"},
+			{name: "category", valueName: "CAT", help: "类型筛选：all|image|pdf|document|media|archive|other"},
+			{name: "q", valueName: "QUERY", help: "按文件名或路径关键字筛选"},
+			{name: "limit", valueName: "N", help: "每页条数（1-200，默认 50）"},
+			{name: "offset", valueName: "N", help: "分页偏移量"},
+		},
+		requireToken: true,
+		run:          cmdFiles,
 	})
 	register("import", commandSpec{
 		group: "附件与批量导入",

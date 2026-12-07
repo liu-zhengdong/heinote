@@ -10,6 +10,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../server/index.ts";
 import { sweepUploadSessions } from "../server/file-uploads.ts";
+import { blockRecordId, historyId } from "../src/platform/record-ids.ts";
 
 // Acceptance for content-addressed attachments: PUT/GET /api/files/:scope keeps
 // the same HTTP contract, but bytes live at DATA_DIR/attachments/<hh>/<sha256>
@@ -517,6 +518,80 @@ test("ITEM-83 M1: GET supports Range 206/416, ?download=1, ETag 304, and POST /a
     method: "POST",
     body: { fromScope: space.spaceId, fromPath: "files/media/clip.mp4", toScope: "personal" },
   }), 403);
+});
+
+test("ITEM-83 M3: GET /api/files/:scope/list sorts by size, reverse-looks up pages, flags history-only, and isolates spaces", async (t) => {
+  const f = await fixture(t);
+  const alice = f.browser();
+  const bob = f.browser();
+  const aliceUser = await register(alice, "alice");
+  await register(bob, "bob");
+
+  const small = Buffer.alloc(128, 1);
+  const large = Buffer.alloc(4096, 2);
+  const historyOnly = Buffer.alloc(1024, 3);
+  status(await putFile(alice, "personal", "files/p1/small.txt", small, "text/plain"), 200);
+  status(await putFile(alice, "personal", "files/p1/large.pdf", large, "application/pdf"), 200);
+  status(await putFile(alice, "personal", "files/p1/old.zip", historyOnly, "application/zip"), 200);
+  // Internal .page preview must not clutter the attachment list.
+  status(await putFile(alice, "personal", "files/p1/large.pdf.page", Buffer.alloc(64, 9), "image/webp"), 200);
+
+  await put(alice, "personal", "pages", "p1", page("p1", aliceUser.id, { title_content: [{ text: "项目资料页" }] }));
+  const bRecId = blockRecordId("p1", "b1");
+  await put(alice, "personal", "blocks", bRecId, {
+    id: "b1",
+    page: "p1",
+    order: 1000,
+    kind: "text",
+    content: [{
+      embed: {
+        mention: {
+          kind: "file",
+          file: { path: "files/p1/large.pdf", owner: aliceUser.id, name: "架构方案.pdf", size: large.length, type: "application/pdf" },
+        },
+      },
+    }],
+  });
+  const vRecId = historyId("p1", "v1", 0);
+  await put(alice, "personal", "versions", vRecId, {
+    page: "p1",
+    version: "v1",
+    generation: "g1",
+    part: 0,
+    parts: 1,
+    payload: JSON.stringify({ path: "files/p1/old.zip" }),
+    created_at: "2026-12-07T00:00:00.000Z",
+  });
+
+  const listedReply = await alice.request("/api/files/personal/list?sort=size_desc");
+  status(listedReply, 200);
+  const listed = listedReply.body;
+  assert.equal(listed.totalCount, 3);
+  assert.equal(listed.totalBytes, large.length + historyOnly.length + small.length);
+  assert.deepEqual(listed.items.map((item: Json) => item.path), [
+    "files/p1/large.pdf",
+    "files/p1/old.zip",
+    "files/p1/small.txt",
+  ]);
+  assert.equal(listed.items[0].name, "架构方案.pdf");
+  assert.deepEqual(listed.items[0].pages, [{ id: "p1", title: "项目资料页", archived: false }]);
+  assert.equal(listed.items[0].onlyInHistory, false);
+  assert.equal(listed.items[1].onlyInHistory, true);
+  assert.deepEqual(listed.items[1].pages, []);
+
+  // Category & search filter work cleanly.
+  const onlyDocs = await alice.request("/api/files/personal/list?category=pdf");
+  status(onlyDocs, 200);
+  assert.equal(onlyDocs.body.items.length, 1);
+  assert.equal(onlyDocs.body.items[0].path, "files/p1/large.pdf");
+
+  // Bob sees only his own personal space (empty) and cannot read Alice's shared space.
+  const bobPersonal = await bob.request("/api/files/personal/list");
+  status(bobPersonal, 200);
+  assert.equal(bobPersonal.body.totalCount, 0);
+  const spaceReply = await alice.request("/api/spaces", { method: "POST", body: { name: "Secret" } });
+  status(spaceReply, 201);
+  status(await bob.request(`/api/files/${spaceReply.body.spaceId}/list`), 403);
 });
 
 test("attachments survive a server restart", async (t) => {

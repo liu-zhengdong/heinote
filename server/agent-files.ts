@@ -10,6 +10,7 @@ import {
   createFileUploadSession,
   generatedUploadPath,
   getFileUploadSession,
+  listScopeFiles,
   serveStoredFile,
   streamDirectFileUpload,
   uploadFilePart,
@@ -108,6 +109,11 @@ export function attachAgentFiles(app: Express, store: Store, actor: (req: Reques
       auditToken: true,
     });
     res.status(201).json(file);
+  });
+
+  app.get("/api/v1/files/:scope/list", (req: Request, res: Response) => {
+    const who = actor(req);
+    res.json(listScopeFiles(store, who, scopeParam.parse(req.params.scope), req.query));
   });
 
   app.get("/api/v1/files/:scope", (req: Request, res: Response) => {
