@@ -289,3 +289,46 @@ test("paths accept any script but refuse what Windows cannot store", async (t) =
     invalid(await agent.upload("personal", { path, raw: PNG, contentType: "image/png" }));
   }
 });
+
+test("ITEM-83 M1: agent chunked upload API assembles parts into a verifiable StoredFile", async (t) => {
+  const { agent, readerAgent, user } = await fixture(t);
+  const partSize = 64 * 1024;
+  const totalBytes = partSize + 4096;
+  const payload = Buffer.alloc(totalBytes, 0x5a);
+
+  // Read-only tokens cannot initiate chunked uploads.
+  invalid(await readerAgent.request("/files/uploads", {
+    method: "POST",
+    body: { scope: "personal", name: "deny.bin", size: totalBytes, partSize },
+  }), [403]);
+
+  const session = ok(await agent.request("/files/uploads", {
+    method: "POST",
+    body: { scope: "personal", name: "报告.pdf", type: "application/pdf", size: totalBytes, partSize },
+  }), 201);
+  assert.equal(session.totalParts, 2);
+
+  ok(await agent.request(`/files/uploads/${session.id}/parts/0`, {
+    method: "PUT",
+    raw: payload.subarray(0, partSize),
+    contentType: "application/octet-stream",
+  }), 200);
+  ok(await agent.request(`/files/uploads/${session.id}/parts/1`, {
+    method: "PUT",
+    raw: payload.subarray(partSize),
+    contentType: "application/octet-stream",
+  }), 200);
+
+  const file = ok(
+    await agent.request(`/files/uploads/${session.id}/complete`, { method: "POST", body: {} }),
+    201,
+  );
+  assert.equal(file.owner, user.id);
+  assert.equal(file.name, "报告.pdf");
+  assert.equal(file.size, totalBytes);
+  assert.equal(file.type, "application/pdf");
+
+  const got = await agent.download("personal", file.path);
+  assert.equal(got.status, 200);
+  assert.equal(sha256(got.body as Buffer), sha256(payload));
+});

@@ -1,6 +1,12 @@
 import { isRetryable, type FileUrl } from "../../platform/schema";
 import { copyImageBlob } from "../../core/clipboard";
-import { downloadFileName, isImageType } from "../../core/files";
+import {
+  DEFAULT_FILE_UPLOAD_LIMITS,
+  downloadFileName,
+  formatFileSize,
+  getFileUploadLimits,
+  isImageType,
+} from "../../core/files";
 import { createId } from "../../core/ids";
 import type { StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
@@ -21,15 +27,20 @@ import { thumbnail } from "../../shared/thumbnail";
 
 type Files = PlatformClient["files"];
 
-/** The same ceiling Chats uses, well inside what one request may carry. */
-export const MAX_FILE_BYTES = 7.5 * 1024 * 1024;
+/** Default single-file ceiling (overridden at runtime from `/api/session`). */
+export const MAX_FILE_BYTES = DEFAULT_FILE_UPLOAD_LIMITS.maxFileBytes;
 export const MAX_FILES_AT_ONCE = 10;
+
+export function maxFileBytes(): number {
+  return getFileUploadLimits().maxFileBytes;
+}
 
 /** Why these files cannot be uploaded, or null when they can. */
 export function refuseFiles(files: File[]): string | null {
-  if (files.length > MAX_FILES_AT_ONCE) return `Add up to ${MAX_FILES_AT_ONCE} files at a time.`;
-  const oversized = files.find((file) => file.size > MAX_FILE_BYTES);
-  return oversized ? `${oversized.name || "That file"} is larger than 7.5 MB.` : null;
+  if (files.length > MAX_FILES_AT_ONCE) return `一次最多添加 ${MAX_FILES_AT_ONCE} 个文件。`;
+  const limit = maxFileBytes();
+  const oversized = files.find((file) => file.size > limit);
+  return oversized ? `${oversized.name || "该文件"} 超过了 ${formatFileSize(limit)} 上限。` : null;
 }
 
 export { isImageType };
@@ -253,15 +264,46 @@ export function copyStoredImage(files: Files, file: StoredFile): Promise<void> {
   return copyImageBlob(() => bytesOf(files, file, file.path));
 }
 
-/** Saves the original to the reader's computer. Handed over as plain bytes,
- *  so a file that is really a web page or an SVG is saved, never opened as
- *  a page of this app. */
+/** Direct streaming URL for a stored file (supports Range requests and native
+ *  browser downloads without buffering large files into JS memory). */
+export function fileStreamHref(
+  files: Files,
+  file: StoredFile,
+  options: { download?: boolean } = {},
+): string | null {
+  const held = inHand.get(keyOf(file, file.path));
+  if (held && !options.download) return held.url;
+  if (!files.href) return null;
+  return files.href(file.path, {
+    spaceId: file.space,
+    download: options.download,
+    name: downloadFileName(file),
+  });
+}
+
+/** Saves the original to the reader's computer. Uses a direct streaming link
+ *  with `?download=1` (`Content-Disposition: attachment`) so large files never
+ *  buffer into JS memory and get native browser download progress. Falls back
+ *  to an object URL only while the file is still staged locally in hand. */
 export async function downloadFile(files: Files, file: StoredFile): Promise<void> {
+  const filename = downloadFileName(file);
+  const held = inHand.get(keyOf(file, file.path));
+  if (!held && files.href) {
+    const href = files.href(file.path, { spaceId: file.space, download: true, name: filename });
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = filename;
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    return;
+  }
   const blob = await bytesOf(files, file, file.path);
   const url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = downloadFileName(file);
+  link.download = filename;
   link.rel = "noopener";
   document.body.append(link);
   link.click();
@@ -303,12 +345,18 @@ async function makePreview(bytes: Blob, file: StoredFile): Promise<Blob | null> 
   }
 }
 
+export interface TransferOptions {
+  onProgress?: (loaded: number, total: number) => void;
+  signal?: AbortSignal;
+}
+
 export interface StagedFile {
   /** The block's file, final from the start — drawn at once from the bytes
    *  in hand, while `transfer` writes them. */
   file: StoredFile;
-  /** Writes the bytes; answers with the file as stored, its page copy added. */
-  transfer(): Promise<StoredFile>;
+  /** Writes the bytes; answers with the file as stored, its page copy added.
+   *  Supports live byte progress, cancellation, and resuming chunked retries. */
+  transfer(options?: TransferOptions): Promise<StoredFile>;
 }
 
 export async function stageFile(
@@ -329,20 +377,29 @@ export async function stageFile(
   };
   const url = holdInHand(keyOf(base, path), source);
   const file = isImageType(type) ? { ...base, ...(await naturalSize(url)) } : base;
+  let resumeUploadId: string | undefined;
   return {
     file,
-    async transfer() {
+    async transfer(options?: TransferOptions) {
       // Written, the SDK holds what it wrote where the next view looks; until
       // then (and for views already drawing it) the bytes stay in hand.
       try {
         const [preview] = await Promise.all([
           makePreview(source, file),
-          files.write(path, source, { spaceId: file.space, mediaType: type }),
+          files.write(path, source, {
+            spaceId: file.space,
+            mediaType: type,
+            name: displayName,
+            onProgress: options?.onProgress,
+            signal: options?.signal,
+            resumeUploadId,
+            onUploadId: (id) => { resumeUploadId = id; },
+          }),
         ]);
-        if (!preview) return file;
+        if (!preview || options?.signal?.aborted) return file;
         const previewPath = `${path}.page`;
         try {
-          await files.write(previewPath, preview, { spaceId: file.space, mediaType: preview.type });
+          await files.write(previewPath, preview, { spaceId: file.space, mediaType: preview.type, signal: options?.signal });
         } catch {
           return file;
         }
@@ -381,8 +438,24 @@ export function homeFile(files: Files, me: string, file: StoredFile, space: stri
 export async function copyFile(files: Files, file: StoredFile, to: { owner: string; space?: string }): Promise<StoredFile> {
   const { space: _from, preview: _preview, ...rest } = file;
   const copy: StoredFile = { ...rest, owner: to.owner, ...(to.space ? { space: to.space } : {}) };
+  if (files.clone) {
+    try {
+      await files.clone(file.path, copy.path, { fromSpaceId: file.space, toSpaceId: copy.space });
+      if (file.preview) {
+        try {
+          await files.clone(file.preview, file.preview, { fromSpaceId: file.space, toSpaceId: copy.space });
+          return { ...copy, preview: file.preview };
+        } catch {
+          return copy;
+        }
+      }
+      return copy;
+    } catch {
+      // Fall back to byte transfer when the source is only staged in hand.
+    }
+  }
   const original = await bytesOf(files, file, file.path);
-  await files.write(copy.path, original, { spaceId: copy.space, mediaType: file.type });
+  await files.write(copy.path, original, { spaceId: copy.space, mediaType: file.type, name: file.name });
   if (file.preview) {
     try {
       const smaller = await bytesOf(files, file, file.preview);

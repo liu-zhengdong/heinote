@@ -76,7 +76,40 @@ export function normalizeImageWidth(value: unknown): number | undefined {
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export interface FileUploadLimits {
+  maxFileBytes: number;
+  chunkThresholdBytes: number;
+  partSizeBytes: number;
+}
+
+export const DEFAULT_FILE_UPLOAD_LIMITS: FileUploadLimits = {
+  maxFileBytes: 500 * 1024 * 1024,
+  chunkThresholdBytes: 8 * 1024 * 1024,
+  partSizeBytes: 8 * 1024 * 1024,
+};
+
+let activeFileUploadLimits: FileUploadLimits = { ...DEFAULT_FILE_UPLOAD_LIMITS };
+
+export function getFileUploadLimits(): FileUploadLimits {
+  return activeFileUploadLimits;
+}
+
+export function setFileUploadLimits(limits?: Partial<FileUploadLimits> | null): void {
+  if (!limits) return;
+  const maxFileBytes = typeof limits.maxFileBytes === "number" && limits.maxFileBytes >= 1024
+    ? Math.floor(limits.maxFileBytes)
+    : activeFileUploadLimits.maxFileBytes;
+  const chunkThresholdBytes = typeof limits.chunkThresholdBytes === "number" && limits.chunkThresholdBytes >= 64 * 1024
+    ? Math.floor(limits.chunkThresholdBytes)
+    : activeFileUploadLimits.chunkThresholdBytes;
+  const partSizeBytes = typeof limits.partSizeBytes === "number" && limits.partSizeBytes >= 64 * 1024
+    ? Math.floor(limits.partSizeBytes)
+    : activeFileUploadLimits.partSizeBytes;
+  activeFileUploadLimits = { maxFileBytes, chunkThresholdBytes, partSizeBytes };
 }
 
 const MIME_EXTENSIONS: Readonly<Record<string, string>> = {

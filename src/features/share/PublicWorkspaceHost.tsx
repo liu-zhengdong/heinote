@@ -55,6 +55,14 @@ function createPublicPlatform(token: string): PlatformClient {
         const href = publicFileHref(token, path);
         return { url: href, ready: Promise.resolve(href), release() {} };
       },
+      href: (path, options) => {
+        const base = publicFileHref(token, path);
+        const extra = new URLSearchParams();
+        if (options?.download) extra.set("download", "1");
+        if (options?.name) extra.set("name", options.name);
+        const suffix = extra.toString();
+        return suffix ? `${base}&${suffix}` : base;
+      },
     },
     spaces: {
       create: unavailable,

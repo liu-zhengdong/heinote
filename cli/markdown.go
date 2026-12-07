@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -55,31 +56,43 @@ func guessMIME(path, explicit string) string {
 	return "application/octet-stream"
 }
 
+var (
+	uploadChunkThresholdBytes int64 = 8 * 1024 * 1024
+	uploadPartSizeBytes       int64 = 8 * 1024 * 1024
+)
+
 func uploadFile(c *Client, scope, filePath, remotePath, name, contentType string) (int, any) {
 	p := expandHome(filePath)
 	info, err := os.Stat(p)
 	if err != nil || info.IsDir() {
 		die(fmt.Sprintf("文件不存在: %s", filePath), 2)
 	}
-	data, err := os.ReadFile(p)
+	displayName := name
+	if displayName == "" {
+		displayName = filepath.Base(p)
+	}
+	media := guessMIME(p, contentType)
+	if info.Size() > uploadChunkThresholdBytes {
+		return uploadFileChunked(c, scope, p, info.Size(), remotePath, displayName, media)
+	}
+
+	f, err := os.Open(p)
 	if err != nil {
 		die(fmt.Sprintf("读取文件失败: %v", err), 2)
 	}
+	defer f.Close()
+
 	q := url.Values{}
 	if remotePath != "" {
 		q.Set("path", remotePath)
 	}
-	if name != "" {
-		q.Set("name", name)
-	} else {
-		q.Set("name", filepath.Base(p))
-	}
-	media := guessMIME(p, contentType)
+	q.Set("name", displayName)
 	endpoint := fmt.Sprintf("%s/api/v1/files/%s?%s", c.URL, url.PathEscape(scope), q.Encode())
-	req, err := http.NewRequest("PUT", endpoint, bytes.NewReader(data))
+	req, err := http.NewRequest("PUT", endpoint, f)
 	if err != nil {
 		die(fmt.Sprintf("构造上传请求失败: %v", err), 2)
 	}
+	req.ContentLength = info.Size()
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", media)
 	req.Header.Set("User-Agent", "heinote-cli/"+Version)
@@ -94,6 +107,77 @@ func uploadFile(c *Client, scope, filePath, remotePath, name, contentType string
 	raw, _ := io.ReadAll(res.Body)
 	logStatus("# PUT /api/v1/files/%s -> %d", scope, res.StatusCode)
 	return res.StatusCode, decodePayload(raw)
+}
+
+func uploadFileChunked(c *Client, scope, localPath string, size int64, remotePath, displayName, media string) (int, any) {
+	initBody := map[string]any{
+		"scope":    scope,
+		"name":     displayName,
+		"type":     media,
+		"size":     size,
+		"partSize": uploadPartSizeBytes,
+	}
+	if remotePath != "" {
+		initBody["path"] = remotePath
+	}
+	st, payload := c.request("POST", "/api/v1/files/uploads", initBody)
+	if st < 200 || st >= 300 {
+		return st, payload
+	}
+	sess, ok := payload.(map[string]any)
+	if !ok {
+		return st, payload
+	}
+	uploadID, _ := sess["id"].(string)
+	partSize := int64(uploadPartSizeBytes)
+	if v, ok := sess["partSize"].(json.Number); ok {
+		if n, err := v.Int64(); err == nil && n > 0 {
+			partSize = n
+		}
+	} else if v, ok := sess["partSize"].(float64); ok && v > 0 {
+		partSize = int64(v)
+	}
+	totalParts := int((size + partSize - 1) / partSize)
+
+	f, err := os.Open(localPath)
+	if err != nil {
+		die(fmt.Sprintf("读取文件失败: %v", err), 2)
+	}
+	defer f.Close()
+
+	httpClient := &http.Client{Timeout: 120 * time.Second}
+	buf := make([]byte, partSize)
+	for i := 0; i < totalParts; i++ {
+		want := partSize
+		if rem := size - int64(i)*partSize; rem < want {
+			want = rem
+		}
+		chunk := buf[:want]
+		if _, err := io.ReadFull(f, chunk); err != nil {
+			die(fmt.Sprintf("读取分片 %d 失败: %v", i, err), 2)
+		}
+		partURL := fmt.Sprintf("%s/api/v1/files/uploads/%s/parts/%d", c.URL, url.PathEscape(uploadID), i)
+		req, err := http.NewRequest("PUT", partURL, bytes.NewReader(chunk))
+		if err != nil {
+			die(fmt.Sprintf("构造分片请求失败: %v", err), 2)
+		}
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("User-Agent", "heinote-cli/"+Version)
+		res, err := httpClient.Do(req)
+		if err != nil {
+			die(fmt.Sprintf("上传分片 %d 失败: %v", i, err), 2)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		c.observeServerVersion(res.Header)
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			logStatus("# PUT /api/v1/files/uploads/%s/parts/%d -> %d", uploadID, i, res.StatusCode)
+			return res.StatusCode, decodePayload(raw)
+		}
+		logStatus("# 已上传分片 %d/%d", i+1, totalParts)
+	}
+	return c.request("POST", "/api/v1/files/uploads/"+url.PathEscape(uploadID)+"/complete", map[string]any{})
 }
 
 func findByBasename(rootDir, basenameLower string) string {

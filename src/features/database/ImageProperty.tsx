@@ -13,7 +13,7 @@ import {
   downloadFile,
   homeFile,
   isImageType,
-  MAX_FILE_BYTES,
+  maxFileBytes,
   notShown,
   showFile,
   stageFile,
@@ -298,9 +298,10 @@ export function ImageProperty({
     const images = picked.filter((file) => isImageType(file.type));
     if (images.length < picked.length) toast(`${name} holds images only.`, "error");
     if (!images.length) return;
-    const oversized = images.find((file) => file.size > MAX_FILE_BYTES);
+    const limit = maxFileBytes();
+    const oversized = images.find((file) => file.size > limit);
     if (oversized) {
-      toast(`${oversized.name || "That image"} is larger than 7.5 MB.`, "error");
+      toast(`${oversized.name || "该图片"} 超过了 ${formatFileSize(limit)} 上限。`, "error");
       return;
     }
     const room = MAX_ROW_IMAGES - current().length;

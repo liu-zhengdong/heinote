@@ -45,10 +45,15 @@ Authorization: Bearer notes_...
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| PUT | `/files/:scope?path=&name=` | 上传附件字节，返回 `StoredFile` |
-| GET | `/files/:scope?path=` | 下载附件字节 |
+| PUT | `/files/:scope?path=&name=` | 流式直传附件字节（默认单文件上限 500 MB），返回 `StoredFile` |
+| GET | `/files/:scope?path=&download=&name=` | 流式读取或下载附件（支持 `Range` 206、ETag 304 与 `?download=1` 强制下载） |
+| POST | `/files/uploads` | 创建大文件分片上传会话（`{ scope, size, path?, name?, type?, partSize? }`） |
+| GET | `/files/uploads/:id` | 查询分片上传会话状态与已接收分片序号（用于断点续传） |
+| PUT | `/files/uploads/:id/parts/:index` | 流式上传指定分片原始字节（`0`-based，默认每片 8 MB） |
+| POST | `/files/uploads/:id/complete` | 校验全部分片并流式合片落盘，返回 `StoredFile` |
+| DELETE | `/files/uploads/:id` | 取消分片上传会话并立即清理临时分片 |
 
-`scope` 为 `personal` 或空间 ID。`PUT` 携带原始请求体，`Content-Type` 存入附件类型，上限 8 MB。`path` 省略时服务端生成 `files/agent/<随机>/` 下的安全路径；`name` 为显示名，缺省取路径末段。
+`scope` 为 `personal` 或空间 ID。单文件默认上限为 500 MB（可通过服务端环境变量 `MAX_ATTACHMENT_BYTES` 调整）。小文件（≤ 8 MB）建议直接 `PUT /files/:scope`，大文件（> 8 MB）建议通过 `/files/uploads` 分片上传以穿透反向代理单请求限制并支持断点续传（`heinote upload` 与 `--markdown-file` 已自动按 8 MB 阈值分流）。`path` 省略时服务端生成 `files/agent/<随机>/` 下的安全路径；`name` 为显示名，缺省取路径末段。
 
 `path` 以 `files/` 开头，后接用 `/` 分隔的段。段内可以是任何文字，包括中文和 emoji；不能含 `\`、`:`、`*`、`?`、`"`、`<`、`>`、`|` 和控制字符，不能以空格或点结尾，也不能用 `con`、`nul`、`com1` 这类设备名。每段最长 100 字符，整个 `path` 最长 320 字符。`%2e%2e` 这类转义按解码后的内容判断。显示名与路径分开：中文文件名放 `name`，`path` 用能长期保存的写法。响应（201）即 `StoredFile`：
 
@@ -58,7 +63,7 @@ Authorization: Bearer notes_...
 
 共享空间的附件额外携带 `"space": "<空间 ID>"`。返回对象可以直接写进 `insert_block.file`、`insert_image.file` 和 `propertyFiles` —— 三类引用共用同一份校验：字段必须与服务端记录一致，`path` 的 `type`/`size` 必须匹配该空间当前索引，`personal` 附件的 `owner` 必须是令牌账号，共享空间附件的 `space` 必须匹配。
 
-同一路径重复上传相同字节幂等返回成功；不同字节返回 409。上传计入配额。`GET` 仅要求读取权限，`read` 令牌可用；`PUT` 要求写权限。上传记入令牌活动（`action: "upload"`）。
+同一路径重复上传相同字节幂等返回成功；不同字节返回 409。上传计入配额。`GET` 仅要求读取权限，`read` 令牌可用，并支持 `Range` 字节区间请求、`If-None-Match` 条件缓存与 `?download=1` 强制 `attachment` 下载；`PUT` 与分片上传接口要求写权限，上传记入令牌活动（`action: "upload"`）。未完成的分片会话保留 24 小时，过期后由后台维护任务自动回收。
 
 ### 空间与页面列表
 

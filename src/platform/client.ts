@@ -1,4 +1,5 @@
 import type { AppBootstrap, CollaboratorPresence, Person, PresenceState, SidebarSort, SpaceMember, SpaceRoster, SpaceSummary } from "../core/types";
+import { getFileUploadLimits, setFileUploadLimits, type FileUploadLimits } from "../core/files";
 import type { FileUrl } from "./schema";
 import { uuid } from "../core/ids";
 import { ApiError, poll, request } from "./http";
@@ -32,9 +33,23 @@ export interface PlatformClient {
   };
   users: { search(query: string): Promise<Person[]> };
   files: {
-    write(path: string, bytes: Blob, options: { spaceId?: string; mediaType: string }): Promise<void>;
+    write(
+      path: string,
+      bytes: Blob,
+      options: {
+        spaceId?: string;
+        mediaType: string;
+        name?: string;
+        onProgress?: (loaded: number, total: number) => void;
+        signal?: AbortSignal;
+        resumeUploadId?: string;
+        onUploadId?: (uploadId: string | undefined) => void;
+      },
+    ): Promise<void>;
     read(path: string, options: { spaceId?: string }): Promise<Blob>;
     url(path: string, options: { spaceId?: string }): FileUrl;
+    href?(path: string, options?: { spaceId?: string; download?: boolean; name?: string }): string;
+    clone?(fromPath: string, toPath: string, options: { fromSpaceId?: string; toSpaceId?: string }): Promise<void>;
   };
   spaces: {
     create(name: string): Promise<{ spaceId: string; name: string }>;
@@ -53,7 +68,12 @@ export interface PlatformClient {
 }
 
 export async function createPlatformClient(knownUser?: Person | null): Promise<PlatformClient> {
-  const user = knownUser ?? (await request<{ user: Person | null }>("/api/session")).user;
+  let user = knownUser ?? null;
+  if (!user) {
+    const session = await request<{ user: Person | null; limits?: Partial<FileUploadLimits> }>("/api/session");
+    setFileUploadLimits(session.limits);
+    user = session.user;
+  }
   if (!user) throw new Error("请先登录小黑笔记。");
   configureCollaboration(user.id);
   const stops = new Set<() => void>();
@@ -118,7 +138,166 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const filePath = (path: string, spaceId?: string) => `/api/files/${encodeURIComponent(spaceId ?? "personal")}?path=${encodeURIComponent(path)}`;
+  const filePath = (path: string, spaceId?: string, extra?: { download?: boolean; name?: string }) => {
+    const params = new URLSearchParams({ path });
+    if (extra?.download) params.set("download", "1");
+    if (extra?.name) params.set("name", extra.name);
+    return `/api/files/${encodeURIComponent(spaceId ?? "personal")}?${params.toString()}`;
+  };
+  const xhrPut = (
+    url: string,
+    body: Blob,
+    mediaType: string,
+    onProgress?: (loaded: number, total: number) => void,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    if (typeof XMLHttpRequest === "undefined") {
+      return fetch(url, { method: "PUT", credentials: "same-origin", body, headers: { "Content-Type": mediaType }, signal }).then(async (response) => {
+        if (!response.ok) {
+          let message = "附件上传失败。";
+          let code = "upload_failed";
+          try {
+            const parsed = await response.json() as { error?: string; code?: string };
+            if (parsed?.error) message = parsed.error;
+            if (parsed?.code) code = parsed.code;
+          } catch { /* ignore */ }
+          throw new ApiError(message, response.status, code);
+        }
+        onProgress?.(body.size, body.size);
+      });
+    }
+    return new Promise<void>((resolvePut, rejectPut) => {
+      if (signal?.aborted) { rejectPut(new DOMException("上传已取消", "AbortError")); return; }
+      const xhr = new XMLHttpRequest();
+      const onAbort = () => { xhr.abort(); };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      xhr.open("PUT", url, true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader("Content-Type", mediaType);
+      xhr.upload.onprogress = (event) => {
+        const total = event.lengthComputable && event.total > 0 ? event.total : body.size;
+        onProgress?.(Math.min(event.loaded, total), total);
+      };
+      xhr.onload = () => {
+        signal?.removeEventListener("abort", onAbort);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress?.(body.size, body.size);
+          resolvePut();
+          return;
+        }
+        let message = "附件上传失败。";
+        let code = "upload_failed";
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { error?: string; code?: string };
+          if (parsed?.error) message = parsed.error;
+          if (parsed?.code) code = parsed.code;
+        } catch { /* ignore */ }
+        rejectPut(new ApiError(message, xhr.status, code));
+      };
+      xhr.onerror = () => {
+        signal?.removeEventListener("abort", onAbort);
+        rejectPut(new TypeError("网络异常，附件上传失败。"));
+      };
+      xhr.onabort = () => {
+        signal?.removeEventListener("abort", onAbort);
+        rejectPut(new DOMException("上传已取消", "AbortError"));
+      };
+      xhr.send(body);
+    });
+  };
+  const writeChunked = async (
+    path: string,
+    bytes: Blob,
+    options: {
+      spaceId?: string;
+      mediaType: string;
+      name?: string;
+      onProgress?: (loaded: number, total: number) => void;
+      signal?: AbortSignal;
+      resumeUploadId?: string;
+      onUploadId?: (uploadId: string | undefined) => void;
+    },
+  ): Promise<void> => {
+    const limits = getFileUploadLimits();
+    type SessionDto = { id: string; partSize: number; totalParts: number; receivedParts: number[] };
+    let session: SessionDto | null = null;
+    if (options.resumeUploadId) {
+      try {
+        session = await request<SessionDto>(`/api/files/uploads/${encodeURIComponent(options.resumeUploadId)}`, { signal: options.signal });
+      } catch {
+        session = null;
+      }
+    }
+    if (!session) {
+      session = await request<SessionDto>("/api/files/uploads", {
+        ...json("POST", {
+          scope: options.spaceId ?? "personal",
+          path,
+          name: options.name ?? path.split("/").at(-1) ?? "file",
+          type: options.mediaType,
+          size: bytes.size,
+          partSize: limits.partSizeBytes,
+        }),
+        signal: options.signal,
+      });
+      options.onUploadId?.(session.id);
+    }
+    const { id: uploadId, partSize, totalParts } = session;
+    const doneSet = new Set(session.receivedParts);
+    const partLoaded = new Map<number, number>();
+    for (const index of doneSet) {
+      const len = index === totalParts - 1 ? bytes.size - index * partSize : partSize;
+      partLoaded.set(index, len);
+    }
+    const reportProgress = () => {
+      let sum = 0;
+      for (const value of partLoaded.values()) sum += value;
+      options.onProgress?.(Math.min(sum, bytes.size), bytes.size);
+    };
+    reportProgress();
+    const pending: number[] = [];
+    for (let i = 0; i < totalParts; i += 1) {
+      if (!doneSet.has(i)) pending.push(i);
+    }
+    let cursor = 0;
+    const concurrency = Math.min(3, Math.max(1, pending.length));
+    const worker = async () => {
+      while (cursor < pending.length) {
+        if (options.signal?.aborted) throw new DOMException("上传已取消", "AbortError");
+        const index = pending[cursor++];
+        const start = index * partSize;
+        const end = Math.min(bytes.size, start + partSize);
+        const slice = bytes.slice(start, end);
+        await xhrPut(
+          `/api/files/uploads/${encodeURIComponent(uploadId)}/parts/${index}`,
+          slice,
+          "application/octet-stream",
+          (loaded) => {
+            partLoaded.set(index, loaded);
+            reportProgress();
+          },
+          options.signal,
+        );
+        partLoaded.set(index, slice.size);
+        reportProgress();
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      await request(`/api/files/uploads/${encodeURIComponent(uploadId)}/complete`, {
+        ...json("POST", {}),
+        signal: options.signal,
+      });
+      options.onUploadId?.(undefined);
+      options.onProgress?.(bytes.size, bytes.size);
+    } catch (error) {
+      if (options.signal?.aborted) {
+        options.onUploadId?.(undefined);
+        void request(`/api/files/uploads/${encodeURIComponent(uploadId)}`, { method: "DELETE" }).catch(() => undefined);
+      }
+      throw error;
+    }
+  };
   const readFile = async (path: string, spaceId?: string): Promise<Blob> => {
     const response = await fetch(filePath(path, spaceId), { credentials: "same-origin" });
     if (!response.ok) throw Object.assign(new Error("无法读取附件。"), { status: response.status, code: response.status === 404 ? "not_found" : "forbidden" });
@@ -177,9 +356,13 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     },
     users: { search: (query) => request(`/api/users?query=${encodeURIComponent(query)}`) },
     files: {
-      async write(path, bytes, { spaceId, mediaType }) {
-        const response = await fetch(filePath(path, spaceId), { method: "PUT", credentials: "same-origin", body: bytes, headers: { "Content-Type": mediaType } });
-        if (!response.ok) throw new Error("附件上传失败。");
+      async write(path, bytes, options) {
+        const limits = getFileUploadLimits();
+        if (bytes.size > limits.chunkThresholdBytes) {
+          await writeChunked(path, bytes, options);
+          return;
+        }
+        await xhrPut(filePath(path, options.spaceId), bytes, options.mediaType, options.onProgress, options.signal);
       },
       read: (path, { spaceId }) => readFile(path, spaceId),
       url(path, { spaceId }) {
@@ -192,6 +375,17 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
         });
         ready.catch(() => undefined);
         return { get url() { return url; }, ready, release() { released = true; if (url) URL.revokeObjectURL(url); } };
+      },
+      href(path, options = {}) {
+        return filePath(path, options.spaceId, { download: options.download, name: options.name });
+      },
+      async clone(fromPath, toPath, { fromSpaceId, toSpaceId }) {
+        await request("/api/files/clone", json("POST", {
+          fromScope: fromSpaceId ?? "personal",
+          fromPath,
+          toScope: toSpaceId ?? "personal",
+          toPath,
+        }));
       },
     },
     knowledgeBases: {

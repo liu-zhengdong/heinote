@@ -3,7 +3,9 @@ import "./picker.css";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { Popover } from "../../components/Popover";
 import { useWorkspace } from "../../app/workspace-context";
+import { formatFileSize } from "../../core/files";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
+import { maxFileBytes } from "./file-store";
 import { EMOJI_GROUPS, EMOJI_INDEX } from "./emoji-data";
 import { COVERS, randomEmoji } from "./page-decoration";
 import { IconImage, recentIcons, rememberIcon, type RecentIcon } from "./PageIcon";
@@ -119,7 +121,7 @@ function EmojiPicker({ current, onPick, onUpload, onRemove }: {
         </span>
       </div>
       {source === "upload" ? (
-        <UploadPane onUpload={onUpload} hint="Or drop a picture here. It becomes the page's icon; up to 7.5 MB." inputLabel="Icon picture" />
+        <UploadPane onUpload={onUpload} hint={`Or drop a picture here. It becomes the page's icon; up to ${formatFileSize(maxFileBytes())}.`} inputLabel="Icon picture" />
       ) : (
         <>
           <div className="picker__head">
@@ -286,7 +288,7 @@ function CoverPicker({
           ))}
         </div>
       ) : (
-        <UploadPane onUpload={onUpload} hint="Or drop a picture here. Wider than 1500 pixels works best; up to 7.5 MB." inputLabel="Cover picture" />
+        <UploadPane onUpload={onUpload} hint={`Or drop a picture here. Wider than 1500 pixels works best; up to ${formatFileSize(maxFileBytes())}.`} inputLabel="Cover picture" />
       )}
     </>
   );

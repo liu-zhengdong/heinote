@@ -1,5 +1,6 @@
 import type { Store } from "./store.ts";
 import { sweepExpiredImports } from "./import.ts";
+import { sweepUploadSessions } from "./file-uploads.ts";
 import { pruneOldCliCache } from "./cli-distribution.ts";
 
 const DEFAULT_FILE_GRACE_MS = 10 * 60_000;
@@ -383,6 +384,7 @@ export class MaintenanceManager {
     importTtlMs?: number;
   } = {}): MaintenanceSummary {
     sweepExpiredImports(this.store, options.importTtlMs);
+    sweepUploadSessions(this.store.files.uploadsDirectory);
     this.pruneOAuthExpired();
     this.pruneShareJoinRequests();
     this.pruneWebhookDeliveries();

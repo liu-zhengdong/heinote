@@ -2,7 +2,6 @@ import express, { type Request, type Response, type NextFunction } from "express
 import compression from "compression";
 import { scrypt, timingSafeEqual, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
-import { pipeline } from "node:stream";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,8 +9,18 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { Store, fail, hash, id, secret, HttpError, writeSchema, asAuthor, type Actor, type Row, type User } from "./store.ts";
 import { restoredPage } from "../src/core/versions.ts";
-import { downloadFileName } from "../src/core/files.ts";
 import type { LoadedNotePage, StoredFile } from "../src/core/types.ts";
+import { fileUploadLimits } from "./files.ts";
+import {
+  abortFileUploadSession,
+  cloneStoredFile,
+  completeFileUploadSession,
+  createFileUploadSession,
+  getFileUploadSession,
+  serveStoredFile,
+  streamDirectFileUpload,
+  uploadFilePart,
+} from "./file-uploads.ts";
 import { pageOpSubmissionSchema } from "./collaboration.ts";
 import { attachCollaborationSocket, PresenceHub, type SocketCredentials } from "./collaboration-socket.ts";
 import { attachAgentFiles } from "./agent-files.ts";
@@ -309,9 +318,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json({ name: packageMeta.name, version: appVersion, buildId: resolveBuildId(), startedAt: startedAt.toISOString() });
   });
   app.get("/api/session", (req, res) => {
+    const limits = fileUploadLimits();
     const embedded = embed.resolve(req);
-    if (embedded) return res.json({ user: embedded.user, embed: true, registrationOpen: registrationAllowed(), githubEnabled: false });
-    res.json({ user: sessionUser(req) ?? null, registrationOpen: registrationAllowed(), githubEnabled: github.enabled });
+    if (embedded) return res.json({ user: embedded.user, embed: true, registrationOpen: registrationAllowed(), githubEnabled: false, limits });
+    res.json({ user: sessionUser(req) ?? null, registrationOpen: registrationAllowed(), githubEnabled: github.enabled, limits });
   });
   app.patch("/api/account/profile", (req, res) => {
     const who = actor(req); const { displayName } = parse(z.object({ displayName: z.string().trim().min(1).max(100) }).strict(), req.body);
@@ -712,17 +722,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   });
   const fileInput = (req: Request, write = false) => {
     const who = actor(req); const scope = store.scope(who, text(req.params.scope), write); const path = parse(z.string().min(1).max(2048), req.query.path);
-    return { scope, path };
+    return { who, scope, path };
   };
-  const sendFile = (res: Response, scope: string, path: string) => {
-    const file = store.files.read(scope, path);
-    if (!file) fail(404, "附件不存在。", "not_found");
-    const filename = downloadFileName({ path, type: file.type });
-    res.setHeader("Content-Type", file.type); res.setHeader("Content-Length", file.size);
-    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
-    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    pipeline(file.stream, res, (error) => { if (error) res.destroy(error); });
+  const sendFile = (req: Request, res: Response, scope: string, path: string, options?: { immutable?: boolean; defaultName?: string }) => {
+    serveStoredFile(req, res, store, scope, path, options);
   };
+  const fileJson = express.json({ limit: "64kb" });
   app.put("/api/account/avatar", (req, _res, next) => { actor(req); next(); }, express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
     const who = actor(req);
     if (!Buffer.isBuffer(req.body)) fail(400, "需要照片内容。", "bad_request");
@@ -743,17 +748,42 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     actor(req);
     const location = store.avatars.current(text(req.params.userId), text(req.params.revision));
     if (!location) fail(404, "头像不存在。", "not_found");
-    sendFile(res, location.scope, location.path);
+    sendFile(req, res, location.scope, location.path);
   });
-  app.put("/api/files/:scope", express.raw({ type: () => true, limit: "8mb" }), (req, res) => {
-    const { scope, path } = fileInput(req, true); if (!Buffer.isBuffer(req.body)) fail(400, "需要附件内容。");
-    // Inside the transaction so the quota check covers the new payload.
-    store.transaction(() => {
-      if (!store.files.write(scope, path, req.get("content-type") ?? "application/octet-stream", req.body)) fail(409, "附件路径已存在。");
-    });
+  app.post("/api/files/uploads", fileJson, (req, res) => {
+    const who = actor(req);
+    res.status(201).json(createFileUploadSession(store, who, req.body ?? {}, "uploads"));
+  });
+  app.get("/api/files/uploads/:id", (req, res) => {
+    const who = actor(req);
+    res.json(getFileUploadSession(store, who, text(req.params.id)));
+  });
+  app.put("/api/files/uploads/:id/parts/:index", async (req, res) => {
+    const who = actor(req);
+    const rawIndex = text(req.params.index);
+    if (!/^\d+$/.test(rawIndex)) fail(400, "分片序号无效。", "bad_request");
+    res.json(await uploadFilePart(store, who, text(req.params.id), Number(rawIndex), req));
+  });
+  app.post("/api/files/uploads/:id/complete", fileJson, async (req, res) => {
+    const who = actor(req);
+    res.status(201).json(await completeFileUploadSession(store, who, text(req.params.id)));
+  });
+  app.delete("/api/files/uploads/:id", (req, res) => {
+    const who = actor(req);
+    if (!abortFileUploadSession(store, who, text(req.params.id))) fail(404, "上传会话不存在。", "not_found");
     res.json({ ok: true });
   });
-  app.get("/api/files/:scope", (req, res) => { const { scope, path } = fileInput(req); sendFile(res, scope, path); });
+  app.post("/api/files/clone", fileJson, (req, res) => {
+    const who = actor(req);
+    res.json(cloneStoredFile(store, who, req.body ?? {}));
+  });
+  app.put("/api/files/:scope", async (req, res) => {
+    const { who, scope, path } = fileInput(req, true);
+    const type = (req.get("content-type") ?? "application/octet-stream").toLowerCase();
+    await streamDirectFileUpload(req, store, who, scope, path, type, { allowEmpty: true });
+    res.json({ ok: true });
+  });
+  app.get("/api/files/:scope", (req, res) => { const { scope, path } = fileInput(req); sendFile(req, res, scope, path); });
   app.get("/api/account/export", async (req, res) => {
     const who = actor(req);
     res.setHeader("Content-Type", "application/zip");
@@ -937,7 +967,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (!row) fail(404, "头像不存在。", "not_found");
     const avatar = parseTokenAvatar(String(row.avatar));
     if (avatar.kind !== "upload" || avatar.path !== text(req.params.path)) fail(404, "头像不存在。", "not_found");
-    sendFile(res, tokenAvatarScope(tokenId), avatar.path);
+    sendFile(req, res, tokenAvatarScope(tokenId), avatar.path);
   });
   app.delete("/api/tokens/:id", (req, res) => {
     const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
@@ -1064,7 +1094,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (!file.space && file.owner !== publisher.id) fail(403, "此附件未移入分享空间。");
     const fileScope = store.scope({ user: publisher }, file.space ?? "personal");
     if (fileScope !== publishedScope) fail(403, "附件必须先移入发布页面所在的空间。");
-    sendFile(res, fileScope, path);
+    sendFile(req, res, fileScope, path, { defaultName: file.name });
   });
   app.get("/api/v1/spaces", (req, res) => {
     res.json(listAgentSpaces(store, actor(req)));

@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../server/index.ts";
+import { sweepUploadSessions } from "../server/file-uploads.ts";
 
 // Acceptance for content-addressed attachments: PUT/GET /api/files/:scope keeps
 // the same HTTP contract, but bytes live at DATA_DIR/attachments/<hh>/<sha256>
@@ -125,6 +126,7 @@ async function fixture(t: TestContext) {
   });
   return {
     directory,
+    url: () => server!.url,
     browser: () => new Browser(() => server!.url),
     async restart() {
       await server!.close();
@@ -354,22 +356,167 @@ test("client-supplied paths never escape onto the filesystem", async (t) => {
   assert.equal(attachmentFiles(f.directory).length, 1, "identical traversal payloads must dedup to one blob");
 });
 
-test("uploads at most eight MiB are accepted and larger bodies are refused", async (t) => {
+test("streaming uploads enforce configurable MAX_ATTACHMENT_BYTES and refuse larger bodies", async (t) => {
+  const prevLimit = process.env.MAX_ATTACHMENT_BYTES;
+  const limit = 256 * 1024;
+  process.env.MAX_ATTACHMENT_BYTES = String(limit);
+  t.after(() => {
+    if (prevLimit === undefined) delete process.env.MAX_ATTACHMENT_BYTES;
+    else process.env.MAX_ATTACHMENT_BYTES = prevLimit;
+  });
   const f = await fixture(t);
   const browser = f.browser();
   await register(browser, "alice");
-  const max = Buffer.alloc(8 * 1024 * 1024);
-  for (let i = 0; i < max.byteLength; i += 65536) max[i] = i % 256;
+  const sessionReply = await browser.request("/api/session");
+  status(sessionReply, 200);
+  assert.equal(sessionReply.body.limits?.maxFileBytes, limit, "/api/session must publish active maxFileBytes");
+  const max = Buffer.alloc(limit);
+  for (let i = 0; i < max.byteLength; i += 4096) max[i] = i % 256;
   status(await putFile(browser, "personal", "files/max.bin", max), 200);
   const read = await getFile(browser, "personal", "files/max.bin");
   assert.equal(read.status, 200);
   assert.equal(sha256(read.bytes), sha256(max));
-  const over = Buffer.alloc(8 * 1024 * 1024 + 1);
+  const over = Buffer.alloc(limit + 1);
   const reply = await putFile(browser, "personal", "files/over.bin", over);
-  assert.equal(reply.status, 413, `8MiB+1 must be refused, got ${reply.status}`);
+  assert.equal(reply.status, 413, `limit+1 must be refused, got ${reply.status}`);
   assert.equal((await getFile(browser, "personal", "files/over.bin")).status, 404);
   await f.stop();
   assert.equal(fileRows(f.directory).some((row) => row.path === "files/over.bin"), false, "a refused upload must not leave metadata");
+});
+
+test("ITEM-83 M1: chunked upload supports resume, completion, cancellation, and expiry sweep", async (t) => {
+  const f = await fixture(t);
+  const browser = f.browser();
+  await register(browser, "alice");
+  const partSize = 64 * 1024;
+  const totalBytes = partSize * 2 + 12345;
+  const payload = Buffer.alloc(totalBytes);
+  for (let i = 0; i < payload.length; i += 97) payload[i] = (i * 31) % 256;
+
+  // 1. Create chunked upload session & upload parts out of order, checking resume status.
+  const createdReply = await browser.request("/api/files/uploads", {
+    method: "POST",
+    body: { scope: "personal", path: "files/big/demo.bin", name: "demo.bin", type: "application/octet-stream", size: totalBytes, partSize },
+  });
+  status(createdReply, 201);
+  const created = createdReply.body;
+  assert.equal(created.totalParts, 3);
+  assert.deepEqual(created.receivedParts, []);
+
+  status(await browser.request(`/api/files/uploads/${created.id}/parts/2`, {
+    method: "PUT",
+    raw: payload.subarray(partSize * 2),
+  }), 200);
+  status(await browser.request(`/api/files/uploads/${created.id}/parts/0`, {
+    method: "PUT",
+    raw: payload.subarray(0, partSize),
+  }), 200);
+
+  // Incomplete complete must refuse cleanly.
+  status(await browser.request(`/api/files/uploads/${created.id}/complete`, { method: "POST", body: {} }), 400);
+
+  // Resume query reports already-uploaded part indices.
+  const resumedReply = await browser.request(`/api/files/uploads/${created.id}`);
+  status(resumedReply, 200);
+  assert.deepEqual(resumedReply.body.receivedParts, [0, 2]);
+
+  // Upload final missing part & complete.
+  status(await browser.request(`/api/files/uploads/${created.id}/parts/1`, {
+    method: "PUT",
+    raw: payload.subarray(partSize, partSize * 2),
+  }), 200);
+  const storedReply = await browser.request(`/api/files/uploads/${created.id}/complete`, { method: "POST", body: {} });
+  status(storedReply, 201);
+  const stored = storedReply.body;
+  assert.equal(stored.path, "files/big/demo.bin");
+  assert.equal(stored.size, totalBytes);
+
+  const readBack = await getFile(browser, "personal", "files/big/demo.bin");
+  assert.equal(readBack.status, 200);
+  assert.equal(sha256(readBack.bytes), sha256(payload));
+
+  // 2. Abort removes session directory immediately.
+  const abortedReply = await browser.request("/api/files/uploads", {
+    method: "POST",
+    body: { scope: "personal", path: "files/big/cancel.bin", name: "cancel.bin", size: partSize + 10, partSize },
+  });
+  status(abortedReply, 201);
+  const aborted = abortedReply.body;
+  status(await browser.request(`/api/files/uploads/${aborted.id}/parts/0`, { method: "PUT", raw: Buffer.alloc(partSize) }), 200);
+  status(await browser.request(`/api/files/uploads/${aborted.id}`, { method: "DELETE" }), 200);
+  status(await browser.request(`/api/files/uploads/${aborted.id}`), 404);
+  assert.equal(existsSync(join(f.directory, "attachments", ".uploads", aborted.id)), false);
+
+  // 3. Expired sessions are reclaimed by sweepUploadSessions.
+  const staleReply = await browser.request("/api/files/uploads", {
+    method: "POST",
+    body: { scope: "personal", path: "files/big/stale.bin", name: "stale.bin", size: partSize + 10, partSize },
+  });
+  status(staleReply, 201);
+  const stale = staleReply.body;
+  const removed = sweepUploadSessions(join(f.directory, "attachments", ".uploads"), Date.now() + 25 * 3600_000);
+  assert.ok(removed >= 1);
+  assert.equal(existsSync(join(f.directory, "attachments", ".uploads", stale.id)), false);
+});
+
+test("ITEM-83 M1: GET supports Range 206/416, ?download=1, ETag 304, and POST /api/files/clone zero-copy", async (t) => {
+  const f = await fixture(t);
+  const alice = f.browser();
+  const bob = f.browser();
+  await register(alice, "alice");
+  await register(bob, "bob");
+
+  const data = Buffer.from("0123456789abcdefghijklmnopqrstuvwxyz");
+  status(await putFile(alice, "personal", "files/media/clip.mp4", data, "video/mp4"), 200);
+
+  // Range 206 Partial Content
+  const rangeRes = await fetch(`${f.url()}/api/files/personal?path=${encodeURIComponent("files/media/clip.mp4")}`, {
+    headers: { Cookie: alice.cookie, Range: "bytes=10-19" },
+  });
+  assert.equal(rangeRes.status, 206);
+  assert.equal(rangeRes.headers.get("accept-ranges"), "bytes");
+  assert.equal(rangeRes.headers.get("content-range"), `bytes 10-19/${data.length}`);
+  assert.equal(Buffer.from(await rangeRes.arrayBuffer()).toString(), "abcdefghij");
+  assert.match(rangeRes.headers.get("cache-control") ?? "", /immutable/);
+
+  // Out-of-bounds Range 416
+  const badRange = await fetch(`${f.url()}/api/files/personal?path=${encodeURIComponent("files/media/clip.mp4")}`, {
+    headers: { Cookie: alice.cookie, Range: "bytes=999-1000" },
+  });
+  assert.equal(badRange.status, 416);
+
+  // ?download=1&name=演示 appends .mp4 and forces attachment disposition
+  const dlRes = await fetch(`${f.url()}/api/files/personal?path=${encodeURIComponent("files/media/clip.mp4")}&download=1&name=${encodeURIComponent("演示")}`, {
+    headers: { Cookie: alice.cookie },
+  });
+  assert.equal(dlRes.status, 200);
+  const disp = dlRes.headers.get("content-disposition") ?? "";
+  assert.match(disp, /^attachment;/);
+  assert.ok(disp.includes(encodeURIComponent("演示.mp4")), disp);
+  const etag = dlRes.headers.get("etag");
+  assert.ok(etag);
+
+  // ETag conditional 304
+  const notMod = await fetch(`${f.url()}/api/files/personal?path=${encodeURIComponent("files/media/clip.mp4")}`, {
+    headers: { Cookie: alice.cookie, "If-None-Match": etag! },
+  });
+  assert.equal(notMod.status, 304);
+
+  // Zero-copy cross-scope clone + permission isolation
+  const spaceReply = await alice.request("/api/spaces", { method: "POST", body: { name: "Shared" } });
+  status(spaceReply, 201);
+  const space = spaceReply.body;
+  status(await alice.request("/api/files/clone", {
+    method: "POST",
+    body: { fromScope: "personal", fromPath: "files/media/clip.mp4", toScope: space.spaceId },
+  }), 200);
+  const cloned = await getFile(alice, space.spaceId, "files/media/clip.mp4");
+  assert.equal(cloned.status, 200);
+  assert.ok(cloned.bytes.equals(data));
+  status(await bob.request("/api/files/clone", {
+    method: "POST",
+    body: { fromScope: space.spaceId, fromPath: "files/media/clip.mp4", toScope: "personal" },
+  }), 403);
 });
 
 test("attachments survive a server restart", async (t) => {
