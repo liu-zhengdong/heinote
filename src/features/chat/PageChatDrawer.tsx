@@ -46,6 +46,7 @@ import { useLayer } from "../../components/layer-stack";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { copyText } from "../../core/clipboard";
+import { downloadFileName } from "../../core/files";
 import { imeComposing } from "../../core/keyboard";
 import {
   CHAT_COMPOSER_EMOJIS,
@@ -1058,7 +1059,7 @@ export function PageChatDrawer({
                             <a
                               key={file.path}
                               href={url}
-                              download={file.name}
+                              download={downloadFileName(file)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="chat-msg__file"

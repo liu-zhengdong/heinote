@@ -1,6 +1,6 @@
 import { isRetryable, type FileUrl } from "../../platform/schema";
 import { copyImageBlob } from "../../core/clipboard";
-import { isImageType } from "../../core/files";
+import { downloadFileName, isImageType } from "../../core/files";
 import { createId } from "../../core/ids";
 import type { StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
@@ -261,7 +261,7 @@ export async function downloadFile(files: Files, file: StoredFile): Promise<void
   const url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = file.name || "file";
+  link.download = downloadFileName(file);
   link.rel = "noopener";
   document.body.append(link);
   link.click();
@@ -316,13 +316,14 @@ export async function stageFile(
   source: File,
   place: { pageId: string; owner: string; space?: string },
 ): Promise<StagedFile> {
-  const path = `files/${place.pageId.replace(/[^\w-]/g, "")}/${createId("file")}/${safeFileName(source.name)}`;
   const type = (source.type || "application/octet-stream").toLowerCase();
+  const displayName = downloadFileName({ name: source.name, type });
+  const path = `files/${place.pageId.replace(/[^\w-]/g, "")}/${createId("file")}/${safeFileName(displayName)}`;
   const base: StoredFile = {
     path,
     owner: place.owner,
     ...(place.space ? { space: place.space } : {}),
-    name: source.name || "file",
+    name: displayName,
     size: source.size,
     type,
   };

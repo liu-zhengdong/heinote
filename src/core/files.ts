@@ -78,3 +78,61 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/avif": ".avif",
+  "image/bmp": ".bmp",
+  "image/svg+xml": ".svg",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "image/tiff": ".tiff",
+  "image/x-icon": ".ico",
+  "image/vnd.microsoft.icon": ".ico",
+  "application/pdf": ".pdf",
+  "text/plain": ".txt",
+  "text/markdown": ".md",
+  "text/csv": ".csv",
+  "text/html": ".html",
+  "application/json": ".json",
+  "application/zip": ".zip",
+  "application/gzip": ".gz",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "video/quicktime": ".mov",
+  "audio/mpeg": ".mp3",
+  "audio/wav": ".wav",
+  "audio/ogg": ".ogg",
+  "audio/mp4": ".m4a",
+};
+
+/** Matches a real file extension (rejects pure numeric suffixes such as `.2` or `.07`). */
+const FILE_EXTENSION_RE = /\.([A-Za-z][A-Za-z0-9]{0,9}|7z|3gp|3g2)$/i;
+
+function extensionFromMediaType(type: string | undefined): string {
+  const normalized = (type ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return MIME_EXTENSIONS[normalized] ?? "";
+}
+
+function stripPreviewSuffix(name: string): string {
+  if (name.length > 5 && name.toLowerCase().endsWith(".page")) return name.slice(0, -5);
+  return name;
+}
+
+/** Resolves a safe download filename with a sensible extension so images named
+ *  from Markdown alt text (e.g. `"架构图"`) or unnamed clipboard pastes never
+ *  save without an extension. */
+export function downloadFileName(file: { name?: string; path?: string; type?: string }): string {
+  const pathLeaf = stripPreviewSuffix((file.path ?? "").split("/").at(-1)?.trim() ?? "");
+  const rawName = stripPreviewSuffix((file.name ?? "").trim());
+  const base = rawName || pathLeaf || (isImageType(file.type ?? "") ? "image" : "file");
+  if (FILE_EXTENSION_RE.test(base)) return base;
+  const fromMime = extensionFromMediaType(file.type);
+  if (fromMime) return `${base}${fromMime}`;
+  const fromPath = FILE_EXTENSION_RE.exec(pathLeaf)?.[0]?.toLowerCase() ?? "";
+  return fromPath ? `${base}${fromPath}` : base;
+}

@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { Store, fail, hash, id, secret, HttpError, writeSchema, asAuthor, type Actor, type Row, type User } from "./store.ts";
 import { restoredPage } from "../src/core/versions.ts";
+import { downloadFileName } from "../src/core/files.ts";
 import type { LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { pageOpSubmissionSchema } from "./collaboration.ts";
 import { attachCollaborationSocket, PresenceHub, type SocketCredentials } from "./collaboration-socket.ts";
@@ -716,9 +717,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const sendFile = (res: Response, scope: string, path: string) => {
     const file = store.files.read(scope, path);
     if (!file) fail(404, "附件不存在。", "not_found");
+    const filename = downloadFileName({ path, type: file.type });
     res.setHeader("Content-Type", file.type); res.setHeader("Content-Length", file.size);
     res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
-    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(path.split("/").at(-1) ?? "file")}`);
+    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(filename)}`);
     pipeline(file.stream, res, (error) => { if (error) res.destroy(error); });
   };
   app.put("/api/account/avatar", (req, _res, next) => { actor(req); next(); }, express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
