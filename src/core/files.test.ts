@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeStoredFile, validStoredFilePath } from "./files";
+import { downloadFileName, normalizeStoredFile, validStoredFilePath } from "./files";
 
 describe("validStoredFilePath", () => {
   it("accepts ASCII, Chinese and emoji under files/", () => {
@@ -39,5 +39,29 @@ describe("normalizeStoredFile", () => {
   it("drops a reference whose path was never storable", () => {
     expect(normalizeStoredFile({ path: "files/../escape.png", owner: "u1", name: "x", size: 1, type: "image/png" })).toBeUndefined();
     expect(normalizeStoredFile({ path: "files/a%2f..%2fb.png", owner: "u1", name: "x", size: 1, type: "image/png" })).toBeUndefined();
+  });
+});
+
+describe("downloadFileName", () => {
+  it("appends extension from MIME type when display name has no extension", () => {
+    expect(downloadFileName({ name: "架构图", path: "files/agent/a1/arch.png", type: "image/png" })).toBe("架构图.png");
+    expect(downloadFileName({ name: "图", path: "files/agent/a1/photo.webp", type: "image/webp" })).toBe("图.webp");
+    expect(downloadFileName({ name: "v1.2", path: "files/p1/f1/pic", type: "image/jpeg" })).toBe("v1.2.jpg");
+    expect(downloadFileName({ name: "2026.12.07 截图", path: "files/p1/f1/pic", type: "image/png; charset=binary" })).toBe("2026.12.07 截图.png");
+    expect(downloadFileName({ name: "", path: "", type: "image/png" })).toBe("image.png");
+    expect(downloadFileName({ name: "", path: "files/p1/f1/file", type: "image/gif" })).toBe("file.gif");
+  });
+
+  it("keeps existing extensions without doubling them", () => {
+    expect(downloadFileName({ name: "photo.PNG", path: "files/p1/f1/photo.png", type: "image/png" })).toBe("photo.PNG");
+    expect(downloadFileName({ name: "report.tar.gz", path: "files/p1/f1/report.tar.gz", type: "application/gzip" })).toBe("report.tar.gz");
+    expect(downloadFileName({ name: "backup.7z", path: "files/p1/f1/backup.7z", type: "application/octet-stream" })).toBe("backup.7z");
+  });
+
+  it("falls back to path extension when MIME is generic and strips internal .page preview suffix", () => {
+    expect(downloadFileName({ name: "流程图", path: "files/agent/a1/flow.svg", type: "application/octet-stream" })).toBe("流程图.svg");
+    expect(downloadFileName({ path: "files/p1/f1/shot.png.page", type: "image/webp" })).toBe("shot.png");
+    expect(downloadFileName({ path: "files/p1/f1/raw.page", type: "image/webp" })).toBe("raw.webp");
+    expect(downloadFileName({ name: "", path: "", type: "application/octet-stream" })).toBe("file");
   });
 });

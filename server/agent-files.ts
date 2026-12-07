@@ -4,7 +4,7 @@ import { pipeline } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import schema from "../schema.ts";
-import { isImageType, normalizeStoredFile, validStoredFilePath } from "../src/core/files.ts";
+import { downloadFileName, isImageType, normalizeStoredFile, validStoredFilePath } from "../src/core/files.ts";
 import type { StoredFile } from "../src/core/types.ts";
 import { fail, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -94,10 +94,11 @@ export function attachAgentFiles(app: Express, store: Store, actor: (req: Reques
     const path = pathSchema.parse(req.query.path);
     const file = store.files.read(scope, path);
     if (!file) fail(404, "附件不存在。", "not_found");
+    const filename = downloadFileName({ path, type: file.type });
     res.setHeader("Content-Type", file.type);
     res.setHeader("Content-Length", file.size);
     res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
-    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(path.split("/").at(-1) ?? "file")}`);
+    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(filename)}`);
     pipeline(file.stream, res, (error) => { if (error) res.destroy(error); });
   });
 }

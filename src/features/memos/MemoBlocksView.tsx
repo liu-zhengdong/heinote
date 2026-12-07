@@ -1,6 +1,7 @@
 import { FileText, ExternalLink } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { orderedBlocks, pageName } from "../../core/block-tree";
+import { downloadFileName } from "../../core/files";
 import { inlinePlainText } from "../../core/inline-content";
 import { normalizeMemoTag } from "../../core/memos";
 import { tableCells, tableGrid } from "../../core/simple-table";
@@ -214,7 +215,7 @@ function MemoBlockNode({
       <a
         className="memo-file-chip"
         href={memoFileUrl(block.file)}
-        download={block.file.name}
+        download={downloadFileName(block.file)}
         onClick={(event) => event.stopPropagation()}
       >
         <FileText size={14} aria-hidden="true" />
