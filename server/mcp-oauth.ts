@@ -32,6 +32,7 @@ export interface McpOAuthOptions {
   sessionUser: (req: Request) => User | undefined;
   publicUrl?: string;
   cimdFetcher?: CimdFetcher;
+  onAgentActivity?: (userId: string) => void;
 }
 
 const isLoopbackHost = (hostname: string): boolean => {
@@ -627,6 +628,7 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
         hash(refreshToken),
       );
       if (!grant) return oauthErr(400, "invalid_grant", "刷新令牌无效或已撤销。");
+      if (store.isUserDisabled(String(grant.user_id))) return oauthErr(403, "invalid_grant", "此账号已被管理员停用。");
       if (Number(grant.refresh_expires) <= Date.now()) return oauthErr(400, "invalid_grant", "刷新令牌已过期。");
       if (String(grant.client_id) !== creds.clientId) {
         return oauthErr(400, "invalid_grant", "刷新令牌不属于该客户端。");
@@ -708,8 +710,10 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
 
     const user = store.userById(String(row.user_id));
     if (!user) return deny("invalid_token", "Account not found", "账号不存在。");
+    if (store.isUserDisabled(user.id)) return deny("invalid_token", "Account disabled", "此账号已被管理员停用。");
 
     store.db.prepare("UPDATE tokens SET last_used_at=? WHERE id=?").run(new Date().toISOString(), tokenId);
+    options.onAgentActivity?.(user.id);
     const avatar = String(row.avatar ?? "initial");
     return {
       user,

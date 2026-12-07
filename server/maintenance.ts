@@ -388,6 +388,7 @@ export class MaintenanceManager {
     this.pruneOAuthExpired();
     this.pruneShareJoinRequests();
     this.pruneWebhookDeliveries();
+    this.pruneAdminTelemetry();
     if (this.currentAppVersion) pruneOldCliCache(this.store.dataDir, this.currentAppVersion);
     const files = this.sweepFiles({ graceMs: options.fileGraceMs });
     const prunedRequests = this.pruneRequests({ ttlMs: options.requestTtlMs });
@@ -432,6 +433,26 @@ export class MaintenanceManager {
              SELECT id FROM webhook_deliveries WHERE token_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50
            )`,
       ).run(tokenId, tokenId);
+    }
+  }
+
+  private pruneAdminTelemetry(): void {
+    if (this.stopped || !this.store.db.isOpen || this.store.inTransaction) return;
+    if (this.store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='login_events'")) {
+      const cutoff = new Date(Date.now() - 90 * 86_400_000).toISOString();
+      this.store.db.prepare("DELETE FROM login_events WHERE created_at < ?").run(cutoff);
+    }
+    if (this.store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_daily_activity'")) {
+      const cutoff = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
+      this.store.db.prepare("DELETE FROM user_daily_activity WHERE day < ?").run(cutoff);
+    }
+    if (this.store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_audit_logs'")) {
+      this.store.db.prepare(
+        `DELETE FROM admin_audit_logs
+         WHERE id NOT IN (
+           SELECT id FROM admin_audit_logs ORDER BY created_at DESC, rowid DESC LIMIT 2000
+         )`,
+      ).run();
     }
   }
 }

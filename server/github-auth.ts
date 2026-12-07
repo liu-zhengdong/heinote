@@ -18,7 +18,7 @@ interface Context {
   config: GithubConfig | null;
   secure: boolean;
   session(req: Request): { user: User | undefined; key: string | undefined };
-  establish(req: Request, res: Response, userId: string): void;
+  establish(req: Request, res: Response, userId: string, method?: "password" | "github" | "register"): void;
   registrationAllowed(): boolean;
 }
 interface Profile { id: string; login: string; displayName: string }
@@ -162,7 +162,11 @@ export function attachGithubAuth(app: Express, ctx: Context) {
   // Both automatic registration and confirmed signup use this transaction.
   const loginAccount = (profile: Profile, confirmed: boolean): { userId: string; created: boolean } | null => store.transaction(() => {
     const linked = identity(profile);
-    if (linked) { updateLogin(profile); return { userId: String(linked.user_id), created: false }; }
+    if (linked) {
+      if (store.isUserDisabled(String(linked.user_id))) fail("account_disabled", 403);
+      updateLogin(profile);
+      return { userId: String(linked.user_id), created: false };
+    }
     if (!ctx.registrationAllowed()) fail("registration_closed", 403);
     let base = profile.login.toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 40);
     if (base.length < 2) base = `gh-${base || profile.id}`.slice(0, 40);
@@ -220,7 +224,7 @@ export function attachGithubAuth(app: Express, ctx: Context) {
         const suffix = flow.oauthRequest ? `&oauth_request=${encodeURIComponent(flow.oauthRequest)}` : "";
         res.redirect(`/?github_signup=${ticket}${suffix}`); return;
       }
-      ctx.establish(req, res, account.userId);
+      ctx.establish(req, res, account.userId, account.created ? "register" : "github");
       const target = flow.shareJoin
         ? `/s/${encodeURIComponent(flow.shareJoin)}?join=1`
         : flow.authRequest

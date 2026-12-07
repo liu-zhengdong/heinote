@@ -24,6 +24,7 @@ import { MCP_OAUTH_DDL } from "./migrations/010-mcp-oauth.ts";
 import { SHARE_JOIN_REQUESTS_DDL } from "./migrations/011-share-join-requests.ts";
 import { PAGE_CHAT_DDL } from "./migrations/012-page-chat.ts";
 import { WEBHOOKS_DDL } from "./migrations/014-agent-webhooks.ts";
+import { ADMIN_GOVERNANCE_DDL } from "./migrations/015-admin-analytics-and-governance.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -85,8 +86,8 @@ export class Store {
     // 512MB is an upper bound, actual use scales with touched pages.
     this.db.exec(`PRAGMA cache_size=-524288;`);
     const hadUsersTable = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get());
-    this.db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password TEXT NOT NULL, site_role TEXT NOT NULL, created_at TEXT, storage_limit INTEGER, team_creation_limit INTEGER);
-      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL, token_id TEXT, embed_origin TEXT);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password TEXT NOT NULL, site_role TEXT NOT NULL, created_at TEXT, storage_limit INTEGER, team_creation_limit INTEGER, disabled INTEGER NOT NULL DEFAULT 0, disabled_at TEXT, last_login_at TEXT, last_active_at TEXT);
+      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL, token_id TEXT, embed_origin TEXT, created_at TEXT, last_seen_at TEXT, user_agent TEXT);
       CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL REFERENCES users(id));
       CREATE TABLE IF NOT EXISTS members(space_id TEXT NOT NULL REFERENCES spaces(id), user_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL, PRIMARY KEY(space_id,user_id));
       CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id), user_id TEXT NOT NULL REFERENCES users(id), inviter_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL, status TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -121,6 +122,7 @@ export class Store {
       ${SHARE_JOIN_REQUESTS_DDL}
       ${PAGE_CHAT_DDL}
       ${WEBHOOKS_DDL}
+      ${ADMIN_GOVERNANCE_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);
@@ -197,10 +199,14 @@ export class Store {
   }
   user(row: Row): User { return { id: String(row.id), handle: String(row.handle), displayName: String(row.display_name), avatarUrl: this.avatarUrl(String(row.id)), siteRole: row.site_role as User["siteRole"], createdAt: row.created_at == null ? null : String(row.created_at) }; }
   userById(userId: string): User | undefined { const row = this.one("SELECT * FROM users WHERE id=?", userId); return row && this.user(row); }
+  isUserDisabled(userId: string): boolean {
+    const row = this.one("SELECT disabled FROM users WHERE id=?", userId);
+    return Boolean(row && Number(row.disabled ?? 0) !== 0);
+  }
   /** Uncached browser session lookup by hashed cookie token for WS revalidation (UC-60 H5). */
   resolveSessionByHash(sessionHash: string): Actor | null {
     if (!sessionHash) return null;
-    const row = this.one("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>? AND s.token_id IS NULL", sessionHash, Date.now());
+    const row = this.one("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>? AND s.token_id IS NULL AND COALESCE(u.disabled,0)=0", sessionHash, Date.now());
     return row ? { user: this.user(row) } : null;
   }
   scope(actor: Actor, requested: string, write = false): string {
