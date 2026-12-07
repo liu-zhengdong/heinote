@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { downloadFileName, normalizeStoredFile, validStoredFilePath } from "./files";
+import { downloadFileName, fileCategory, filePreviewKind, MAX_TEXT_PREVIEW_BYTES, normalizeStoredFile, validStoredFilePath } from "./files";
 
 describe("validStoredFilePath", () => {
   it("accepts ASCII, Chinese and emoji under files/", () => {
@@ -63,5 +63,28 @@ describe("downloadFileName", () => {
     expect(downloadFileName({ path: "files/p1/f1/shot.png.page", type: "image/webp" })).toBe("shot.png");
     expect(downloadFileName({ path: "files/p1/f1/raw.page", type: "image/webp" })).toBe("raw.webp");
     expect(downloadFileName({ name: "", path: "", type: "application/octet-stream" })).toBe("file");
+  });
+});
+
+describe("fileCategory and filePreviewKind", () => {
+  it("classifies common file types and gates read-only previews cleanly", () => {
+    expect(fileCategory({ name: "spec.pdf", type: "application/pdf" })).toBe("pdf");
+    expect(filePreviewKind({ name: "spec.pdf", type: "application/pdf", size: 50_000_000 })).toBe("pdf");
+
+    expect(fileCategory({ name: "demo.mp4", type: "video/mp4" })).toBe("video");
+    expect(filePreviewKind({ name: "demo.mp4", type: "video/mp4", size: 200_000_000 })).toBe("video");
+
+    expect(fileCategory({ name: "voice.mp3", type: "audio/mpeg" })).toBe("audio");
+    expect(filePreviewKind({ name: "voice.mp3", type: "audio/mpeg", size: 10_000_000 })).toBe("audio");
+
+    expect(fileCategory({ name: "schema.ts", type: "application/octet-stream" })).toBe("code");
+    expect(filePreviewKind({ name: "schema.ts", type: "application/octet-stream", size: 4096 })).toBe("text");
+    expect(filePreviewKind({ name: "huge.log", type: "text/plain", size: MAX_TEXT_PREVIEW_BYTES + 1 })).toBeNull();
+
+    expect(fileCategory({ name: "budget.xlsx", type: "application/octet-stream" })).toBe("spreadsheet");
+    expect(filePreviewKind({ name: "budget.xlsx", type: "application/octet-stream", size: 1024 })).toBeNull();
+
+    expect(fileCategory({ name: "bundle.zip", type: "application/zip" })).toBe("archive");
+    expect(filePreviewKind({ name: "bundle.zip", type: "application/zip", size: 1024 })).toBeNull();
   });
 });

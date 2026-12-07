@@ -509,3 +509,35 @@ test("CLI --markdown-file uploads local images/files in one step and deduplicate
   await writeFile(badMd, "![缺失](./no-such-file.png)", "utf8");
   await assert.rejects(() => runCli(url, token, ["create-page", "--markdown-file", badMd]));
 });
+
+test("ITEM-83 M2: inline file mentions sit side by side with text and round-trip via markdown", async (t) => {
+  const { request } = await fixture(t);
+  const pdf = ok(await request("/files/personal?name=spec.pdf", {
+    method: "PUT",
+    raw: Buffer.from("%PDF-1.4\n"),
+    contentType: "application/pdf",
+  }), 201);
+  const csv = ok(await request("/files/personal?name=metrics.csv", {
+    method: "PUT",
+    raw: Buffer.from("a,b\n1,2\n"),
+    contentType: "text/csv",
+  }), 201);
+
+  const md = `详见 [spec.pdf](/api/v1/files/personal?path=${encodeURIComponent(pdf.path)}) 和 [metrics.csv](${csv.path}) 对照。`;
+  const created = dto(ok(await request("/pages", {
+    method: "POST",
+    body: { requestId: randomUUID(), title: "并排附件测试", markdown: md },
+  }), 201));
+
+  const blocks = blocksOf(created);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].kind, "text");
+  const fileMentions = blocks[0].content.filter((r: Json) => r.mention?.kind === "file");
+  assert.equal(fileMentions.length, 2);
+  assert.equal(fileMentions[0].mention.file.path, pdf.path);
+  assert.equal(fileMentions[1].mention.file.path, csv.path);
+
+  const exported = ok(await request(`/pages/${created.id}/markdown`), 200);
+  assert.ok(exported.markdown.includes(`[spec.pdf](/api/v1/files/personal?path=${encodeURIComponent(pdf.path)})`), exported.markdown);
+  assert.ok(exported.markdown.includes(`[metrics.csv](/api/v1/files/personal?path=${encodeURIComponent(csv.path)})`), exported.markdown);
+});

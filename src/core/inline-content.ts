@@ -1,5 +1,5 @@
 import { isContentColor } from "./colors";
-import { isImageType, normalizeStoredFile } from "./files";
+import { fileCategory, formatFileSize, isImageType, normalizeStoredFile } from "./files";
 import type { InlineContent, InlineMarks, InlineRun, Mention, StoredFile } from "./types";
 
 /** A link a run may carry: an http(s) address, or a page of this workspace
@@ -61,6 +61,12 @@ export function normalizeMention(value: unknown): Mention | undefined {
   if (file && isImageType(file.type)) {
     const width = typeof candidate.width === "number" && candidate.width >= 16 && candidate.width <= 10_000 ? Math.round(candidate.width) : undefined;
     return { kind: "image", file, ...(width ? { width } : {}) };
+  }
+  if (candidate.kind === "file") {
+    const stored = normalizeStoredFile(candidate.file);
+    if (!stored) return undefined;
+    const display = candidate.display === "inline" || candidate.display === "card" ? candidate.display : undefined;
+    return { kind: "file", file: stored, ...(display ? { display } : {}) };
   }
   return undefined;
 }
@@ -163,6 +169,7 @@ export function inlineReadable(content: InlineContent, describe: DescribeMention
 function mentionKey(mention: Mention): string {
   if (mention.kind === "page") return `${mention.page_id}:${mention.expanded ? "open" : ""}:${mention.locked ? "lock" : ""}:${mention.view ?? ""}`;
   if (mention.kind === "image") return `${mention.file.path}:${mention.file.preview ?? ""}:${mention.width ?? ""}`;
+  if (mention.kind === "file") return `file:${mention.file.path}:${mention.file.name}:${mention.display ?? ""}`;
   if (mention.kind === "equation") return `equation:${mention.expression}`;
   return mention.date;
 }
@@ -210,7 +217,7 @@ export function insertToken(
 ): { content: InlineContent; caret: number } {
   const text = inlinePlainText(content);
   const last = end >= text.length;
-  const word = (at: number) => token.kind === "page" && WORD.test(text[at] ?? "");
+  const word = (at: number) => (token.kind === "page" || token.kind === "file") && WORD.test(text[at] ?? "");
   const before = word(start - 1);
   const after = last || word(end);
   const [head, rest] = splitInlineContent(content, start);
@@ -300,6 +307,22 @@ export function soleImage(content: InlineContent): { mention: Extract<Mention, {
   return found;
 }
 
+/** A file mention when a paragraph holds nothing else (ignoring whitespace). */
+export function soleFile(content: InlineContent): { mention: Extract<Mention, { kind: "file" }>; offset: number } | null {
+  let found: { mention: Extract<Mention, { kind: "file" }>; offset: number } | null = null;
+  let offset = 0;
+  for (const run of content) {
+    if (run.mention) {
+      if (run.mention.kind !== "file" || found) return null;
+      found = { mention: run.mention, offset };
+    } else if (run.text.trim()) {
+      return null;
+    }
+    offset += run.text.length;
+  }
+  return found;
+}
+
 export function inlineFromText(text: string, marks?: InlineMarks): InlineContent {
   if (!text) return [];
   const normalized = normalizedMarks(marks);
@@ -324,6 +347,7 @@ export function escapeHtml(value: string): string {
  *  changing an attribute, without touching the text or a caret in it. */
 export function mentionHtml(mention: Mention, describe?: DescribeMention): string {
   if (mention.kind === "image") return pictureHtml(mention);
+  if (mention.kind === "file") return fileMentionHtml(mention);
   if (mention.kind === "equation") {
     const label = mention.expression || "New equation";
     return `<span class="mention" contenteditable="false" data-mention="equation" data-expression="${escapeHtml(mention.expression)}" data-label="${escapeHtml(label)}">${MENTION_CHAR}</span>`;
@@ -352,6 +376,17 @@ function pictureHtml(mention: Extract<Mention, { kind: "image" }>): string {
   ].filter(Boolean).join(";");
   return `<span class="mention" contenteditable="false" data-mention="image" data-file="${escapeHtml(JSON.stringify(file))}"`
     + `${width ? ` data-width="${width}"` : ""} data-label="${escapeHtml(file.name)}"${style ? ` style="${style}"` : ""}>${MENTION_CHAR}</span>`;
+}
+
+/** An inline file attachment token: renders via attributes so the editable DOM
+ *  still holds exactly one invisible MENTION_CHAR for accurate caret offsets. */
+function fileMentionHtml(mention: Extract<Mention, { kind: "file" }>): string {
+  const { file, display } = mention;
+  const category = fileCategory(file);
+  const sizeLabel = formatFileSize(file.size);
+  return `<span class="mention" contenteditable="false" data-mention="file" data-file="${escapeHtml(JSON.stringify(file))}"`
+    + ` data-kind="${category}" data-label="${escapeHtml(file.name)}" data-size="${escapeHtml(sizeLabel)}"`
+    + `${display ? ` data-display="${display}"` : ""}>${MENTION_CHAR}</span>`;
 }
 
 /** `newlines`: a soft break stays the newline character it is, for a block's
@@ -398,6 +433,20 @@ export function mentionFromAttributes(read: (name: string) => string | undefined
       return undefined;
     }
     return normalizeMention({ kind, file, width: Number(read("width")) || undefined });
+  }
+  if (kind === "file") {
+    let file: unknown;
+    try {
+      file = JSON.parse(read("file") ?? "");
+    } catch {
+      return undefined;
+    }
+    const display = read("display");
+    return normalizeMention({
+      kind,
+      file,
+      ...(display === "inline" || display === "card" ? { display } : {}),
+    });
   }
   if (kind === "equation") {
     return normalizeMention({ kind, expression: read("expression") ?? "" });

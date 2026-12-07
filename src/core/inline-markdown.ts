@@ -95,6 +95,8 @@ const READERS: readonly Reader[] = [
 export interface MarkdownInlineOptions {
   /** Optional resolver for `![alt](href)` image syntax. Return `null` to keep literal text. */
   resolveImage?: (alt: string, href: string, raw: string) => InlineContent | null;
+  /** Optional resolver for `[label](href)` link syntax (e.g. inline file mentions). Return `null` to fall back to ordinary links. */
+  resolveLink?: (label: string, href: string, raw: string) => InlineContent | null;
 }
 
 /** `text` as runs, read left to right: at each step, the reader whose
@@ -117,9 +119,28 @@ function markdownRuns(text: string, marks: InlineMarks, options?: MarkdownInline
         },
       }
     : null;
-  const activeReaders: readonly Reader[] = imageReader
-    ? [...READERS.slice(0, 4), imageReader, ...READERS.slice(4)]
+  const linkReader: Reader | null = options?.resolveLink
+    ? {
+        pattern: /\[([^\]\n]+)\]\(([^\s)]+)\)/g,
+        read: (match, currentMarks) => {
+          const label = decodeHtmlEntities(match[1]);
+          const href = decodeHtmlEntities(match[2]);
+          const resolved = options.resolveLink!(label, href, match[0]);
+          if (resolved) {
+            return Object.keys(currentMarks).length
+              ? resolved.map((run) => ({ ...run, marks: { ...currentMarks, ...run.marks } }))
+              : resolved;
+          }
+          return isKeptLink(href) ? markdownRuns(match[1], { ...currentMarks, link: href }, options) : [{ text: decodeHtmlEntities(match[0]), marks: currentMarks }];
+        },
+      }
+    : null;
+  const baseReaders = linkReader
+    ? READERS.map((reader) => (reader.pattern.source === String.raw`\[([^\]\n]+)\]\(([^\s)]+)\)` ? linkReader : reader))
     : READERS;
+  const activeReaders: readonly Reader[] = imageReader
+    ? [...baseReaders.slice(0, 4), imageReader, ...baseReaders.slice(4)]
+    : baseReaders;
   const runs: InlineContent = [];
   for (let at = 0; ;) {
     let next: { match: RegExpExecArray; reader: Reader } | undefined;

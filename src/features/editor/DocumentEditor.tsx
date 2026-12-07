@@ -101,7 +101,8 @@ import { CardOffer, LinkHoverCard, useLinkHover, type CardOfferState, type Hover
 import { copySingleImageBlocks, readBlocks, textToBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
 import { editableHtml } from "./block-html";
 import { blockDefinition, DatabaseIcon, PageIcon, pageGlyph } from "./block-registry";
-import { copyStoredImage, downloadFile, isImageType, notShown, readFileBlob, refuseFiles, showFile, stageFile, type StagedFile } from "./file-store";
+import { copyStoredImage, downloadFile, fileStreamHref, isImageType, notShown, readFileBlob, refuseFiles, showFile, stageFile, type StagedFile } from "./file-store";
+import { filePreviewKind } from "../../core/files";
 import { CoverImage, settleCover, useHomedCovers } from "./CoverImage";
 import { IconImage, PageIconMark, recentsFile, rememberIconFile, settleIcon, useHomedIcons } from "./PageIcon";
 import { ImageViewer } from "./ImageViewer";
@@ -206,6 +207,8 @@ import { useMarquee } from "./useMarquee";
 import { usePictures } from "./pictures";
 import { carry } from "./carry";
 import { PictureMenu, PictureTools } from "./PictureTools";
+import { FileMenu, FileTools } from "./FileTools";
+import { FilePreviewModal } from "./FilePreviewModal";
 import { hideMarker, landingAt, sameSpot, showMarker, type Spot } from "./drop-spot";
 import {
   VIEW_ONLY,
@@ -266,8 +269,8 @@ const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showF
   add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
   openLinkedPage: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
-  pickFile: true, downloadFile: true, resizeCard: true,
-  retryUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
+  pickFile: true, downloadFile: true, previewFile: true, resizeCard: true,
+  retryUpload: true, cancelUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
 };
 
 /** Where blocks let go over `target`'s row land: above it or below it — or
@@ -1678,7 +1681,20 @@ export function DocumentEditor({
       if (anchor) setLinkedPick({ blockId, stripped, pick, anchor });
     },
   };
-  const { uploads, pictureUploads, retries, fileInput, placeFiles, pickMedia, pickFile, pickPictureReplacement, onFileInputChange } = useMedia(editor);
+  const {
+    uploads,
+    pictureUploads,
+    uploadProgress,
+    retries,
+    fileInput,
+    placeFiles,
+    pickMedia,
+    pickFile,
+    pickPictureReplacement,
+    pickFileReplacement,
+    cancelUpload,
+    onFileInputChange,
+  } = useMedia(editor);
   const standaloneUploading = Boolean(
     standalone
     && (
@@ -1833,6 +1849,8 @@ export function DocumentEditor({
 
   const [viewingTarget, setViewingTarget] = useState<{ blockId: string; offset: number } | null>(null);
   const [pictureMenu, setPictureMenu] = useState<{ blockId: string; offset: number; anchor: AnchorRect; inViewer?: boolean } | null>(null);
+  const [previewingFile, setPreviewingFile] = useState<StoredFile | null>(null);
+  const [fileMenu, setFileMenu] = useState<{ blockId: string; offset: number; anchor: AnchorRect } | null>(null);
 
   const viewingIndex = useMemo(() => {
     if (!viewingTarget) return -1;
@@ -1854,8 +1872,26 @@ export function DocumentEditor({
 
   const downloadPicture = useCallback((file: StoredFile) => {
     if (!platform) return;
-    void downloadFile(platform.files, file).catch(() => toast("Could not download that file", "error"));
+    void downloadFile(platform.files, file).catch(() => toast("无法下载该文件", "error"));
   }, [platform, toast]);
+
+  const openFilePreview = useCallback((file: StoredFile) => {
+    if (filePreviewKind(file)) {
+      setPreviewingFile(file);
+    } else {
+      downloadPicture(file);
+    }
+  }, [downloadPicture]);
+
+  const toggleInlineFileDisplay = useCallback((blockId: string, offset: number, currentlyCard: boolean) => {
+    const block = tree.by_id[blockId];
+    if (!block) return;
+    execute(updateBlockContent(tree, block.id, updateMentionAt(block.content, offset, (mention) => (
+      mention.kind === "file"
+        ? { ...mention, display: currentlyCard ? "inline" : "card" }
+        : mention
+    ))));
+  }, [execute, tree]);
 
   const resetPictureWidth = useCallback((blockId: string, offset: number) => {
     const block = tree.by_id[blockId];
@@ -1892,13 +1928,29 @@ export function DocumentEditor({
     return () => window.removeEventListener("scroll", away, true);
   }, [pictureHover]);
 
-  /* Pictures and inline equations among the words. */
+  const [fileHover, setFileHover] = useState<HTMLElement | null>(null);
+  const leavingFile = useRef(0);
+  const holdFile = useCallback((token: HTMLElement | null) => {
+    window.clearTimeout(leavingFile.current);
+    if (token) setFileHover(token);
+    else leavingFile.current = window.setTimeout(() => setFileHover(null), 160);
+  }, []);
+  useEffect(() => {
+    if (!fileHover) return;
+    const away = () => setFileHover(null);
+    window.addEventListener("scroll", away, true);
+    return () => window.removeEventListener("scroll", away, true);
+  }, [fileHover]);
+
+  /* Pictures, inline files and inline equations among the words. */
   useInlineEquations(blocksRef);
   usePictures({
     hover: holdPicture,
+    hoverFile: holdFile,
     root: blocksRef,
     readOnly,
     uploads: pictureUploads,
+    progress: uploadProgress,
     show: (file) => (platform ? showFile(platform.files, file, "page") : notShown()),
     resize: (token, picture, width) => {
       const link = linkAt(token);
@@ -2094,6 +2146,19 @@ export function DocumentEditor({
       }
       return;
     }
+    if (kind === "file") {
+      const mention = mentionFromAttributes((name) => token.getAttribute(`data-${name}`) ?? undefined);
+      if (mention?.kind !== "file") return;
+      event.preventDefault();
+      if (token.dataset.upload === "failed") {
+        retries.current.get(mention.file.path)?.();
+        return;
+      }
+      if (token.dataset.upload === "uploading") return;
+      setFileHover(null);
+      openFilePreview(mention.file);
+      return;
+    }
     // The mark before a link to a page shows it here, or folds it; the words
     // take you to it.
     if (kind === "page") {
@@ -2115,12 +2180,17 @@ export function DocumentEditor({
      view, download, replace, reset size, align, delete) because inline images
      render as CSS-backed tokens rather than native <img> elements. */
   const onBlocksContextMenu = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
-    const token = (event.target as Element | null)?.closest<HTMLElement>('.mention[data-mention="image"]');
+    const token = (event.target as Element | null)?.closest<HTMLElement>('.mention[data-mention="image"], .mention[data-mention="file"]');
     if (!token || token.closest(".blocks") !== event.currentTarget) return;
     const link = linkAt(token);
     if (!link) return;
     event.preventDefault();
     event.stopPropagation();
+    if (token.dataset.mention === "file") {
+      setFileHover(null);
+      setFileMenu({ blockId: link.block.id, offset: link.offset, anchor: pointRect(event.clientX, event.clientY) });
+      return;
+    }
     setPictureHover(null);
     setPictureMenu({ blockId: link.block.id, offset: link.offset, anchor: pointRect(event.clientX, event.clientY) });
   }, [linkAt]);
@@ -2640,10 +2710,12 @@ export function DocumentEditor({
       downloadFile: (block) => {
         const file = normalizeStoredFile(block.file);
         if (!file || !platform) return;
-        void downloadFile(platform.files, file).catch(() => toast("Could not download that file", "error"));
+        void downloadFile(platform.files, file).catch(() => toast("无法下载该文件", "error"));
       },
+      previewFile: (file) => openFilePreview(file),
       resizeCard: (block, width) => execute(updateBlockFields(tree, block.id, { width })),
       retryUpload: (block) => retries.current.get(block.id)?.(),
+      cancelUpload: (block) => cancelUpload(block.id),
       writeTable,
       /* Out of a table's first row upward, or its last downward: the line
          there takes the caret — past the table's end with nothing after it,
@@ -3034,6 +3106,7 @@ export function DocumentEditor({
       dragging={dragging.has(row.block.id)}
       dropEdge={drop?.id === row.block.id ? drop.edge : null}
       upload={uploads[row.block.id]}
+      uploadProgress={uploadProgress[row.block.id]}
       surfaceContainer={surfaceContainer}
       slot={slash?.blockId === row.block.id ? (
         <Popover
@@ -3761,6 +3834,66 @@ export function DocumentEditor({
               if (pictureMenu.inViewer) setViewingTarget(null);
               deletePicture(block.id, pictureMenu.offset);
             }}
+          />
+        );
+      })() : null}
+
+      {fileHover?.isConnected ? (() => {
+        const mention = mentionFromAttributes((name) => fileHover.getAttribute(`data-${name}`) ?? undefined);
+        const link = linkAt(fileHover);
+        if (mention?.kind !== "file" || !link || fileHover.dataset.upload) return null;
+        const canPreview = Boolean(filePreviewKind(mention.file));
+        const isCard = mention.display === "card" || (mention.display !== "inline" && fileHover.hasAttribute("data-alone"));
+        return (
+          <FileTools
+            token={fileHover}
+            canPreview={canPreview}
+            isCard={isCard}
+            readOnly={readOnly}
+            onPreview={canPreview ? () => { setFileHover(null); openFilePreview(mention.file); } : undefined}
+            onDownload={() => downloadPicture(mention.file)}
+            onToggleDisplay={readOnly ? undefined : () => toggleInlineFileDisplay(link.block.id, link.offset, isCard)}
+            onMore={(anchor) => setFileMenu({ blockId: link.block.id, offset: link.offset, anchor })}
+            onEnter={() => holdFile(fileHover)}
+            onLeave={() => holdFile(null)}
+          />
+        );
+      })() : null}
+
+      {fileMenu ? (() => {
+        const block = tree.by_id[fileMenu.blockId];
+        const mention = block ? mentionAt(block.content, fileMenu.offset) : undefined;
+        if (!block || mention?.kind !== "file") return null;
+        const canPreview = Boolean(filePreviewKind(mention.file));
+        const alone = block.content.filter((r) => r.mention).length === 1 && !block.content.filter((r) => !r.mention).map((r) => r.text).join("").trim();
+        const isCard = mention.display === "card" || (mention.display !== "inline" && alone);
+        return (
+          <FileMenu
+            anchor={fileMenu.anchor}
+            canPreview={canPreview}
+            isCard={isCard}
+            readOnly={readOnly}
+            onClose={() => setFileMenu(null)}
+            onPreview={canPreview ? () => openFilePreview(mention.file) : undefined}
+            onDownload={() => downloadPicture(mention.file)}
+            onToggleDisplay={readOnly ? undefined : () => toggleInlineFileDisplay(block.id, fileMenu.offset, isCard)}
+            onReplace={readOnly ? undefined : () => pickFileReplacement(block.id, fileMenu.offset)}
+            onDelete={readOnly ? undefined : () => deletePicture(block.id, fileMenu.offset)}
+          />
+        );
+      })() : null}
+
+      {previewingFile && platform ? (() => {
+        const streamUrl = fileStreamHref(platform.files, previewingFile) ?? "";
+        const downloadUrl = fileStreamHref(platform.files, previewingFile, { download: true }) ?? undefined;
+        return (
+          <FilePreviewModal
+            file={previewingFile}
+            streamUrl={streamUrl}
+            downloadUrl={downloadUrl}
+            readBlob={() => readFileBlob(platform.files, previewingFile)}
+            onDownload={() => downloadPicture(previewingFile)}
+            onClose={() => setPreviewingFile(null)}
           />
         );
       })() : null}

@@ -1,8 +1,10 @@
-import { FileText, Paperclip } from "lucide-react";
+import { FileText } from "lucide-react";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
+import { downloadFileName, filePreviewKind, formatFileSize } from "../../core/files";
 import { alignOf, CELL_FILLS, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
+import { FileCategoryIcon } from "../editor/FileIcon";
 import { pageIcon } from "../editor/page-decoration";
 import { codeHtml, codeLanguage, highlighterReady, whenHighlighterReady } from "../editor/code-highlight";
 import { MermaidDiagram } from "../editor/MermaidDiagram";
@@ -27,6 +29,8 @@ export interface ReaderContext {
   unresolvedPageLabel: string;
   /** Optional click handler for opening an image in the full-size viewer. */
   onImageClick?(file: StoredFile): void;
+  /** Optional click handler for previewing a non-image file in a modal. */
+  onFileClick?(file: StoredFile): void;
   /** Load media eagerly (e.g. offscreen image capture without IntersectionObserver). */
   eagerMedia?: boolean;
   /** Called when an async diagram or image finishes rendering or fails. */
@@ -89,6 +93,44 @@ export function ReaderInline({ content, context }: { content: InlineContent; con
         } : undefined}
       />;
     }
+    if (mention?.kind === "file") {
+      const file = mention.file;
+      const href = context.fileHref(file);
+      const canPreview = Boolean(context.onFileClick && filePreviewKind(file));
+      const alone = content.filter((r) => r.mention).length === 1 && !content.filter((r) => !r.mention).map((r) => r.text).join("").trim();
+      const asCard = mention.display === "card" || (mention.display !== "inline" && alone);
+      const cls = `public-reader__file-chip${asCard ? " public-reader__file-chip--card" : ""}`;
+      if (canPreview) {
+        return (
+          <button
+            key={index}
+            type="button"
+            className={cls}
+            onClick={() => context.onFileClick?.(file)}
+            title={`预览 ${file.name}`}
+          >
+            <FileCategoryIcon file={file} size={15} />
+            <span className="public-reader__file-name">{file.name}</span>
+            <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+          </button>
+        );
+      }
+      return (
+        <a
+          key={index}
+          className={cls}
+          href={href}
+          download={downloadFileName(file)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`下载 ${file.name}`}
+        >
+          <FileCategoryIcon file={file} size={15} />
+          <span className="public-reader__file-name">{file.name}</span>
+          <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+        </a>
+      );
+    }
     if (mention?.kind === "page") {
       const target = context.pages.get(mention.page_id);
       const href = target ? context.pageHref(target.id) : undefined;
@@ -149,7 +191,29 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
     }
     case "equation":
       return <div className="public-reader__equation"><MathView expression={block.content.map((run) => run.text).join("")} display /></div>;
-    case "file": return <div>{block.file ? <a className="public-reader__file" href={context.fileHref(block.file)} target="_blank" rel="noopener noreferrer"><Paperclip size={16} aria-hidden="true" />{block.file.name}</a> : "文件不可用"}{block.content.length ? <p>{text}</p> : null}</div>;
+    case "file": {
+      const file = block.file;
+      if (!file) return <div>文件不可用</div>;
+      const canPreview = Boolean(context.onFileClick && filePreviewKind(file));
+      return (
+        <div>
+          {canPreview ? (
+            <button type="button" className="public-reader__file" onClick={() => context.onFileClick?.(file)}>
+              <FileCategoryIcon file={file} size={16} />
+              <span>{file.name}</span>
+              <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+            </button>
+          ) : (
+            <a className="public-reader__file" href={context.fileHref(file)} download={downloadFileName(file)} target="_blank" rel="noopener noreferrer">
+              <FileCategoryIcon file={file} size={16} />
+              <span>{file.name}</span>
+              <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+            </a>
+          )}
+          {block.content.length ? <p>{text}</p> : null}
+        </div>
+      );
+    }
     case "table": {
       if (!block.table) return null;
       const grid = tableGrid(block.table);

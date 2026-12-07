@@ -54,7 +54,10 @@ const EXPORT_CSS = `
   .public-reader__todo { display: flex; align-items: baseline; gap: 9px; }
   .public-reader__todo > [role="img"] { flex: none; color: rgba(55, 53, 47, 0.65); }
   .public-reader__todo.is-checked > span:last-child { --strong-ink: rgba(55, 53, 47, 0.65); color: rgba(55, 53, 47, 0.65); text-decoration: line-through; }
-  .public-reader__file { display: inline-flex; align-items: center; gap: 7px; }
+  .public-reader__file { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--hairline); border-radius: 8px; padding: 6px 10px; background: var(--surface); color: var(--ink); text-decoration: none; cursor: pointer; font: inherit; }
+  .public-reader__file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; margin: 2px 4px 2px 0; border-radius: 7px; border: 1px solid var(--hairline); background: var(--surface); color: var(--ink); text-decoration: none; font: inherit; font-size: 0.875em; vertical-align: middle; cursor: pointer; }
+  .public-reader__file-chip--card { padding: 8px 12px; border-radius: 10px; }
+  .public-reader__file-size { color: var(--ink-3); font-size: 0.85em; font-variant-numeric: tabular-nums; }
   .public-reader__table { max-width: 100%; overflow-x: auto; margin: 12px 0; white-space: normal; }
   .public-reader__table table { width: max-content; min-width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }
   .public-reader__table :is(th, td) { padding: 8px 10px; border: 1px solid rgba(55, 53, 47, 0.16); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: break-word; }

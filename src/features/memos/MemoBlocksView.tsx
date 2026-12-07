@@ -99,6 +99,21 @@ function renderInlineRun(
         </span>
       );
     }
+    if (run.mention.kind === "file") {
+      const file = run.mention.file;
+      return (
+        <a
+          key={key}
+          className="memo-file-chip"
+          href={memoFileUrl(file)}
+          download={downloadFileName(file)}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <FileText size={14} aria-hidden="true" />
+          <span>{file.name}</span>
+        </a>
+      );
+    }
     if (run.mention.kind === "image") {
       const file = run.mention.file;
       return (

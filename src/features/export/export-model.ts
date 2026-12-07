@@ -70,7 +70,16 @@ function referencedFiles(pages: Map<string, NotePage>): Map<string, StoredFile> 
     for (const block of Object.values(page.block_tree?.by_id ?? {})) {
       if (block.kind === "file") hold(block.file);
       for (const run of block.content ?? []) {
-        if (run.mention?.kind === "image") hold(run.mention.file);
+        if (run.mention?.kind === "image" || run.mention?.kind === "file") hold(run.mention.file);
+      }
+      if (block.table?.rows) {
+        for (const row of Object.values(block.table.rows)) {
+          for (const cell of Object.values(row.cells ?? {})) {
+            for (const run of cell ?? []) {
+              if (run.mention?.kind === "image" || run.mention?.kind === "file") hold(run.mention.file);
+            }
+          }
+        }
       }
     }
   }

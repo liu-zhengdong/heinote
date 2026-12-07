@@ -82,6 +82,11 @@ export function agentMarkdownToBlockTree(
         }
         return [{ text: MENTION_CHAR, mention: { kind: "image", file } }];
       },
+      resolveLink(label, href) {
+        const file = resolveAgentFileHref(store, who, scope, href, label);
+        if (!file) return null;
+        return [{ text: MENTION_CHAR, mention: { kind: "file", file } }];
+      },
     });
 
   const resolveFileLine: ResolveFileLine = (line) => {

@@ -14,7 +14,7 @@ function runText(value: unknown): string {
   return value.map((run) => {
     if (!object(run)) return "";
     const mention = object(run.embed) && object(run.embed.mention) ? run.embed.mention : object(run.mention) ? run.mention : null;
-    if (mention) return mention.kind === "date" ? String(mention.date ?? "[日期]") : mention.kind === "image" ? "[图片]" : `[页面：${String(mention.page_id ?? "提及")}]`;
+    if (mention) return mention.kind === "date" ? String(mention.date ?? "[日期]") : mention.kind === "image" ? "[图片]" : mention.kind === "file" ? `[文件：${String((mention.file as { name?: string })?.name ?? "附件")}]` : `[页面：${String(mention.page_id ?? "提及")}]`;
     return typeof run.text === "string" ? run.text : "";
   }).join("");
 }

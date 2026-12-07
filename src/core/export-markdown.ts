@@ -41,6 +41,11 @@ export function inlineContentToMarkdown(content: InlineContent, describe: Descri
       parts.push(`$${run.mention.expression}$`);
       continue;
     }
+    if (run.mention?.kind === "file") {
+      flush();
+      parts.push(`[${run.mention.file.name}](${href(run.mention.file)})`);
+      continue;
+    }
     if (run.mention?.kind !== "image") {
       words.push(run);
       continue;
@@ -83,7 +88,7 @@ function markdownLine(block: Block, number: number, describe: DescribeMention, h
 export function readableDescriber(titleOf: (pageId: string) => string): DescribeMention {
   return (mention) => ({
     label: mention.kind === "page" ? titleOf(mention.page_id) || "Untitled"
-      : mention.kind === "image" ? mention.file.name
+      : mention.kind === "image" || mention.kind === "file" ? mention.file.name
         : mention.kind === "equation" ? `$${mention.expression}$`
           : dateLabel(mention.date),
   });

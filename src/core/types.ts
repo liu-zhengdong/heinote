@@ -61,7 +61,11 @@ export type Mention =
   /** A picture in the words, as Google Docs has one "in line": it stands on
    *  the line like a large letter, `width` CSS pixels wide (its own width,
    *  within the column, when unset). */
-  | { kind: "image"; file: StoredFile; width?: number };
+  | { kind: "image"; file: StoredFile; width?: number }
+  /** A file attachment in the words: renders as a compact pill alongside text
+   *  or sibling files (wrapping naturally), or as a fuller card when alone on
+   *  its line unless `display` explicitly pins `"inline"` or `"card"`. */
+  | { kind: "file"; file: StoredFile; display?: "inline" | "card" };
 
 export interface InlineRun {
   text: string;

@@ -649,6 +649,59 @@
   border-color: var(--ink-3);
 }
 
+.public-reader__file {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 8px);
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.public-reader__file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, 100%);
+  padding: 2px 9px 2px 7px;
+  margin: 2px 4px 2px 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 7px);
+  background: var(--fill-subtle, var(--surface));
+  color: var(--ink);
+  text-decoration: none;
+  font: inherit;
+  font-size: 0.875em;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.public-reader__file-chip--card {
+  max-width: min(460px, 100%);
+  padding: 8px 13px 8px 11px;
+  margin: 4px 6px 4px 0;
+  border-radius: var(--r-md, 10px);
+  background: var(--surface);
+}
+
+.public-reader__file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-reader__file-size {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 559.98px) {
   .public-join-modal {
     width: 100%;

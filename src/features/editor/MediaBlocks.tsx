@@ -1,7 +1,8 @@
-import { Paperclip, Replace, RotateCw } from "lucide-react";
+import { Download, Eye, Paperclip, Replace, RotateCw, X } from "lucide-react";
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { formatFileSize, normalizeStoredFile } from "../../core/files";
+import { filePreviewKind, formatFileSize, normalizeStoredFile } from "../../core/files";
 import type { Block, StoredFile } from "../../core/types";
+import { FileCategoryIcon } from "./FileIcon";
 import { peekFileUrl, type ShownFile } from "./file-store";
 
 export type UploadState = "uploading" | "failed";
@@ -12,7 +13,9 @@ export interface MediaActions {
   showFile(file: StoredFile, which: "page" | "original"): ShownFile;
   pickFile(block: Block): void;
   downloadFile(block: Block): void;
+  previewFile?(file: StoredFile): void;
   retryUpload(block: Block): void;
+  cancelUpload?(block: Block): void;
 }
 
 /** The picture's bytes as a URL: at once when this session has them, else
@@ -111,37 +114,71 @@ function EmptyMedia({ block, readOnly, actions }: { block: Block; readOnly: bool
   );
 }
 
-/** A file block: its name and size on one quiet row; clicking saves it. */
+/** A file block: its name and size on one quiet row; clicking previews or saves it. */
 export function FileBlock({
   block,
   readOnly,
   upload,
+  progress,
   actions,
 }: {
   block: Block;
   readOnly: boolean;
   upload?: UploadState;
+  progress?: number;
   actions: MediaActions;
 }) {
   const file = normalizeStoredFile(block.file);
   if (!file) return <EmptyMedia block={block} readOnly={readOnly} actions={actions} />;
+  const canPreview = Boolean(actions.previewFile && filePreviewKind(file));
+  const onOpen = () => {
+    if (canPreview) actions.previewFile?.(file);
+    else actions.downloadFile(block);
+  };
   return (
     <div className="block__file" contentEditable={false}>
-      <button type="button" className="block__file-open" title={`Download ${file.name}`} onClick={() => actions.downloadFile(block)}>
-        <Paperclip size={16} className="block__file-icon" />
+      <button
+        type="button"
+        className="block__file-open"
+        title={canPreview ? `预览 ${file.name}` : `下载 ${file.name}`}
+        onClick={onOpen}
+      >
+        <FileCategoryIcon file={file} size={16} className="block__file-icon" />
         <span className="block__file-name">{file.name}</span>
         <span className="block__file-size">{formatFileSize(file.size)}</span>
       </button>
-      {readOnly || upload ? null : (
-        <button type="button" className="icon-btn block__file-replace" aria-label="Replace file" onClick={() => actions.pickFile(block)}>
-          <Replace size={14} />
-        </button>
+      {upload ? null : (
+        <span className="block__file-actions">
+          {canPreview ? (
+            <button type="button" className="icon-btn block__file-replace" aria-label="预览文件" title="预览" onClick={() => actions.previewFile?.(file)}>
+              <Eye size={14} />
+            </button>
+          ) : null}
+          <button type="button" className="icon-btn block__file-replace" aria-label="下载文件" title="下载" onClick={() => actions.downloadFile(block)}>
+            <Download size={14} />
+          </button>
+          {readOnly ? null : (
+            <button type="button" className="icon-btn block__file-replace" aria-label="替换文件" title="替换文件" onClick={() => actions.pickFile(block)}>
+              <Replace size={14} />
+            </button>
+          )}
+        </span>
       )}
-      {upload === "uploading" ? <span className="block__file-status" role="status"><span className="spinner" aria-hidden="true" />Uploading…</span> : null}
+      {upload === "uploading" ? (
+        <span className="block__file-status" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>上传中{typeof progress === "number" ? ` ${progress}%` : "…"}</span>
+          {actions.cancelUpload ? (
+            <button type="button" className="icon-btn" aria-label="取消上传" title="取消上传" onClick={() => actions.cancelUpload?.(block)}>
+              <X size={13} />
+            </button>
+          ) : null}
+        </span>
+      ) : null}
       {upload === "failed" ? (
         <span className="block__file-status is-failed" role="alert">
-          Upload failed
-          <button type="button" className="btn" onClick={() => actions.retryUpload(block)}><RotateCw size={13} />Try again</button>
+          上传失败
+          <button type="button" className="btn" onClick={() => actions.retryUpload(block)}><RotateCw size={13} />重试</button>
         </span>
       ) : null}
     </div>

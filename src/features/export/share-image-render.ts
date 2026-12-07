@@ -366,6 +366,8 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-card__item .public-reader__equation { padding: 4px 0; text-align: center; overflow: hidden; }
   .share-card__item .public-reader__equation .katex-display { margin: 0; }
   .share-card__item .public-reader__file { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+  .share-card__item .public-reader__file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; margin: 2px 4px 2px 0; border-radius: 7px; border: 1px solid var(--hairline); color: var(--ink); text-decoration: none; font-size: 0.88em; }
+  .share-card__item .public-reader__file-size { color: var(--ink-3); font-size: 0.85em; }
   .share-card__item .public-reader__page-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
   .share-card__item .public-reader__embed { padding: 8px 12px; border-radius: 8px; background: var(--fill); font-size: 13.5px; }
   .share-card__item .public-reader__embed p { margin: 4px 0 0; color: var(--ink-2); }

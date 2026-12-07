@@ -18,13 +18,15 @@ import { FullscreenExitPill } from "../../components/FullscreenExitPill";
 import { useLayer } from "../../components/layer-stack";
 import { useUi, useThemeAttribute } from "../../app/ui-context";
 import { imeComposing } from "../../core/keyboard";
-import type { NotePage } from "../../core/types";
+import type { NotePage, StoredFile } from "../../core/types";
+import { downloadFileName } from "../../core/files";
 import { useFold } from "../../hooks/useFold";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, ApiError, errorMessage } from "../account/api";
 import { AppSurface } from "../artifact/AppSurface";
 import { PageProperties, SidePeek, usePeekLayout } from "../database/SidePeek";
 import { DocumentEditor } from "../editor/DocumentEditor";
+import { FilePreviewModal } from "../editor/FilePreviewModal";
 import { clearLanding, LAND_EVENT, requestLanding } from "../editor/landing";
 import { pageIcon } from "../editor/page-decoration";
 import { buildTree, type PageTree } from "../sidebar/tree";
@@ -500,6 +502,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [navOpen, setNavOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [previewingFile, setPreviewingFile] = useState<StoredFile | null>(null);
   const [joinPurpose, setJoinPurpose] = useState<"join" | "chat">("join");
   const [chatOpen, setChatOpen] = useState(() => Boolean(selectedChatMessage()));
   const [chatTargetMsgId, setChatTargetMsgId] = useState<string | null>(selectedChatMessage);
@@ -648,6 +651,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
     fileHref: (file) => fileHref(file, token),
     pageHref: (id) => (pagesMap.has(id) ? pageHref(id) : undefined),
     unresolvedPageLabel: "未公开页面",
+    onFileClick: (file) => setPreviewingFile(file),
   }), [pagesMap, token]);
 
   const tree = useMemo<PageTree | undefined>(() => (document
@@ -832,6 +836,14 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         onRefresh={refreshDocument}
         onClose={() => { setAutoJoinError(""); setJoinOpen(false); }}
       />
+      {previewingFile ? (
+        <FilePreviewModal
+          file={previewingFile}
+          streamUrl={fileHref(previewingFile, token)}
+          downloadUrl={`${fileHref(previewingFile, token)}&download=1&name=${encodeURIComponent(downloadFileName(previewingFile))}`}
+          onClose={() => setPreviewingFile(null)}
+        />
+      ) : null}
     </PublicWorkspaceHost>
   );
 }

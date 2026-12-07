@@ -169,3 +169,67 @@ export function downloadFileName(file: { name?: string; path?: string; type?: st
   const fromPath = FILE_EXTENSION_RE.exec(pathLeaf)?.[0]?.toLowerCase() ?? "";
   return fromPath ? `${base}${fromPath}` : base;
 }
+
+export type FileCategory =
+  | "pdf"
+  | "video"
+  | "audio"
+  | "text"
+  | "code"
+  | "spreadsheet"
+  | "document"
+  | "archive"
+  | "image"
+  | "other";
+
+export type FilePreviewKind = "pdf" | "video" | "audio" | "text";
+
+export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
+
+const CODE_EXTS = new Set([
+  "json", "js", "jsx", "mjs", "cjs", "ts", "tsx", "py", "go", "rs", "java", "kt", "swift",
+  "c", "h", "cpp", "hpp", "cs", "rb", "php", "sh", "bash", "zsh", "fish", "yaml", "yml",
+  "toml", "ini", "cfg", "conf", "sql", "graphql", "css", "scss", "less", "html", "htm",
+  "xml", "vue", "svelte", "dockerfile", "makefile", "env",
+]);
+const TEXT_EXTS = new Set(["txt", "md", "markdown", "csv", "tsv", "log", "rtf"]);
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "weba"]);
+const SHEET_EXTS = new Set(["xls", "xlsx", "ods", "numbers"]);
+const DOC_EXTS = new Set(["doc", "docx", "odt", "pages", "ppt", "pptx", "key"]);
+const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "iso"]);
+
+function lowerExtension(file: { name?: string; path?: string }): string {
+  const leaf = stripPreviewSuffix((file.name ?? "").trim() || (file.path ?? "").split("/").at(-1)?.trim() || "");
+  const match = FILE_EXTENSION_RE.exec(leaf);
+  return match ? match[1].toLowerCase() : "";
+}
+
+/** Semantic category for an attachment, combining MIME type and extension. */
+export function fileCategory(file: { name?: string; path?: string; type?: string }): FileCategory {
+  const mime = (file.type ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const ext = lowerExtension(file);
+  if (isImageType(mime)) return "image";
+  if (mime === "application/pdf" || ext === "pdf") return "pdf";
+  if (mime.startsWith("video/") || VIDEO_EXTS.has(ext)) return "video";
+  if (mime.startsWith("audio/") || AUDIO_EXTS.has(ext)) return "audio";
+  if (SHEET_EXTS.has(ext) || mime.includes("spreadsheet") || mime.includes("excel")) return "spreadsheet";
+  if (DOC_EXTS.has(ext) || mime.includes("wordprocessing") || mime.includes("msword") || mime.includes("presentation") || mime.includes("powerpoint")) return "document";
+  if (ARCHIVE_EXTS.has(ext) || mime.includes("zip") || mime.includes("tar") || mime.includes("gzip") || mime.includes("7z") || mime.includes("rar")) return "archive";
+  if (CODE_EXTS.has(ext) || mime === "application/json" || mime === "application/javascript" || mime === "application/xml" || mime === "text/css" || mime === "text/html") return "code";
+  if (TEXT_EXTS.has(ext) || mime.startsWith("text/")) return "text";
+  return "other";
+}
+
+/** Whether a non-image attachment supports read-only in-app preview. */
+export function filePreviewKind(file: { name?: string; path?: string; type?: string; size?: number }): FilePreviewKind | null {
+  const category = fileCategory(file);
+  if (category === "pdf") return "pdf";
+  if (category === "video") return "video";
+  if (category === "audio") return "audio";
+  if (category === "text" || category === "code") {
+    const size = typeof file.size === "number" ? file.size : 0;
+    return size <= MAX_TEXT_PREVIEW_BYTES ? "text" : null;
+  }
+  return null;
+}
