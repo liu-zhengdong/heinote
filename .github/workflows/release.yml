@@ -34,6 +34,11 @@ jobs:
           node-version: 24
           cache: npm
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: cli/go.mod
+
       - name: Resolve tag
         id: meta
         run: |
@@ -44,6 +49,7 @@ jobs:
       - run: npm ci
 
       - run: npm run typecheck
+      - run: cd cli && go test ./...
       - run: npm test
       - run: npm run build
 
@@ -52,17 +58,24 @@ jobs:
       - name: Package runtime archive
         run: node scripts/package-runtime.mjs "${{ steps.meta.outputs.tag }}"
 
+      # Cross-compiles the standalone Go heinote CLI binaries + SHA-256 files.
+      - name: Build cross-platform CLI binaries
+        run: node scripts/build-cli.mjs "${{ steps.meta.outputs.tag }}"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          ASSETS=(
+            "release/heinote-runtime-$TAG.tar.gz"
+            "release/heinote-runtime-$TAG.tar.gz.sha256"
+            release/heinote-cli-"$TAG"-*
+          )
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "release/heinote-runtime-$TAG.tar.gz" "release/heinote-runtime-$TAG.tar.gz.sha256" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" \
-              "release/heinote-runtime-$TAG.tar.gz" \
-              "release/heinote-runtime-$TAG.tar.gz.sha256" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "$TAG" --generate-notes --latest
           fi
 

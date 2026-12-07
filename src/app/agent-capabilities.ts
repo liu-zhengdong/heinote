@@ -298,6 +298,20 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/webhook/test": { cli: "webhook-test", docPath: "/webhook/test" },
   "GET /api/v1/webhook/deliveries": { cli: "webhook-deliveries", docPath: "/webhook/deliveries" },
 
+  // ── CLI Binary Distribution & Self-Update (ITEM-82) ──
+  "GET /api/v1/cli/manifest": { cli: "self-update", docPath: "/cli/manifest" },
+  "GET /api/v1/cli/download": { cli: "self-update", docPath: "/cli/download" },
+  "GET /api/v1/cli/install.sh": {
+    cli: null,
+    cliExempt: "POSIX shell bootstrap installer fetched before the heinote CLI binary is installed",
+    docPath: "/cli/install.sh",
+  },
+  "GET /api/v1/cli/install.ps1": {
+    cli: null,
+    cliExempt: "Windows PowerShell bootstrap installer fetched before the heinote CLI binary is installed",
+    docPath: "/cli/install.ps1",
+  },
+
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
     cli: null,

@@ -1,5 +1,6 @@
 import type { Store } from "./store.ts";
 import { sweepExpiredImports } from "./import.ts";
+import { pruneOldCliCache } from "./cli-distribution.ts";
 
 const DEFAULT_FILE_GRACE_MS = 10 * 60_000;
 const DEFAULT_REQUEST_TTL_MS = 7 * 86_400_000;
@@ -51,6 +52,7 @@ export class MaintenanceManager {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
   private pausedCheck?: () => boolean;
+  private currentAppVersion = "";
 
   constructor(
     private readonly store: Store,
@@ -61,6 +63,10 @@ export class MaintenanceManager {
 
   setPaused(check: () => boolean): void {
     this.pausedCheck = check;
+  }
+
+  setCurrentAppVersion(version: string): void {
+    this.currentAppVersion = version;
   }
 
   start(): void {
@@ -380,6 +386,7 @@ export class MaintenanceManager {
     this.pruneOAuthExpired();
     this.pruneShareJoinRequests();
     this.pruneWebhookDeliveries();
+    if (this.currentAppVersion) pruneOldCliCache(this.store.dataDir, this.currentAppVersion);
     const files = this.sweepFiles({ graceMs: options.fileGraceMs });
     const prunedRequests = this.pruneRequests({ ttlMs: options.requestTtlMs });
     const compactedTombstones = this.compactTombstones({ maxTombstones: options.maxTombstones });

@@ -2,35 +2,54 @@
 name: heinote
 tags: notes, heinote, 小黑笔记, http-api, rest, agent-api
 description: >
-  通过预置脚本读写 小黑笔记：页面、数据库条目、结构化修改与版本恢复。
-  当 Agent 需要在 小黑笔记 中创建、查询或修改笔记内容，
+  通过零依赖 `heinote` 静态二进制 CLI 读写小黑笔记：页面、聊天室、Webhook、
+  闪念、待办、数据库条目、结构化修改与版本恢复。
+  当 Agent 需要在小黑笔记中创建、查询或修改笔记内容，
   或遇到 HEINOTE_URL / HEINOTE_TOKEN / /api/v1 时使用。
   触发词：笔记、notes、小黑笔记、知识库写入、数据库条目。
 ---
 
 # 小黑笔记 HTTP 接入
 
-本技能提供 `heinote` 命令行脚本封装 HTTP REST API。脚本自动完成认证头、
-修订获取和幂等 `requestId`，Agent 只需提供业务参数。直接 curl 为兜底方式。
+本技能提供 `heinote` 单文件静态二进制 CLI 封装 HTTP REST API，无需安装 Python
+或 Node 运行时。CLI 自动完成认证头、修订获取、幂等 `requestId` 与默认后台静默自更新，
+Agent 只需提供业务参数。直接 curl 为兜底方式。
 
 完整接口契约见仓库 `docs/agent-api.md`。技能正文与该文档冲突时，以文档
 和服务器实际行为为准。在其他环境使用本技能时，向用户索取该文档或服务地址。
+
+## 安装与自动更新
+
+直接从运行中的小黑笔记服务端一键安装与服务端版本对齐的静态二进制（macOS / Linux）：
+
+```sh
+curl -fsSL "$SITE/api/v1/cli/install.sh" | sh
+```
+
+Windows PowerShell：
+
+```powershell
+irm "$SITE/api/v1/cli/install.ps1" | iex
+```
+
+- **默认自动静默更新**：每次与服务端交互时，`heinote` 读取响应头 `X-HeiNote-Version`；
+  若服务端版本更新，自动在后台非阻塞下载对应平台二进制、校验 SHA-256 并原子替换自身，
+  不阻塞当前命令、不污染 stdout JSON，下次调用即运行新版（设置 `HEINOTE_AUTO_UPDATE=0` 可关闭）。
+- **显式查看与更新**：`heinote version` 查看本地与服务端版本；`heinote self-update`
+  立即同步更新（支持 `--check` 仅检查、`--force` 强制重装、`--skill-out <路径>` 同步最新 `SKILL.md`）。
 
 ## 前置条件
 
 1. 服务运行中，默认地址 `http://localhost:3000`。
 2. 用户提供 Agent 令牌（账号 → Agent 令牌创建，只展示一次）。或走授权请求
-   （见下「没有令牌时的自举」，一条 HTTP 请求即可完成，不需要预置凭据）。
+   （见下「没有令牌时的自举」，一条命令即可完成，不需要预置凭据）。
 3. 配置二选一（环境变量优先）：
    - `export HEINOTE_URL=... HEINOTE_TOKEN=...`
    - `heinote config --url http://...`（可加 `--token notes_...`）写入
      `~/.config/heinote/env`（600）；`heinote config --show` 看当前生效值。
    - 服务不在本机时必须先给 `HEINOTE_URL`——不配置时只默认
      `http://localhost:3000`，不做任何探测。
-4. 只读令牌只能 GET 和 `POST /databases/:id/query`；归档知识库只读。
-5. Windows 用同目录的 `heinote.cmd`：无扩展名的 `heinote` 在 Windows 上不能
-   当程序执行。`heinote.cmd` 用 `python -X utf8` 启动脚本，控制台代码页不用改。
-   没有 `python` 时它退到 `py -3`，两者都没有就报一句英文提示并退出。
+4. 只读令牌只能 GET、`POST /databases/:id/query` 及管理自身 `/api/v1/webhook*`；归档知识库只读。
 
 连通性检查：`heinote pages` 能列出页面即正常。401 为令牌无效，403 为无权。
 
@@ -51,11 +70,10 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 令牌只完整返回一次；命令里还没保存就被打断的，让用户在设置里重建或再来
 一次申请。`verificationUrl` 本身即批准凭据——发给别人等于让渡批准权。
 
-## 脚本用法
+## CLI 用法
 
-脚本为 `heinote`，在本技能目录内，零依赖 Python 3；Windows 上改用同目录的
-`heinote.cmd`。响应 JSON 输出到 stdout，HTTP 状态输出到 stderr，非 2xx 时退出码
-为 1。输出固定为 UTF-8，与控制台代码页无关。
+`heinote` 为零依赖跨平台单文件二进制（Windows 下为 `heinote.exe`）。响应 JSON
+输出到 stdout，HTTP 状态输出到 stderr，非 2xx 时退出码为 1。输出固定为 UTF-8。
 
 ### 通用规则
 
@@ -111,6 +129,8 @@ heinote webhook-set <url> [--events E] [--enable|--disable] [--shared-trigger|--
 heinote webhook-delete                        # 清空当前令牌 Webhook 配置并停止投递
 heinote webhook-test                          # 同步发送一次 ping 测试通知
 heinote webhook-deliveries [--limit N]        # 查看最近 Webhook 投递日志
+heinote version [--local]                     # 查看本地与服务端版本状态
+heinote self-update [--check] [--force] [--skill-out F] # 检查并从服务端更新二进制与技能文档
 heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
@@ -344,6 +364,6 @@ Image 经 `propertyFiles` 引用已存在的 StoredFile。
 
 - 可执行请求示例：`tests/agent-databases.test.ts`、`tests/collaboration.test.ts`、`tests/knowledge-bases.test.ts`。
 - 字段定义、视图配置、运算符表和错误码：`docs/agent-api.md`。
-- 脚本本身：`skills/heinote/heinote`（`heinote --help` 列全部子命令）。
+- CLI 源码：`cli/`（纯 Go 标准库，运行 `heinote --help` 列全部子命令）。
 
 修订记录见 [CHANGELOG.md](CHANGELOG.md)。

@@ -14,6 +14,7 @@ import {
   verifyTargetHostBeforeSend,
 } from "../server/webhooks.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
+import { ensureCliBinary } from "./helpers/cli-bin.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -306,19 +307,19 @@ test("AC-02: Agent self-service /api/v1/webhook* (including read-only token, aud
   const activity = expectStatus(await alice.request(`/api/tokens/${tokenId}/activity`), 200);
   assert.ok(activity.some((ev: Json) => ev.action === "webhook_update"));
 
-  // Exercise real `skills/heinote/heinote` CLI subcommands
-  const cliPath = resolve("skills/heinote/heinote");
-  const cliEnv = { ...process.env, HEINOTE_URL: f.server.url, HEINOTE_TOKEN: token };
-  const cliGet = await execFileAsync("python3", [cliPath, "webhook"], { env: cliEnv });
+  // Exercise real Go `heinote` CLI subcommands
+  const cliBin = ensureCliBinary();
+  const cliEnv = { ...process.env, HEINOTE_URL: f.server.url, HEINOTE_TOKEN: token, HEINOTE_AUTO_UPDATE: "0" };
+  const cliGet = await execFileAsync(cliBin, ["webhook"], { env: cliEnv });
   assert.equal(JSON.parse(cliGet.stdout).configured, true);
 
-  const cliTest = await execFileAsync("python3", [cliPath, "webhook-test"], { env: cliEnv });
+  const cliTest = await execFileAsync(cliBin, ["webhook-test"], { env: cliEnv });
   assert.equal(JSON.parse(cliTest.stdout).ok, true);
 
-  const cliLogs = await execFileAsync("python3", [cliPath, "webhook-deliveries", "--limit", "5"], { env: cliEnv });
+  const cliLogs = await execFileAsync(cliBin, ["webhook-deliveries", "--limit", "5"], { env: cliEnv });
   assert.equal(JSON.parse(cliLogs.stdout).deliveries.length, 3);
 
-  const cliDel = await execFileAsync("python3", [cliPath, "webhook-delete"], { env: cliEnv });
+  const cliDel = await execFileAsync(cliBin, ["webhook-delete"], { env: cliEnv });
   assert.equal(JSON.parse(cliDel.stdout).configured, false);
 
   const afterDel = await apiBearer(f.server.url, token, "/api/v1/webhook/deliveries");

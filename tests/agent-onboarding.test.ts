@@ -49,8 +49,8 @@ test("UC-52: 三个公开文档匿名可读，markdown 类型且内容齐备", a
   assert.match(skill.headers.get("content-type") ?? "", /text\/markdown/);
   const skillBody = await skill.text();
   assert.match(skillBody, /小黑笔记 HTTP 接入/);
-  assert.match(skillBody, /```python/);          // embedded helper script
-  assert.match(skillBody, /usr\/bin\/env python3|import urllib|def main/);
+  assert.match(skillBody, /\/api\/v1\/cli\/install\.sh/);
+  assert.match(skillBody, /self-update/);
 
   const api = await get(server, "/api/v1/agent-api.md");
   assert.equal(api.status, 200);
@@ -128,9 +128,10 @@ test("UC-52: index.html 内置面向 WebFetch 的精简 AI 导览指针", async 
 
 test("UC-52: /api/v1 响应带 describedby Link 指回导览", async (t) => {
   const server = await fixture(t);
-  // Any /api/v1 answer — even an anonymous 401 — advertises the guide.
+  // Any /api/v1 answer — even an anonymous 401 — advertises the guide and version.
   const res = await get(server, "/api/v1/pages");
   assert.match(res.headers.get("link") ?? "", /<\/llms\.txt>; rel="describedby"/);
+  assert.ok(res.headers.get("x-heinote-version"), "X-HeiNote-Version header present");
 });
 
 test("UC-52: 嵌入内容与源文件同步（漂移则失败）", () => {

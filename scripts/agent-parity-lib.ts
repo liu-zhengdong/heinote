@@ -134,9 +134,9 @@ export function scanRepoParity(repoRoot: string): RepoParitySnapshot {
     }
   }
 
-  const cliSrc = readFileSync(join(repoRoot, "skills/heinote/heinote"), "utf8");
+  const cliSrc = readFileSync(join(repoRoot, "cli/main.go"), "utf8");
   const cliCommands = new Set<string>();
-  for (const match of cliSrc.matchAll(/\.add_parser\(\s*"([^"]+)"/g)) {
+  for (const match of cliSrc.matchAll(/\bregister\(\s*"([^"]+)"/g)) {
     cliCommands.add(match[1]);
   }
 
@@ -213,7 +213,7 @@ export function evaluateAgentParity(
     if (spec.cli !== null) {
       agentRoutesWithCli += 1;
       if (!snapshot.cliCommands.has(spec.cli)) {
-        errors.push(`AGENT_API_ROUTES["${route.key}"].cli references unknown CLI command "${spec.cli}" (not in skills/heinote/heinote).`);
+        errors.push(`AGENT_API_ROUTES["${route.key}"].cli references unknown CLI command "${spec.cli}" (not in cli/main.go).`);
       }
       if (!skillMentionsCli(snapshot.skillDoc, spec.cli)) {
         errors.push(`CLI command "${spec.cli}" (for "${route.key}") is missing from skills/heinote/SKILL.md.`);
@@ -277,7 +277,7 @@ export function evaluateAgentParity(
     }
     for (const cli of spec.cli) {
       if (!snapshot.cliCommands.has(cli)) {
-        errors.push(`WORKSPACE_CAPABILITIES.${name}.cli references unknown CLI command "${cli}" in skills/heinote/heinote.`);
+        errors.push(`WORKSPACE_CAPABILITIES.${name}.cli references unknown CLI command "${cli}" in cli/main.go.`);
       }
       if (!skillMentionsCli(snapshot.skillDoc, cli)) {
         errors.push(`WORKSPACE_CAPABILITIES.${name}.cli "${cli}" is missing from skills/heinote/SKILL.md.`);
@@ -318,7 +318,7 @@ export function evaluateAgentParity(
 
   const cliDiff = sortedDiff(cliGaps.map((g) => g.route), registry.trackedCliGaps);
   if (cliDiff.added.length) {
-    errors.push(`New /api/v1 route(s) lack a heinote CLI subcommand: ${cliDiff.added.join(", ")}. Add ergonomic CLI subcommands in skills/heinote/heinote.`);
+    errors.push(`New /api/v1 route(s) lack a heinote CLI subcommand: ${cliDiff.added.join(", ")}. Add ergonomic CLI subcommands in cli/main.go.`);
   }
   if (cliDiff.removed.length) {
     errors.push(`CLI gap(s) resolved (${cliDiff.removed.join(", ")}) — please remove them from TRACKED_CLI_GAPS.`);
