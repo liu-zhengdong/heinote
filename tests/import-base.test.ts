@@ -339,3 +339,31 @@ views:
   assert.equal(rows.length, 1);
   assert.equal(titleOf(rows[0]), "有key");
 });
+
+test("base：自动推断为 select 的编号列选项按自然数字顺序排列", async (t) => {
+  const { browser } = await fixture(t);
+  const b = browser();
+  await register(b, "basetest6");
+
+  const zip = await zipOf({
+    "vault/条10.md": "---\ncode: 001-10\n---\n第十条",
+    "vault/条2.md": "---\ncode: 001-2\n---\n第二条",
+    "vault/条1.md": "---\ncode: 001-1\n---\n第一条",
+    "vault/编号表.base": `views:
+  - type: table
+    name: 全部
+    order:
+      - file.name
+      - code
+`,
+  });
+  const job = await runImport(b, "obsidian", zip);
+  assert.equal(job.status, "done", JSON.stringify(job));
+
+  const all = await pages(b);
+  const db = all.find((p) => titleOf(p) === "编号表");
+  assert.ok(db);
+  const codeProp = (db.database?.properties ?? []).find((prop: Json) => String(prop.name) === "code");
+  assert.equal(codeProp?.type, "select");
+  assert.deepEqual(codeProp?.options, ["001-1", "001-2", "001-10"]);
+});

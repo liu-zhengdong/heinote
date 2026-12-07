@@ -523,7 +523,7 @@ PATCH 镜像属性（携带 `relation_origin`）不允许修改类型或方向�
 
 查询是只读操作。只读令牌可以调用。省略 `viewId` 时使用第一个视图。提供 `filters`、`filter`、`sorts` 时，仅覆盖本次查询的对应配置，不保存视图。`filters` 优先于 `filter`；`filters: []` 或 `filter: null` 表示本次不筛选。`query` 搜索条目标题。
 
-`filters` 的结构与视图字段一致：条件列表按 AND 组合，可含一个 `and`/`or` 条件组。运算符按属性类型区分，同视图 `filters` 一节。`filter` 保留旧语义，是 Select 或 Status 的一个等值条件。排序支持标题列 `name` 和非图片属性。Select 与 Status 按选项顺序排序。Number 按数值排序，非数字值位于末尾。Date 按日期或区间开始日排序。Checkbox 未勾选在前、已勾选在后。Multi-select 按第一个选项名排序。Relation 按第一个链接页面的标题排序。其他值使用界面的文字排序。空值在两个排序方向都位于末尾（Checkbox 的空值即未勾选，不视为空值）。同值保留条目原顺序。
+`filters` 的结构与视图字段一致：条件列表按 AND 组合，可含一个 `and`/`or` 条件组。运算符按属性类型区分，同视图 `filters` 一节。`filter` 保留旧语义，是 Select 或 Status 的一个等值条件。排序支持标题列 `name` 和非图片属性。Select 与 Status 按选项顺序排序。Number 按数值排序，非数字值位于末尾。Date 按日期或区间开始日排序。Checkbox 未勾选在前、已勾选在后。Multi-select 按第一个选项名排序。Relation 按第一个链接页面的标题排序。其他值使用界面的自然数字文字排序（不区分大小写，数字段按数值大小比较，例如 `001-2` 排在 `001-10` 之前）。空值在两个排序方向都位于末尾（Checkbox 的空值即未勾选，不视为空值）。同值保留条目原顺序。
 
 Relation 的筛选运算符为 `contains`、`not_contains`、`is_empty`、`is_not_empty`；`value` 为页面 ID。汇总仅支持 `count` 和 `count_unique`。`group_by` 不接受 Relation。
 
