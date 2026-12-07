@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { downloadFileName, fileCategory, filePreviewKind, MAX_TEXT_PREVIEW_BYTES, normalizeStoredFile, validStoredFilePath } from "./files";
+import {
+  downloadFileName,
+  fileCategory,
+  filePreviewKind,
+  formatAudioDuration,
+  MAX_TEXT_PREVIEW_BYTES,
+  normalizeAudioDuration,
+  normalizeMediaType,
+  normalizeStoredFile,
+  validStoredFilePath,
+} from "./files";
 
 describe("validStoredFilePath", () => {
   it("accepts ASCII, Chinese and emoji under files/", () => {
@@ -86,5 +96,53 @@ describe("fileCategory and filePreviewKind", () => {
 
     expect(fileCategory({ name: "bundle.zip", type: "application/zip" })).toBe("archive");
     expect(filePreviewKind({ name: "bundle.zip", type: "application/zip", size: 1024 })).toBeNull();
+  });
+});
+
+describe("audio metadata & MIME normalization", () => {
+  it("strips codec parameters from recorded MIME types and rejects invalid shapes", () => {
+    expect(normalizeMediaType("audio/webm;codecs=opus")).toBe("audio/webm");
+    expect(normalizeMediaType("AUDIO/MP4; codecs=mp4a.40.2")).toBe("audio/mp4");
+    expect(normalizeMediaType("")).toBe("application/octet-stream");
+    expect(normalizeMediaType("not-a-mime")).toBe("application/octet-stream");
+    expect(normalizeMediaType(null)).toBe("application/octet-stream");
+  });
+
+  it("normalizes and formats audio durations across boundary values", () => {
+    expect(normalizeAudioDuration(12.345)).toBe(12.35);
+    expect(normalizeAudioDuration(0.1)).toBe(0.1);
+    expect(normalizeAudioDuration(0)).toBeUndefined();
+    expect(normalizeAudioDuration(-3)).toBeUndefined();
+    expect(normalizeAudioDuration(Number.NaN)).toBeUndefined();
+    expect(normalizeAudioDuration(Number.POSITIVE_INFINITY)).toBeUndefined();
+    expect(normalizeAudioDuration(86_401)).toBeUndefined();
+
+    expect(formatAudioDuration(0)).toBe("0:00");
+    expect(formatAudioDuration(8.9)).toBe("0:08");
+    expect(formatAudioDuration(75)).toBe("1:15");
+    expect(formatAudioDuration(3665)).toBe("1:01:05");
+    expect(formatAudioDuration(undefined)).toBe("--:--");
+  });
+
+  it("preserves duration in normalizeStoredFile and resolves audio extensions", () => {
+    const file = normalizeStoredFile({
+      path: "files/agent/v1/rec.m4a",
+      owner: "u1",
+      name: "录音-20261207",
+      size: 2048,
+      type: "audio/mp4;codecs=mp4a.40.2",
+      duration: 18.456,
+    });
+    expect(file).toEqual({
+      path: "files/agent/v1/rec.m4a",
+      owner: "u1",
+      name: "录音-20261207",
+      size: 2048,
+      type: "audio/mp4",
+      duration: 18.46,
+    });
+    expect(downloadFileName({ name: "语音备忘", type: "audio/webm;codecs=opus" })).toBe("语音备忘.webm");
+    expect(downloadFileName({ name: "语音备忘", type: "audio/mp4" })).toBe("语音备忘.m4a");
+    expect(fileCategory({ name: "clip.webm", type: "audio/webm" })).toBe("audio");
   });
 });

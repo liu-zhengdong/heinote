@@ -5,6 +5,7 @@ import {
   Hash,
   Image as ImageIcon,
   MessageSquare,
+  Mic,
   Pencil,
   Pin,
   Search,
@@ -25,8 +26,10 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { useSession } from "../account/AuthGate";
 import { formatSharedText, isNetworkError } from "../../platform/pwa";
+import { AudioPlayer } from "../../components/AudioPlayer";
 import { Modal } from "../../components/Modal";
 import { BLOCK_ORDER_STEP, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
+import { fileCategory } from "../../core/files";
 import { createId } from "../../core/ids";
 import { MENTION_CHAR } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
@@ -45,11 +48,14 @@ import {
   promoteMemo,
   trashMemo,
   updateMemo,
+  uploadMemoFile,
   uploadMemoImage,
   type MemoCommentDto,
   type MemoCounts,
   type MemoDto,
 } from "./memo-api";
+import { VoiceRecorderBar } from "./VoiceRecorderBar";
+import type { VoiceRecordingResult } from "./useVoiceRecorder";
 import "./memos.css";
 
 const EMPTY_COUNTS: MemoCounts = { all: 0, pinned: 0, commented: 0, untagged: 0, trashed: 0 };
@@ -159,6 +165,59 @@ function appendBlockKindToTree(tree: BlockTree, kind: "todo", extra?: Partial<Bl
   };
 }
 
+function appendAudioBlockToTree(
+  tree: BlockTree,
+  file: StoredFile,
+  options: { ensureTrailingText?: boolean } = {},
+): { tree: BlockTree; focusId: string } {
+  const roots = orderedBlocks(tree, null);
+  const onlyBlankText = roots.length === 1
+    && roots[0].kind === "text"
+    && roots[0].content.length === 0;
+  if (onlyBlankText) {
+    const audioId = createId("block");
+    const audioBlock = createBlock(audioId, "file", {
+      order: BLOCK_ORDER_STEP,
+      file,
+      content: [],
+    });
+    if (options.ensureTrailingText) {
+      const blank = roots[0];
+      return {
+        tree: {
+          by_id: {
+            [audioId]: audioBlock,
+            [blank.id]: { ...blank, order: BLOCK_ORDER_STEP * 2 },
+          },
+        },
+        focusId: blank.id,
+      };
+    }
+    return {
+      tree: { by_id: { [audioId]: audioBlock } },
+      focusId: audioId,
+    };
+  }
+  const last = roots.at(-1);
+  const audioId = createId("block");
+  const order = (last?.order ?? 0) + BLOCK_ORDER_STEP;
+  const audioBlock = createBlock(audioId, "file", {
+    order,
+    file,
+    content: [],
+  });
+  return {
+    tree: { by_id: { ...tree.by_id, [audioId]: audioBlock } },
+    focusId: audioId,
+  };
+}
+
+type ActiveRecorderTarget =
+  | { kind: "composer" }
+  | { kind: "edit-memo"; memoId: string }
+  | { kind: "comment"; memoId: string }
+  | { kind: "edit-comment"; commentId: string };
+
 export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement | null) => void }) {
   const { selectPage, setPreference, openLocatedPage, spaces, createPage, applyBlockMutations } = useWorkspace();
   const { offlineSession } = useSession();
@@ -220,6 +279,9 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const savingMemoIdRef = useRef<string | null>(null);
 
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentAttachments, setCommentAttachments] = useState<Record<string, StoredFile[]>>({});
+  const [activeRecorder, setActiveRecorder] = useState<ActiveRecorderTarget | null>(null);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
   const [editingComment, setEditingComment] = useState<{ memoId: string; comment: MemoCommentDto; tree: BlockTree; baseSig: string } | null>(null);
   const editingCommentRef = useRef(editingComment);
   editingCommentRef.current = editingComment;
@@ -372,31 +434,40 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
 
   const handleUploadFiles = async (files: FileList | File[]) => {
     for (const file of files) {
-      if (!file.type.startsWith("image/")) continue;
-      try {
-        const stored = await uploadMemoImage(file);
-        const roots = orderedBlocks(composerTreeRef.current, null);
-        const last = roots.at(-1);
-        const blockId = createId("block");
-        const order = (last?.order ?? 0) + BLOCK_ORDER_STEP;
-        const imgBlock = createBlock(blockId, "text", {
-          order,
-          content: [{ text: MENTION_CHAR, mention: { kind: "image", file: stored } }],
-        });
-        setComposerTree((prev) => ({ by_id: { ...prev.by_id, [blockId]: imgBlock } }));
-      } catch (reason) {
-        toast(reason instanceof Error ? reason.message : "图片上传失败。", "error");
+      const category = fileCategory({ name: file.name, type: file.type });
+      if (category === "image") {
+        try {
+          const stored = await uploadMemoImage(file);
+          const roots = orderedBlocks(composerTreeRef.current, null);
+          const last = roots.at(-1);
+          const blockId = createId("block");
+          const order = (last?.order ?? 0) + BLOCK_ORDER_STEP;
+          const imgBlock = createBlock(blockId, "text", {
+            order,
+            content: [{ text: MENTION_CHAR, mention: { kind: "image", file: stored } }],
+          });
+          setComposerTree((prev) => ({ by_id: { ...prev.by_id, [blockId]: imgBlock } }));
+        } catch (reason) {
+          toast(reason instanceof Error ? reason.message : "图片上传失败。", "error");
+        }
+      } else if (category === "audio") {
+        try {
+          const stored = await uploadMemoFile(file);
+          setComposerTree((prev) => appendAudioBlockToTree(prev, stored, { ensureTrailingText: true }).tree);
+        } catch (reason) {
+          toast(reason instanceof Error ? reason.message : "音频上传失败。", "error");
+        }
       }
     }
   };
 
-  const submitComposer = useCallback(async () => {
+  const submitComposer = useCallback(async (overrideTree?: BlockTree) => {
     if (submitting) return;
-    const latest = composerTreeRef.current;
+    const latest = overrideTree ?? composerTreeRef.current;
     if (!hasTreeContent(latest)) {
       setComposerShake(false);
       requestAnimationFrame(() => setComposerShake(true));
-      toast("请输入闪念内容或附加图片", "info");
+      toast("请输入闪念内容、图片或录音", "info");
       return;
     }
     setSubmitting(true);
@@ -407,6 +478,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       setOfflineShareHint(null);
       setTagPickerOpen(false);
       setMentionPickerOpen(false);
+      setActiveRecorder((curr) => (curr?.kind === "composer" ? null : curr));
       setFlashMemoId(created.id);
       window.setTimeout(() => setFlashMemoId(null), 1400);
       bumpMemoRefresh();
@@ -416,6 +488,60 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       setSubmitting(false);
     }
   }, [bumpMemoRefresh, submitting, toast]);
+
+  const handleComposerVoiceComplete = useCallback(async (result: VoiceRecordingResult, mode: "insert" | "send") => {
+    setUploadingAudio(true);
+    try {
+      const stored = await uploadMemoFile(result.file, { duration: result.duration });
+      if (mode === "send") {
+        const next = appendAudioBlockToTree(composerTreeRef.current, stored, { ensureTrailingText: false }).tree;
+        setActiveRecorder(null);
+        await submitComposer(next);
+      } else {
+        const res = appendAudioBlockToTree(composerTreeRef.current, stored, { ensureTrailingText: true });
+        composerTreeRef.current = res.tree;
+        setComposerTree(res.tree);
+        setActiveRecorder(null);
+        focusComposerBlock(res.focusId);
+      }
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "上传录音失败。", "error");
+    } finally {
+      setUploadingAudio(false);
+    }
+  }, [focusComposerBlock, submitComposer, toast]);
+
+  const handleEditMemoVoiceComplete = useCallback(async (memoId: string, result: VoiceRecordingResult) => {
+    setUploadingAudio(true);
+    try {
+      const stored = await uploadMemoFile(result.file, { duration: result.duration });
+      setEditingMemo((prev) => {
+        if (!prev || prev.memo.id !== memoId) return prev;
+        return { ...prev, tree: appendAudioBlockToTree(prev.tree, stored).tree };
+      });
+      setActiveRecorder(null);
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "上传录音失败。", "error");
+    } finally {
+      setUploadingAudio(false);
+    }
+  }, [toast]);
+
+  const handleEditCommentVoiceComplete = useCallback(async (commentId: string, result: VoiceRecordingResult) => {
+    setUploadingAudio(true);
+    try {
+      const stored = await uploadMemoFile(result.file, { duration: result.duration });
+      setEditingComment((prev) => {
+        if (!prev || prev.comment.id !== commentId) return prev;
+        return { ...prev, tree: appendAudioBlockToTree(prev.tree, stored).tree };
+      });
+      setActiveRecorder(null);
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "上传录音失败。", "error");
+    } finally {
+      setUploadingAudio(false);
+    }
+  }, [toast]);
 
   const saveShareAsOfflineNote = useCallback(() => {
     const latest = composerTreeRef.current;
@@ -536,12 +662,24 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     }
   };
 
-  const submitComment = async (memoId: string) => {
+  const submitComment = async (memoId: string, extraAttachments?: StoredFile[]) => {
     const draft = (commentDrafts[memoId] ?? "").trim();
-    if (!draft) return;
+    const files = [...(commentAttachments[memoId] ?? []), ...(extraAttachments ?? [])];
+    if (!draft && !files.length) return;
     try {
-      const created = await createMemo({ markdown: draft, parentId: memoId }) as MemoCommentDto;
+      const created = await createMemo({
+        ...(draft ? { markdown: draft } : {}),
+        ...(files.length ? { attachments: files } : {}),
+        parentId: memoId,
+      }) as MemoCommentDto;
       setCommentDrafts((prev) => ({ ...prev, [memoId]: "" }));
+      setCommentAttachments((prev) => {
+        if (!prev[memoId]?.length) return prev;
+        const next = { ...prev };
+        delete next[memoId];
+        return next;
+      });
+      setActiveRecorder((curr) => (curr?.kind === "comment" && curr.memoId === memoId ? null : curr));
       setExpandedComments((prev) => ({ ...prev, [memoId]: true }));
       setMemos((prev) => prev.map((item) => (item.id === memoId ? {
         ...item,
@@ -552,6 +690,27 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       toast("批注已添加，原卡片位置不变", "success");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "发送批注失败。", "error");
+    }
+  };
+
+  const handleCommentVoiceComplete = async (memoId: string, result: VoiceRecordingResult, mode: "insert" | "send") => {
+    setUploadingAudio(true);
+    try {
+      const stored = await uploadMemoFile(result.file, { duration: result.duration });
+      if (mode === "send") {
+        setActiveRecorder(null);
+        await submitComment(memoId, [stored]);
+      } else {
+        setCommentAttachments((prev) => ({
+          ...prev,
+          [memoId]: [...(prev[memoId] ?? []), stored],
+        }));
+        setActiveRecorder(null);
+      }
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "上传语音批注失败。", "error");
+    } finally {
+      setUploadingAudio(false);
     }
   };
 
@@ -820,10 +979,27 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                 <button
                   type="button"
                   className="btn"
+                  aria-label="图片"
+                  title="添加图片"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <ImageIcon size={13} /><span>图片</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${activeRecorder?.kind === "composer" ? "is-recording" : ""}`}
+                  aria-label="录音"
+                  aria-pressed={activeRecorder?.kind === "composer"}
+                  title="录制语音闪念"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setTagPickerOpen(false);
+                    setMentionPickerOpen(false);
+                    setActiveRecorder((curr) => (curr?.kind === "composer" ? null : { kind: "composer" }));
+                  }}
+                >
+                  <Mic size={13} /><span>录音</span>
                 </button>
               </div>
               <div className="memo-composer__submit">
@@ -841,7 +1017,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                 <button
                   type="button"
                   className={`btn btn--primary ${composerHasContent ? "" : "is-idle"}`}
-                  disabled={submitting}
+                  disabled={submitting || uploadingAudio}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => void submitComposer()}
                 >
@@ -849,6 +1025,19 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                 </button>
               </div>
             </div>
+
+            {activeRecorder?.kind === "composer" ? (
+              <VoiceRecorderBar
+                allowQuickSend
+                uploading={uploadingAudio}
+                onComplete={handleComposerVoiceComplete}
+                onCancel={() => setActiveRecorder(null)}
+                onPickAudioFile={(file) => {
+                  setActiveRecorder(null);
+                  void handleUploadFiles([file]);
+                }}
+              />
+            ) : null}
           </section>
 
           <div className="memo-toolbar" role="toolbar" aria-label="闪念筛选">
@@ -1003,27 +1192,67 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                             onTreeChange: (nextTree) => {
                               setEditingMemo((prev) => (prev && prev.memo.id === memo.id ? { ...prev, tree: nextTree } : prev));
                             },
-                            onBlurOutside: () => { void commitEditMemo(); },
+                            onBlurOutside: () => {
+                              if (activeRecorder?.kind === "edit-memo" && activeRecorder.memoId === memo.id) return;
+                              void commitEditMemo();
+                            },
                             onShortcut: handleEditMemoShortcut,
                             onFollowLink: handleFollowLink,
                           }}
                         />
+                        {activeRecorder?.kind === "edit-memo" && activeRecorder.memoId === memo.id ? (
+                          <VoiceRecorderBar
+                            compact
+                            uploading={uploadingAudio}
+                            onComplete={(res) => handleEditMemoVoiceComplete(memo.id, res)}
+                            onCancel={() => setActiveRecorder(null)}
+                            onPickAudioFile={(file) => {
+                              void handleEditMemoVoiceComplete(memo.id, { file, duration: 0 });
+                            }}
+                          />
+                        ) : null}
                         <div className="memo-inline-edit__foot">
-                          <span className="memo-inline-edit__hint">Esc 取消 · 支持 / 命令与 Markdown · 失焦自动保存</span>
+                          <div className="memo-inline-edit__left">
+                            <button
+                              type="button"
+                              className={`btn ${activeRecorder?.kind === "edit-memo" && activeRecorder.memoId === memo.id ? "is-recording" : ""}`}
+                              aria-label="在闪念中追加录音"
+                              title="追加录音"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => {
+                                setActiveRecorder((curr) => (
+                                  curr?.kind === "edit-memo" && curr.memoId === memo.id
+                                    ? null
+                                    : { kind: "edit-memo", memoId: memo.id }
+                                ));
+                              }}
+                            >
+                              <Mic size={13} />
+                              <span>录音</span>
+                            </button>
+                            <span className="memo-inline-edit__hint">Esc 取消 · 支持 / 命令与 Markdown · 失焦自动保存</span>
+                          </div>
                           <div className="memo-inline-edit__actions">
                             <button
                               type="button"
                               className="btn"
                               onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => setEditingMemo(null)}
+                              onClick={() => {
+                                setActiveRecorder((curr) => (curr?.kind === "edit-memo" && curr.memoId === memo.id ? null : curr));
+                                setEditingMemo(null);
+                              }}
                             >
                               取消
                             </button>
                             <button
                               type="button"
                               className="btn btn--primary"
+                              disabled={uploadingAudio}
                               onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => void commitEditMemo()}
+                              onClick={() => {
+                                setActiveRecorder((curr) => (curr?.kind === "edit-memo" && curr.memoId === memo.id ? null : curr));
+                                void commitEditMemo();
+                              }}
                             >
                               完成
                             </button>
@@ -1036,7 +1265,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                           className={`memo-body ${isLong && !isLongExpanded ? "is-collapsed" : ""}`}
                           onClick={(event) => {
                             if (window.getSelection()?.toString()) return;
-                            if ((event.target as HTMLElement).closest("button, a, input")) return;
+                            if ((event.target as HTMLElement).closest("button, a, input, audio, .audio-player")) return;
                             startEditMemo(memo);
                           }}
                         >
@@ -1124,27 +1353,67 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                                       onTreeChange: (nextTree) => {
                                         setEditingComment((prev) => (prev && prev.comment.id === comment.id ? { ...prev, tree: nextTree } : prev));
                                       },
-                                      onBlurOutside: () => { void commitEditComment(); },
+                                      onBlurOutside: () => {
+                                        if (activeRecorder?.kind === "edit-comment" && activeRecorder.commentId === comment.id) return;
+                                        void commitEditComment();
+                                      },
                                       onShortcut: handleEditCommentShortcut,
                                       onFollowLink: handleFollowLink,
                                     }}
                                   />
+                                  {activeRecorder?.kind === "edit-comment" && activeRecorder.commentId === comment.id ? (
+                                    <VoiceRecorderBar
+                                      compact
+                                      uploading={uploadingAudio}
+                                      onComplete={(res) => handleEditCommentVoiceComplete(comment.id, res)}
+                                      onCancel={() => setActiveRecorder(null)}
+                                      onPickAudioFile={(file) => {
+                                        void handleEditCommentVoiceComplete(comment.id, { file, duration: 0 });
+                                      }}
+                                    />
+                                  ) : null}
                                   <div className="memo-inline-edit__foot">
-                                    <span className="memo-inline-edit__hint">Esc 取消 · 失焦保存</span>
+                                    <div className="memo-inline-edit__left">
+                                      <button
+                                        type="button"
+                                        className={`btn ${activeRecorder?.kind === "edit-comment" && activeRecorder.commentId === comment.id ? "is-recording" : ""}`}
+                                        aria-label="在批注中追加录音"
+                                        title="追加录音"
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onClick={() => {
+                                          setActiveRecorder((curr) => (
+                                            curr?.kind === "edit-comment" && curr.commentId === comment.id
+                                              ? null
+                                              : { kind: "edit-comment", commentId: comment.id }
+                                          ));
+                                        }}
+                                      >
+                                        <Mic size={13} />
+                                        <span>录音</span>
+                                      </button>
+                                      <span className="memo-inline-edit__hint">Esc 取消 · 失焦保存</span>
+                                    </div>
                                     <div className="memo-inline-edit__actions">
                                       <button
                                         type="button"
                                         className="btn"
                                         onMouseDown={(event) => event.preventDefault()}
-                                        onClick={() => setEditingComment(null)}
+                                        onClick={() => {
+                                          setActiveRecorder((curr) => (curr?.kind === "edit-comment" && curr.commentId === comment.id ? null : curr));
+                                          setEditingComment(null);
+                                        }}
                                       >
                                         取消
                                       </button>
                                       <button
                                         type="button"
                                         className="btn btn--primary"
+                                        disabled={uploadingAudio}
                                         onMouseDown={(event) => event.preventDefault()}
-                                        onClick={() => void commitEditComment()}
+                                        onClick={() => {
+                                          setActiveRecorder((curr) => (curr?.kind === "edit-comment" && curr.commentId === comment.id ? null : curr));
+                                          void commitEditComment();
+                                        }}
                                       >
                                         完成
                                       </button>
@@ -1156,7 +1425,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                                   className="memo-comment-item__body"
                                   onClick={(event) => {
                                     if (window.getSelection()?.toString()) return;
-                                    if ((event.target as HTMLElement).closest("button, a, input")) return;
+                                    if ((event.target as HTMLElement).closest("button, a, input, audio, .audio-player")) return;
                                     startEditComment(memo.id, comment);
                                   }}
                                 >
@@ -1175,6 +1444,48 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                           );
                         })}
 
+                        {commentAttachments[memo.id]?.length ? (
+                          <div className="memo-comment-draft-files">
+                            {commentAttachments[memo.id].map((file) => (
+                              <AudioPlayer
+                                key={file.path}
+                                file={file}
+                                src={memoFileUrl(file)}
+                                compact
+                                actions={(
+                                  <button
+                                    type="button"
+                                    className="icon-btn icon-btn--sm is-danger"
+                                    aria-label={`移除 ${file.name}`}
+                                    title="移除录音"
+                                    onClick={() => {
+                                      setCommentAttachments((prev) => ({
+                                        ...prev,
+                                        [memo.id]: (prev[memo.id] ?? []).filter((item) => item.path !== file.path),
+                                      }));
+                                    }}
+                                  >
+                                    <X size={13} />
+                                  </button>
+                                )}
+                              />
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {activeRecorder?.kind === "comment" && activeRecorder.memoId === memo.id ? (
+                          <VoiceRecorderBar
+                            compact
+                            allowQuickSend
+                            uploading={uploadingAudio}
+                            onComplete={(res, mode) => handleCommentVoiceComplete(memo.id, res, mode)}
+                            onCancel={() => setActiveRecorder(null)}
+                            onPickAudioFile={(file) => {
+                              void handleCommentVoiceComplete(memo.id, { file, duration: 0 }, "insert");
+                            }}
+                          />
+                        ) : null}
+
                         <div className="memo-comment-composer">
                           <textarea
                             id={`memo-comment-input-${memo.id}`}
@@ -1190,7 +1501,29 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                               }
                             }}
                           />
-                          <button type="button" className="btn btn--primary" onClick={() => void submitComment(memo.id)}>
+                          <button
+                            type="button"
+                            className={`icon-btn memo-comment-mic ${activeRecorder?.kind === "comment" && activeRecorder.memoId === memo.id ? "is-recording" : ""}`}
+                            aria-label="录制语音批注"
+                            aria-pressed={activeRecorder?.kind === "comment" && activeRecorder.memoId === memo.id}
+                            title="录制语音批注"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => {
+                              setActiveRecorder((curr) => (
+                                curr?.kind === "comment" && curr.memoId === memo.id
+                                  ? null
+                                  : { kind: "comment", memoId: memo.id }
+                              ));
+                            }}
+                          >
+                            <Mic size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--primary"
+                            disabled={uploadingAudio}
+                            onClick={() => void submitComment(memo.id)}
+                          >
                             发送
                           </button>
                         </div>

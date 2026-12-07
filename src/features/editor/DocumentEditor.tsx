@@ -269,7 +269,7 @@ const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showF
   add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
   openLinkedPage: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
-  pickFile: true, downloadFile: true, previewFile: true, resizeCard: true,
+  pickFile: true, downloadFile: true, previewFile: true, fileStreamUrl: true, deleteFileBlock: true, resizeCard: true,
   retryUpload: true, cancelUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
 };
 
@@ -1096,7 +1096,7 @@ export function DocumentEditor({
           const root = mountDocRef.current;
           if (active instanceof Element && (
             root?.contains(active)
-            || active.closest(".popover, .pop, .overlay, .format-bar, .menu, .slash, .mobile-edit-bar, .bottom-sheet, .memo-entry__actions, .memo-inline-edit__foot")
+            || active.closest(".popover, .pop, .overlay, .format-bar, .menu, .slash, .mobile-edit-bar, .bottom-sheet, .memo-entry__actions, .memo-inline-edit__foot, .memo-recorder")
           )) return;
           standaloneRef.current?.onBlurOutside?.();
         });
@@ -2706,6 +2706,7 @@ export function DocumentEditor({
       paste: onBlockPaste,
       pickIcon: (block, anchor) => setPicker({ kind: "callout", blockId: block.id, anchor }),
       showFile: (file, which) => (platform ? showFile(platform.files, file, which) : notShown()),
+      fileStreamUrl: (file, options) => (platform ? fileStreamHref(platform.files, file, options) : null),
       pickFile,
       downloadFile: (block) => {
         const file = normalizeStoredFile(block.file);
@@ -2713,6 +2714,10 @@ export function DocumentEditor({
         void downloadFile(platform.files, file).catch(() => toast("无法下载该文件", "error"));
       },
       previewFile: (file) => openFilePreview(file),
+      deleteFileBlock: (block) => {
+        if (readOnly) return;
+        execute(deleteBlocks(tree, [block.id], createId("block")));
+      },
       resizeCard: (block, width) => execute(updateBlockFields(tree, block.id, { width })),
       retryUpload: (block) => retries.current.get(block.id)?.(),
       cancelUpload: (block) => cancelUpload(block.id),

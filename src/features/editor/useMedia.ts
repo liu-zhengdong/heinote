@@ -3,6 +3,7 @@ import { BLOCK_ORDER_STEP, createBlock, orderedBlocks } from "../../core/block-t
 import { normalizeStoredFile } from "../../core/files";
 import { inlinePlainText, insertToken, mentionAt, MENTION_CHAR, updateMentionAt } from "../../core/inline-content";
 import { updateBlockContent } from "./editor-commands";
+import { fileCategory } from "../../core/files";
 import { createId } from "../../core/ids";
 import type { Block, BlockMutation, InlineContent, StoredFile } from "../../core/types";
 import { blockDefinition } from "./block-registry";
@@ -325,6 +326,68 @@ export function useMedia(editor: Editor) {
         if (item.inline) sendPicture(item.staged);
         else upload(item.id, item.staged);
       }
+      return;
+    }
+
+    // Standalone audio files dropped/inserted onto an empty line or between
+    // lines land as dedicated `file` blocks so they render immediately as
+    // interactive inline audio players in both documents and memos.
+    if (staged.every((item) => fileCategory(item.file) === "audio")) {
+      const mutations: BlockMutation[] = [];
+      const placed: Array<{ id: string; staged: StagedFile }> = [];
+      let firstId = anchor.id;
+      const insertAfter = (parent: string | null, startOrder: number, step: number, items: StagedFile[]) => {
+        items.forEach((item, idx) => {
+          const blockId = createId("block");
+          const order = startOrder + step * (idx + 1);
+          mutations.push({ action: "put", block: createBlock(blockId, "file", { file: item.file, content: [], parent_id: parent, order }) });
+          placed.push({ id: blockId, staged: item });
+        });
+      };
+
+      if (edge === "fill") {
+        const [first, ...others] = staged;
+        mutations.push({
+          action: "put",
+          block: {
+            ...anchor,
+            kind: "file",
+            file: first.file,
+            content: [],
+            checked: undefined,
+            language: undefined,
+            width: undefined,
+          },
+        });
+        placed.push({ id: anchor.id, staged: first });
+        if (others.length) {
+          const siblings = orderedBlocks(current, anchor.parent_id);
+          const index = siblings.findIndex((item) => item.id === anchor.id);
+          const nextSibling = siblings[index + 1];
+          const step = nextSibling ? (nextSibling.order - anchor.order) / (others.length + 1) : BLOCK_ORDER_STEP;
+          insertAfter(anchor.parent_id, anchor.order, step, others);
+        }
+      } else {
+        const inside = landing.kind === "line" && landing.inside;
+        const parent = inside ? anchor.id : anchor.parent_id;
+        const siblings = orderedBlocks(current, parent);
+        const index = siblings.findIndex((item) => item.id === anchor.id);
+        const before = inside ? undefined : edge === "before" ? siblings[index - 1] : anchor;
+        const after = inside ? siblings[0] : edge === "before" ? anchor : siblings[index + 1];
+        const baseOrder = before
+          ? before.order
+          : after
+            ? after.order - BLOCK_ORDER_STEP * (staged.length + 1)
+            : 0;
+        const step = before && after
+          ? (after.order - before.order) / (staged.length + 1)
+          : BLOCK_ORDER_STEP;
+        insertAfter(parent, baseOrder, step, staged);
+        firstId = placed[0]?.id ?? anchor.id;
+      }
+      execute({ mutations });
+      selectBlocks(firstId, firstId);
+      for (const item of placed) upload(item.id, item.staged);
       return;
     }
 

@@ -2,6 +2,7 @@ import type { Express, Request } from "express";
 import { z } from "zod";
 import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
+import { isImageType } from "../src/core/files.ts";
 import { MENTION_CHAR } from "../src/core/inline-content.ts";
 import {
   buildMemoTagTree,
@@ -260,12 +261,20 @@ function buildMemoBlockTree(
   if (attachments?.length) {
     let order = nextRootOrder(tree.by_id);
     for (const rawFile of attachments) {
-      const file = checkedStoredFile(store, who, scope, rawFile, true);
+      const file = checkedStoredFile(store, who, scope, rawFile, false);
       const blockId = id();
-      tree.by_id[blockId] = createBlock(blockId, "text", {
-        order,
-        content: [{ text: MENTION_CHAR, mention: { kind: "image", file } }],
-      });
+      if (isImageType(file.type)) {
+        tree.by_id[blockId] = createBlock(blockId, "text", {
+          order,
+          content: [{ text: MENTION_CHAR, mention: { kind: "image", file } }],
+        });
+      } else {
+        tree.by_id[blockId] = createBlock(blockId, "file", {
+          order,
+          file,
+          content: [],
+        });
+      }
       order += 1024;
     }
   }
@@ -649,7 +658,7 @@ export function createPersonalMemo(store: Store, who: Actor, rawInput: unknown):
   const scope = requirePersonalScope(store, who, true, input.scope ?? input.spaceId);
   const rawBody = (input.markdown ?? input.text ?? "").trimEnd();
   if (!input.blockTree && !rawBody.trim() && !(input.attachments?.length)) {
-    fail(400, "请输入闪念内容或附加图片。", "bad_request");
+    fail(400, "请输入闪念内容或添加附件。", "bad_request");
   }
 
   const titleOf = pageTitleResolver(store, who);

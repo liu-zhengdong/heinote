@@ -1,7 +1,8 @@
 import { FileText, ExternalLink } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
+import { AudioPlayer } from "../../components/AudioPlayer";
 import { orderedBlocks, pageName } from "../../core/block-tree";
-import { downloadFileName } from "../../core/files";
+import { downloadFileName, fileCategory } from "../../core/files";
 import { inlinePlainText } from "../../core/inline-content";
 import { normalizeMemoTag } from "../../core/memos";
 import { tableCells, tableGrid } from "../../core/simple-table";
@@ -101,11 +102,23 @@ function renderInlineRun(
     }
     if (run.mention.kind === "file") {
       const file = run.mention.file;
+      const href = memoFileUrl(file);
+      if (fileCategory(file) === "audio") {
+        return (
+          <AudioPlayer
+            key={key}
+            file={file}
+            src={href}
+            downloadHref={`${href}&download=1&name=${encodeURIComponent(downloadFileName(file))}`}
+            compact
+          />
+        );
+      }
       return (
         <a
           key={key}
           className="memo-file-chip"
-          href={memoFileUrl(file)}
+          href={href}
           download={downloadFileName(file)}
           onClick={(event) => event.stopPropagation()}
         >
@@ -226,17 +239,35 @@ function MemoBlockNode({
       </div>
     );
   } else if (block.kind === "file" && block.file) {
-    body = (
-      <a
-        className="memo-file-chip"
-        href={memoFileUrl(block.file)}
-        download={downloadFileName(block.file)}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <FileText size={14} aria-hidden="true" />
-        <span>{block.file.name}</span>
-      </a>
-    );
+    const href = memoFileUrl(block.file);
+    if (fileCategory(block.file) === "audio") {
+      body = (
+        <div className="memo-audio-block">
+          <AudioPlayer
+            file={block.file}
+            src={href}
+            downloadHref={`${href}&download=1&name=${encodeURIComponent(downloadFileName(block.file))}`}
+          />
+          {block.content.length ? (
+            <div className="block__editable memo-audio-block__caption">
+              {renderRuns(block.content, runOpts)}
+            </div>
+          ) : null}
+        </div>
+      );
+    } else {
+      body = (
+        <a
+          className="memo-file-chip"
+          href={href}
+          download={downloadFileName(block.file)}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <FileText size={14} aria-hidden="true" />
+          <span>{block.file.name}</span>
+        </a>
+      );
+    }
   } else if (block.kind === "table") {
     const grid = tableGrid(block.table);
     const cells = tableCells(grid);

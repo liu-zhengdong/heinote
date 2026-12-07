@@ -3,9 +3,12 @@ import { copyImageBlob } from "../../core/clipboard";
 import {
   DEFAULT_FILE_UPLOAD_LIMITS,
   downloadFileName,
+  fileCategory,
   formatFileSize,
   getFileUploadLimits,
   isImageType,
+  normalizeAudioDuration,
+  normalizeMediaType,
 } from "../../core/files";
 import { createId } from "../../core/ids";
 import type { StoredFile } from "../../core/types";
@@ -325,6 +328,36 @@ function naturalSize(url: string): Promise<{ width?: number; height?: number }> 
   });
 }
 
+/** Header-only audio duration probe (bounded by a short timeout so corrupt or
+ *  unsupported audio blobs never block staging). */
+function probeAudioDuration(url: string): Promise<{ duration?: number }> {
+  if (typeof Audio === "undefined") return Promise.resolve({});
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    audio.preload = "metadata";
+    let settled = false;
+    const finish = (duration?: number) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      audio.onloadedmetadata = null;
+      audio.ondurationchange = null;
+      audio.onerror = null;
+      audio.removeAttribute("src");
+      try { audio.load(); } catch { /* ignore */ }
+      const normalized = normalizeAudioDuration(duration);
+      resolve(normalized !== undefined ? { duration: normalized } : {});
+    };
+    const timer = window.setTimeout(() => finish(), 1500);
+    audio.onloadedmetadata = () => finish(audio.duration);
+    audio.ondurationchange = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) finish(audio.duration);
+    };
+    audio.onerror = () => finish();
+    audio.src = url;
+  });
+}
+
 /** Twice the widest a page draws a picture, so the copy is sharp on a 2×
  *  screen; a picture no bigger and no heavier than this is its own copy. */
 const PREVIEW_EDGE = 1600;
@@ -364,7 +397,7 @@ export async function stageFile(
   source: File,
   place: { pageId: string; owner: string; space?: string },
 ): Promise<StagedFile> {
-  const type = (source.type || "application/octet-stream").toLowerCase();
+  const type = normalizeMediaType(source.type);
   const displayName = downloadFileName({ name: source.name, type });
   const path = `files/${place.pageId.replace(/[^\w-]/g, "")}/${createId("file")}/${safeFileName(displayName)}`;
   const base: StoredFile = {
@@ -376,7 +409,11 @@ export async function stageFile(
     type,
   };
   const url = holdInHand(keyOf(base, path), source);
-  const file = isImageType(type) ? { ...base, ...(await naturalSize(url)) } : base;
+  const file = isImageType(type)
+    ? { ...base, ...(await naturalSize(url)) }
+    : fileCategory({ name: displayName, path, type }) === "audio"
+      ? { ...base, ...(await probeAudioDuration(url)) }
+      : base;
   let resumeUploadId: string | undefined;
   return {
     file,

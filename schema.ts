@@ -144,7 +144,7 @@ const option_colors = object().optional().describe("Each option's pill colour, b
  *  large original. */
 const storedFile = t.object({
   path: t.string(), owner: t.string(), space: t.string().optional(), name: t.string(), size: t.number(), type: t.string(),
-  width: t.number().optional(), height: t.number().optional(), preview: t.string().optional(),
+  width: t.number().optional(), height: t.number().optional(), duration: t.number().optional(), preview: t.string().optional(),
 });
 
 /** A paragraph's own fields, but its words. */

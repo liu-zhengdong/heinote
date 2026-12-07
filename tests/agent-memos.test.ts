@@ -345,3 +345,55 @@ test("UC-64 lossless blockTree round-trip preserves headings, inline marks, todo
   assert.equal(pageBlocks.some((b) => b.kind === "todo" && b.checked === false), true);
   assert.equal(pageBlocks.some((b) => b.content?.some((r: Json) => r.text === "粗体重点" && r.marks?.bold === true)), true);
 });
+
+test("Voice memos: audio attachment with codec MIME strips parameters, preserves duration, works in comments & promote", async (t) => {
+  const { owner, agent } = await fixture(t);
+
+  // Minimal valid PCM WAV bytes (RIFF header + silent samples).
+  const wav = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x2c, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45,
+    0x66, 0x6d, 0x74, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+    0x40, 0x1f, 0x00, 0x00, 0x80, 0x3e, 0x00, 0x00, 0x02, 0x00, 0x10, 0x00,
+    0x64, 0x61, 0x74, 0x61, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+  ]);
+
+  const uploaded = ok(await agent.request("/files/personal?name=voice-note.webm", {
+    method: "PUT",
+    rawBody: wav,
+    contentType: "audio/webm;codecs=opus",
+  }), 201);
+  assert.equal(uploaded.type, "audio/webm");
+
+  const audioWithDuration = { ...uploaded, duration: 14.75 };
+
+  // Pure voice memo (no text required).
+  const memo = ok(await agent.request("/memos", {
+    method: "POST",
+    body: { attachments: [audioWithDuration] },
+  }), 201);
+  assert.equal(memo.attachments.length, 1);
+  assert.equal(memo.attachments[0].duration, 14.75);
+  const memoBlocks = Object.values(memo.blockTree.by_id) as Json[];
+  assert.equal(memoBlocks.some((b) => b.kind === "file" && b.file?.path === uploaded.path && b.file?.duration === 14.75), true);
+
+  // Voice-only comment attached to memo.
+  const comment = ok(await agent.request("/memos", {
+    method: "POST",
+    body: { parentId: memo.id, attachments: [audioWithDuration] },
+  }), 201);
+  assert.equal(comment.attachments.length, 1);
+  assert.equal(comment.attachments[0].duration, 14.75);
+
+  // Promote memo preserves the audio file block (and merged voice comment).
+  const promoted = ok(await agent.request(`/memos/${memo.id}/promote`, {
+    method: "POST",
+    body: { title: "语音转正文档" },
+  }));
+  const allBlockRows = ok(await owner.request("/api/records/personal/blocks")) as { value: Json }[];
+  const promotedAudioBlocks = allBlockRows
+    .map((r) => r.value)
+    .filter((b) => b.page === promoted.page.id && b.kind === "file" && b.file?.path === uploaded.path);
+  assert.equal(promotedAudioBlocks.length, 2);
+  assert.equal(promotedAudioBlocks[0].file.duration, 14.75);
+});

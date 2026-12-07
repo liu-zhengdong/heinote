@@ -1,6 +1,7 @@
-import { Download, Eye, Paperclip, Replace, RotateCw, X } from "lucide-react";
+import { Download, Eye, Paperclip, Replace, RotateCw, Trash2, X } from "lucide-react";
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { filePreviewKind, formatFileSize, normalizeStoredFile } from "../../core/files";
+import { AudioPlayer } from "../../components/AudioPlayer";
+import { fileCategory, filePreviewKind, formatFileSize, normalizeStoredFile } from "../../core/files";
 import type { Block, StoredFile } from "../../core/types";
 import { FileCategoryIcon } from "./FileIcon";
 import { peekFileUrl, type ShownFile } from "./file-store";
@@ -11,9 +12,12 @@ export type UploadState = "uploading" | "failed";
 export interface MediaActions {
   /** The file's bytes on screen, held for the view until it lets go. */
   showFile(file: StoredFile, which: "page" | "original"): ShownFile;
+  /** Direct streaming URL for inline media players (e.g. audio blocks). */
+  fileStreamUrl?(file: StoredFile, options?: { download?: boolean }): string | null;
   pickFile(block: Block): void;
   downloadFile(block: Block): void;
   previewFile?(file: StoredFile): void;
+  deleteFileBlock?(block: Block): void;
   retryUpload(block: Block): void;
   cancelUpload?(block: Block): void;
 }
@@ -130,6 +134,57 @@ export function FileBlock({
 }) {
   const file = normalizeStoredFile(block.file);
   if (!file) return <EmptyMedia block={block} readOnly={readOnly} actions={actions} />;
+  if (fileCategory(file) === "audio") {
+    const streamUrl = actions.fileStreamUrl?.(file) ?? null;
+    const statusNode = upload === "uploading" ? (
+      <>
+        <span className="spinner" aria-hidden="true" />
+        <span>上传中{typeof progress === "number" ? ` ${progress}%` : "…"}</span>
+        {actions.cancelUpload ? (
+          <button type="button" className="icon-btn icon-btn--sm" aria-label="取消上传" title="取消上传" onClick={() => actions.cancelUpload?.(block)}>
+            <X size={13} />
+          </button>
+        ) : null}
+      </>
+    ) : upload === "failed" ? (
+      <>
+        <span>上传失败</span>
+        <button type="button" className="btn" onClick={() => actions.retryUpload(block)}><RotateCw size={12} />重试</button>
+      </>
+    ) : null;
+    return (
+      <AudioPlayer
+        file={file}
+        src={streamUrl}
+        onDownload={() => actions.downloadFile(block)}
+        status={statusNode}
+        actions={!upload && !readOnly ? (
+          <>
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              aria-label="替换音频"
+              title="替换音频"
+              onClick={() => actions.pickFile(block)}
+            >
+              <Replace size={13} />
+            </button>
+            {actions.deleteFileBlock ? (
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm is-danger"
+                aria-label="删除音频"
+                title="删除音频"
+                onClick={() => actions.deleteFileBlock?.(block)}
+              >
+                <Trash2 size={13} />
+              </button>
+            ) : null}
+          </>
+        ) : null}
+      />
+    );
+  }
   const canPreview = Boolean(actions.previewFile && filePreviewKind(file));
   const onOpen = () => {
     if (canPreview) actions.previewFile?.(file);

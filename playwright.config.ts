@@ -23,6 +23,7 @@ const FUNCTIONAL_SPECS = [
   "uc62-sidebar-reorder-browser.test.ts",
   "uc63-page-archive-browser.test.ts",
   "uc64-memos-browser.test.ts",
+  "memo-voice-browser.test.ts",
   "uc65-math-browser.test.ts",
   "uc67-tabs-split-browser.test.ts",
   "uc68-width-fullscreen-browser.test.ts",

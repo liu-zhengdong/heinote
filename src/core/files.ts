@@ -32,12 +32,26 @@ export function validStoredFilePath(value: string): boolean {
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const MEDIA_TYPE = /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/;
 
+/** Strips MIME parameters (such as `;codecs=opus` from MediaRecorder) and lowercases. */
+export function normalizeMediaType(value: unknown): string {
+  if (typeof value !== "string") return "application/octet-stream";
+  const base = value.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return MEDIA_TYPE.test(base) ? base : "application/octet-stream";
+}
+
 function safePath(value: unknown): string | undefined {
   return typeof value === "string" && validStoredFilePath(value) ? value : undefined;
 }
 
 function dimension(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 50_000 ? Math.round(value) : undefined;
+}
+
+/** Audio/media duration in seconds (up to 24h), rounded to 0.01s for stable comparison. */
+export function normalizeAudioDuration(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 86_400) return undefined;
+  const rounded = Math.round(value * 100) / 100;
+  return rounded > 0 ? rounded : undefined;
 }
 
 export function normalizeStoredFile(value: unknown): StoredFile | undefined {
@@ -49,6 +63,7 @@ export function normalizeStoredFile(value: unknown): StoredFile | undefined {
   const space = typeof candidate.space === "string" && ID.test(candidate.space) ? candidate.space : undefined;
   const width = dimension(candidate.width);
   const height = dimension(candidate.height);
+  const duration = normalizeAudioDuration(candidate.duration);
   const preview = safePath(candidate.preview);
   return {
     path,
@@ -56,8 +71,9 @@ export function normalizeStoredFile(value: unknown): StoredFile | undefined {
     ...(space ? { space } : {}),
     name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.slice(0, 255) : "file",
     size: typeof candidate.size === "number" && Number.isFinite(candidate.size) && candidate.size >= 0 ? Math.round(candidate.size) : 0,
-    type: typeof candidate.type === "string" && MEDIA_TYPE.test(candidate.type) ? candidate.type.toLowerCase() : "application/octet-stream",
+    type: normalizeMediaType(candidate.type),
     ...(width && height ? { width, height } : {}),
+    ...(duration !== undefined ? { duration } : {}),
     ...(preview ? { preview } : {}),
   };
 }
@@ -65,6 +81,17 @@ export function normalizeStoredFile(value: unknown): StoredFile | undefined {
 /** A picture a page can draw: the kinds every browser shows. */
 export function isImageType(type: string): boolean {
   return /^image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i.test(type);
+}
+
+/** Formats audio duration in seconds as `0:08`, `12:34`, or `1:02:05`. */
+export function formatAudioDuration(seconds: number | undefined): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "--:--";
+  const total = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
 }
 
 /** An image's drawn width: a sensible number of CSS pixels, or none. */
@@ -141,6 +168,11 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   "audio/wav": ".wav",
   "audio/ogg": ".ogg",
   "audio/mp4": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/webm": ".webm",
+  "audio/aac": ".aac",
+  "audio/flac": ".flac",
+  "audio/opus": ".opus",
 };
 
 /** Matches a real file extension (rejects pure numeric suffixes such as `.2` or `.07`). */
@@ -211,8 +243,10 @@ export function fileCategory(file: { name?: string; path?: string; type?: string
   const ext = lowerExtension(file);
   if (isImageType(mime)) return "image";
   if (mime === "application/pdf" || ext === "pdf") return "pdf";
-  if (mime.startsWith("video/") || VIDEO_EXTS.has(ext)) return "video";
-  if (mime.startsWith("audio/") || AUDIO_EXTS.has(ext)) return "audio";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("video/")) return "video";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  if (VIDEO_EXTS.has(ext)) return "video";
   if (SHEET_EXTS.has(ext) || mime.includes("spreadsheet") || mime.includes("excel")) return "spreadsheet";
   if (DOC_EXTS.has(ext) || mime.includes("wordprocessing") || mime.includes("msword") || mime.includes("presentation") || mime.includes("powerpoint")) return "document";
   if (ARCHIVE_EXTS.has(ext) || mime.includes("zip") || mime.includes("tar") || mime.includes("gzip") || mime.includes("7z") || mime.includes("rar")) return "archive";
