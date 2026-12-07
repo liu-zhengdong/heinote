@@ -56,6 +56,7 @@ func cmdChatList(c *Client, rawArgs []string) {
 
 func cmdChatSend(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
+		{name: "body"},
 		{name: "reply-to"},
 		{name: "quote-block"},
 		{name: "quote-preview"},
@@ -66,7 +67,9 @@ func cmdChatSend(c *Client, rawArgs []string) {
 	}
 	pageID := a.requirePos(0, "page_id")
 	text := ""
-	if len(a.pos) > 1 {
+	if a.has("body") {
+		text = readValue(a.str("body"))
+	} else if len(a.pos) > 1 {
 		text = readValue(a.pos[1])
 	}
 	body := map[string]any{"body": text}

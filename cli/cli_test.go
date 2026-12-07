@@ -1,7 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestParseFlagsInterleaved(t *testing.T) {
@@ -36,6 +42,69 @@ func TestParseFlagsDashStdinValue(t *testing.T) {
 	}
 	if p.str("text") != "-" || len(p.pos) != 1 || p.pos[0] != "pg_1" {
 		t.Fatalf("unexpected parse result: pos=%v text=%q", p.pos, p.str("text"))
+	}
+}
+
+func TestUnknownFlagSuggestsClosestAndUsage(t *testing.T) {
+	specs := []flagSpec{
+		{name: "parent-id"},
+		{name: "space-id"},
+	}
+	_, err := parseFlagsWithUsage([]string{"--parent_id", "p1"}, specs, "heinote copy <id> [--parent-id P]")
+	if err == nil {
+		t.Fatalf("expected error for unknown flag")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "--parent-id") {
+		t.Fatalf("expected --parent-id suggestion, got: %s", msg)
+	}
+	if !strings.Contains(msg, "用法: heinote copy") {
+		t.Fatalf("expected usage line in error, got: %s", msg)
+	}
+}
+
+func TestSuggestClosestSubcommands(t *testing.T) {
+	all := make([]string, 0, len(commands))
+	for name := range commands {
+		all = append(all, name)
+	}
+	s1 := suggestClosest("list-pages", all, 3)
+	foundPages := false
+	for _, s := range s1 {
+		if s == "pages" {
+			foundPages = true
+		}
+	}
+	if !foundPages {
+		t.Fatalf("expected 'pages' in suggestions for 'list-pages', got %v", s1)
+	}
+
+	s2 := suggestClosest("webhook_test", all, 3)
+	if len(s2) == 0 || s2[0] != "webhook-test" {
+		t.Fatalf("expected 'webhook-test' first for 'webhook_test', got %v", s2)
+	}
+}
+
+func TestAllCommandsHaveValidMetadataAndHelp(t *testing.T) {
+	if len(commands) < 72 {
+		t.Fatalf("expected >=72 registered commands, got %d", len(commands))
+	}
+	validGroups := map[string]bool{}
+	for _, g := range groupOrder {
+		validGroups[g] = true
+	}
+	for name, spec := range commands {
+		if !validGroups[spec.group] {
+			t.Errorf("command %q has unknown group %q", name, spec.group)
+		}
+		if spec.usage == "" || spec.help == "" {
+			t.Errorf("command %q missing usage or help", name)
+		}
+		var buf bytes.Buffer
+		renderCommandHelp(&buf, spec)
+		if !strings.Contains(buf.String(), "heinote "+name) {
+			t.Errorf("rendered help for %q missing command name", name)
+		}
 	}
 }
 
@@ -83,8 +152,58 @@ func TestRewriteMarkdownLineSkipsCodeSpans(t *testing.T) {
 	}
 }
 
-func TestRegisteredCommandCount(t *testing.T) {
-	if len(commands) < 70 {
-		t.Fatalf("expected >=70 registered commands, got %d", len(commands))
+func TestTransientRetryOnlyOnSafeRequests(t *testing.T) {
+	origBackoffs := retryBackoffs
+	retryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+	defer func() { retryBackoffs = origBackoffs }()
+
+	var getHits atomic.Int32
+	var postUnsafeHits atomic.Int32
+	var postIdemHits atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/spaces":
+			if getHits.Add(1) == 1 {
+				w.WriteHeader(502)
+				_, _ = w.Write([]byte(`{"error":"bad gateway"}`))
+				return
+			}
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`[{"id":"personal"}]`))
+		case "/api/v1/unsafe":
+			postUnsafeHits.Add(1)
+			w.WriteHeader(502)
+			_, _ = w.Write([]byte(`{"error":"bad gateway"}`))
+		case "/api/v1/idempotent":
+			if postIdemHits.Add(1) == 1 {
+				w.WriteHeader(503)
+				_, _ = w.Write([]byte(`{"error":"unavailable"}`))
+				return
+			}
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_test", AutoUpdate: false, HTTP: srv.Client()}
+
+	// GET retries on 502 and recovers on attempt 2.
+	st1, _ := c.request("GET", "/api/v1/spaces", nil)
+	if st1 != 200 || getHits.Load() != 2 {
+		t.Fatalf("expected GET retry to succeed (status=%d hits=%d)", st1, getHits.Load())
+	}
+
+	// POST without requestId does NOT retry blindly.
+	st2, _ := c.request("POST", "/api/v1/unsafe", map[string]any{"body": "hi"})
+	if st2 != 502 || postUnsafeHits.Load() != 1 {
+		t.Fatalf("expected non-idempotent POST not to retry (status=%d hits=%d)", st2, postUnsafeHits.Load())
+	}
+
+	// POST with requestId DOES retry on 503 and recovers.
+	st3, _ := c.request("POST", "/api/v1/idempotent", map[string]any{"requestId": "req-1", "title": "x"})
+	if st3 != 201 || postIdemHits.Load() != 2 {
+		t.Fatalf("expected idempotent POST to retry (status=%d hits=%d)", st3, postIdemHits.Load())
 	}
 }

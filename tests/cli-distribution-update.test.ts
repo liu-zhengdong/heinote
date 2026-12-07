@@ -253,4 +253,21 @@ test("ITEM-82 AC-03 & AC-04: explicit self-update and default silent background 
     env: { ...process.env, HOME: optOutHome },
   })).stdout);
   assert.equal(optOutVer.version, oldVersion, "HEINOTE_AUTO_UPDATE=0 must prevent automatic replacement");
+
+  // ── Part D (Agent UX): doctor + --compact + --quiet + help --json ──
+  const docRes = await execFileAsync(manualBin, ["--compact", "-q", "doctor"], {
+    env: { ...process.env, HOME: manualHome, HEINOTE_URL: server.url, HEINOTE_TOKEN: token },
+  });
+  assert.equal(docRes.stderr.trim(), "", "-q must silence HTTP status stderr lines");
+  assert.ok(!docRes.stdout.trim().includes("\n"), "--compact must emit single-line JSON");
+  const docJson = JSON.parse(docRes.stdout);
+  assert.equal(docJson.ok, true);
+  assert.equal(docJson.authValid, true);
+  assert.equal(docJson.serverVersion, newVersion);
+  assert.ok(docJson.spacesCount >= 1);
+
+  const helpJson = JSON.parse((await execFileAsync(manualBin, ["help", "--json", "--compact"], {
+    env: { ...process.env, HOME: manualHome },
+  })).stdout);
+  assert.ok(Array.isArray(helpJson.commands) && helpJson.commands.length >= 73);
 });

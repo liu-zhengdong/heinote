@@ -92,7 +92,7 @@ func uploadFile(c *Client, scope, filePath, remotePath, name, contentType string
 	defer res.Body.Close()
 	c.observeServerVersion(res.Header)
 	raw, _ := io.ReadAll(res.Body)
-	fmt.Fprintf(os.Stderr, "# PUT /api/v1/files/%s -> %d\n", scope, res.StatusCode)
+	logStatus("# PUT /api/v1/files/%s -> %d", scope, res.StatusCode)
 	return res.StatusCode, decodePayload(raw)
 }
 
@@ -410,7 +410,7 @@ func prepareMarkdownFile(c *Client, mdPath, scope, assetsDir string) string {
 	}
 
 	if len(uploadedByReal) > 0 {
-		fmt.Fprintf(os.Stderr, "# 已自动上传 %d 个本地附件\n", len(uploadedByReal))
+		logStatus("# 已自动上传 %d 个本地附件", len(uploadedByReal))
 	}
 	return out.String()
 }

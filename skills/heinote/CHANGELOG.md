@@ -10,7 +10,10 @@
   - 服务端新增 `/api/v1/cli/manifest`、`download`、`install.sh`、`install.ps1`
     按需单飞缓存代理分发，并在 `/api/v1/*` 附带 `X-HeiNote-Version` 响应头；
   - 新增 `version` 与 `self-update`，默认开启后台自动静默更新（`HEINOTE_AUTO_UPDATE=0`
-    可关闭）；`/api/v1/skill.md` 瘦身为纯接入文档 + 一行安装命令。
+    可关闭）；`/api/v1/skill.md` 瘦身为纯接入文档 + 一行安装命令；
+  - 补充 Agent 体验优化：8 大功能域分组帮助与完整单命令 `--help`、`heinote help --json`
+    机器可读自省 Schema、`heinote doctor` 一键诊断、子命令与选项智能纠错、全局
+    `--compact`/`--quiet`/`--url`/`--token`/`--timeout` 及 502/503/504 瞬时重试。
 
 ## 2026-12-01 · Obsidian 批量迁移注意事项
 

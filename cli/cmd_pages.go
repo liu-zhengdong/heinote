@@ -57,6 +57,7 @@ func cmdPages(c *Client, rawArgs []string) {
 		{name: "space"},
 		{name: "parent-id"},
 		{name: "include-trashed", isBool: true},
+		{name: "no-archived", isBool: true},
 	})
 	if err != nil {
 		die(err.Error(), 2)
@@ -73,6 +74,9 @@ func cmdPages(c *Client, rawArgs []string) {
 	}
 	if a.flag("include-trashed") {
 		q.Set("includeTrashed", "1")
+	}
+	if a.flag("no-archived") {
+		q.Set("includeArchived", "0")
 	}
 	qs := ""
 	if len(q) > 0 {
@@ -150,7 +154,10 @@ func cmdCreatePage(c *Client, rawArgs []string) {
 	}
 
 	title := a.str("title")
-	if !a.has("title") && a.has("markdown-file") {
+	if !a.has("title") && len(a.pos) > 0 {
+		title = a.pos[0]
+	}
+	if title == "" && !a.has("title") && a.has("markdown-file") {
 		base := filepath.Base(expandHome(a.str("markdown-file")))
 		title = strings.TrimSuffix(base, filepath.Ext(base))
 	}
@@ -711,7 +718,7 @@ func cmdDownload(c *Client, rawArgs []string) {
 	defer res.Body.Close()
 	c.observeServerVersion(res.Header)
 	data, _ := io.ReadAll(res.Body)
-	fmt.Fprintf(os.Stderr, "# GET /api/v1/files/%s -> %d\n", scope, res.StatusCode)
+	logStatus("# GET /api/v1/files/%s -> %d", scope, res.StatusCode)
 	if res.StatusCode != 200 {
 		emit(res.StatusCode, decodePayload(data))
 		return
