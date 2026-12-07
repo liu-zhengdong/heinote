@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { startServer } from "../server/index.ts";
+import { ensureCliBinary } from "./helpers/cli-bin.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -103,9 +104,10 @@ async function fixture(t: TestContext) {
 }
 
 async function runCli(baseUrl: string, token: string, args: string[]): Promise<{ json: Json; stderr: string }> {
-  const { stdout, stderr } = await execFileAsync("python3", ["-B", "skills/heinote/heinote", ...args], {
+  const cliBin = ensureCliBinary();
+  const { stdout, stderr } = await execFileAsync(cliBin, args, {
     cwd: process.cwd(),
-    env: { ...process.env, HEINOTE_URL: baseUrl, HEINOTE_TOKEN: token },
+    env: { ...process.env, HEINOTE_URL: baseUrl, HEINOTE_TOKEN: token, HEINOTE_AUTO_UPDATE: "0" },
     encoding: "utf8",
   });
   return { json: stdout.trim() ? JSON.parse(stdout) : null, stderr };

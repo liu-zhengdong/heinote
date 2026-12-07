@@ -771,3 +771,14 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 - **标准 Payload**：包含顶层字段 `event`、`deliveryId`、`occurredAt`、`siteUrl`、`agent`（`tokenId`/`name`/`ownerUserId`）与 `data`（聊天事件含 `trigger`、`scope`、`spaceName`、`page`、`message` 及可直接回查上下文的 `contextHints`；`ping` 事件为 `{ "message": "ok" }`）。
 - **可靠性与安全边界**：异步投递不阻塞聊天发言；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身发言绝不回推给自己；单令牌每分钟最多投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管内网可通过 `WEBHOOK_ALLOW_PRIVATE_NET=true` 或 `WEBHOOK_ALLOWED_HOSTS` 放行。
 
+## 命令行二进制分发与自动更新（ITEM-82）
+
+`heinote` CLI 以零依赖跨平台静态二进制形式分发（`darwin/linux/windows × amd64/arm64`），免安装脚本解释器。所有 `/api/v1/*` 响应均附带 `X-HeiNote-Version` 响应头，CLI 正常交互时自动检测服务端版本并默认在后台静默下载校验后原子替换到最新版本（设置 `HEINOTE_AUTO_UPDATE=0` 可关闭）。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/cli/manifest` | 匿名获取当前服务端匹配的 CLI 版本、支持平台列表，以及指定 `?os=&arch=` 时的 `sha256` 与下载地址 |
+| GET | `/cli/download` | 匿名按 `?os=&arch=` 下载当前版本静态二进制（服务端按需从 GitHub Release 单飞拉取并校验 SHA-256 缓存在 `DATA_DIR/cli-cache/<tag>/`，不膨胀服务端安装包） |
+| GET | `/cli/install.sh` | 匿名获取 macOS / Linux 一键安装脚本（自动识别平台、校验 SHA-256、安装至 `~/.local/bin/heinote` 并写入服务地址） |
+| GET | `/cli/install.ps1` | 匿名获取 Windows PowerShell 一键安装脚本 |
+

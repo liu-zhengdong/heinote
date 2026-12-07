@@ -9,6 +9,7 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { openZipFile } from "../server/import-zip.ts";
 import { startServer } from "../server/index.ts";
+import { ensureCliBinary } from "./helpers/cli-bin.ts";
 import { crc32, ZipStream } from "../src/core/zip.ts";
 
 const runExecFile = promisify(execFile);
@@ -555,10 +556,10 @@ test("AC-07：heinote CLI 目录自动打包、并发上传与断点续传", asy
 
   const fakeHome = join(directory, "cli-home");
   await mkdir(fakeHome, { recursive: true });
-  const env = { ...process.env, HOME: fakeHome, HEINOTE_URL: url(), HEINOTE_TOKEN: token };
+  const cliBin = ensureCliBinary();
+  const env = { ...process.env, HOME: fakeHome, HEINOTE_URL: url(), HEINOTE_TOKEN: token, HEINOTE_AUTO_UPDATE: "0" };
 
-  const { stdout } = await runExecFile("python3", [
-    resolve("skills/heinote/heinote"),
+  const { stdout } = await runExecFile(cliBin, [
     "import", "obsidian", vaultDir,
     "--parent-id", host.body.id,
     "--part-size", "1024",
@@ -587,8 +588,7 @@ test("AC-07：heinote CLI 目录自动打包、并发上传与断点续传", asy
   assert.equal(partial.status, 201);
   assert.equal((await b.request(`/api/v1/imports/${partial.body.id}/parts/0`, { method: "PUT", token, raw: zipBuf.subarray(0, 1024) })).status, 200);
 
-  const resumed = await runExecFile("python3", [
-    resolve("skills/heinote/heinote"),
+  const resumed = await runExecFile(cliBin, [
     "import", "obsidian", zipPath,
     "--parent-id", host.body.id,
     "--part-size", "1024",

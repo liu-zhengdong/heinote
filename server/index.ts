@@ -47,6 +47,7 @@ import {
 } from "./webhooks.ts";
 import { attachShareJoinRequests, pendingJoinRequestsForOwner, viewerStateForPublicShare } from "./share-join-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
+import { attachCliDistribution, type CliDistributionOptions } from "./cli-distribution.ts";
 import { attachPublicApp } from "./public-app.ts";
 import { attachMcpOAuth, type CimdFetcher } from "./mcp-oauth.ts";
 import { attachMcp } from "./mcp.ts";
@@ -104,7 +105,7 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">> } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
   const publicUrl = githubConfig?.publicUrl ?? process.env.PUBLIC_URL;
   const startedAt = new Date();
@@ -139,6 +140,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   store.purge.setPaused(importActive);
   store.purge.start();
   store.maintenance.setPaused(() => importActive() || store.purge.pendingCount() > 0);
+  store.maintenance.setCurrentAppVersion(appVersion);
   store.maintenance.start();
   const updateConfig: UpdateConfig = {
     repository: packageMeta.repository, version: appVersion || "0.0.0",
@@ -217,10 +219,19 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   // agent that lands on the API can still discover the skill and contract.
   app.use("/api/v1", (_req, res, next) => {
     res.set("Link", '</llms.txt>; rel="describedby"');
+    if (appVersion) res.set("X-HeiNote-Version", appVersion);
     next();
   });
-  // Public, anonymous agent self-onboarding docs (guide, skill, contract).
+  // Public, anonymous agent self-onboarding docs (guide, skill, contract)
+  // and server-cached cross-platform Go CLI distribution (ITEM-82).
   attachAgentOnboarding(app);
+  attachCliDistribution(app, {
+    dataDir,
+    appVersion,
+    repository: packageMeta.repository,
+    publicUrl,
+    ...options.cliDistribution,
+  });
 
   const cookie = (req: Request) => /(?:^|;\s*)notes_session=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   const sessionUser = (req: Request): User | undefined => {

@@ -1,5 +1,17 @@
 # 修订记录
 
+## 2026-12-07 · 升级为跨平台单文件 Go 二进制并支持默认自动静默更新（ITEM-82）
+
+- 原因：旧 Python 脚本依赖本机解释器、Windows 需额外 `.cmd` 包装、`/api/v1/skill.md`
+  内嵌 2000 行脚本体积过大，且服务端升级后本地 CLI 缺乏自动同步机制。
+- 修改：
+  - 将 `heinote` CLI 用纯 Go 标准库重写至 `cli/`，移除 `skills/heinote/heinote` 与
+    `heinote.cmd`，发布流水线交叉编译 6 平台静态二进制；
+  - 服务端新增 `/api/v1/cli/manifest`、`download`、`install.sh`、`install.ps1`
+    按需单飞缓存代理分发，并在 `/api/v1/*` 附带 `X-HeiNote-Version` 响应头；
+  - 新增 `version` 与 `self-update`，默认开启后台自动静默更新（`HEINOTE_AUTO_UPDATE=0`
+    可关闭）；`/api/v1/skill.md` 瘦身为纯接入文档 + 一行安装命令。
+
 ## 2026-12-01 · Obsidian 批量迁移注意事项
 
 - 原因：教训库 173/174。逐页 POST 手工重建 wikilink 是弯路；全路径链接导入后
