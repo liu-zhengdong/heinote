@@ -77,6 +77,9 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 
 ### 通用规则
 
+- **全局选项**：`--compact`（或 `HEINOTE_COMPACT=1`）输出单行紧凑 JSON 省 token；`--quiet` / `-q` 静默 stderr 的 HTTP 状态日志；子命令前可用 `--url <URL>`、`--token <TOKEN>`、`--timeout <秒>` 临时覆盖环境。
+- **自省与一键诊断**：`heinote help --json`（或 `heinote help <cmd> --json`）返回全部命令与参数的机器可读 JSON Schema；`heinote <cmd> --help` 展示完整选项说明；`heinote doctor` 一键检查版本、连通性、鉴权、空间数与 Webhook 状态。
+- **自动重试**：只读 `GET` 与带确定性 `requestId` 的写命令遇到 502/503/504 或瞬时断连时自动短退避重试最多 2 次。
 - 写命令自动 GET 目标，注入当前 `generation`、`baseRevision`、`databaseRevision`。
 - `requestId` 默认为业务参数（不含服务端修订）的确定性摘要。同一命令重跑
   命中服务端幂等缓存：摘要相同时返回原结果；修订已前进时服务端返回 409
@@ -112,8 +115,8 @@ heinote memo-tag-pin <tag...> | --clear       # 设置闪念置顶标签列表�
 heinote memo-tag-rename <from> <to>           # 全量重命名闪念标签
 heinote memo-tag-delete <tag>                 # 删除指定闪念标签及子级标签
 heinote todos [--status active|completed|all|trashed] [--date YYYY-MM-DD] [--from D] [--to D] [--page-id P] [--q Q] [--tz-offset MIN] [--limit N]
-heinote todo-add [<title> | --title T] [--note N] [--link P...] [--pin] [--done] [--completed-at ISO]
-heinote todo-edit <id> [--title T] [--note N] [--link P... | --clear-links] [--pin | --unpin] [--done | --undone] [--completed-at ISO] [--order NUM]
+heinote todo-add [<title> | --title T] [--note N] [--attach FILE...] [--link P...] [--pin] [--done] [--completed-at ISO]
+heinote todo-edit <id> [--title T] [--note N] [--attach FILE...] [--link P... | --clear-links] [--pin | --unpin] [--done | --undone] [--completed-at ISO] [--order NUM]
 heinote todo-delete <id> [--permanent]        # 将待办移入回收站（--permanent 彻底删除）
 heinote todo-restore <id>                     # 从回收站恢复待办
 heinote chat-unread                           # 获取所有页面聊天室的未读汇总
@@ -130,6 +133,8 @@ heinote webhook-delete                        # 清空当前令牌 Webhook 配�
 heinote webhook-test                          # 同步发送一次 ping 测试通知
 heinote webhook-deliveries [--limit N]        # 查看最近 Webhook 投递日志
 heinote version [--local]                     # 查看本地与服务端版本状态
+heinote doctor                                # 一键诊断版本、连通性、鉴权、Webhook 与更新状态
+heinote help [cmd] [--json]                   # 分组帮助或输出机器可读的命令/参数 JSON Schema
 heinote self-update [--check] [--force] [--skill-out F] # 检查并从服务端更新二进制与技能文档
 heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
@@ -225,7 +230,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 修改/升级闪念 | `heinote memo-edit <id> --pin` / `heinote memo-promote <id>` |
 | 管理闪念标签 | `heinote memo-tag-pin <tag>` / `memo-tag-rename` / `memo-tag-delete` |
 | 列出或按完成日期查待办 | `heinote todos [--status active|completed|all] [--date YYYY-MM-DD]` |
-| 新建极简待办并关联多篇页 | `heinote todo-add "联调待办接口" --link <page1> --link <page2>` |
+| 新建极简待办并关联多篇页/附件 | `heinote todo-add "联调待办接口" --link <page1> --attach ./spec.png` |
 | 勾选完成、补录时间或改待办 | `heinote todo-edit <id> --done` / `--completed-at <ISO>` / `--pin` |
 | 删除或恢复待办 | `heinote todo-delete <id>` / `todo-restore <id>` |
 | 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |

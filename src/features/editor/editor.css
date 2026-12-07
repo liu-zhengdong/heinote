@@ -230,6 +230,26 @@
    lie), and is out of flow, so the caret stands where the first letter
    will. In a page's head a long name wraps, as Notion's does; in a row it
    stays on its line. */
+/* Strip full-page chrome inside compact standalone editors (Memos, Todos). */
+.memo-doc--compact .blocks {
+  padding: 0;
+  margin: 0;
+}
+
+.memo-doc--compact .block {
+  margin: 2px 0;
+}
+
+.memo-doc--compact .block__gutter,
+.memo-doc--compact .block__add,
+.memo-doc--compact .block__handle {
+  display: none;
+}
+
+.memo-doc--compact .block.block--image img {
+  max-height: 220px;
+}
+
 .title-field {
   position: relative;
   display: block;

@@ -641,11 +641,12 @@ func init() {
 	})
 	register("todo-add", commandSpec{
 		group: "待办",
-		usage: "heinote todo-add [title] [--title T] [--note N] [--link PAGE_ID] [--pin] [--done|--undone] [--completed-at ISO] [--order NUM]",
+		usage: "heinote todo-add [title] [--title T] [--note N] [--attach FILE] [--link PAGE_ID] [--pin] [--done|--undone] [--completed-at ISO] [--order NUM]",
 		help:  "创建个人空间极简待办",
 		flags: []flagSpec{
-			{name: "title", valueName: "TITLE", help: "待办标题（与位置参数二选一）"},
-			{name: "note", valueName: "TEXT|-", help: "备注文本或 - 读 stdin"},
+			{name: "title", valueName: "TITLE", help: "待办标题（与位置参数二选一；传 --attach 或 --note 时可省略）"},
+			{name: "note", valueName: "TEXT|-", help: "备注（支持 Markdown）或 - 读 stdin"},
+			{name: "attach", valueName: "FILE", multi: true, help: "上传并附带本地图片或任意文件（可重复）"},
 			{name: "link", valueName: "PAGE_ID", multi: true, help: "关联已有页面 ID"},
 			{name: "pin", isBool: true, help: "创建时置顶"},
 			{name: "done", isBool: true, help: "创建时标记已完成"},
@@ -658,11 +659,12 @@ func init() {
 	})
 	register("todo-edit", commandSpec{
 		group: "待办",
-		usage: "heinote todo-edit <id> [--title T] [--note N] [--link P | --clear-links] [--pin|--unpin] [--done|--undone] [--completed-at ISO|null] [--order NUM]",
-		help:  "修改极简待办内容、备注、关联页或完成状态",
+		usage: "heinote todo-edit <id> [--title T] [--note N] [--attach FILE] [--link P | --clear-links] [--pin|--unpin] [--done|--undone] [--completed-at ISO|null] [--order NUM]",
+		help:  "修改极简待办内容、备注、附件、关联页或完成状态",
 		flags: []flagSpec{
 			{name: "title", valueName: "TITLE", help: "新标题"},
-			{name: "note", valueName: "TEXT|-", help: "新备注或 - 读 stdin"},
+			{name: "note", valueName: "TEXT|-", help: "新备注（支持 Markdown）或 - 读 stdin"},
+			{name: "attach", valueName: "FILE", multi: true, help: "上传并更新附件列表（可重复）"},
 			{name: "link", valueName: "PAGE_ID", multi: true, help: "覆盖关联页面 ID 列表"},
 			{name: "clear-links", isBool: true, help: "清空所有关联页面"},
 			{name: "pin", isBool: true, help: "置顶"},

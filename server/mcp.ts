@@ -9,6 +9,7 @@ import { createDocumentPage, exportPageMarkdown, patchDocumentPage } from "./age
 import { searchPages } from "./agent-search.ts";
 import { importCommitting } from "./import.ts";
 import { createPersonalMemo, getPersonalMemoTags, listPersonalMemos, readPersonalMemo, updatePersonalMemo } from "./memos.ts";
+import { storedFileSchema } from "./agent-files.ts";
 import { createPersonalTodo, listPersonalTodos, readPersonalTodo, updatePersonalTodo } from "./todos.ts";
 import {
   deleteWorkspaceMessage,
@@ -176,6 +177,7 @@ const saveTodoArgsSchema = z.object({
   todoId: z.string().min(1).max(256).optional(),
   title: z.string().max(500).optional(),
   note: z.string().max(50000).optional(),
+  attachments: z.array(storedFileSchema).max(30).optional(),
   pinned: z.boolean().optional(),
   order: z.number().finite().optional(),
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
@@ -712,15 +714,20 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "save_todo",
-    description: "新建个人空间极简待办（不传 todoId 时必传 title），或更新已有待办（传 todoId）的标题、备注、关联页面、置顶、排序与完成状态/补录时间。",
+    description: "新建个人空间极简待办（不传 todoId 时需提供 title、note 或 attachments），或更新已有待办（传 todoId）的标题、富文本/Markdown 备注、附件、关联页面、置顶、排序与完成状态/补录时间。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
         todoId: { type: "string", description: "可选：传入则更新已有待办" },
-        title: { type: "string", description: "待办标题（新建时必填）" },
-        note: { type: "string", description: "可选备注文本" },
+        title: { type: "string", description: "待办标题（支持 URL 自动成链；新建时若提供 attachments 或 note 可省略）" },
+        note: { type: "string", description: "可选备注（支持 Markdown 链接、格式、清单与已上传附件引用）" },
+        attachments: {
+          type: "array",
+          items: { type: "object" },
+          description: "可选：已通过 /api/v1/files/personal 上传的图片或文件附件对象列表",
+        },
         pinned: { type: "boolean", description: "可选：是否置顶" },
         order: { type: "number", description: "可选：排序数值" },
         linkedPageIds: {
@@ -741,12 +748,13 @@ const TOOLS: ToolDefinition[] = [
         const { todoId, ...patch } = input;
         return updatePersonalTodo(store, who, todoId, patch);
       }
-      if (!input.title || !input.title.trim()) {
-        fail(400, "新建待办必须提供 title。", "bad_request");
+      if ((!input.title || !input.title.trim()) && (!input.note || !input.note.trim()) && !input.attachments?.length) {
+        fail(400, "新建待办必须提供 title、note 或 attachments。", "bad_request");
       }
       return createPersonalTodo(store, who, {
-        title: input.title,
+        ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
+        ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
         ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
         ...(input.order !== undefined ? { order: input.order } : {}),
         ...(input.linkedPageIds !== undefined ? { linkedPageIds: input.linkedPageIds } : {}),

@@ -286,6 +286,7 @@ func cmdTodoAdd(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "title"},
 		{name: "note"},
+		{name: "attach", multi: true},
 		{name: "link", multi: true},
 		{name: "pin", isBool: true},
 		{name: "done", isBool: true},
@@ -302,15 +303,21 @@ func cmdTodoAdd(c *Client, rawArgs []string) {
 	} else if len(a.pos) > 0 {
 		title = a.pos[0]
 	}
-	if strings.TrimSpace(title) == "" {
-		die("请提供待办标题（位置参数或 --title）。", 2)
+	if strings.TrimSpace(title) == "" && !a.has("note") && len(a.list("attach")) == 0 {
+		die("请提供待办标题（位置参数或 --title）、--note 或 --attach。", 2)
 	}
 	if a.flag("done") && a.flag("undone") {
 		die("--done 与 --undone 不能同时指定。", 2)
 	}
-	body := map[string]any{"title": title}
+	body := map[string]any{}
+	if strings.TrimSpace(title) != "" {
+		body["title"] = title
+	}
 	if a.has("note") {
 		body["note"] = readValue(a.str("note"))
+	}
+	if len(a.list("attach")) > 0 {
+		body["attachments"] = uploadMemoAttachments(c, a.list("attach"))
 	}
 	if len(a.list("link")) > 0 {
 		body["linkedPageIds"] = a.list("link")
@@ -337,6 +344,7 @@ func cmdTodoEdit(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "title"},
 		{name: "note"},
+		{name: "attach", multi: true},
 		{name: "link", multi: true},
 		{name: "clear-links", isBool: true},
 		{name: "pin", isBool: true},
@@ -365,6 +373,9 @@ func cmdTodoEdit(c *Client, rawArgs []string) {
 	}
 	if a.has("note") {
 		body["note"] = readValue(a.str("note"))
+	}
+	if len(a.list("attach")) > 0 {
+		body["attachments"] = uploadMemoAttachments(c, a.list("attach"))
 	}
 	if a.flag("clear-links") {
 		body["linkedPageIds"] = []string{}

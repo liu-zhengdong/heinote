@@ -11,6 +11,7 @@ import {
   localDateKey,
   localTimeHHMM,
   normalizeLinkedPageIds,
+  stripInlineMentionFromContent,
   stripInlineMentionToken,
 } from "./todos";
 
@@ -106,5 +107,46 @@ describe("core/todos", () => {
     expect(stripInlineMentionToken("整理 @方案 和文档", 3, 6)).toEqual({ value: "整理 和文档", caret: 3 });
     expect(stripInlineMentionToken("@方案 顺手测下", 0, 3)).toEqual({ value: "顺手测下", caret: 0 });
     expect(stripInlineMentionToken("整理@会议", 2, 5)).toEqual({ value: "整理", caret: 2 });
+  });
+
+  it("strips @ mention from rich titleContent while preserving existing links", () => {
+    const rich = [
+      { text: "查看 " },
+      { text: "接口文档", marks: { link: "https://example.com/api" } },
+      { text: " @方案 确认" },
+    ];
+    // "查看 接口文档 @方案 确认" -> "@方案" is at [8, 11)
+    const res = stripInlineMentionFromContent(rich, 8, 11);
+    expect(res.caret).toBe(8);
+    expect(res.content).toEqual([
+      { text: "查看 " },
+      { text: "接口文档", marks: { link: "https://example.com/api" } },
+      { text: " 确认" },
+    ]);
+  });
+
+  it("preserves rich title links and noteMarkdown in daily Markdown summary", () => {
+    const md = formatTodosDayMarkdown(
+      "2026-12-02",
+      [
+        {
+          title: "查看 官网 和 https://example.com",
+          titleContent: [
+            { text: "查看 " },
+            { text: "官网", marks: { link: "https://hei.example.com" } },
+            { text: " 和 " },
+            { text: "https://example.com", marks: { link: "https://example.com" } },
+          ],
+          createdAt: "2026-12-02T01:05:00.000Z",
+          completedAt: "2026-12-02T01:32:00.000Z",
+          note: "fallback plain",
+          noteMarkdown: "- [x] 核对 [规格书](/api/v1/files/personal?path=files%2Fa%2Fspec.pdf)",
+        },
+      ],
+      REF_NOW,
+      TZ_UTC8,
+    );
+    expect(md).toContain("- [x] 查看 [官网](https://hei.example.com) 和 <https://example.com>（09:05 → 09:32）");
+    expect(md).toContain("  > - [x] 核对 [规格书](/api/v1/files/personal?path=files%2Fa%2Fspec.pdf)");
   });
 });

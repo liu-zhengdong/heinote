@@ -7,8 +7,11 @@ import {
   Clock,
   Copy,
   FilePlus2,
+  FileText,
   GripVertical,
+  Image as ImageIcon,
   ListTodo,
+  Paperclip,
   Pencil,
   Pin,
   Plus,
@@ -23,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
@@ -31,11 +35,16 @@ import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { BottomSheet } from "../../components/BottomSheet";
-import { pageName } from "../../core/block-tree";
-import { copyText } from "../../core/clipboard";
+import { Modal } from "../../components/Modal";
+import { BLOCK_ORDER_STEP, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
+import { clipboardFiles, copyText, isFilePaste } from "../../core/clipboard";
+import { isImageType } from "../../core/files";
+import { createId } from "../../core/ids";
+import { inlineFromText, inlinePlainText, MENTION_CHAR } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
 import { inTrash } from "../../core/page-tree";
 import { navigationSpaceOf } from "../../core/space-navigation";
+import { titleRuns } from "../../core/title";
 import {
   buildLocalIso,
   extractInlineMentionTrigger,
@@ -48,20 +57,28 @@ import {
   localDateKey,
   localTimeHHMM,
   normalizeLinkedPageIds,
-  stripInlineMentionToken,
+  stripInlineMentionFromContent,
   type InlineMentionTrigger,
 } from "../../core/todos";
-import type { NotePage, SpaceSummary } from "../../core/types";
+import type { Block, BlockTree, InlineContent, LoadedNotePage, NotePage, SpaceSummary, StoredFile } from "../../core/types";
 import { useAnchoredPosition, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useDismiss } from "../../hooks/useDismiss";
 import { useFold } from "../../hooks/useFold";
+import { DocumentEditor } from "../editor/DocumentEditor";
+import { refuseFiles } from "../editor/file-store";
 import { foldSearchText } from "../editor/landing";
+import { pageFromLink } from "../editor/mentions";
+import { followHref } from "../editor/RichField";
+import { caretOffset, focusRange, selectionOffsets } from "../editor/selection";
+import { linkedWordsAt, NameWords, TitleField } from "../editor/TitleField";
 import {
   createTodo,
   listTodos,
   restoreTodo,
+  todoFileUrl,
   trashTodo,
   updateTodo,
+  uploadTodoFile,
   type TodoCounts,
   type TodoDaySummary,
   type TodoDto,
@@ -82,6 +99,88 @@ type InlineMentionEntry =
   | { kind: "create"; title: string };
 
 const INLINE_MENTION_LIMIT = 8;
+
+function hasTodoTreeContent(tree: BlockTree): boolean {
+  return Object.values(tree.by_id).some((block) => (
+    block.kind === "divider"
+    || (block.kind === "file" && Boolean(block.file))
+    || (block.kind === "embed" && Boolean(block.embed))
+    || block.kind === "table"
+    || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
+  ));
+}
+
+function ensureEditableTree(tree: BlockTree | undefined): BlockTree {
+  if (tree && Object.keys(tree.by_id).length > 0) return structuredClone(tree);
+  const id = createId("block");
+  return { by_id: { [id]: createBlock(id) } };
+}
+
+function makeTodoStandalonePage(id: string, tree: BlockTree): LoadedNotePage {
+  const now = new Date().toISOString();
+  return {
+    id,
+    kind: "document",
+    icon: "",
+    title: "",
+    title_content: [],
+    parent_id: null,
+    created_at: now,
+    updated_at: now,
+    created_by: "",
+    updated_by: "",
+    block_tree: tree,
+  };
+}
+
+function treeSignature(tree: BlockTree): string {
+  return JSON.stringify(orderedBlocks(tree));
+}
+
+function todoTitleRuns(todo: Pick<TodoDto, "title" | "titleContent">): InlineContent {
+  if (todo.titleContent?.length) return titleRuns(todo.titleContent);
+  return todo.title ? titleRuns(inlineFromText(todo.title)) : [];
+}
+
+function titleContentSignature(content: InlineContent): string {
+  return JSON.stringify(titleRuns(content));
+}
+
+function appendFilesToTodoTree(tree: BlockTree, files: readonly StoredFile[]): BlockTree {
+  if (!files.length) return tree;
+  const byId: Record<string, Block> = { ...tree.by_id };
+  const roots = orderedBlocks(tree, null);
+  // If the tree has only one blank text block, reuse its slot for the first attachment.
+  let order = (roots.at(-1)?.order ?? 0) + BLOCK_ORDER_STEP;
+  let reusableBlank = roots.length === 1
+    && roots[0].kind === "text"
+    && roots[0].content.length === 0
+    ? roots[0]
+    : null;
+  for (const file of files) {
+    const isImg = isImageType(file.type);
+    if (reusableBlank) {
+      const id = reusableBlank.id;
+      byId[id] = isImg
+        ? { ...reusableBlank, kind: "text", content: [{ text: MENTION_CHAR, mention: { kind: "image", file } }] }
+        : { ...reusableBlank, kind: "file", file, content: [] };
+      reusableBlank = null;
+      continue;
+    }
+    const id = createId("block");
+    byId[id] = isImg
+      ? createBlock(id, "text", { order, content: [{ text: MENTION_CHAR, mention: { kind: "image", file } }] })
+      : createBlock(id, "file", { order, file, content: [] });
+    order += BLOCK_ORDER_STEP;
+  }
+  return { by_id: byId };
+}
+
+function hasDataTransferFiles(data: DataTransfer | null | undefined): boolean {
+  if (!data) return false;
+  if (data.files && data.files.length > 0) return true;
+  return Array.from(data.types ?? []).includes("Files");
+}
 
 function rankPageMatch(title: string, needle: string): number {
   if (!needle) return 0;
@@ -595,6 +694,7 @@ function TimeBackfillPopover({
 
 interface TodoRowProps {
   todo: TodoDto;
+  pages: Readonly<Record<string, NotePage>>;
   mobile: boolean;
   expanded: boolean;
   editingTitle: boolean;
@@ -602,14 +702,17 @@ interface TodoRowProps {
   canDrag: boolean;
   linkPickerActive: boolean;
   onToggleExpand(todoId: string): void;
+  onExpandRow(todoId: string): void;
   onStartEditTitle(todoId: string | null): void;
-  onSaveTitle(todo: TodoDto, nextTitle: string): Promise<void>;
-  onSaveNote(todo: TodoDto, nextNote: string): Promise<void>;
+  onSaveTitle(todo: TodoDto, nextTitleContent: InlineContent): Promise<void>;
+  onSaveDetail(todo: TodoDto, nextTree: BlockTree): Promise<void>;
+  onAttachFilesToTodo(todo: TodoDto, files: File[], baseTree?: BlockTree): Promise<void>;
   onToggleComplete(todo: TodoDto): Promise<void>;
   onTogglePin(todo: TodoDto): Promise<void>;
   onTrash(todo: TodoDto): Promise<void>;
   onUnlinkPage(todo: TodoDto, pageId: string): Promise<void>;
   onOpenPage(ref: TodoLinkedPageDto): void;
+  onOpenPageId(pageId: string): void;
   onOpenLinkPicker(todoId: string, anchor: AnchorRect): void;
   onOpenTimePopover(todo: TodoDto, anchor: AnchorRect): void;
   onCreateLinkedPage(todo: TodoDto): Promise<void>;
@@ -623,6 +726,7 @@ interface TodoRowProps {
 
 function TodoRow({
   todo,
+  pages,
   mobile,
   expanded,
   editingTitle,
@@ -630,14 +734,17 @@ function TodoRow({
   canDrag,
   linkPickerActive,
   onToggleExpand,
+  onExpandRow,
   onStartEditTitle,
   onSaveTitle,
-  onSaveNote,
+  onSaveDetail,
+  onAttachFilesToTodo,
   onToggleComplete,
   onTogglePin,
   onTrash,
   onUnlinkPage,
   onOpenPage,
+  onOpenPageId,
   onOpenLinkPicker,
   onOpenTimePopover,
   onCreateLinkedPage,
@@ -648,9 +755,23 @@ function TodoRow({
   onLinkPageFromInline,
   onCreateAndLinkFromInline,
 }: TodoRowProps) {
-  const [titleDraft, setTitleDraft] = useState(todo.title);
-  const [noteDraft, setNoteDraft] = useState(todo.note);
+  const [titleDraft, setTitleDraft] = useState<InlineContent>(() => todoTitleRuns(todo));
+  const titleDraftRef = useRef(titleDraft);
+  titleDraftRef.current = titleDraft;
+  const [detailEpoch, setDetailEpoch] = useState(1);
+  const [detailTree, setDetailTree] = useState<BlockTree>(() => ensureEditableTree(todo.blockTree));
+  const detailTreeRef = useRef(detailTree);
+  detailTreeRef.current = detailTree;
+  const detailBaseSigRef = useRef<string>(treeSignature(ensureEditableTree(todo.blockTree)));
+  const [detailUploading, setDetailUploading] = useState(false);
+  const detailUploadingRef = useRef(false);
+  const [uploadingExternal, setUploadingExternal] = useState(false);
+  const pendingSaveAfterUploadRef = useRef(false);
+  const detailSaveTimerRef = useRef<number | null>(null);
+  const wasExpandedRef = useRef(expanded);
+
   const [dragOverPos, setDragOverPos] = useState<"before" | "after" | null>(null);
+  const [fileDropActive, setFileDropActive] = useState(false);
   const [rowMention, setRowMention] = useState<InlineMentionTrigger | null>(null);
   const [rowMentionDismissedAt, setRowMentionDismissedAt] = useState<number | null>(null);
   const [rowMentionIndex, setRowMentionIndex] = useState(0);
@@ -658,44 +779,128 @@ function TodoRow({
   const prevRowQueryRef = useRef<string | null>(null);
   const pendingRowCaretRef = useRef<number | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
-  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const titleFieldRef = useRef<HTMLElement | null>(null);
+  const drawerFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const serverTitleRuns = useMemo(() => todoTitleRuns(todo), [todo.title, todo.titleContent]);
+  const serverTitleSig = useMemo(() => titleContentSignature(serverTitleRuns), [serverTitleRuns]);
 
   useLayoutEffect(() => {
     const pos = pendingRowCaretRef.current;
     if (pos === null || !editingTitle) return;
     pendingRowCaretRef.current = null;
-    const el = titleInputRef.current;
+    const el = titleFieldRef.current;
     if (el) {
-      el.focus();
-      el.setSelectionRange(pos, pos);
+      focusRange(el, pos, pos);
     }
   }, [editingTitle, titleDraft]);
 
   useEffect(() => {
-    setTitleDraft(todo.title);
-  }, [todo.title]);
+    if (!editingTitle) setTitleDraft(serverTitleRuns);
+  }, [editingTitle, serverTitleRuns, serverTitleSig]);
+
+  // Sync detail tree from server when opening drawer or when server updates externally while clean.
+  const serverTreeSig = useMemo(() => treeSignature(ensureEditableTree(todo.blockTree)), [todo.blockTree]);
+  useEffect(() => {
+    const isDirty = treeSignature(detailTreeRef.current) !== detailBaseSigRef.current;
+    if (!expanded || (!isDirty && !detailUploadingRef.current && serverTreeSig !== detailBaseSigRef.current)) {
+      const fresh = ensureEditableTree(todo.blockTree);
+      detailTreeRef.current = fresh;
+      detailBaseSigRef.current = treeSignature(fresh);
+      setDetailTree(fresh);
+      if (expanded) setDetailEpoch((e) => e + 1);
+    }
+  }, [expanded, serverTreeSig, todo.blockTree]);
 
   useEffect(() => {
-    setNoteDraft(todo.note);
-  }, [todo.note]);
-
-  useEffect(() => {
-    if (editingTitle) {
-      requestAnimationFrame(() => titleInputRef.current?.focus());
-    } else {
+    if (!editingTitle) {
       setRowMention(null);
       setRowMentionDismissedAt(null);
       prevRowQueryRef.current = null;
     }
   }, [editingTitle]);
 
+  const clearDetailTimer = useCallback(() => {
+    if (detailSaveTimerRef.current !== null) {
+      window.clearTimeout(detailSaveTimerRef.current);
+      detailSaveTimerRef.current = null;
+    }
+  }, []);
+
+  const commitDetail = useCallback(async () => {
+    clearDetailTimer();
+    const latest = detailTreeRef.current;
+    const nextSig = treeSignature(latest);
+    if (nextSig === detailBaseSigRef.current) {
+      pendingSaveAfterUploadRef.current = false;
+      return;
+    }
+    if (detailUploadingRef.current) {
+      pendingSaveAfterUploadRef.current = true;
+      return;
+    }
+    pendingSaveAfterUploadRef.current = false;
+    detailBaseSigRef.current = nextSig;
+    const payload: BlockTree = hasTodoTreeContent(latest) ? latest : { by_id: {} };
+    await onSaveDetail(todo, payload);
+  }, [clearDetailTimer, onSaveDetail, todo]);
+
+  const commitDetailRef = useRef(commitDetail);
+  commitDetailRef.current = commitDetail;
+
+  useEffect(() => {
+    if (wasExpandedRef.current && !expanded) {
+      void commitDetailRef.current();
+    }
+    wasExpandedRef.current = expanded;
+  }, [expanded]);
+
+  useEffect(() => () => {
+    clearDetailTimer();
+    if (wasExpandedRef.current) {
+      void commitDetailRef.current();
+    }
+  }, [clearDetailTimer]);
+
+  const handleDetailTreeChange = useCallback((nextTree: BlockTree) => {
+    detailTreeRef.current = nextTree;
+    setDetailTree(nextTree);
+    clearDetailTimer();
+    if (detailUploadingRef.current) {
+      pendingSaveAfterUploadRef.current = true;
+      return;
+    }
+    detailSaveTimerRef.current = window.setTimeout(() => {
+      detailSaveTimerRef.current = null;
+      void commitDetailRef.current();
+    }, 900);
+  }, [clearDetailTimer]);
+
+  const handleDetailUploadingChange = useCallback((uploading: boolean) => {
+    const wasUploading = detailUploadingRef.current;
+    detailUploadingRef.current = uploading;
+    setDetailUploading(uploading);
+    if (wasUploading && !uploading) {
+      if (pendingSaveAfterUploadRef.current || treeSignature(detailTreeRef.current) !== detailBaseSigRef.current) {
+        pendingSaveAfterUploadRef.current = false;
+        void commitDetailRef.current();
+      }
+    }
+  }, []);
+
+  const detailPage = useMemo(
+    () => makeTodoStandalonePage(`todo-detail-${todo.id}-${detailEpoch}`, detailTree),
+    [detailEpoch, detailTree, todo.id],
+  );
+
   const rowMentionItems = useMemo(
     () => (editingTitle && rowMention ? buildInlineMentionItems(pageOptions, rowMention.query) : []),
     [editingTitle, pageOptions, rowMention],
   );
 
-  const syncRowMention = (nextValue: string, caretPos: number | null) => {
-    const trigger = extractInlineMentionTrigger(nextValue, caretPos ?? nextValue.length);
+  const syncRowMention = (nextContent: InlineContent, caretPos: number | null) => {
+    const plain = inlinePlainText(nextContent);
+    const trigger = extractInlineMentionTrigger(plain, caretPos ?? plain.length);
     if (!trigger) {
       setRowMention(null);
       setRowMentionDismissedAt(null);
@@ -703,7 +908,7 @@ function TodoRow({
       return;
     }
     if (rowMentionDismissedAt === trigger.start) return;
-    if (titleInputRef.current) setRowMentionAnchor(rectOf(titleInputRef.current));
+    if (titleFieldRef.current) setRowMentionAnchor(rectOf(titleFieldRef.current));
     if (prevRowQueryRef.current !== trigger.query) {
       setRowMentionIndex(0);
       prevRowQueryRef.current = trigger.query;
@@ -713,9 +918,10 @@ function TodoRow({
 
   const selectRowMentionEntry = async (entry: InlineMentionEntry) => {
     if (!rowMention) return;
-    const stripped = stripInlineMentionToken(titleDraft, rowMention.start, rowMention.end);
+    const stripped = stripInlineMentionFromContent(titleDraftRef.current, rowMention.start, rowMention.end);
     pendingRowCaretRef.current = stripped.caret;
-    setTitleDraft(stripped.value);
+    titleDraftRef.current = stripped.content;
+    setTitleDraft(stripped.content);
     setRowMention(null);
     setRowMentionDismissedAt(null);
     prevRowQueryRef.current = null;
@@ -743,22 +949,60 @@ function TodoRow({
   const commitTitle = () => {
     setRowMention(null);
     setRowMentionDismissedAt(null);
-    const trimmed = titleDraft.trim();
+    const latest = titleRuns(titleDraftRef.current);
+    const plain = inlinePlainText(latest).trim();
     onStartEditTitle(null);
-    if (!trimmed || trimmed === todo.title) {
-      setTitleDraft(todo.title);
+    if (!plain || titleContentSignature(latest) === serverTitleSig) {
+      setTitleDraft(serverTitleRuns);
       return;
     }
-    void onSaveTitle(todo, trimmed);
+    void onSaveTitle(todo, latest);
   };
 
-  const commitNote = () => {
-    const cleaned = noteDraft.trimEnd();
-    if (cleaned === todo.note) return;
-    void onSaveNote(todo, cleaned);
+  const handleRowTitlePasteFirst = (event: ReactClipboardEvent<HTMLElement>): boolean => {
+    const pastedFiles = clipboardFiles(event.clipboardData);
+    const plain = event.clipboardData.getData("text/plain");
+    const html = event.clipboardData.getData("text/html");
+    if (pastedFiles.length && isFilePaste(pastedFiles, plain, html)) {
+      event.preventDefault();
+      commitTitle();
+      onExpandRow(todo.id);
+      void onAttachFilesToTodo(todo, pastedFiles);
+      return true;
+    }
+    const sel = titleFieldRef.current ? selectionOffsets(titleFieldRef.current) : null;
+    const linked = pageFromLink(plain, pages, window.location);
+    if (linked && (!sel || sel.start === sel.end)) {
+      event.preventDefault();
+      void onLinkPageFromInline(todo, linked);
+      return true;
+    }
+    return false;
+  };
+
+  const handleAttachInDrawer = async (files: File[]) => {
+    if (!files.length || uploadingExternal) return;
+    setUploadingExternal(true);
+    try {
+      await commitDetail();
+      const baseTree = hasTodoTreeContent(detailTreeRef.current) ? detailTreeRef.current : todo.blockTree;
+      await onAttachFilesToTodo(todo, files, baseTree);
+    } finally {
+      setUploadingExternal(false);
+    }
   };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (hasDataTransferFiles(event.dataTransfer)) {
+      if (expanded && (event.target as Element | null)?.closest?.(".todo-row__editor")) {
+        setFileDropActive(false);
+        return;
+      }
+      event.preventDefault();
+      setFileDropActive(true);
+      setDragOverPos(null);
+      return;
+    }
     if (!canDrag) return;
     event.preventDefault();
     const rect = event.currentTarget.getBoundingClientRect();
@@ -766,7 +1010,27 @@ function TodoRow({
     setDragOverPos(pos);
   };
 
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragOverPos(null);
+      setFileDropActive(false);
+    }
+  };
+
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (hasDataTransferFiles(event.dataTransfer)) {
+      setFileDropActive(false);
+      if (expanded && (event.target as Element | null)?.closest?.(".todo-row__editor")) {
+        return;
+      }
+      event.preventDefault();
+      const files = Array.from(event.dataTransfer.files ?? []);
+      if (files.length) {
+        onExpandRow(todo.id);
+        void handleAttachInDrawer(files);
+      }
+      return;
+    }
     if (!canDrag) return;
     event.preventDefault();
     const pos = dragOverPos ?? "after";
@@ -774,14 +1038,30 @@ function TodoRow({
     onDropOnRow(todo.id, pos);
   };
 
+  const imageCount = useMemo(
+    () => todo.attachments.filter((file) => isImageType(file.type)).length,
+    [todo.attachments],
+  );
+  const fileCount = todo.attachments.length - imageCount;
+  const hasDetailText = Boolean(todo.note.trim());
+  const hasNonAttachmentNote = useMemo(() => {
+    if (!hasDetailText) return false;
+    if (!todo.attachments.length) return true;
+    return Object.values(todo.blockTree.by_id).some((block) => {
+      if (block.kind === "file") return block.content.some((r) => Boolean(r.text.trim()));
+      if (block.kind === "divider" || block.kind === "table" || block.kind === "embed") return true;
+      return block.content.some((r) => (r.mention && r.mention.kind !== "image") || (!r.mention && Boolean(r.text.trim())));
+    });
+  }, [hasDetailText, todo.attachments.length, todo.blockTree.by_id]);
+
   return (
     <div
       ref={rowRef}
       data-todo-id={todo.id}
-      draggable={canDrag && !editingTitle}
+      draggable={canDrag && !editingTitle && !expanded}
       onDragStart={() => onDragStartRow(todo.id)}
       onDragOver={handleDragOver}
-      onDragLeave={() => setDragOverPos(null)}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={[
         "todo-row",
@@ -789,6 +1069,7 @@ function TodoRow({
         todo.pinned && !todo.completed ? "is-pinned" : "",
         expanded ? "is-expanded" : "",
         isTarget ? "is-target" : "",
+        fileDropActive ? "is-file-drop" : "",
         dragOverPos === "before" ? "is-drop-before" : "",
         dragOverPos === "after" ? "is-drop-after" : "",
       ].filter(Boolean).join(" ")}
@@ -820,60 +1101,72 @@ function TodoRow({
 
             {editingTitle ? (
               <>
-                <input
-                  ref={titleInputRef}
-                  type="text"
-                  className="todo-row__title-input"
+                <div
+                  className="todo-row__title-edit"
                   data-pop-group={`todo-row-mention-${todo.id}`}
-                  aria-label="编辑待办标题"
-                  value={titleDraft}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setTitleDraft(next);
-                    syncRowMention(next, event.currentTarget.selectionStart);
+                  onClick={() => {
+                    const el = titleFieldRef.current;
+                    if (el) syncRowMention(titleDraftRef.current, caretOffset(el));
                   }}
-                  onClick={(event) => syncRowMention(event.currentTarget.value, event.currentTarget.selectionStart)}
-                  onCompositionEnd={(event) => syncRowMention(event.currentTarget.value, event.currentTarget.selectionStart)}
-                  onBlur={commitTitle}
-                  onKeyDown={(event) => {
-                    if (imeComposing(event)) return;
-                    if (rowMention && rowMentionItems.length > 0) {
-                      if (event.key === "ArrowDown") {
-                        event.preventDefault();
-                        setRowMentionIndex((cur) => (cur + 1) % rowMentionItems.length);
-                        return;
+                >
+                  <TitleField
+                    elementRef={(el) => { titleFieldRef.current = el; }}
+                    className="todo-row__title-input"
+                    label="编辑待办标题"
+                    placeholder="待办内容…"
+                    content={titleDraft}
+                    focusOnMount="end"
+                    onChange={(next) => {
+                      titleDraftRef.current = next;
+                      setTitleDraft(next);
+                      const el = titleFieldRef.current;
+                      syncRowMention(next, el ? caretOffset(el) : inlinePlainText(next).length);
+                    }}
+                    onPasteFirst={handleRowTitlePasteFirst}
+                    onOpenPage={(href) => onOpenPageId(href.slice(1))}
+                    onBlur={commitTitle}
+                    onKeyDown={(event) => {
+                      if (imeComposing(event)) return;
+                      if (rowMention && rowMentionItems.length > 0) {
+                        if (event.key === "ArrowDown") {
+                          event.preventDefault();
+                          setRowMentionIndex((cur) => (cur + 1) % rowMentionItems.length);
+                          return;
+                        }
+                        if (event.key === "ArrowUp") {
+                          event.preventDefault();
+                          setRowMentionIndex((cur) => (cur - 1 + rowMentionItems.length) % rowMentionItems.length);
+                          return;
+                        }
+                        if (event.key === "Enter" || event.key === "Tab") {
+                          event.preventDefault();
+                          const chosen = rowMentionItems[((rowMentionIndex % rowMentionItems.length) + rowMentionItems.length) % rowMentionItems.length];
+                          if (chosen) void selectRowMentionEntry(chosen);
+                          return;
+                        }
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          setRowMentionDismissedAt(rowMention.start);
+                          setRowMention(null);
+                          return;
+                        }
                       }
-                      if (event.key === "ArrowUp") {
+                      if (event.key === "Enter") {
                         event.preventDefault();
-                        setRowMentionIndex((cur) => (cur - 1 + rowMentionItems.length) % rowMentionItems.length);
-                        return;
-                      }
-                      if (event.key === "Enter" || event.key === "Tab") {
+                        commitTitle();
+                      } else if (event.key === "Escape") {
                         event.preventDefault();
-                        const chosen = rowMentionItems[((rowMentionIndex % rowMentionItems.length) + rowMentionItems.length) % rowMentionItems.length];
-                        if (chosen) void selectRowMentionEntry(chosen);
-                        return;
+                        setTitleDraft(serverTitleRuns);
+                        onStartEditTitle(null);
+                      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                        requestAnimationFrame(() => {
+                          const el = titleFieldRef.current;
+                          if (el) syncRowMention(titleDraftRef.current, caretOffset(el));
+                        });
                       }
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        setRowMentionDismissedAt(rowMention.start);
-                        setRowMention(null);
-                        return;
-                      }
-                    }
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      commitTitle();
-                    } else if (event.key === "Escape") {
-                      event.preventDefault();
-                      setTitleDraft(todo.title);
-                      onStartEditTitle(null);
-                    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-                      const target = event.currentTarget;
-                      requestAnimationFrame(() => syncRowMention(target.value, target.selectionStart));
-                    }
-                  }}
-                />
+                    }}
+                  />
+                </div>
                 <InlineMentionPopover
                   open={Boolean(rowMention && rowMentionAnchor)}
                   anchor={rowMentionAnchor}
@@ -893,16 +1186,58 @@ function TodoRow({
             ) : (
               <span
                 className="todo-row__title"
-                title="点击编辑标题（可输入 @ 关联页面）"
-                onClick={() => onStartEditTitle(todo.id)}
+                title="点击编辑标题（支持链接，可输入 @ 关联页面）"
+                onClick={(event) => {
+                  const href = linkedWordsAt(event.target);
+                  if (href) {
+                    event.stopPropagation();
+                    followHref(href, event.metaKey || event.ctrlKey, (internal) => onOpenPageId(internal.slice(1)));
+                    return;
+                  }
+                  onStartEditTitle(todo.id);
+                }}
               >
-                {todo.title}
+                <NameWords content={serverTitleRuns} />
               </span>
             )}
 
-            {todo.note && !expanded ? (
-              <span className="todo-row__has-note" title={todo.note} aria-label="包含备注">
-                <StickyNote size={12} />
+            {!expanded && (hasNonAttachmentNote || todo.attachments.length > 0) ? (
+              <span className="todo-row__indicators">
+                {hasNonAttachmentNote ? (
+                  <button
+                    type="button"
+                    className="todo-row__indicator"
+                    title={todo.note}
+                    aria-label="展开查看备注"
+                    onClick={() => onToggleExpand(todo.id)}
+                  >
+                    <StickyNote size={12} />
+                  </button>
+                ) : null}
+                {imageCount > 0 ? (
+                  <button
+                    type="button"
+                    className="todo-row__indicator"
+                    title={`包含 ${imageCount} 张图片，点击展开查看`}
+                    aria-label={`包含 ${imageCount} 张图片`}
+                    onClick={() => onToggleExpand(todo.id)}
+                  >
+                    <ImageIcon size={12} />
+                    <span>{imageCount}</span>
+                  </button>
+                ) : null}
+                {fileCount > 0 ? (
+                  <button
+                    type="button"
+                    className="todo-row__indicator"
+                    title={`包含 ${fileCount} 个附件，点击展开查看`}
+                    aria-label={`包含 ${fileCount} 个附件`}
+                    onClick={() => onToggleExpand(todo.id)}
+                  >
+                    <Paperclip size={11.5} />
+                    <span>{fileCount}</span>
+                  </button>
+                ) : null}
               </span>
             ) : null}
 
@@ -982,7 +1317,7 @@ function TodoRow({
               type="button"
               className="icon-btn icon-btn--sm"
               aria-label={expanded ? `收起备注 ${todo.title}` : `展开备注 ${todo.title}`}
-              title={expanded ? "收起详情" : "编辑/备注"}
+              title={expanded ? "收起详情" : "编辑备注与附件"}
               onClick={() => onToggleExpand(todo.id)}
             >
               <StickyNote size={13} />
@@ -1034,22 +1369,48 @@ function TodoRow({
 
       {expanded ? (
         <div className="todo-row__drawer">
-          <textarea
-            className="todo-row__note"
-            aria-label={`待办备注 ${todo.title}`}
-            placeholder="补充细节、上下文或后续检查项（失焦自动保存）…"
-            rows={2}
-            value={noteDraft}
-            onChange={(event) => setNoteDraft(event.target.value)}
-            onBlur={commitNote}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault();
-                commitNote();
-              }
+          <div className="todo-row__editor">
+            <DocumentEditor
+              key={`todo-detail-${todo.id}-${detailEpoch}`}
+              page={detailPage}
+              standalone={{
+                compact: true,
+                ariaLabel: `待办备注 ${todo.title}`,
+                onTreeChange: handleDetailTreeChange,
+                onBlurOutside: () => { void commitDetailRef.current(); },
+                onShortcut: (event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                    void commitDetailRef.current();
+                    return true;
+                  }
+                  return false;
+                },
+                onFollowLink: (pageId) => onOpenPageId(pageId),
+                onUploadingChange: handleDetailUploadingChange,
+              }}
+            />
+          </div>
+          <input
+            ref={drawerFileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              const picked = event.target.files ? Array.from(event.target.files) : [];
+              event.target.value = "";
+              if (picked.length) void handleAttachInDrawer(picked);
             }}
           />
           <div className="todo-row__drawer-bar">
+            <button
+              type="button"
+              className="todo-drawer-btn"
+              disabled={uploadingExternal}
+              onClick={() => drawerFileInputRef.current?.click()}
+            >
+              <Paperclip size={13} aria-hidden="true" />
+              <span>{uploadingExternal ? "上传中…" : "添加图片/附件"}</span>
+            </button>
             <button
               type="button"
               className="todo-drawer-btn"
@@ -1062,11 +1423,16 @@ function TodoRow({
             <button
               type="button"
               className="todo-drawer-btn"
-              onClick={() => void onCreateLinkedPage(todo)}
+              onClick={() => {
+                void commitDetail().then(() => onCreateLinkedPage(todo));
+              }}
             >
               <FilePlus2 size={13} aria-hidden="true" />
               <span>新建关联页</span>
             </button>
+            {detailUploading ? (
+              <span className="todo-row__drawer-status" role="status">上传中…</span>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1094,8 +1460,15 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [counts, setCounts] = useState<TodoCounts>({ active: 0, completed: 0, trashed: 0 });
   const [days, setDays] = useState<TodoDaySummary[]>([]);
 
-  const [draftTitle, setDraftTitle] = useState("");
+  const [draftTitleContent, setDraftTitleContent] = useState<InlineContent>([]);
+  const draftTitleContentRef = useRef(draftTitleContent);
+  draftTitleContentRef.current = draftTitleContent;
+  const draftTitle = useMemo(() => inlinePlainText(draftTitleContent), [draftTitleContent]);
   const [draftLinkedIds, setDraftLinkedIds] = useState<string[]>([]);
+  const [draftAttachments, setDraftAttachments] = useState<StoredFile[]>([]);
+  const [uploadingDraftCount, setUploadingDraftCount] = useState(0);
+  const [draftFileDropActive, setDraftFileDropActive] = useState(false);
+  const [previewImage, setPreviewImage] = useState<StoredFile | null>(null);
   const [submittingDraft, setSubmittingDraft] = useState(false);
   const [composerMention, setComposerMention] = useState<InlineMentionTrigger | null>(null);
   const [composerMentionDismissedAt, setComposerMentionDismissedAt] = useState<number | null>(null);
@@ -1114,19 +1487,19 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
   const [timeTarget, setTimeTarget] = useState<{ todo: TodoDto; anchor: AnchorRect } | null>(null);
   const draggingIdRef = useRef<string | null>(null);
-  const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const composerFieldRef = useRef<HTMLElement | null>(null);
+  const composerFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingComposerCaretRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const pos = pendingComposerCaretRef.current;
     if (pos === null) return;
     pendingComposerCaretRef.current = null;
-    const el = composerInputRef.current;
+    const el = composerFieldRef.current;
     if (el) {
-      el.focus();
-      el.setSelectionRange(pos, pos);
+      focusRange(el, pos, pos);
     }
-  }, [draftTitle]);
+  }, [draftTitleContent]);
 
   const pageOptions = useTodoPageOptions(pages, spaces, activeSpaceId);
   const composerMentionItems = useMemo(
@@ -1162,11 +1535,13 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     return () => controller.abort();
   }, [loadData, todoRefreshNonce]);
 
+  const lastTodoFocusNonceRef = useRef(0);
   useEffect(() => {
-    if (!todoFocusNonce) return;
-    if (todoNav.kind !== "active") setTodoNav({ kind: "active" });
-    requestAnimationFrame(() => composerInputRef.current?.focus());
-  }, [setTodoNav, todoFocusNonce, todoNav.kind]);
+    if (!todoFocusNonce || todoFocusNonce === lastTodoFocusNonceRef.current) return;
+    lastTodoFocusNonceRef.current = todoFocusNonce;
+    setTodoNav({ kind: "active" });
+    requestAnimationFrame(() => composerFieldRef.current?.focus());
+  }, [setTodoNav, todoFocusNonce]);
 
   useEffect(() => {
     if (!todoTarget) return;
@@ -1230,17 +1605,46 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     });
   }, [draftLinkedIds, pages]);
 
+  const uploadFilesForDraft = useCallback(async (files: File[]) => {
+    if (!files.length) return;
+    const refusal = refuseFiles(files);
+    if (refusal) {
+      toast(refusal, "error");
+      return;
+    }
+    if (draftAttachments.length + files.length > 30) {
+      toast("单条待办最多附带 30 个附件。", "error");
+      return;
+    }
+    setUploadingDraftCount((count) => count + files.length);
+    try {
+      const uploaded: StoredFile[] = [];
+      for (const file of files) {
+        uploaded.push(await uploadTodoFile(file));
+      }
+      setDraftAttachments((cur) => [...cur, ...uploaded]);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "上传附件失败", "error");
+    } finally {
+      setUploadingDraftCount((count) => Math.max(0, count - files.length));
+    }
+  }, [draftAttachments.length, toast]);
+
   const handleSubmitDraft = async () => {
-    const trimmed = draftTitle.trim();
-    if (!trimmed || submittingDraft) return;
+    const latestRuns = titleRuns(draftTitleContentRef.current);
+    const trimmed = inlinePlainText(latestRuns).trim();
+    if ((!trimmed && !draftAttachments.length) || submittingDraft || uploadingDraftCount > 0) return;
     setSubmittingDraft(true);
     try {
       const created = await createTodo({
-        title: trimmed,
+        ...(trimmed ? { titleContent: latestRuns } : {}),
+        ...(draftAttachments.length ? { attachments: draftAttachments } : {}),
         ...(draftLinkedIds.length ? { linkedPageIds: draftLinkedIds } : {}),
       });
       setTodos((current) => [created, ...current]);
-      setDraftTitle("");
+      draftTitleContentRef.current = [];
+      setDraftTitleContent([]);
+      setDraftAttachments([]);
       setDraftLinkedIds([]);
       setPickerState(null);
       setComposerMention(null);
@@ -1262,8 +1666,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     return newId;
   }, [createPage, saveNow, updatePage]);
 
-  const syncComposerMention = (nextValue: string, caretPos: number | null) => {
-    const trigger = extractInlineMentionTrigger(nextValue, caretPos ?? nextValue.length);
+  const syncComposerMention = (nextContent: InlineContent, caretPos: number | null) => {
+    const plain = inlinePlainText(nextContent);
+    const trigger = extractInlineMentionTrigger(plain, caretPos ?? plain.length);
     if (!trigger) {
       setComposerMention(null);
       setComposerMentionDismissedAt(null);
@@ -1271,7 +1676,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       return;
     }
     if (composerMentionDismissedAt === trigger.start) return;
-    if (composerInputRef.current) setComposerMentionAnchor(rectOf(composerInputRef.current));
+    if (composerFieldRef.current) setComposerMentionAnchor(rectOf(composerFieldRef.current));
     setPickerState(null);
     if (prevComposerQueryRef.current !== trigger.query) {
       setComposerMentionIndex(0);
@@ -1282,9 +1687,10 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
   const selectComposerMentionEntry = async (entry: InlineMentionEntry) => {
     if (!composerMention) return;
-    const stripped = stripInlineMentionToken(draftTitle, composerMention.start, composerMention.end);
+    const stripped = stripInlineMentionFromContent(draftTitleContentRef.current, composerMention.start, composerMention.end);
     pendingComposerCaretRef.current = stripped.caret;
-    setDraftTitle(stripped.value);
+    draftTitleContentRef.current = stripped.content;
+    setDraftTitleContent(stripped.content);
     setComposerMention(null);
     setComposerMentionDismissedAt(null);
     prevComposerQueryRef.current = null;
@@ -1305,7 +1711,28 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   };
 
-  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+  const handleComposerPasteFirst = (event: ReactClipboardEvent<HTMLElement>): boolean => {
+    const pastedFiles = clipboardFiles(event.clipboardData);
+    const plain = event.clipboardData.getData("text/plain");
+    const html = event.clipboardData.getData("text/html");
+    if (pastedFiles.length && isFilePaste(pastedFiles, plain, html)) {
+      event.preventDefault();
+      void uploadFilesForDraft(pastedFiles);
+      return true;
+    }
+    const sel = composerFieldRef.current ? selectionOffsets(composerFieldRef.current) : null;
+    const linked = pageFromLink(plain, pages, window.location);
+    if (linked && (!sel || sel.start === sel.end)) {
+      event.preventDefault();
+      setDraftLinkedIds((cur) => (cur.includes(linked) ? cur : [...cur, linked]));
+      const target = pages[linked];
+      if (target) toast(`已关联页面「${pageName(target) || "Untitled"}」`, "info");
+      return true;
+    }
+    return false;
+  };
+
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (imeComposing(event)) return;
     if (composerMention && composerMentionItems.length > 0) {
       if (event.key === "ArrowDown") {
@@ -1335,8 +1762,10 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       event.preventDefault();
       void handleSubmitDraft();
     } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      const target = event.currentTarget;
-      requestAnimationFrame(() => syncComposerMention(target.value, target.selectionStart));
+      requestAnimationFrame(() => {
+        const el = composerFieldRef.current;
+        if (el) syncComposerMention(draftTitleContentRef.current, caretOffset(el));
+      });
     }
   };
 
@@ -1395,9 +1824,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   };
 
-  const handleSaveTitle = async (todo: TodoDto, nextTitle: string) => {
+  const handleSaveTitle = async (todo: TodoDto, nextTitleContent: InlineContent) => {
     try {
-      const updated = await updateTodo(todo.id, { title: nextTitle });
+      const updated = await updateTodo(todo.id, { titleContent: nextTitleContent });
       setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
       bumpTodoRefresh();
     } catch (error) {
@@ -1405,15 +1834,36 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   };
 
-  const handleSaveNote = async (todo: TodoDto, nextNote: string) => {
+  const handleSaveDetail = useCallback(async (todo: TodoDto, nextTree: BlockTree) => {
     try {
-      const updated = await updateTodo(todo.id, { note: nextNote });
+      const updated = await updateTodo(todo.id, { blockTree: nextTree });
       setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
       bumpTodoRefresh();
     } catch (error) {
       toast(error instanceof Error ? error.message : "保存备注失败", "error");
     }
-  };
+  }, [bumpTodoRefresh, toast]);
+
+  const handleAttachFilesToTodo = useCallback(async (todo: TodoDto, files: File[], baseTree?: BlockTree) => {
+    if (!files.length) return;
+    const refusal = refuseFiles(files);
+    if (refusal) {
+      toast(refusal, "error");
+      return;
+    }
+    try {
+      const uploaded: StoredFile[] = [];
+      for (const file of files) {
+        uploaded.push(await uploadTodoFile(file));
+      }
+      const nextTree = appendFilesToTodoTree(baseTree ?? todo.blockTree, uploaded);
+      const updated = await updateTodo(todo.id, { blockTree: nextTree });
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "上传附件失败", "error");
+    }
+  }, [bumpTodoRefresh, toast]);
 
   const handleTogglePin = async (todo: TodoDto) => {
     try {
@@ -1516,10 +1966,12 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       todoNav.date,
       todos.map((item) => ({
         title: item.title,
+        titleContent: item.titleContent,
         createdAt: item.createdAt,
         completedAt: item.completedAt ?? item.createdAt,
         linkedPages: item.linkedPages,
         note: item.note,
+        noteMarkdown: item.noteMarkdown,
       })),
       new Date(),
       tzOffset,
@@ -1551,6 +2003,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     <TodoRow
       key={todo.id}
       todo={todo}
+      pages={pages}
       mobile={mobile}
       expanded={expandedId === todo.id}
       editingTitle={editingTitleId === todo.id}
@@ -1558,9 +2011,11 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       canDrag={canDrag}
       linkPickerActive={pickerState?.mode === "row" && pickerState.todoId === todo.id}
       onToggleExpand={(id) => setExpandedId((cur) => (cur === id ? null : id))}
+      onExpandRow={(id) => setExpandedId(id)}
       onStartEditTitle={setEditingTitleId}
       onSaveTitle={handleSaveTitle}
-      onSaveNote={handleSaveNote}
+      onSaveDetail={handleSaveDetail}
+      onAttachFilesToTodo={handleAttachFilesToTodo}
       onToggleComplete={handleToggleComplete}
       onTogglePin={handleTogglePin}
       onTrash={handleTrash}
@@ -1573,6 +2028,15 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
           return;
         }
         openPeek(ref.pageId);
+      }}
+      onOpenPageId={(pageId) => {
+        if (!pageId || !pages[pageId]) return;
+        if (inTrash(pages, pageId)) {
+          setPreference("sidebar_view", "trash");
+          toast("该页面位于回收站，已打开回收站", "info");
+          return;
+        }
+        openPeek(pageId);
       }}
       onOpenLinkPicker={(todoId, anchor) => {
         setPickerAnchor(anchor);
@@ -1622,28 +2086,77 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                 </div>
               </header>
 
-              <div className="todo-composer">
+              <div
+                className={`todo-composer ${draftFileDropActive ? "is-file-drop" : ""}`}
+                onDragOver={(event) => {
+                  if (!hasDataTransferFiles(event.dataTransfer)) return;
+                  event.preventDefault();
+                  setDraftFileDropActive(true);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setDraftFileDropActive(false);
+                  }
+                }}
+                onDrop={(event) => {
+                  if (!hasDataTransferFiles(event.dataTransfer)) return;
+                  event.preventDefault();
+                  setDraftFileDropActive(false);
+                  const files = Array.from(event.dataTransfer.files ?? []);
+                  if (files.length) void uploadFilesForDraft(files);
+                }}
+              >
                 <div className="todo-composer__row">
                   <span className="todo-composer__plus" aria-hidden="true">
                     <Plus size={16} />
                   </span>
-                  <input
-                    ref={composerInputRef}
-                    type="text"
-                    className="todo-composer__input"
+                  <div
+                    className="todo-composer__field"
                     data-pop-group="todo-composer-mention"
-                    aria-label="新建待办"
-                    placeholder="记一条待办，输入 @ 关联页面，回车即存…"
-                    value={draftTitle}
-                    onChange={(event) => {
-                      const next = event.target.value;
-                      setDraftTitle(next);
-                      syncComposerMention(next, event.currentTarget.selectionStart);
+                    onClick={() => {
+                      const el = composerFieldRef.current;
+                      if (el) syncComposerMention(draftTitleContentRef.current, caretOffset(el));
                     }}
-                    onClick={(event) => syncComposerMention(event.currentTarget.value, event.currentTarget.selectionStart)}
-                    onCompositionEnd={(event) => syncComposerMention(event.currentTarget.value, event.currentTarget.selectionStart)}
-                    onKeyDown={handleComposerKeyDown}
+                  >
+                    <TitleField
+                      elementRef={(el) => { composerFieldRef.current = el; }}
+                      className="todo-composer__input"
+                      label="新建待办"
+                      placeholder="记一条待办，支持链接、粘贴图片/附件，输入 @ 关联页面，回车即存…"
+                      content={draftTitleContent}
+                      onChange={(next) => {
+                        draftTitleContentRef.current = next;
+                        setDraftTitleContent(next);
+                        const el = composerFieldRef.current;
+                        syncComposerMention(next, el ? caretOffset(el) : inlinePlainText(next).length);
+                      }}
+                      onPasteFirst={handleComposerPasteFirst}
+                      onKeyDown={handleComposerKeyDown}
+                      onOpenPage={(href) => openPeek(href.slice(1))}
+                    />
+                  </div>
+                  <input
+                    ref={composerFileInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const picked = event.target.files ? Array.from(event.target.files) : [];
+                      event.target.value = "";
+                      if (picked.length) void uploadFilesForDraft(picked);
+                    }}
                   />
+                  <button
+                    type="button"
+                    className={`todo-composer__attach-btn ${draftAttachments.length ? "has-files" : ""}`}
+                    aria-label="添加图片或附件到新待办"
+                    title="上传图片或附件（也可直接粘贴或拖入）"
+                    disabled={uploadingDraftCount > 0}
+                    onClick={() => composerFileInputRef.current?.click()}
+                  >
+                    <Paperclip size={14} aria-hidden="true" />
+                    {draftAttachments.length ? <span>{draftAttachments.length}</span> : null}
+                  </button>
                   <button
                     type="button"
                     className={`todo-composer__link-btn ${draftLinkedIds.length ? "has-links" : ""}`}
@@ -1661,12 +2174,56 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                   <button
                     type="button"
                     className="btn btn--primary btn--sm todo-composer__submit"
-                    disabled={!draftTitle.trim() || submittingDraft}
+                    disabled={(!draftTitle.trim() && !draftAttachments.length) || submittingDraft || uploadingDraftCount > 0}
                     onClick={() => void handleSubmitDraft()}
                   >
                     添加
                   </button>
                 </div>
+
+                {draftAttachments.length > 0 || uploadingDraftCount > 0 ? (
+                  <div className="todo-composer__attachments" aria-label="草稿附件">
+                    {draftAttachments.map((file) => {
+                      const isImg = isImageType(file.type);
+                      return isImg ? (
+                        <span key={file.path} className="todo-draft-thumb">
+                          <button
+                            type="button"
+                            className="todo-draft-thumb__open"
+                            title={`预览 ${file.name}`}
+                            onClick={() => setPreviewImage(file)}
+                          >
+                            <img src={todoFileUrl(file)} alt={file.name} />
+                          </button>
+                          <button
+                            type="button"
+                            className="todo-draft-thumb__remove"
+                            aria-label={`移除草稿图片 ${file.name}`}
+                            onClick={() => setDraftAttachments((cur) => cur.filter((item) => item.path !== file.path))}
+                          >
+                            <X size={10} />
+                          </button>
+                        </span>
+                      ) : (
+                        <span key={file.path} className="todo-draft-file">
+                          <FileText size={12} aria-hidden="true" />
+                          <span className="todo-draft-file__name" title={file.name}>{file.name}</span>
+                          <button
+                            type="button"
+                            className="todo-draft-file__remove"
+                            aria-label={`移除草稿附件 ${file.name}`}
+                            onClick={() => setDraftAttachments((cur) => cur.filter((item) => item.path !== file.path))}
+                          >
+                            <X size={10} />
+                          </button>
+                        </span>
+                      );
+                    })}
+                    {uploadingDraftCount > 0 ? (
+                      <span className="todo-draft-uploading" role="status">上传中…</span>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {draftLinkedPreviews.length > 0 ? (
                   <div className="todo-composer__chips">
@@ -1899,6 +2456,14 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
           ))}
         </div>
       </BottomSheet>
+      <Modal
+        open={Boolean(previewImage)}
+        label="图片预览"
+        onClose={() => setPreviewImage(null)}
+        className="todo-lightbox"
+      >
+        {previewImage ? <img src={todoFileUrl(previewImage)} alt={previewImage.name} /> : null}
+      </Modal>
     </main>
   );
 }

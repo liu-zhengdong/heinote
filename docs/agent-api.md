@@ -298,14 +298,16 @@ POST /api/v1/pages/:id/copy
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/todos` | 列出个人待办、统计（`counts`）与有已完成记录的日期树（`days`） |
-| POST | `/todos` | 创建一条待办，支持 `title`、`note`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt` |
-| PATCH | `/todos/:id` | 更新待办内容、备注、关联页、置顶、排序或完成状态/补录时间 |
+| POST | `/todos` | 创建一条待办，支持 `title` / `titleContent`、`note`（Markdown）/ `blockTree`、`attachments`、`pinned`、`order`、`linkedPageIds`、`completed`、`completedAt` |
+| PATCH | `/todos/:id` | 更新待办标题（含富文本链接）、备注/块树、附件、关联页、置顶、排序或完成状态/补录时间 |
 | DELETE | `/todos/:id` | 默认软删进回收站；传 `?permanent=true` 彻底删除 |
 | POST | `/todos/:id/restore` | 从回收站恢复待办 |
 
 筛选与时间约定：
 
-- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页筛选）、`q`（按标题、备注或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200）。
+- `GET /todos` 支持 `status`（`active` / `completed` / `all` / `trashed`）、`date`（`YYYY-MM-DD`）、`from` / `to`、`pageId`（按关联页或正文提及筛选）、`q`（按标题、备注、附件文件名或关联页标题搜索）、`tzOffset`（分钟偏移，与 JS `Date.prototype.getTimezoneOffset()` 一致）与 `limit`（最大 200）。
+- 返回的每条待办包含 `title`、`titleContent`（保留标题内链接的 `InlineContent`）、`note`（纯文本投影）、`noteMarkdown`（Markdown 投影）、`blockTree`（完整正文块树）与 `attachments`（提取自块树的图片与文件附件列表）。
+- `POST /todos` 与 `PATCH /todos/:id` 中的 `note` 按与页面/闪念相同的 Markdown 规则解析（支持链接、格式、子清单及 `/api/v1/files/personal?path=...` 图片/文件引用）；`note` 与 `blockTree` 互斥；`attachments` 支持任意已上传的个人空间图片或文件附件。仅传 `attachments` 或 `note` 创建待办时，标题可省略（服务端自动生成兜底标题）。
 - 完成时间 `completedAt` 为 ISO 时间戳；设为已完成未传 `completedAt` 时由服务端记录当前时间；传 `completed: false` 或 `completedAt: null` 则退回未完成。
 - 关联的每篇页面返回 `{ pageId, title, icon, status }`；原页面入回收站或彻底删除后分别呈现 `trashed` / `deleted`，不破坏待办记录本身。
 

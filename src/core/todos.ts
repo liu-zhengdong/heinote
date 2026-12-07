@@ -1,9 +1,15 @@
+import { inlinePlainText } from "./inline-content";
+import { replaceInTitle, titleRuns } from "./title";
+import type { InlineContent } from "./types";
+
 export interface TodoMarkdownItem {
   title: string;
+  titleContent?: InlineContent;
   createdAt: string;
   completedAt: string;
   linkedPages?: ReadonlyArray<{ pageId: string; title: string }>;
   note?: string;
+  noteMarkdown?: string;
 }
 
 interface CalendarParts {
@@ -192,6 +198,19 @@ export function buildLocalIso(dateKey: string, hhmm: string, tzOffsetMinutes?: n
   return new Date(utcMs).toISOString();
 }
 
+function formatTodoTitleMarkdown(title: string, titleContent?: InlineContent): string {
+  if (!titleContent?.length) return title;
+  const hasLink = titleContent.some((run) => Boolean(run.marks?.link));
+  if (!hasLink) return title;
+  return titleContent.map((run) => {
+    const href = run.marks?.link;
+    if (!href) return run.text;
+    const label = run.text.trim();
+    if (!label || label === href) return `<${href}>`;
+    return `[${run.text.replace(/([\[\]])/g, "\\$1")}](${href})`;
+  }).join("");
+}
+
 /** Format one day's completed todos as a shareable Markdown daily log. */
 export function formatTodosDayMarkdown(
   dateKey: string,
@@ -206,10 +225,11 @@ export function formatTodosDayMarkdown(
     const refs = (item.linkedPages ?? [])
       .map((ref) => `@${ref.title || "Untitled"}`)
       .join(" ");
-    lines.push(`- [x] ${item.title}${refs ? ` ${refs}` : ""}（${span}）`);
-    const note = item.note?.trim();
-    if (note) {
-      for (const noteLine of note.split(/\r?\n/)) {
+    const renderedTitle = formatTodoTitleMarkdown(item.title, item.titleContent);
+    lines.push(`- [x] ${renderedTitle}${refs ? ` ${refs}` : ""}（${span}）`);
+    const noteBody = (item.noteMarkdown?.trim() || item.note?.trim() || "");
+    if (noteBody) {
+      for (const noteLine of noteBody.split(/\r?\n/)) {
         lines.push(`  > ${noteLine}`);
       }
     }
@@ -252,4 +272,28 @@ export function stripInlineMentionToken(
     return { value: `${before}${nextAfter}`, caret: before.length };
   }
   return { value: `${before}${after}`, caret: before.length };
+}
+
+/** Remove the `@query` token from rich `InlineContent`, preserving link marks and boundary spacing. */
+export function stripInlineMentionFromContent(
+  content: InlineContent,
+  start: number,
+  end: number,
+): { content: InlineContent; caret: number } {
+  const plain = inlinePlainText(content);
+  const clampedStart = Math.max(0, Math.min(start, plain.length));
+  const clampedEnd = Math.max(clampedStart, Math.min(end, plain.length));
+  const before = plain.slice(0, clampedStart);
+  const after = plain.slice(clampedEnd);
+  let removeEnd = clampedEnd;
+  if (!before) {
+    const leadingSpaces = after.match(/^\s+/)?.[0].length ?? 0;
+    removeEnd += leadingSpaces;
+    return { content: titleRuns(replaceInTitle(content, 0, removeEnd, "")), caret: 0 };
+  }
+  if (before.endsWith(" ") && after.startsWith(" ")) {
+    const extraSpaces = after.match(/^ +/)?.[0].length ?? 0;
+    removeEnd += extraSpaces;
+  }
+  return { content: titleRuns(replaceInTitle(content, clampedStart, removeEnd, "")), caret: clampedStart };
 }
