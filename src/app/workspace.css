@@ -52,6 +52,8 @@
 }
 
 .app-shell--mobile .page-surface {
+  overflow-x: hidden;
+  overflow-y: auto;
   scroll-padding-top: 8px;
   scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
 }

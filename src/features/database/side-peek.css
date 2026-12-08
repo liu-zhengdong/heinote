@@ -219,6 +219,7 @@
   }
 
   .side-peek--sheet :is(.doc, .db) {
+    --gutter: 18px;
     padding-inline: 18px;
     padding-top: 12px;
     padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
