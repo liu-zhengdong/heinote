@@ -11,6 +11,7 @@ import {
   splitInlineContent,
 } from "../../core/inline-content";
 import type { Block, InlineContent } from "../../core/types";
+import { isEnterBlockShortcut } from "./adapters";
 import { blockDefinition, blockKindForKey } from "./block-registry";
 import { codeIndent, codeNewline } from "./code-editing";
 import {
@@ -44,7 +45,7 @@ import {
 } from "./selection";
 import { CARET_KEYS, type Editor } from "./editor-state";
 import type { BlockTyping } from "./useBlockTyping";
-import { delimiterMark, markForKey, selectionMentionOpener, wordsCanQueryMention } from "./marks";
+import { markForKey, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 import { pointRect } from "../../hooks/useAnchoredPosition";
 
 /** A key pressed in a block: the slash and mention menus' keys while one is
@@ -111,9 +112,9 @@ export function blockKeys(editor: Editor & BlockTyping) {
   };
 
   const delimitSelection = (block: Block, element: HTMLElement, char: string): boolean => {
-    /* An input method can commit an auto-paired 【】 as one event — count it
-       as its 【; the closer a typist never meant to type. */
-    const ch = char === "【】" ? "【" : char;
+    /* An input method can commit an auto-paired 【】 / ［］ as one event — count
+       it as its opener; the closer a typist never meant to type. */
+    const ch = char === "【】" ? "【" : char === "［］" ? "［" : char;
     const activeMention = mentionRef.current ?? mention;
     const atActiveMentionEnd = (() => {
       if (activeMention?.trigger !== "[[" || activeMention.blockId !== block.id) return false;
@@ -131,7 +132,7 @@ export function blockKeys(editor: Editor & BlockTyping) {
        it and the menu stays. A [[ keeps its own until Escape either way, so
        even a deliberate closer loses nothing. Anywhere else — mid-query, or
        no menu — it is the character it is. */
-    if ((ch === "]" || ch === "】") && atActiveMentionEnd) {
+    if ((ch === "]" || ch === "】" || ch === "］") && atActiveMentionEnd) {
       return true;
     }
 
@@ -150,7 +151,10 @@ export function blockKeys(editor: Editor & BlockTyping) {
       : within && within.start !== within.end
         ? [{ blockId: block.id, start: Math.min(within.start, within.end), end: Math.max(within.start, within.end) }]
         : null;
-    const mark = delimiterMark(ch);
+    const singleWords = spans?.length === 1 && spans[0].blockId === block.id
+      ? inlinePlainText((liveTree().by_id[block.id] ?? block).content).slice(spans[0].start, spans[0].end)
+      : undefined;
+    const mark = selectionDelimiterMark(char, singleWords);
     if (mark && spans
       && spans.every((span) => liveTree().by_id[span.blockId] && liveTree().by_id[span.blockId].kind !== "code")
       && spans.some((span) => inlinePlainText(liveTree().by_id[span.blockId]?.content ?? []).slice(span.start, span.end).trim().length > 0)) {
@@ -160,7 +164,7 @@ export function blockKeys(editor: Editor & BlockTyping) {
     }
     if (spans?.length === 1 && spans[0].blockId === block.id && block.kind !== "code") {
       const liveBlock = liveTree().by_id[block.id] ?? block;
-      const words = inlinePlainText(liveBlock.content).slice(spans[0].start, spans[0].end);
+      const words = singleWords ?? inlinePlainText(liveBlock.content).slice(spans[0].start, spans[0].end);
       if (selectionMentionOpener(char, words)) {
         return openSelectionMention(block, element, spans[0].start, spans[0].end, liveBlock.content);
       }
@@ -169,9 +173,10 @@ export function blockKeys(editor: Editor & BlockTyping) {
   };
 
   /** The input an input method commits (a Chinese keyboard's `·`, `＊`, `【`,
-   *  `～`, or a wrapped `【word】`…) reaches `beforeinput` as `insertText`
-   *  without a printable keydown — so a delimiter over a selection is caught
-   *  here too, where the selection still stands. */
+   *  `～`, full-width space `　`, or a wrapped `【word】` / `·word·`…) reaches
+   *  `beforeinput` as `insertText` without a printable keydown — so delimiters
+   *  over selections, space-triggered block shortcuts, and cross-block text
+   *  replacements are caught here too, where the selection still stands. */
   const onBlockBeforeInput = (block: Block, element: HTMLElement, data: string | null, inputType?: string): boolean => {
     if (inputType === "deleteContentBackward" || inputType === "deleteContentForward" || inputType === "deleteWordBackward" || inputType === "deleteWordForward" || inputType === "deleteSoftLineBackward" || inputType === "deleteHardLineBackward") {
       const across = replaceSelection([]);
@@ -181,10 +186,24 @@ export function blockKeys(editor: Editor & BlockTyping) {
       }
       return false;
     }
-    return data !== null
-      && data.length > 0
-      && (data.length <= 2 || (data.startsWith("[") && data.endsWith("]")) || (data.startsWith("【") && data.endsWith("】")))
-      && delimitSelection(block, element, data);
+    if (inputType === "insertText" && (data === " " || data === "\u3000" || data === "\u00a0")) {
+      const across = blocksRef.current ? selectedBlockRanges(blocksRef.current).filter((span) => span.start !== span.end) : [];
+      const within = across.length ? null : selectionOffsets(element);
+      if (!across.length && (!within || within.start === within.end) && applyBlockShortcut(block, element)) {
+        return true;
+      }
+    }
+    if (data !== null && data.length > 0 && delimitSelection(block, element, data)) {
+      return true;
+    }
+    if (inputType === "insertText" && data) {
+      const across = replaceSelection(inlineFromText(data));
+      if (across?.focus) {
+        runReplace(across);
+        return true;
+      }
+    }
+    return false;
   };
 
   const onBlockCompositionCommit = (
@@ -197,6 +216,12 @@ export function blockKeys(editor: Editor & BlockTyping) {
   ): boolean => {
     if (block.kind === "code") return false;
     const words = inlinePlainText(prevContent).slice(start, end);
+    const mark = selectionDelimiterMark(inserted, words);
+    if (mark && words.trim().length > 0) {
+      const enabled = rangeHasMark(prevContent, start, end, mark);
+      applyMarkToBlocks([{ blockId: block.id, start, end }], mark, !enabled);
+      return true;
+    }
     if (selectionMentionOpener(inserted, words)) {
       return openSelectionMention(block, element, start, end, prevContent);
     }
@@ -478,9 +503,9 @@ export function blockKeys(editor: Editor & BlockTyping) {
 
     if (event.key === "Enter") {
       event.preventDefault();
-      // A fence (```, ```python) or block equation opener ($$) closed by Enter becomes that block.
+      // A fence (```, ```python, ···python) or block equation opener ($$, ¥¥) closed by Enter becomes that block.
       const plainInput = element.textContent ?? "";
-      if (!event.shiftKey && (/^```[^\s`]*$/.test(plainInput) || plainInput === "$$") && applyBlockShortcut(block, element)) return;
+      if (!event.shiftKey && isEnterBlockShortcut(plainInput) && applyBlockShortcut(block, element)) return;
       if (event.shiftKey) {
         const caret = caretOffset(element);
         execute(updateBlockContent(tree, block.id, replaceRange(block.content, caret, caret, "\n")), {

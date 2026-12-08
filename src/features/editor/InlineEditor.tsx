@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { inlineFromText, inlinePlainText, inlineSignature, sameInlineContent, type DescribeMention } from "../../core/inline-content";
+import { imeComposing } from "../../core/keyboard";
 import type { Block, InlineContent } from "../../core/types";
 import { contentOfRuns, storedRuns } from "../../core/stored-runs";
 import { collaborationFieldTick, consumePendingCaretOps, hasPendingRawPageWrites, subscribeCollaboration } from "../../collaboration/client";
@@ -293,6 +294,43 @@ export const InlineEditor = memo(function InlineEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [block, code, coloured, describe, collaboration?.pageId, collaboration?.key, collaborationTick]);
 
+  const finishComposition = (element: HTMLElement, scheduleSync: boolean) => {
+    if (compositionTimer.current !== null) {
+      window.clearTimeout(compositionTimer.current);
+      compositionTimer.current = null;
+    }
+    composing.current = false;
+    if (!element.isConnected) return;
+    const sel = compositionSelection.current;
+    compositionSelection.current = null;
+    if (sel && !readOnly && compositionCommitRef.current) {
+      const prevText = inlinePlainText(sel.content);
+      const nextText = element.textContent ?? "";
+      const prefix = prevText.slice(0, sel.start);
+      const suffix = prevText.slice(sel.end);
+      if (nextText.startsWith(prefix) && nextText.endsWith(suffix) && nextText.length >= prefix.length + suffix.length) {
+        const inserted = nextText.slice(prefix.length, nextText.length - suffix.length);
+        let handled = false;
+        runRef.current(() => {
+          handled = compositionCommitRef.current!(element, sel.content, sel.start, sel.end, inserted);
+        });
+        if (handled) {
+          lastInput.current = null;
+          compositionDraft.current = null;
+          return;
+        }
+      }
+    }
+    commit.current(element);
+    compositionDraft.current = null;
+    if (scheduleSync) {
+      compositionFrame.current = window.requestAnimationFrame(() => {
+        compositionFrame.current = null;
+        sync.current(true);
+      });
+    }
+  };
+
   return (
     <Tag
       ref={(node: HTMLElement | null) => { ref.current = node; }}
@@ -315,14 +353,16 @@ export const InlineEditor = memo(function InlineEditor({
         }
         commit.current(event.currentTarget);
       }}
-      onKeyDown={(event: KeyboardEvent<HTMLElement>) => { if (!composing.current && !run(() => onKeyDown(event))) event.preventDefault(); }}
+      onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+        if (compositionTimer.current !== null && !imeComposing(event)) {
+          finishComposition(event.currentTarget, false);
+        }
+        if (!composing.current && !run(() => onKeyDown(event))) event.preventDefault();
+      }}
       onPaste={(event: ClipboardEvent<HTMLElement>) => { if (!composing.current && !run(() => onPaste(event))) event.preventDefault(); }}
       onCompositionStart={(event: CompositionEvent<HTMLElement>) => {
         if (compositionTimer.current !== null) {
-          window.clearTimeout(compositionTimer.current);
-          compositionTimer.current = null;
-          composing.current = false;
-          commit.current(event.currentTarget);
+          finishComposition(event.currentTarget, false);
         }
         composing.current = true;
         if (!code && !readOnly) {
@@ -346,35 +386,7 @@ export const InlineEditor = memo(function InlineEditor({
         // Keep the basis fixed until that final native input has completed.
         if (compositionTimer.current !== null) window.clearTimeout(compositionTimer.current);
         compositionTimer.current = window.setTimeout(() => {
-          compositionTimer.current = null;
-          composing.current = false;
-          if (!element.isConnected) return;
-          const sel = compositionSelection.current;
-          compositionSelection.current = null;
-          if (sel && !readOnly && compositionCommitRef.current) {
-            const prevText = inlinePlainText(sel.content);
-            const nextText = element.textContent ?? "";
-            const prefix = prevText.slice(0, sel.start);
-            const suffix = prevText.slice(sel.end);
-            if (nextText.startsWith(prefix) && nextText.endsWith(suffix) && nextText.length >= prefix.length + suffix.length) {
-              const inserted = nextText.slice(prefix.length, nextText.length - suffix.length);
-              let handled = false;
-              runRef.current(() => {
-                handled = compositionCommitRef.current!(element, sel.content, sel.start, sel.end, inserted);
-              });
-              if (handled) {
-                lastInput.current = null;
-                compositionDraft.current = null;
-                return;
-              }
-            }
-          }
-          commit.current(element);
-          compositionDraft.current = null;
-          compositionFrame.current = window.requestAnimationFrame(() => {
-            compositionFrame.current = null;
-            sync.current(true);
-          });
+          finishComposition(element, true);
         }, 0);
       }}
     />

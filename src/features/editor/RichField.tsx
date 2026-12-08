@@ -28,6 +28,7 @@ import {
   splitInlineContent,
   type ToggleableMark,
 } from "../../core/inline-content";
+import { collapseInlineMarkdown, resumeTyping, type TypingResume } from "../../core/inline-markdown";
 import { imeComposing } from "../../core/keyboard";
 import { normalizeCell } from "../../core/simple-table";
 import { replaceInTitle, titleRuns } from "../../core/title";
@@ -42,7 +43,8 @@ import { useFold } from "../../hooks/useFold";
 import { LinkForm, linkHref, selectedAddress } from "./FormatToolbar";
 import { hasCleanEditableDom, inlineFromNodes, keptOffset, singleLinePasteContent } from "./rich-text";
 import { focusRange, selectionOffsets, selectionRect } from "./selection";
-import { delimiterMark, markForKey, MARKS } from "./marks";
+import { markForKey, MARKS, selectionDelimiterMark } from "./marks";
+import { CARET_KEYS } from "./editor-state";
 
 /* Words typed outside a page's paragraphs — a page's name (TitleField), a
    simple table's cell (SimpleTable) — in one line of `contenteditable` of
@@ -181,6 +183,8 @@ export function RichField({
   const compositionTimer = useRef<number | null>(null);
   const compositionFrame = useRef<number | null>(null);
   const compositionDraft = useRef<{ bound: BoundText | null; content: InlineContent; address?: { pageId: string; key: string } } | null>(null);
+  const compositionSelection = useRef<{ content: InlineContent; start: number; end: number } | null>(null);
+  const resume = useRef<TypingResume | null>(null);
   const commit = useRef<() => void>(() => {});
   const sync = useRef<() => void>(() => {});
   const [bar, setBar] = useState<FieldSelection | null>(null);
@@ -304,10 +308,10 @@ export function RichField({
         event.preventDefault();
         return;
       }
-      /* An input method's commit (a Chinese keyboard's `·`, `＊`, `～`…) is an
-         `insertText` without a printable keydown — the same delimiter over a
-         selection reaches the field here. */
-      if (event.inputType === "insertText" && delimiterInput.current(event)) {
+      /* An input method's commit (a Chinese keyboard's `·`, `＊`, `～`, `··`,
+         or wrapped `·word·`…) is an `insertText` without a printable keydown —
+         the same delimiter over a selection reaches the field here. */
+      if ((event.inputType === "insertText" || event.inputType === "insertReplacementText") && delimiterInput.current(event)) {
         event.preventDefault();
       }
     };
@@ -331,16 +335,18 @@ export function RichField({
   const delimiterInput = useRef<(event: InputEvent) => boolean>(() => false);
   useLayoutEffect(() => {
     delimiterInput.current = (event) => {
-      if (!event.data || event.data.length !== 1) return false;
-      const mark = delimiterMark(event.data);
+      if (!event.data || !event.data.length) return false;
       const element = ref.current;
-      if (!mark || !element || !grammar.marks || readOnly || composing.current) return false;
+      if (!element || !grammar.marks || readOnly || composing.current) return false;
       const offsets = selectionOffsets(element);
       if (!offsets || offsets.start === offsets.end) return false;
       const start = Math.min(offsets.start, offsets.end);
       const end = Math.max(offsets.start, offsets.end);
       const words = shownWords(element, grammar);
-      if (!inlinePlainText(words).slice(start, end).trim().length) return false;
+      const selected = inlinePlainText(words).slice(start, end);
+      if (!selected.trim().length) return false;
+      const mark = selectionDelimiterMark(event.data, selected);
+      if (!mark) return false;
       toggleMark(mark, { start, end });
       return true;
     };
@@ -409,14 +415,14 @@ export function RichField({
   };
 
   /** A mark on the words selected, or off them when they all carry it. */
-  const toggleMark = (mark: ToggleableMark, range?: { start: number; end: number }) => {
+  const toggleMark = (mark: ToggleableMark, range?: { start: number; end: number }, baseWords?: InlineContent) => {
     const element = ref.current;
     if (!element || readOnly) return;
     const offsets = range ?? selectionOffsets(element);
     if (!offsets || offsets.start === offsets.end) return;
     const start = Math.min(offsets.start, offsets.end);
     const end = Math.max(offsets.start, offsets.end);
-    const words = shownWords(element, grammar);
+    const words = baseWords ?? shownWords(element, grammar);
     const on = !rangeHasMark(words, start, end, mark);
     draw(grammar.normalize(applyMarkToRange(words, start, end, mark, on || undefined)), start, end);
     const next = measure();
@@ -449,7 +455,48 @@ export function RichField({
         if (compositionDraft.current) saveDraft({ ...compositionDraft.current, content: shownWords(element, grammar) });
         return;
       }
-      const next = shownWords(element, grammar);
+      let next = shownWords(element, grammar);
+      let redrawAt: number | null = null;
+      if (grammar.marks) {
+        const selection = selectionOffsets(element);
+        const caret = selection ? selection.end : inlinePlainText(next).length;
+        const pending = resume.current;
+        if (pending) {
+          const resumed = resumeTyping(pending, next, caret);
+          if (resumed) next = grammar.normalize(resumed.content);
+          if (resumed?.changed) redrawAt = caret;
+          resume.current = null;
+        }
+        const collapsed = collapseInlineMarkdown(next, caret, { equation: false });
+        if (collapsed) {
+          const normalized = grammar.normalize(collapsed.content);
+          if (!adoptBound() && collaboration) {
+            const live = renderedText(collaboration.pageId, collaboration.key);
+            if (live && !sameInlineContent(normalized, grammar.normalize(contentOfRuns(live.shown)))) {
+              saveDraft({ bound: live, content: normalized, address: collaboration });
+              lastInput.current = normalized;
+              sync.current();
+              return;
+            }
+          }
+          resume.current = { ...collapsed.resume, content: normalized };
+          draw(normalized, collapsed.caret);
+          return;
+        }
+        if (redrawAt !== null) {
+          if (!adoptBound() && collaboration) {
+            const live = renderedText(collaboration.pageId, collaboration.key);
+            if (live && !sameInlineContent(next, grammar.normalize(contentOfRuns(live.shown)))) {
+              saveDraft({ bound: live, content: next, address: collaboration });
+              lastInput.current = next;
+              sync.current();
+              return;
+            }
+          }
+          draw(next, redrawAt);
+          return;
+        }
+      }
       if (!hasCleanEditableDom(element, grammar.tags)) {
         const selection = selectionOffsets(element);
         element.innerHTML = grammar.html(next);
@@ -484,6 +531,7 @@ export function RichField({
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     if (imeComposing(event)) return;
+    if (CARET_KEYS.has(event.key)) resume.current = null;
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     // A new line of the field's own comes before the place's Enter.
@@ -504,19 +552,18 @@ export function RichField({
        A caret, or words already carrying the mark throughout, falls through:
        the character is typed like any other. */
     if (grammar.marks && !readOnly && !meta && !event.altKey && event.key.length === 1) {
-      const mark = delimiterMark(event.key);
-      if (mark) {
-        const element = ref.current;
-        const offsets = element ? selectionOffsets(element) : null;
-        if (element && offsets && offsets.start !== offsets.end) {
-          const start = Math.min(offsets.start, offsets.end);
-          const end = Math.max(offsets.start, offsets.end);
-          const words = shownWords(element, grammar);
-          if (inlinePlainText(words).slice(start, end).trim().length > 0) {
-            event.preventDefault();
-            toggleMark(mark, { start, end });
-            return;
-          }
+      const element = ref.current;
+      const offsets = element ? selectionOffsets(element) : null;
+      if (element && offsets && offsets.start !== offsets.end) {
+        const start = Math.min(offsets.start, offsets.end);
+        const end = Math.max(offsets.start, offsets.end);
+        const words = shownWords(element, grammar);
+        const selected = inlinePlainText(words).slice(start, end);
+        const mark = selectionDelimiterMark(event.key, selected);
+        if (mark && selected.trim().length > 0) {
+          event.preventDefault();
+          toggleMark(mark, { start, end });
+          return;
         }
       }
     }
@@ -603,10 +650,47 @@ export function RichField({
   const onFieldBlur = (event: FocusEvent<HTMLElement>) => {
     // The field's own bar or Link box taking the caret is not a letting go.
     if ((event.relatedTarget as Element | null)?.closest?.(`[data-pop-group="${POP_GROUP}"]`)) return;
+    resume.current = null;
     setBar(null);
     setLinkOpen(false);
     sync.current();
     onBlur?.();
+  };
+
+  const finishComposition = (scheduleSync: boolean) => {
+    if (compositionTimer.current !== null) {
+      window.clearTimeout(compositionTimer.current);
+      compositionTimer.current = null;
+    }
+    composing.current = false;
+    const element = ref.current;
+    if (!element?.isConnected) return;
+    const sel = compositionSelection.current;
+    compositionSelection.current = null;
+    if (sel && grammar.marks && !readOnly) {
+      const prevText = inlinePlainText(sel.content);
+      const nextText = element.textContent ?? "";
+      const prefix = prevText.slice(0, sel.start);
+      const suffix = prevText.slice(sel.end);
+      if (nextText.startsWith(prefix) && nextText.endsWith(suffix) && nextText.length >= prefix.length + suffix.length) {
+        const inserted = nextText.slice(prefix.length, nextText.length - suffix.length);
+        const selected = prevText.slice(sel.start, sel.end);
+        const mark = selectionDelimiterMark(inserted, selected);
+        if (mark && selected.trim().length > 0) {
+          compositionDraft.current = null;
+          toggleMark(mark, { start: sel.start, end: sel.end }, sel.content);
+          return;
+        }
+      }
+    }
+    commit.current();
+    compositionDraft.current = null;
+    if (scheduleSync) {
+      compositionFrame.current = window.requestAnimationFrame(() => {
+        compositionFrame.current = null;
+        sync.current();
+      });
+    }
   };
 
   return (
@@ -630,14 +714,22 @@ export function RichField({
         data-collaboration-page={collaboration?.pageId}
         data-collaboration-field={collaboration?.key}
         onInput={onInput}
-        onKeyDown={(event) => { if (!composing.current && !run(() => onKey(event))) event.preventDefault(); }}
+        onKeyDown={(event) => {
+          if (compositionTimer.current !== null && !imeComposing(event)) {
+            finishComposition(false);
+          }
+          if (!composing.current && !run(() => onKey(event))) event.preventDefault();
+        }}
         onKeyUp={(event) => {
           if (event.shiftKey || event.key === "Shift" || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a")) offerBar();
         }}
         /* pointerup, not mouseup: a cell's press is prevented at pointerdown
            (SimpleTable), which swallows the whole compat-mouse stream —
            mouseup never arrives there, pointerup still does. */
-        onPointerUp={offerBar}
+        onPointerUp={() => {
+          resume.current = null;
+          offerBar();
+        }}
         onPaste={(event) => { if (!composing.current && !run(() => onPaste(event))) event.preventDefault(); }}
         onDrop={onDrop}
         onDragStart={(event) => event.preventDefault()}
@@ -646,12 +738,21 @@ export function RichField({
         onBlur={onFieldBlur}
         onCompositionStart={() => {
           if (compositionTimer.current !== null) {
-            window.clearTimeout(compositionTimer.current);
-            compositionTimer.current = null;
-            composing.current = false;
-            commit.current();
+            finishComposition(false);
           }
           composing.current = true;
+          if (ref.current && grammar.marks && !readOnly) {
+            const offsets = selectionOffsets(ref.current);
+            compositionSelection.current = offsets && offsets.start !== offsets.end
+              ? {
+                  content: shownWords(ref.current, grammar),
+                  start: Math.min(offsets.start, offsets.end),
+                  end: Math.max(offsets.start, offsets.end),
+                }
+              : null;
+          } else {
+            compositionSelection.current = null;
+          }
           if (ref.current) compositionDraft.current = { bound: bound.current ?? adoptBound(), content: shownWords(ref.current, grammar), address: collaboration };
         }}
         onCompositionEnd={() => {
@@ -659,15 +760,7 @@ export function RichField({
           if (compositionTimer.current !== null) window.clearTimeout(compositionTimer.current);
           // Keep the DOM and basis fixed through Safari's trailing input.
           compositionTimer.current = window.setTimeout(() => {
-            compositionTimer.current = null;
-            composing.current = false;
-            if (!ref.current?.isConnected) return;
-            commit.current();
-            compositionDraft.current = null;
-            compositionFrame.current = window.requestAnimationFrame(() => {
-              compositionFrame.current = null;
-              sync.current();
-            });
+            finishComposition(true);
           }, 0);
         }}
       />

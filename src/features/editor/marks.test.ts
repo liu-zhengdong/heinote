@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { delimiterMark, markForKey, mentionOpener, selectionMentionOpener, wordsCanQueryMention } from "./marks";
+import { delimiterMark, markForKey, mentionOpener, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 
 describe("markForKey", () => {
-  it("maps the usual keys, shift only where the mark asks for it", () => {
+  it("maps the usual keys, shift only where the mark asks for it, and falls back to physical Key code under IME", () => {
     expect(markForKey({ key: "b", shiftKey: false })).toBe("bold");
     expect(markForKey({ key: "e", shiftKey: false })).toBe("code");
     expect(markForKey({ key: "s", shiftKey: true })).toBe("strike");
     expect(markForKey({ key: "s", shiftKey: false })).toBeNull();
     expect(markForKey({ key: "x", shiftKey: false })).toBeNull();
+    expect(markForKey({ key: "Process", code: "KeyB", shiftKey: false })).toBe("bold");
+    expect(markForKey({ key: "Process", code: "KeyS", shiftKey: true })).toBe("strike");
   });
 });
 
-describe("delimiterMark", () => {
+describe("delimiterMark & selectionDelimiterMark", () => {
   it("maps backticks, stars, underscores and tildes — half- and full-width", () => {
     expect(delimiterMark("`")).toBe("code");
     expect(delimiterMark("·")).toBe("code");
@@ -26,12 +28,27 @@ describe("delimiterMark", () => {
     expect(delimiterMark("a")).toBeNull();
     expect(delimiterMark(" ")).toBeNull();
   });
+
+  it("recognizes single delimiters, auto-paired double delimiters, and IME-wrapped selections", () => {
+    expect(selectionDelimiterMark("·")).toBe("code");
+    expect(selectionDelimiterMark("··")).toBe("code");
+    expect(selectionDelimiterMark("``")).toBe("code");
+    expect(selectionDelimiterMark("｀｀")).toBe("code");
+    expect(selectionDelimiterMark("～～")).toBe("strike");
+    expect(selectionDelimiterMark("＊＊")).toBe("italic");
+    expect(selectionDelimiterMark("·code·", "code")).toBe("code");
+    expect(selectionDelimiterMark("`code`", "code")).toBe("code");
+    expect(selectionDelimiterMark("～删除～", "删除")).toBe("strike");
+    expect(selectionDelimiterMark("·other·", "code")).toBeNull();
+    expect(selectionDelimiterMark("·*", "code")).toBeNull();
+  });
 });
 
 describe("mentionOpener", () => {
   it("takes the half- and full-width opening bracket only", () => {
     expect(mentionOpener("[")).toBe(true);
     expect(mentionOpener("【")).toBe(true);
+    expect(mentionOpener("［")).toBe(true);
     expect(mentionOpener("]")).toBe(false);
     expect(mentionOpener("`")).toBe(false);
   });
@@ -41,10 +58,13 @@ describe("selectionMentionOpener", () => {
   it("recognizes single brackets, auto-paired pairs, and IME-wrapped selections", () => {
     expect(selectionMentionOpener("[")).toBe(true);
     expect(selectionMentionOpener("【")).toBe(true);
+    expect(selectionMentionOpener("［")).toBe(true);
     expect(selectionMentionOpener("[]")).toBe(true);
     expect(selectionMentionOpener("【】")).toBe(true);
+    expect(selectionMentionOpener("［］")).toBe(true);
     expect(selectionMentionOpener("【Softmax】", "Softmax")).toBe(true);
     expect(selectionMentionOpener("[Softmax]", "Softmax")).toBe(true);
+    expect(selectionMentionOpener("［Softmax］", "Softmax")).toBe(true);
     expect(selectionMentionOpener("【Other】", "Softmax")).toBe(false);
     expect(selectionMentionOpener("【Softmax]", "Softmax")).toBe(false);
     expect(selectionMentionOpener("Softmax", "Softmax")).toBe(false);

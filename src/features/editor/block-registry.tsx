@@ -85,7 +85,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     icon: SquareCheck, tag: "div", editable: true, continueAs: "todo",
     shortcuts: ["[]", "[ ]", "- [ ]", "[x]", "[X]", "- [x]", "- [X]"], keyDigit: "4", canHaveChildren: true,
     placeholder: "To-do",
-    slash: { aliases: ["checkbox", "task", "todo"] },
+    slash: { aliases: ["checkbox", "task", "todo", "待办", "清单", "任务", "复选框"] },
   },
   {
     kind: "bullet", label: "Bulleted list",
@@ -106,7 +106,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     kind: "callout", label: "Callout",
     icon: MessageSquareQuote, tag: "div", editable: true, continueAs: "text", shortcuts: [], canHaveChildren: true,
     placeholder: "Type something…",
-    slash: { aliases: ["note", "info", "aside"] },
+    slash: { aliases: ["note", "info", "aside", "高亮", "提示", "标注", "高亮提示"] },
   },
   {
     kind: "code", label: "Code",
@@ -139,7 +139,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     // Ungroup say it.
     kind: "page", label: "Group",
     icon: Group, editable: false, shortcuts: [], canHaveChildren: true,
-    slash: { aliases: ["block", "section", "thought"] },
+    slash: { aliases: ["block", "section", "thought", "分组", "块组", "内容块组"] },
   },
   {
     // Notion's simple table: a grid of cells in the page, drawn and edited by
@@ -147,7 +147,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     kind: "table", label: "Table",
     icon: Table, editable: false, shortcuts: [],
     canHaveChildren: false,
-    slash: { aliases: ["simple table", "grid", "cells", "rows", "columns", "spreadsheet"] },
+    slash: { aliases: ["simple table", "grid", "cells", "rows", "columns", "spreadsheet", "表格", "表"] },
   },
   {
     kind: "divider", label: "Divider",
@@ -187,11 +187,38 @@ export const BLOCK_MENU_LABELS: Record<BlockKind, string> = {
   divider: "分割线",
 };
 
+/** Normalizes Chinese/fullwidth IME punctuation in a block-shortcut trigger so
+ *  typing `#`, `1.`, `[]`, `>`, `---`, ```` ``` ````, or `$$` in a Chinese IME
+ *  behaves identically to ASCII Markdown. */
+export function normalizeBlockShortcut(value: string): string {
+  if (/^—{3,}$/.test(value)) return "---";
+  if (/^[$¥￥]{2}$/.test(value)) return "$$";
+  if (/^[`·｀]{3}$/.test(value)) return "```";
+  if (value === "“”" || value === "“" || value === "”" || value === "＂") return '"';
+  if (value === "》" || value === "＞") return ">";
+  if (value === "｜") return "|";
+  if (/^[1１][。、．.]$/.test(value)) return "1.";
+  if (/^[1１][）)]$/.test(value)) return "1)";
+  return value
+    .replaceAll("＃", "#")
+    .replaceAll("－", "-")
+    .replaceAll("＊", "*")
+    .replaceAll("＋", "+")
+    .replaceAll("＿", "_")
+    .replaceAll("【", "[")
+    .replaceAll("】", "]")
+    .replaceAll("［", "[")
+    .replaceAll("］", "]")
+    .replaceAll("\u3000", " ")
+    .replaceAll("\u00a0", " ");
+}
+
 export function blockShortcut(value: string): { kind: BlockKind; checked?: boolean } | null {
-  const kind = SHORTCUTS.get(value);
+  const normalized = normalizeBlockShortcut(value);
+  const kind = SHORTCUTS.get(normalized);
   if (!kind) return null;
   if (kind !== "todo") return { kind };
-  return { kind, checked: /x/i.test(value) };
+  return { kind, checked: /x/i.test(normalized) };
 }
 
 /** Display hint for a block kind's Notion-style keyboard shortcut (`⌘⌥0`–`8`). */

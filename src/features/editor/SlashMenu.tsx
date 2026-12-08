@@ -55,40 +55,40 @@ const COMMANDS: Command[] = [
   },
   {
     id: "sub-page", label: "Page",
-    icon: PageIcon, group: "Database", aliases: ["subpage", "child", "doc"], action: "page",
+    icon: PageIcon, group: "Database", aliases: ["subpage", "child", "doc", "页面", "子页面", "新建页面"], action: "page",
   },
   {
     id: "table-view", label: "Table view",
-    icon: DatabaseIcon, group: "Database", aliases: ["table", "database", "inline", "grid", "spreadsheet"],
+    icon: DatabaseIcon, group: "Database", aliases: ["table", "database", "inline", "grid", "spreadsheet", "表格视图", "数据库"],
     action: "database-inline", view: "table",
   },
   {
     id: "board-view", label: "Board view",
-    icon: Columns3, group: "Database", aliases: ["board", "kanban", "status", "database"],
+    icon: Columns3, group: "Database", aliases: ["board", "kanban", "status", "database", "看板", "看板视图", "数据库"],
     action: "database-inline", view: "board",
   },
   {
     id: "list-view", label: "List view",
-    icon: LayoutList, group: "Database", aliases: ["list", "rows"],
+    icon: LayoutList, group: "Database", aliases: ["list", "rows", "列表视图", "数据库"],
     action: "database-inline", view: "list",
   },
   {
     id: "gallery-view", label: "Gallery view",
-    icon: LayoutGrid, group: "Database", aliases: ["gallery", "cards", "grid"],
+    icon: LayoutGrid, group: "Database", aliases: ["gallery", "cards", "grid", "画廊", "画廊视图", "卡片视图", "数据库"],
     action: "database-inline", view: "gallery",
   },
   {
     id: "calendar-view", label: "Calendar view",
-    icon: CalendarDays, group: "Database", aliases: ["calendar", "month", "date", "schedule"],
+    icon: CalendarDays, group: "Database", aliases: ["calendar", "month", "date", "schedule", "日历", "日历视图", "数据库"],
     action: "database-inline", view: "calendar",
   },
   {
     id: "linked-view", label: "Linked view",
-    icon: DatabaseIcon, group: "Database", aliases: ["linked", "view", "embed", "existing"], action: "database-linked",
+    icon: DatabaseIcon, group: "Database", aliases: ["linked", "view", "embed", "existing", "关联视图", "引用视图", "嵌入视图"], action: "database-linked",
   },
   {
     id: "database-page", label: "Full-page database",
-    icon: Database, group: "Database", aliases: ["database", "full page", "collection"], action: "database-page",
+    icon: Database, group: "Database", aliases: ["database", "full page", "collection", "全页数据库", "数据库"], action: "database-page",
   },
 ];
 
@@ -112,7 +112,7 @@ function score(command: Command, query: string): number {
 }
 
 export function slashCommands(query: string): Command[] {
-  const normalized = query.replace(/^\//, "").trim().toLowerCase();
+  const normalized = query.replace(/^[/、／]/, "").trim().toLowerCase();
   if (!normalized) return COMMANDS;
   return COMMANDS
     .map((command) => ({ command, rank: score(command, normalized) }))

@@ -572,3 +572,141 @@ test("mouse-drag cross-block text selection deletes the entire selection across 
   await expect(blocks.first()).not.toContainText("Heading");
   await expect(blocks.first()).toContainText("text");
 });
+
+test("Chinese IME inline markdown collapses ·code·, mixed delimiters, fullwidth marks, and exits code on IME typing", async ({ page }) => {
+  await openPage(page, "cn-inline-md", "Chinese Inline Markdown");
+  const cdp = await page.context().newCDPSession(page);
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+
+  // 1. Typing ·code· collapses to inline code; subsequent Chinese IME input exits the code mark.
+  await page.keyboard.insertText("·");
+  await page.keyboard.press("c");
+  await page.keyboard.press("o");
+  await page.keyboard.press("d");
+  await page.keyboard.press("e");
+  await page.keyboard.insertText("·");
+  await expect(paragraph.locator("code")).toHaveText("code");
+
+  await cdp.send("Input.imeSetComposition", { text: "测试", selectionStart: 2, selectionEnd: 2 });
+  await cdp.send("Input.insertText", { text: "测试" });
+  await expect(paragraph).toHaveText("code测试");
+  await expect(paragraph.locator("code")).toHaveText("code");
+
+  // 2. Mixed IME delimiter ·npm test` and fullwidth ～～过时～～ / ＊＊重点＊＊ collapse cleanly.
+  await page.keyboard.press("Enter");
+  const second = page.locator('.block__editable[contenteditable="true"]').nth(1);
+  await page.keyboard.insertText("·");
+  await second.pressSequentially("npm test` ");
+  await page.keyboard.insertText("～～");
+  await page.keyboard.insertText("过时");
+  await page.keyboard.insertText("～～");
+  await page.keyboard.insertText(" ");
+  await page.keyboard.insertText("＊＊");
+  await page.keyboard.insertText("重点");
+  await page.keyboard.insertText("＊＊");
+  await expect(second.locator("code")).toHaveText("npm test");
+  await expect(second.locator("s")).toHaveText("过时");
+  await expect(second.locator("strong")).toHaveText("重点");
+
+  // 3. Spaced middot separators stay literal prose.
+  await page.keyboard.press("Enter");
+  const third = page.locator('.block__editable[contenteditable="true"]').nth(2);
+  await page.keyboard.insertText("2026 · 标签 · 作者");
+  await expect(third.locator("code")).toHaveCount(0);
+  await expect(third).toHaveText("2026 · 标签 · 作者");
+});
+
+test("IME composition delimiter commits over selections toggle marks in paragraphs and table cells, and cells collapse inline markdown", async ({ page }) => {
+  await openPage(page, "cn-ime-delims", "Chinese IME Delimiters");
+  const cdp = await page.context().newCDPSession(page);
+  const paragraph = page.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("wrap target and pair");
+
+  // 1. Selecting text and committing · through real IME composition applies code mark instead of deleting text.
+  await selectIn(paragraph, 5, 11);
+  await cdp.send("Input.imeSetComposition", { text: "·", selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.insertText", { text: "·" });
+  await expect(paragraph.locator("code")).toHaveText("target");
+  await expect(paragraph).toHaveText("wrap target and pair");
+
+  // 2. Auto-paired ·· over a selection also toggles inline code cleanly.
+  await selectIn(paragraph, 16, 20);
+  await page.keyboard.insertText("··");
+  await expect(paragraph.locator("code")).toHaveCount(2);
+  await expect(paragraph.locator("code").nth(1)).toHaveText("pair");
+  await expect(paragraph).toHaveText("wrap target and pair");
+
+  // 3. Table cells collapse both `code` and ·代码·, and support IME composition delimiter wrapping.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  const line = page.locator('.block__editable[contenteditable="true"]').nth(1);
+  await page.keyboard.insertText("、表格");
+  const tableOption = page.getByRole("option", { name: "Table", exact: true });
+  await expect(tableOption).toBeVisible();
+  await tableOption.click();
+
+  const table = page.locator(".stbl__table").first();
+  await expect(table).toBeVisible();
+  const cell0 = table.locator('td[data-row-index="0"][data-column-index="0"] .stbl__text');
+  await cell0.click();
+  await page.keyboard.type("`cell` ");
+  await page.keyboard.insertText("·");
+  await page.keyboard.insertText("代码");
+  await page.keyboard.insertText("·");
+  await expect(cell0.locator("code")).toHaveCount(2);
+  await expect(cell0.locator("code").nth(0)).toHaveText("cell");
+  await expect(cell0.locator("code").nth(1)).toHaveText("代码");
+
+  const cell1 = table.locator('td[data-row-index="0"][data-column-index="1"] .stbl__text');
+  await cell1.click();
+  await page.keyboard.insertText("选中标记");
+  await selectIn(cell1, 0, 4);
+  await cdp.send("Input.imeSetComposition", { text: "·", selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.insertText", { text: "·" });
+  await expect(cell1.locator("code")).toHaveText("选中标记");
+  await expect(cell1).toHaveText("选中标记");
+});
+
+test("Chinese IME block shortcuts, CJK @date mentions, and CJK-terminated autolinks work naturally", async ({ page }) => {
+  await openPage(page, "cn-blocks", "Chinese Blocks");
+  const blocks = page.locator('.block__editable[contenteditable="true"]');
+
+  // 1. 1、 + fullwidth space -> numbered list
+  await blocks.first().click();
+  await page.keyboard.insertText("1、");
+  await page.keyboard.insertText("\u3000");
+  await expect(page.locator(".block--numbered")).toHaveCount(1);
+  await page.keyboard.insertText("第一条");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+
+  // 2. 【】 + space -> to-do list
+  await page.keyboard.insertText("【】");
+  await page.keyboard.press("Space");
+  await expect(page.locator(".block--todo")).toHaveCount(1);
+  await page.keyboard.insertText("完成适配");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+
+  // 3. ···python + Enter -> Python code block
+  await page.keyboard.insertText("···python");
+  await page.keyboard.press("Enter");
+  const codeBlock = page.locator(".block--code").first();
+  await expect(codeBlock).toBeVisible();
+  await expect(codeBlock).toContainText("Python");
+  await page.keyboard.press("ControlOrMeta+Enter");
+
+  // 4. Chinese prose + @今天 opens mention menu and inserts Today; Chinese punctuation terminates URL autolink.
+  await page.keyboard.insertText("参考@今天");
+  const menu = page.locator(".mention-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Today");
+  await page.keyboard.press("Enter");
+  const lastParagraph = blocks.last();
+  await expect(lastParagraph.locator('.mention[data-mention="date"]')).toHaveAttribute("data-label", "Today");
+
+  await page.keyboard.insertText("与https://example.com。");
+  await expect(lastParagraph.locator('a[href="https://example.com"]')).toHaveText("https://example.com");
+});

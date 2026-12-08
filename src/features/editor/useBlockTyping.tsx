@@ -45,12 +45,17 @@ import { markFresh } from "../database/fresh";
 import type { Editor, PendingFocus } from "./editor-state";
 import { mediaLanding, type useMedia } from "./useMedia";
 
-/* The content with an arrow in place of the "->" or "<-" just typed before
-   the caret, or null. Not inside inline code. */
+/* The content with an arrow in place of the "->" / "-》" / "-＞" or "<-" / "＜-"
+   just typed before the caret, or null. Not inside inline code. Avoids turning
+   auto-paired Chinese title quotes `《-|》` into a stray `←》`. */
 function typedArrow(content: InlineContent, caret: number): InlineContent | null {
+  if (caret < 2) return null;
   const text = inlinePlainText(content);
-  const typed = text.slice(Math.max(0, caret - 2), caret);
-  const arrow = typed === "->" ? "→" : typed === "<-" ? "←" : null;
+  const typed = text.slice(caret - 2, caret);
+  let arrow: "→" | "←" | null = null;
+  if (/^[-－][>》＞]$/.test(typed)) arrow = "→";
+  else if (/^[<＜][-－]$/.test(typed)) arrow = "←";
+  else if (/^《[-－]$/.test(typed) && text[caret] !== "》") arrow = "←";
   if (!arrow || sliceInlineContent(content, caret - 2, caret).some((run) => run.marks?.code)) return null;
   return replaceRange(content, caret - 2, caret, arrow);
 }
@@ -211,7 +216,7 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
        right after the query are never taken. */
     if (mention.trigger === "[[") {
       const text = inlinePlainText(current.content);
-      while (text[end] === "]" || text[end] === "】") end += 1;
+      while (text[end] === "]" || text[end] === "】" || text[end] === "］") end += 1;
     }
     const inserted = insertMention(current.content, mention.from, end, target);
     setMention(null);

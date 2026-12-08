@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createBlock, pageLine } from "../../core/block-tree";
 import { MENTION_CHAR } from "../../core/inline-content";
 import type { BlockKind, BlockTree } from "../../core/types";
+import { isEnterBlockShortcut, markdownShortcut } from "./adapters";
 import { blockKeyHint, blockKindForKey } from "./block-registry";
 import { isConvertibleParagraph, toggleBlockKind } from "./editor-commands";
+import { mentionItems } from "./mentions";
+import { slashCommands } from "./SlashMenu";
 
 const EXPECTED_MAPPING: Array<[string, BlockKind, string, string]> = [
   ["0", "text", "º", ")"],
@@ -214,5 +217,57 @@ describe("isConvertibleParagraph & toggleBlockKind", () => {
       },
     };
     expect(toggleBlockKind(tree, ["d1", "t1"], "heading1")).toBeNull();
+  });
+});
+
+describe("Chinese IME block shortcuts, slash aliases, and date mentions", () => {
+  it("recognizes Chinese/fullwidth Markdown block shortcuts", () => {
+    expect(markdownShortcut("＃")).toEqual({ kind: "heading1" });
+    expect(markdownShortcut("＃＃＃")).toEqual({ kind: "heading3" });
+    expect(markdownShortcut("···")).toEqual({ kind: "code" });
+    expect(markdownShortcut("｀｀｀")).toEqual({ kind: "code" });
+    expect(markdownShortcut("···python")).toEqual({ kind: "code", language: "python" });
+    expect(markdownShortcut("｀｀｀ts")).toEqual({ kind: "code", language: "typescript" });
+    expect(isEnterBlockShortcut("···")).toBe(true);
+    expect(isEnterBlockShortcut("···python")).toBe(true);
+    expect(isEnterBlockShortcut("¥¥")).toBe(true);
+    expect(isEnterBlockShortcut("￥￥")).toBe(true);
+    expect(markdownShortcut("¥¥")).toEqual({ kind: "equation" });
+    expect(markdownShortcut("￥￥")).toEqual({ kind: "equation" });
+    expect(markdownShortcut("》")).toEqual({ kind: "quote" });
+    expect(markdownShortcut("＞")).toEqual({ kind: "quote" });
+    expect(markdownShortcut("“")).toEqual({ kind: "quote" });
+    expect(markdownShortcut("“”")).toEqual({ kind: "quote" });
+    expect(markdownShortcut("｜")).toEqual({ kind: "quote" });
+    expect(markdownShortcut("－")).toEqual({ kind: "bullet" });
+    expect(markdownShortcut("＊")).toEqual({ kind: "bullet" });
+    expect(markdownShortcut("＋")).toEqual({ kind: "bullet" });
+    expect(markdownShortcut("1、")).toEqual({ kind: "numbered" });
+    expect(markdownShortcut("1。")).toEqual({ kind: "numbered" });
+    expect(markdownShortcut("1）")).toEqual({ kind: "numbered" });
+    expect(markdownShortcut("１、")).toEqual({ kind: "numbered" });
+    expect(markdownShortcut("【】")).toEqual({ kind: "todo", checked: false });
+    expect(markdownShortcut("【 】")).toEqual({ kind: "todo", checked: false });
+    expect(markdownShortcut("- 【 】")).toEqual({ kind: "todo", checked: false });
+    expect(markdownShortcut("【x】")).toEqual({ kind: "todo", checked: true });
+    expect(markdownShortcut("［］")).toEqual({ kind: "todo", checked: false });
+    expect(markdownShortcut("－－－")).toEqual({ kind: "divider" });
+    expect(markdownShortcut("＊＊＊")).toEqual({ kind: "divider" });
+    expect(markdownShortcut("＿＿＿")).toEqual({ kind: "divider" });
+    expect(markdownShortcut("————")).toEqual({ kind: "divider" });
+    // Standard two-character Chinese dash must not trigger a divider.
+    expect(markdownShortcut("——")).toBeNull();
+  });
+
+  it("matches Chinese aliases in slashCommands and Chinese date names in mentionItems", () => {
+    expect(slashCommands("表格")[0]?.id).toBe("table");
+    expect(slashCommands("、待办")[0]?.id).toBe("todo");
+    expect(slashCommands("／高亮")[0]?.id).toBe("callout");
+    expect(slashCommands("看板")[0]?.id).toBe("board-view");
+
+    const now = new Date(2026, 11, 8);
+    expect(mentionItems("今天", "@", {}, "p1", now).some((item) => item.kind === "date" && item.label === "Today")).toBe(true);
+    expect(mentionItems("明天", "@", {}, "p1", now).some((item) => item.kind === "date" && item.label === "Tomorrow")).toBe(true);
+    expect(mentionItems("昨天", "@", {}, "p1", now).some((item) => item.kind === "date" && item.label === "Yesterday")).toBe(true);
   });
 });
