@@ -279,6 +279,8 @@
 
 .db__table-wrap {
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   padding-bottom: 4px;
   mask-image: linear-gradient(to left, transparent, #000 var(--table-fade));
   transition: --name-edge 150ms var(--e-out);
@@ -1387,6 +1389,10 @@ button.db__th:hover,
 /* Below this the tab strip cannot show the open view and its neighbours and
    the tools at once, so it becomes the switcher. */
 @container dbv (max-width: 520px) {
+  .db__table-wrap {
+    --db-name-max: 52cqi;
+  }
+
   .db__views {
     display: none;
   }
@@ -3290,6 +3296,8 @@ button.db__th:hover,
   padding: 12px 0 0;
   gap: 12px;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
 
 /* A column is as wide as a card needs to be readable and no wider; inside a
@@ -3418,8 +3426,12 @@ button.db__th:hover,
 }
 
 @media (max-width: 559.98px) {
+  .db__table-wrap {
+    --db-name-max: min(48cqi, 168px);
+  }
+
   .db__name {
-    max-width: min(52cqi, 180px);
+    max-width: var(--db-name-max);
   }
 
   .db__tool {
@@ -3470,5 +3482,19 @@ button.db__th:hover,
   .board__add,
   .card-rename {
     opacity: 1;
+  }
+}
+
+/* On touch screens, avoid compositing mask-image over a sticky horizontal
+   scroller (iOS Safari touch-scroll glitches + wasted right-edge room on
+   narrow phones) and remove col-resize handles whose `touch-action: none`
+   hijacks horizontal swipes starting near a column border. */
+@media (hover: none) and (pointer: coarse) {
+  .db__table-wrap {
+    mask-image: none;
+  }
+
+  .db__resize {
+    display: none;
   }
 }

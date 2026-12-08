@@ -240,7 +240,8 @@ export function TableLayout({
   useEffect(() => () => endResize.current?.(), []);
   const widthOf = (column: string) => (resizing?.column === column ? resizing.width : columnWidth(view, column));
   const titleWidth = widthOf(TITLE_COLUMN);
-  const title = titleWidth === undefined ? TITLE_DEFAULT_WIDTH : `${titleWidth}px`;
+  const rawTitle = titleWidth === undefined ? TITLE_DEFAULT_WIDTH : `${titleWidth}px`;
+  const title = `min(${rawTitle}, var(--db-name-max, 10000px))`;
   const widths = properties.map((property) => widthOf(property.id) ?? COLUMN_WIDTH.property);
   const fixed = widths.reduce((sum, width) => sum + width, minimal ? 0 : COLUMN_WIDTH.addProperty);
   const tableWidth = minimal ? `calc(${title} + ${fixed}px)` : `max(100%, calc(${title} + ${fixed}px))`;
@@ -253,7 +254,7 @@ export function TableLayout({
   const startResize = (column: string, event: ReactPointerEvent<HTMLElement>) => {
     const handle = event.currentTarget;
     const head = handle.closest("th");
-    if (event.button !== 0 || !head || readOnly) return;
+    if (event.button !== 0 || event.pointerType === "touch" || !head || readOnly) return;
     event.preventDefault();
     const pointer = event.pointerId;
     const startX = event.clientX;

@@ -474,3 +474,162 @@ test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触
   await expect(peekSheet.getByRole("button", { name: "Close side peek", exact: true })).toBeVisible();
   await expect(peekEditable).not.toBeFocused();
 });
+
+test("UC-55 AC-06: 手机端宽表（含桌面自定义宽标题列）可正常触摸横向滚动，不被粘性首列遮挡或表头调宽劫持", async ({ page, browser }) => {
+  await registerMobile(page, "uc55_hscroll");
+  const token = await createToken(page, "UC-55 HScroll");
+
+  const dbRes = await api(page, "/api/v1/databases", "POST", {
+    requestId: "uc55-hscroll-db",
+    title: "移动端横向滚动宽表",
+    database: {
+      properties: [
+        { id: "prop_status", name: "状态", type: "select", options: ["待办", "进行中", "完成"] },
+        { id: "prop_owner", name: "负责人", type: "person" },
+        { id: "prop_desc", name: "说明", type: "text" },
+        { id: "prop_score", name: "分值", type: "number" },
+        { id: "prop_date", name: "截止", type: "date" },
+        { id: "prop_note", name: "尾部备注", type: "text" },
+      ],
+      views: [
+        { id: "view_wide_name", name: "宽标题表", kind: "table", widths: { name: 380 } },
+        { id: "view_board", name: "看板", kind: "board", group_by: "prop_status" },
+      ],
+    },
+  }, token);
+  expect(dbRes.status()).toBe(201);
+  const db = await dbRes.json();
+
+  const rowRes = await api(page, `/api/v1/databases/${db.id}/rows`, "POST", {
+    requestId: "uc55-hscroll-r1",
+    baseRevision: db.revision,
+    title: "桌面端拖宽到 380px 的任务标题在手机上应被安全收窄以便横滑查看右侧列",
+    properties: {
+      prop_status: "进行中",
+      prop_owner: "Alice",
+      prop_desc: "描述文本内容",
+      prop_score: "99",
+      prop_date: "2026-12-08",
+      prop_note: "最右侧列内容",
+    },
+  }, token);
+  expect(rowRes.status()).toBe(201);
+
+  await page.goto(`${server.url}?page=${db.id}`);
+  const wrap = page.locator(".db__table-wrap");
+  await expect(wrap).toBeVisible();
+
+  // Sticky name column must be clamped by `<col>` width (not ignored cell max-width)
+  // so plenty of horizontal viewport remains visible for scrolling property columns.
+  const layout = await page.evaluate(() => {
+    const surface = document.querySelector<HTMLElement>(".page-surface")!;
+    const tableWrap = document.querySelector<HTMLElement>(".db__table-wrap")!;
+    const thName = document.querySelector<HTMLElement>("th.db__name")!;
+    const tdName = document.querySelector<HTMLElement>("td.db__name")!;
+    const resize = document.querySelector<HTMLElement>(".db__resize");
+    const wrapCs = getComputedStyle(tableWrap);
+    const surfaceCs = getComputedStyle(surface);
+    return {
+      surfaceOverflowX: surfaceCs.overflowX,
+      wrapOverflowX: wrapCs.overflowX,
+      wrapOverflowY: wrapCs.overflowY,
+      wrapOverscrollX: wrapCs.overscrollBehaviorX,
+      wrapMaskImage: wrapCs.maskImage,
+      resizeDisplay: resize ? getComputedStyle(resize).display : "none",
+      wrapWidth: tableWrap.getBoundingClientRect().width,
+      wrapScrollWidth: tableWrap.scrollWidth,
+      thNameWidth: thName.getBoundingClientRect().width,
+      tdNameWidth: tdName.getBoundingClientRect().width,
+      visibleRightWidth: tableWrap.getBoundingClientRect().right - thName.getBoundingClientRect().right,
+    };
+  });
+  expect(layout.surfaceOverflowX).toBe("hidden");
+  expect(layout.wrapOverflowX).toBe("auto");
+  expect(layout.wrapOverflowY).toBe("hidden");
+  expect(layout.wrapOverscrollX).toBe("contain");
+  expect(layout.wrapMaskImage).toBe("none");
+  expect(layout.resizeDisplay).toBe("none");
+  expect(layout.thNameWidth).toBeLessThanOrEqual(170);
+  expect(layout.tdNameWidth).toBeLessThanOrEqual(170);
+  expect(layout.visibleRightWidth).toBeGreaterThanOrEqual(180);
+  expect(layout.wrapScrollWidth - layout.wrapWidth).toBeGreaterThan(400);
+
+  // Real touch swipe starting on the column header right border must scroll the table
+  // rather than being hijacked by column resizing.
+  const cdp = await page.context().newCDPSession(page);
+  const swipe = async (x1: number, y1: number, x2: number, y2: number) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] });
+    for (let i = 1; i <= 10; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1 + ((x2 - x1) * i) / 10, y: y1 + ((y2 - y1) * i) / 10 }],
+      });
+      await page.waitForTimeout(12);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(150);
+  };
+
+  const thBox = (await page.locator("th.db__name").first().boundingBox())!;
+  await swipe(thBox.x + thBox.width, thBox.y + thBox.height / 2, thBox.x + 20, thBox.y + thBox.height / 2);
+  const afterHeaderSwipe = await page.evaluate(() => ({
+    wrapScrollLeft: document.querySelector<HTMLElement>(".db__table-wrap")!.scrollLeft,
+    surfaceScrollLeft: document.querySelector<HTMLElement>(".page-surface")!.scrollLeft,
+    thNameWidth: document.querySelector<HTMLElement>("th.db__name")!.getBoundingClientRect().width,
+  }));
+  expect(afterHeaderSwipe.wrapScrollLeft).toBeGreaterThan(80);
+  expect(afterHeaderSwipe.surfaceScrollLeft).toBe(0);
+  expect(Math.abs(afterHeaderSwipe.thNameWidth - layout.thNameWidth)).toBeLessThanOrEqual(1);
+
+  // Touch swipe across body cells continues scrolling horizontally to reveal far-right columns.
+  const rowBox = (await page.locator("tbody tr").first().boundingBox())!;
+  await swipe(350, rowBox.y + 14, 70, rowBox.y + 14);
+  const afterCellSwipe = await wrap.evaluate((el) => el.scrollLeft);
+  expect(afterCellSwipe).toBeGreaterThan(afterHeaderSwipe.wrapScrollLeft + 100);
+
+  // Board view also isolates horizontal scroll cleanly.
+  await page.locator(".db__view-switch").tap();
+  await page.getByRole("menuitem", { name: "看板", exact: true }).tap();
+  const board = page.locator(".board");
+  await expect(board).toBeVisible();
+  const boardStyle = await board.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { overflowX: cs.overflowX, overflowY: cs.overflowY, overscrollX: cs.overscrollBehaviorX, scrollable: el.scrollWidth > el.clientWidth };
+  });
+  expect(boardStyle.overflowX).toBe("auto");
+  expect(boardStyle.overflowY).toBe("hidden");
+  expect(boardStyle.overscrollX).toBe("contain");
+  expect(boardStyle.scrollable).toBe(true);
+
+  // Public share of the same wide-name database also clamps the sticky first column on mobile.
+  const shareRes = await api(page, "/api/shares", "POST", { pageId: db.id });
+  expect(shareRes.status()).toBe(201);
+  const shareUrl = String((await shareRes.json()).url);
+  const guest = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+    colorScheme: "light",
+  });
+  try {
+    const reader = await guest.newPage();
+    await reader.goto(`${server.url}${shareUrl}`);
+    const pubWrap = reader.locator(".db__table-wrap");
+    await expect(pubWrap).toBeVisible();
+    const pubMetrics = await reader.evaluate(() => {
+      const w = document.querySelector<HTMLElement>(".db__table-wrap")!;
+      const th = document.querySelector<HTMLElement>("th.db__name")!;
+      return {
+        thNameWidth: th.getBoundingClientRect().width,
+        visibleRightWidth: w.getBoundingClientRect().right - th.getBoundingClientRect().right,
+        scrollable: w.scrollWidth > w.clientWidth + 200,
+      };
+    });
+    expect(pubMetrics.thNameWidth).toBeLessThanOrEqual(170);
+    expect(pubMetrics.visibleRightWidth).toBeGreaterThanOrEqual(180);
+    expect(pubMetrics.scrollable).toBe(true);
+  } finally {
+    await guest.close();
+  }
+});

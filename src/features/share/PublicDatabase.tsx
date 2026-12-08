@@ -323,7 +323,8 @@ function PublicTableLayout({ database, view, properties, rows, groups, groupedBy
   });
 
   const titleWidth = columnWidth(view, TITLE_COLUMN);
-  const title = titleWidth === undefined ? TITLE_DEFAULT_WIDTH : `${titleWidth}px`;
+  const rawTitle = titleWidth === undefined ? TITLE_DEFAULT_WIDTH : `${titleWidth}px`;
+  const title = `min(${rawTitle}, var(--db-name-max, 10000px))`;
   const widths = properties.map((property) => columnWidth(view, property.id) ?? COLUMN_WIDTH.property);
   const fixed = widths.reduce((sum, width) => sum + width, 0);
   const tableWidth = `max(100%, calc(${title} + ${fixed}px))`;
