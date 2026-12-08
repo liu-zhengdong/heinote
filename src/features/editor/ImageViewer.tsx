@@ -1,6 +1,7 @@
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, Download, Eraser, Expand, PenLine, Square, Type, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { copyImageBlob } from "../../core/clipboard";
+import { imeComposing } from "../../core/keyboard";
 import type { StoredFile } from "../../core/types";
 import { Modal } from "../../components/Modal";
 import { useFileUrl, type MediaActions } from "./MediaBlocks";
@@ -617,7 +618,11 @@ export function ImageViewer({
             rows={1}
             placeholder="Text"
             onChange={(event) => setTextDraft(event.currentTarget.value)}
-            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commitText(); } if (event.key === "Escape") { setTextSpot(null); setTextDraft(""); } }}
+            onKeyDown={(event) => {
+              if (imeComposing(event)) return;
+              if (event.key === "Enter") { event.preventDefault(); commitText(); }
+              if (event.key === "Escape") { setTextSpot(null); setTextDraft(""); }
+            }}
             onBlur={commitText}
             onClick={(event) => event.stopPropagation()}
           />

@@ -589,8 +589,15 @@ export const SimpleTable = memo(function SimpleTable({
   };
 
   const onFrameKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!range || event.target !== frameRef.current || imeComposing(event)) return;
+    if (!range || event.target !== frameRef.current) return;
     const meta = event.metaKey || event.ctrlKey;
+    if (imeComposing(event)) {
+      // Starting to type Chinese over a selected cell sends a Process/229
+      // keydown before composition begins: hand focus into the cell so the
+      // IME can compose directly instead of being dropped.
+      if (!readOnly && !meta && !event.altKey && event.key === "Process") focusCell(range.focus, "all");
+      return;
+    }
     const move = (row: number, column: number) => {
       const focus = { row: Math.max(0, Math.min(lastRow, row)), column: Math.max(0, Math.min(lastColumn, column)) };
       setRange(event.shiftKey ? { anchor: range.anchor, focus } : { anchor: focus, focus });

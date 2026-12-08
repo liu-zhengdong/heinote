@@ -122,8 +122,8 @@ export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[]
       } else if (shortcut === "p" && event.shiftKey) {
         event.preventDefault();
         openMoveTo(selectedIds);
-      } else if (key === "/") {
-        // ⌘/ opens the block menu for the selection, as in Notion.
+      } else if (key === "/" || key === "、" || event.code === "Slash") {
+        // ⌘/ opens the block menu for the selection, as in Notion (also under Chinese IME).
         event.preventDefault();
         const anchor = anchorFor(selectedIds[0]);
         if (anchor) setBlockMenu({ ids: [...selectedIds], anchor });

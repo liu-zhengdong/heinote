@@ -91,14 +91,28 @@ export function mentionItems(
       const context = shelved ? (place ? `${place} · 已归档` : "已归档") : place;
       return { key: `page:${page.id}`, kind: "page", page, name, context };
     });
+  const dateAliases: Readonly<Record<number, readonly string[]>> = {
+    0: ["today", "今天", "今日"],
+    1: ["tomorrow", "明天", "明日"],
+    [-1]: ["yesterday", "昨天", "昨日"],
+  };
   const dates: MentionItem[] = trigger === "@"
     ? [0, 1, -1]
         .map((days) => {
           const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
           const date = isoDate(day);
-          return { key: `date:${date}`, kind: "date" as const, date, label: dateLabel(date, now) };
+          return {
+            days,
+            item: { key: `date:${date}`, kind: "date" as const, date, label: dateLabel(date, now) },
+          };
         })
-        .filter((item, index) => (needle ? item.label.toLowerCase().startsWith(needle) : index === 0))
+        .filter(({ days, item }, index) => (
+          needle
+            ? item.label.toLowerCase().startsWith(needle)
+              || (dateAliases[days] ?? []).some((alias) => alias.startsWith(needle))
+            : index === 0
+        ))
+        .map(({ item }) => item)
     : [];
   const created: MentionItem[] = needle ? [{ key: "new", kind: "new", title: query.trim() }] : [];
   return [...found, ...dates, ...created];

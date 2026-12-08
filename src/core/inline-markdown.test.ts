@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { linkTypedAddress } from "./autolink";
 import { orderedBlocks } from "./block-tree";
 import { blockTreeToMarkdown } from "./export-markdown";
 import { createId } from "./ids";
-import { inlinePlainText } from "./inline-content";
-import { markdownInlineToContent, mentionQueryAt } from "./inline-markdown";
+import { inlinePlainText, MENTION_CHAR } from "./inline-content";
+import { collapseInlineMarkdown, markdownInlineToContent, mentionQueryAt, slashQueryAt } from "./inline-markdown";
 import { markdownToBlockTree } from "./markdown-blocks";
 
 describe("markdownInlineToContent", () => {
@@ -80,5 +81,121 @@ describe("mentionQueryAt", () => {
     expect(mentionQueryAt("[[Softmax]]", 2)).toEqual({ from: 0, query: "Softmax", trigger: "[[" });
     expect(mentionQueryAt("see 【【 Softmax】", 6)).toEqual({ from: 4, query: "", trigger: "[[" });
     expect(mentionQueryAt("see 【【hello [tag]", 6)).toEqual({ from: 4, query: "", trigger: "[[" });
+  });
+
+  it("supports fullwidth ＠, Chinese prose before @, and mixed/fullwidth brackets", () => {
+    expect(mentionQueryAt("参考@架构设计", 7)).toEqual({ from: 2, query: "架构设计", trigger: "@" });
+    expect(mentionQueryAt("（＠今天", 4)).toEqual({ from: 1, query: "今天", trigger: "@" });
+    expect(mentionQueryAt("alice@example.com", 17)).toBeNull();
+    expect(mentionQueryAt("user.name@test", 14)).toBeNull();
+    expect(mentionQueryAt("看 [【笔记", 6)).toEqual({ from: 2, query: "笔记", trigger: "[[" });
+    expect(mentionQueryAt("看 ［［笔记］", 6)).toEqual({ from: 2, query: "笔记", trigger: "[[" });
+  });
+});
+
+describe("collapseInlineMarkdown (Chinese IME & fullwidth)", () => {
+  it("collapses Chinese middot ·, fullwidth ｀, and mixed backtick delimiters into inline code", () => {
+    for (const typed of ["`code`", "·code·", "｀code｀", "·npm test`", "`配置文件·"]) {
+      const collapsed = collapseInlineMarkdown([{ text: typed }], typed.length);
+      expect(collapsed).not.toBeNull();
+      expect(collapsed!.content).toEqual([{ text: typed.slice(1, -1), marks: { code: true } }]);
+      expect(collapsed!.caret).toBe(typed.length - 2);
+    }
+  });
+
+  it("avoids collapsing middot separators with surrounding spaces, empty pairs, or pasted middots", () => {
+    expect(collapseInlineMarkdown([{ text: "2026 · 标签 ·" }], "2026 · 标签 ·".length)).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "··" }], 2)).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "``" }], 2)).toBeNull();
+    // Pasting/importing keeps prose middots literal.
+    expect(markdownInlineToContent("列奥纳多·达·芬奇 与 ·code·")).toEqual([
+      { text: "列奥纳多·达·芬奇 与 ·code·" },
+    ]);
+  });
+
+  it("eats an orphan auto-paired trailing delimiter while preserving a paired following span", () => {
+    const autoPaired = collapseInlineMarkdown([{ text: "·foo··" }], 5);
+    expect(autoPaired).not.toBeNull();
+    expect(autoPaired!.content).toEqual([{ text: "foo", marks: { code: true } }]);
+    expect(autoPaired!.caret).toBe(3);
+
+    const pairedNext = collapseInlineMarkdown([{ text: "·foo··bar·" }], 5);
+    expect(pairedNext).not.toBeNull();
+    expect(pairedNext!.content).toEqual([
+      { text: "foo", marks: { code: true } },
+      { text: "·bar·" },
+    ]);
+  });
+
+  it("collapses fullwidth bold, italic, bold-italic, and strikethrough without touching Chinese dashes", () => {
+    expect(collapseInlineMarkdown([{ text: "＊＊重点＊＊" }], 6)?.content).toEqual([
+      { text: "重点", marks: { bold: true } },
+    ]);
+    expect(collapseInlineMarkdown([{ text: "*＊混输＊*" }], 6)?.content).toEqual([
+      { text: "混输", marks: { bold: true } },
+    ]);
+    expect(collapseInlineMarkdown([{ text: "＿＿强调＿＿" }], 6)?.content).toEqual([
+      { text: "强调", marks: { bold: true } },
+    ]);
+    expect(collapseInlineMarkdown([{ text: "～～过时～～" }], 6)?.content).toEqual([
+      { text: "过时", marks: { strike: true } },
+    ]);
+    expect(collapseInlineMarkdown([{ text: "＊斜体＊" }], 4)?.content).toEqual([
+      { text: "斜体", marks: { italic: true } },
+    ]);
+    expect(collapseInlineMarkdown([{ text: "＊＊＊强斜＊＊＊" }], 8)?.content).toEqual([
+      { text: "强斜", marks: { bold: true, italic: true } },
+    ]);
+    // Normal Chinese em-dash pairs must never turn into bold/italic.
+    expect(collapseInlineMarkdown([{ text: "这是——注释——说明" }], 8)).toBeNull();
+  });
+
+  it("skips ranges that already contain code or mentions, and respects equation: false", () => {
+    expect(collapseInlineMarkdown([{ text: "*a*", marks: { code: true } }], 3)).toBeNull();
+    expect(
+      collapseInlineMarkdown(
+        [
+          { text: "*" },
+          { text: MENTION_CHAR, mention: { kind: "date", date: "2026-12-08" } },
+          { text: "*" },
+        ],
+        3,
+      ),
+    ).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "$x+1$" }], 5, { equation: false })).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "·x+1·" }], 5, { equation: false })?.content).toEqual([
+      { text: "x+1", marks: { code: true } },
+    ]);
+  });
+});
+
+describe("slashQueryAt (Chinese IME)", () => {
+  it("opens on /, Chinese ideographic comma 、, and fullwidth ／ at line start or after space", () => {
+    expect(slashQueryAt("、表格", 3)).toEqual({ from: 0, query: "表格" });
+    expect(slashQueryAt("／待办", 3)).toEqual({ from: 0, query: "待办" });
+    expect(slashQueryAt("插入 、公式", 6)).toEqual({ from: 3, query: "公式" });
+    expect(slashQueryAt("苹果、香蕉", 5)).toBeNull();
+    expect(slashQueryAt("1、", 2)).toBeNull();
+  });
+});
+
+describe("linkTypedAddress (Chinese punctuation)", () => {
+  it("links a URL when terminated by Chinese sentence or closing punctuation", () => {
+    const linked = linkTypedAddress([{ text: "参考https://example.com。" }], "参考https://example.com。".length);
+    expect(linked).toEqual([
+      { text: "参考" },
+      { text: "https://example.com", marks: { link: "https://example.com" } },
+      { text: "。" },
+    ]);
+
+    // A second URL on the same line after an already-linked URL still links.
+    const second = linkTypedAddress(
+      [
+        { text: "https://a.test", marks: { link: "https://a.test" } },
+        { text: "，再看https://b.test，" },
+      ],
+      "https://a.test，再看https://b.test，".length,
+    );
+    expect(second?.some((run) => run.text === "https://b.test" && run.marks?.link === "https://b.test")).toBe(true);
   });
 });

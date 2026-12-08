@@ -105,21 +105,26 @@ export function linkifyContent(content: InlineContent, from = 0, to = Number.POS
   return next;
 }
 
+/** Chinese sentence or closing punctuation that terminates a typed URL
+ *  without requiring an intervening space. */
+const CJK_URL_TERMINATOR = /[。，；：！？、）】》」』”’]/;
+
 /** The word that ends at `wordEnd` linked, when it is an address; null when
  *  there is nothing to link (11). */
 export function linkAddressBefore(content: InlineContent, wordEnd: number): InlineContent | null {
   const text = inlinePlainText(content);
   let wordStart = wordEnd;
   while (wordStart > 0 && !/\s/.test(text[wordStart - 1])) wordStart -= 1;
-  const address = findAddresses(text.slice(0, wordEnd)).find((item) => item.start >= wordStart);
+  const address = findAddresses(text.slice(0, wordEnd)).findLast((item) => item.start >= wordStart);
   if (!address || !linkable(content, address.start, address.end)) return null;
   return applyMarkToRange(content, address.start, address.end, "link", address.href);
 }
 
-/** Typing: the space just typed before `caret` ends a word; when that word
- *  is an address, it is linked (11). */
+/** Typing: the space (or Chinese closing/sentence punctuation) just typed
+ *  before `caret` ends a word; when that word is an address, it is linked (11). */
 export function linkTypedAddress(content: InlineContent, caret: number): InlineContent | null {
   const text = inlinePlainText(content);
-  if (caret < 1 || !/\s/.test(text[caret - 1] ?? "")) return null;
+  const trigger = text[caret - 1] ?? "";
+  if (caret < 1 || (!/\s/.test(trigger) && !CJK_URL_TERMINATOR.test(trigger))) return null;
   return linkAddressBefore(content, caret - 1);
 }

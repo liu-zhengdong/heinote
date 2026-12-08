@@ -212,7 +212,7 @@ export function App() {
         setQuickFindOpen(true);
         return;
       }
-      if (key === "\\") {
+      if (key === "\\" || event.code === "Backslash") {
         event.preventDefault();
         if (mobile) setDrawerOpen(!drawerOpen);
         else setPreference("sidebar_collapsed", !preferences.sidebar_collapsed);

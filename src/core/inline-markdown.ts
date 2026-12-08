@@ -18,13 +18,12 @@ interface Rule {
   marks: InlineMarks;
 }
 
-/** Markdown's inline marks: one list for what typing collapses and what
- *  pasting reads. Order matters. Code wins over everything inside it, and
- *  `**` must be tried before `*` or a bold delimiter would be read as two
- *  italics (`***` is both, as an export writes them). Bold words may hold
- *  an italic's single delimiters and italic words a bold's double ones, so
- *  either nests in the other. A `*` or `_` against a word opens nothing, so
- *  snake_case stays words. */
+/** Markdown's inline marks: one list for what pasting/importing reads. Order
+ *  matters. Code wins over everything inside it, and `**` must be tried before
+ *  `*` or a bold delimiter would be read as two italics (`***` is both, as an
+ *  export writes them). Bold words may hold an italic's single delimiters and
+ *  italic words a bold's double ones, so either nests in the other. A `*` or
+ *  `_` against a word opens nothing, so snake_case stays words. */
 const RULES: readonly Rule[] = [
   { pattern: /`([^`\n]+)`/, marks: { code: true } },
   { pattern: /\*\*\*([^*\n]+)\*\*\*/, marks: { bold: true, italic: true } },
@@ -35,8 +34,65 @@ const RULES: readonly Rule[] = [
   { pattern: /(?<![_\w])_((?:[^_\n]|__)+)_/, marks: { italic: true } },
 ];
 
-/** Each mark as its closing half is typed: closed at the caret. */
-const CLOSED: readonly Rule[] = RULES.map((rule) => ({ ...rule, pattern: new RegExp(`(?:${rule.pattern.source})$`) }));
+interface LiveRule extends Rule {
+  /** Family of single-character delimiters for auto-pair trailing-closer cleanup. */
+  singleDelimiter?: RegExp;
+  /** Guard against false positives (e.g. Chinese middot separators `A · B · C`). */
+  accept?(match: RegExpExecArray): boolean;
+}
+
+const CODE_DELIM = "[`·｀]";
+const STAR_DELIM = "[*＊]";
+const UNDER_DELIM = "[_＿]";
+const TILDE_DELIM = "[~～]";
+
+/** Live typing rules: accept ASCII and Chinese/fullwidth IME delimiters
+ *  (`·`/`｀` for code, `＊` for bold/italic, `＿` for bold/italic, `～` for
+ *  strikethrough), including mixed pairs from switching IME mid-word.
+ *  Pasting/importing stays strictly on `RULES` so prose middots never become code. */
+const CLOSED: readonly LiveRule[] = [
+  {
+    pattern: new RegExp(`${CODE_DELIM}([^\`·｀\\n]+)${CODE_DELIM}$`),
+    marks: { code: true },
+    singleDelimiter: /^[`·｀]$/,
+    accept: (match) => {
+      // When the Chinese middot `·` is used as either delimiter, require non-space
+      // edges so spacing separators like `2026 · 标签 · 作者` do not collapse.
+      const raw = match[0];
+      const inner = match[1];
+      if ((raw.startsWith("·") || raw.endsWith("·")) && (/^\s/.test(inner) || /\s$/.test(inner))) {
+        return false;
+      }
+      return true;
+    },
+  },
+  {
+    pattern: new RegExp(`${STAR_DELIM}{3}([^*＊\\n]+)${STAR_DELIM}{3}$`),
+    marks: { bold: true, italic: true },
+  },
+  {
+    pattern: new RegExp(`${STAR_DELIM}{2}((?:[^*＊\\n]|${STAR_DELIM}(?!${STAR_DELIM}))+)${STAR_DELIM}{2}$`),
+    marks: { bold: true },
+  },
+  {
+    pattern: new RegExp(`${UNDER_DELIM}{2}((?:[^_＿\\n]|${UNDER_DELIM}(?!${UNDER_DELIM}))+)${UNDER_DELIM}{2}$`),
+    marks: { bold: true },
+  },
+  {
+    pattern: new RegExp(`${TILDE_DELIM}{2}([^~～\\n]+)${TILDE_DELIM}{2}$`),
+    marks: { strike: true },
+  },
+  {
+    pattern: new RegExp(`(?<![*＊\\w])${STAR_DELIM}((?:[^*＊\\n]|${STAR_DELIM}{2})+)${STAR_DELIM}$`),
+    marks: { italic: true },
+    singleDelimiter: /^[*＊]$/,
+  },
+  {
+    pattern: new RegExp(`(?<![_＿\\w])${UNDER_DELIM}((?:[^_＿\\n]|${UNDER_DELIM}{2})+)${UNDER_DELIM}$`),
+    marks: { italic: true },
+    singleDelimiter: /^[_＿]$/,
+  },
+];
 
 interface Reader {
   /** Global, read from where the line is up to. */
@@ -178,20 +234,44 @@ export interface TypingResume {
   marks?: InlineMarks;
 }
 
+export interface CollapseInlineOptions {
+  /** Whether `$expr$` collapses into an inline equation mention. Defaults to true. */
+  equation?: boolean;
+}
+
 /** Collapses an inline Markdown delimiter pair the moment its closing half is
  *  typed: `**done**` becomes a bold run and the delimiters disappear, exactly
  *  as they do in Notion. Returns null when nothing closed at the caret. */
 export function collapseInlineMarkdown(
   content: InlineContent,
   caret: number,
+  options: CollapseInlineOptions = {},
 ): { content: InlineContent; caret: number; resume: TypingResume } | null {
   const plain = inlinePlainText(content);
   const head = plain.slice(0, caret);
   for (const rule of CLOSED) {
     const match = rule.pattern.exec(head);
     if (!match) continue;
+    if (rule.accept && !rule.accept(match)) continue;
     const start = caret - match[0].length;
-    const collapsed = replaceRange(content, start, caret, match[1], rule.marks);
+    const spanned = sliceInlineContent(content, start, caret);
+    if (spanned.some((run) => run.marks?.code || run.mention)) continue;
+    let end = caret;
+    // If an IME auto-paired a single delimiter (e.g. `·|·` → `·foo·|·`), eat
+    // the lone unpaired closer right after the caret while leaving paired
+    // subsequent spans (`·foo·|·bar·`) intact.
+    if (rule.singleDelimiter && caret < plain.length && rule.singleDelimiter.test(plain[caret])) {
+      const nextSpanned = sliceInlineContent(content, caret, caret + 1);
+      if (!nextSpanned.some((run) => run.marks?.code || run.mention)) {
+        const lineTail = plain.slice(caret).split("\n", 1)[0];
+        let count = 0;
+        for (const ch of lineTail) {
+          if (rule.singleDelimiter.test(ch)) count += 1;
+        }
+        if (count % 2 === 1) end = caret + 1;
+      }
+    }
+    const collapsed = replaceRange(content, start, end, match[1], rule.marks);
     const at = start + match[1].length;
     return {
       content: collapsed,
@@ -199,25 +279,27 @@ export function collapseInlineMarkdown(
       resume: { at, content: collapsed, marks: sliceInlineContent(content, start, start + 1)[0]?.marks },
     };
   }
-  const mathMatch = !/^\d/.test(plain.slice(caret)) ? INLINE_MATH_CLOSED.exec(head) : null;
-  if (mathMatch) {
-    const start = caret - mathMatch[0].length;
-    const spanned = sliceInlineContent(content, start, caret);
-    if (!spanned.some((run) => run.marks?.code || run.mention)) {
-      const inherited = sliceInlineContent(content, start, start + 1)[0]?.marks;
-      const [before, rest] = splitInlineContent(content, start);
-      const [, after] = splitInlineContent(rest, mathMatch[0].length);
-      const collapsed = normalizeInlineContent([
-        ...before,
-        { text: MENTION_CHAR, mention: { kind: "equation", expression: mathMatch[1] }, ...(inherited ? { marks: inherited } : {}) },
-        ...after,
-      ]);
-      const at = start + 1;
-      return {
-        content: collapsed,
-        caret: at,
-        resume: { at, content: collapsed, marks: inherited },
-      };
+  if (options.equation !== false) {
+    const mathMatch = !/^\d/.test(plain.slice(caret)) ? INLINE_MATH_CLOSED.exec(head) : null;
+    if (mathMatch) {
+      const start = caret - mathMatch[0].length;
+      const spanned = sliceInlineContent(content, start, caret);
+      if (!spanned.some((run) => run.marks?.code || run.mention)) {
+        const inherited = sliceInlineContent(content, start, start + 1)[0]?.marks;
+        const [before, rest] = splitInlineContent(content, start);
+        const [, after] = splitInlineContent(rest, mathMatch[0].length);
+        const collapsed = normalizeInlineContent([
+          ...before,
+          { text: MENTION_CHAR, mention: { kind: "equation", expression: mathMatch[1] }, ...(inherited ? { marks: inherited } : {}) },
+          ...after,
+        ]);
+        const at = start + 1;
+        return {
+          content: collapsed,
+          caret: at,
+          resume: { at, content: collapsed, marks: inherited },
+        };
+      }
     }
   }
   return null;
@@ -252,13 +334,13 @@ function menuQuery(query: string, longest: number): boolean {
   return query.length <= longest && !/^[\s\u00a0]|[\s\u00a0]{2}|\n|\u2063/.test(query);
 }
 
-/** The `/` that opened the slash menu, and everything typed after it. A slash
- *  only counts at the start of the block or after whitespace, so a URL never
- *  opens the menu. The editor closes the menu itself once a space follows a
- *  query nothing answers to. */
+/** The `/` (or Chinese IME `、` / fullwidth `／`) that opened the slash menu,
+ *  and everything typed after it. Only counts at the start of the block or
+ *  after whitespace, so URLs, prose ideographic commas (`苹果、香蕉`), and
+ *  numbered lists (`1、`) never open the menu. */
 export function slashQueryAt(text: string, caret: number): { from: number; query: string } | null {
   const head = text.slice(0, caret);
-  const from = head.lastIndexOf("/");
+  const from = Math.max(head.lastIndexOf("/"), head.lastIndexOf("、"), head.lastIndexOf("／"));
   if (from < 0) return null;
   if (from > 0 && !/[\s\u00a0]/.test(head[from - 1])) return null;
   const query = head.slice(from + 1);
@@ -268,33 +350,50 @@ export function slashQueryAt(text: string, caret: number): { from: number; query
 
 export type MentionTrigger = "@" | "[[";
 
-/** The `@` or `[[` that opened the mention menu, and what has been typed
- *  since. An `@` counts only at the start of the block or after whitespace,
- *  so an email address never opens it; `[[` counts anywhere. Whichever is
- *  nearer the caret wins. */
+/** Characters that may stand right before `@` / `＠` to open a mention menu:
+ *  whitespace, CJK text/punctuation, or opening quotes/parens — never email
+ *  local-part characters. */
+const BEFORE_AT_ALLOWED = /[\s\u00a0\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef“‘(]/u;
+
+function isOpenMentionBracket(ch: string): boolean {
+  return ch === "[" || ch === "【" || ch === "［";
+}
+
+function lastDoubleOpenBracket(text: string): number {
+  for (let i = text.length - 2; i >= 0; i -= 1) {
+    if (isOpenMentionBracket(text[i]) && isOpenMentionBracket(text[i + 1])) return i;
+  }
+  return -1;
+}
+
+/** The `@` (`＠`) or `[[` (`【【`, `［［`, or mixed) that opened the mention
+ *  menu, and what has been typed since. An `@` counts at the start of the
+ *  block, after whitespace, or straight after CJK text/punctuation so Chinese
+ *  prose (`参考@文档`) opens it while email addresses never do; `[[` counts
+ *  anywhere. Whichever is nearer the caret wins. */
 export function mentionQueryAt(text: string, caret: number): { from: number; query: string; trigger: MentionTrigger } | null {
   const head = text.slice(0, caret);
-  const at = head.lastIndexOf("@");
-  /* `【【` counts as `[[`: a Chinese keyboard's 【 is auto-closed to 【】, so
-     two presses leave 【【】 with the caret between them — the same trigger a
-     typist means to make. It reports as "[[" so everything downstream sees
-     one kind. */
-  const brackets = Math.max(head.lastIndexOf("[["), head.lastIndexOf("【【"));
+  const at = Math.max(head.lastIndexOf("@"), head.lastIndexOf("＠"));
+  /* `【【` / `［［` (and mixed `[【` / `【[`) count as `[[`: a Chinese keyboard's
+     【 is auto-closed to 【】, so two presses leave 【【】 with the caret between
+     them — the same trigger a typist means to make. It reports as "[[" so
+     everything downstream sees one kind. */
+  const brackets = lastDoubleOpenBracket(head);
   if (brackets >= 0 && brackets + 1 > at) {
     const beforeCaret = head.slice(brackets + 2);
-    if (/[\]】]/.test(beforeCaret)) return null;
+    if (/[\]】］]/.test(beforeCaret)) return null;
     let query = beforeCaret;
     const tail = text.slice(caret);
-    const close = tail.search(/[\]】]/);
+    const close = tail.search(/[\]】］]/);
     if (close > 0) {
       const afterCaret = tail.slice(0, close);
-      if (!/[\[【\n]/.test(afterCaret) && menuQuery(beforeCaret + afterCaret, 60)) {
+      if (!/[\[【［\n]/.test(afterCaret) && menuQuery(beforeCaret + afterCaret, 60)) {
         query = beforeCaret + afterCaret;
       }
     }
     return menuQuery(query, 60) ? { from: brackets, query, trigger: "[[" } : null;
   }
-  if (at < 0 || (at > 0 && !/[\s\u00a0]/.test(head[at - 1]))) return null;
+  if (at < 0 || (at > 0 && !BEFORE_AT_ALLOWED.test(head[at - 1]))) return null;
   const query = head.slice(at + 1);
   return menuQuery(query, 40) ? { from: at, query, trigger: "@" } : null;
 }
