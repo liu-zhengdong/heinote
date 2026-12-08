@@ -318,6 +318,16 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
     docPath: "/cli/install.ps1",
   },
 
+  // ── Admin Read-Only Operations Telemetry (ITEM-84-1) ──
+  "GET /api/v1/admin/overview": { cli: "admin-overview", docPath: "/admin/overview" },
+  "GET /api/v1/admin/analytics": { cli: "admin-analytics", docPath: "/admin/analytics" },
+  "GET /api/v1/admin/users": { cli: "admin-users", docPath: "/admin/users" },
+  "GET /api/v1/admin/users/:id": { cli: "admin-user", docPath: "/admin/users/:id" },
+  "GET /api/v1/admin/teams": { cli: "admin-teams", docPath: "/admin/teams" },
+  "GET /api/v1/admin/teams/:id": { cli: "admin-team", docPath: "/admin/teams/:id" },
+  "GET /api/v1/admin/settings": { cli: "admin-settings", docPath: "/admin/settings" },
+  "GET /api/v1/admin/audit-logs": { cli: "admin-audit", docPath: "/admin/audit-logs" },
+
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
     cli: null,

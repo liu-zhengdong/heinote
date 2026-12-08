@@ -281,6 +281,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       tracker.touch(user.id, "agent");
       const avatar = String(row.avatar ?? "initial");
       return { user, tokenId, tokenAccess: row.access as "read" | "write",
+        tokenAdminRead: Number(row.admin_read ?? 0) === 1,
         displayName: row.display_name == null ? String(row.name) : String(row.display_name),
         avatar: tokenAvatarUrl(tokenId, avatar) ?? avatar };
     }
@@ -295,6 +296,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const admin = (req: Request) => {
     const who = actor(req);
     if (who.user.siteRole !== "admin") fail(403, "需要站点管理员权限。");
+    return who;
+  };
+  const adminRead = (req: Request) => {
+    const who = actor(req);
+    if (who.user.siteRole !== "admin") fail(403, "需要站点管理员权限。", "forbidden");
+    if (who.tokenId !== undefined && !who.tokenAdminRead) {
+      fail(403, "此令牌未开启只读运维数据权限。请在账号设置中为该令牌勾选「允许只读访问站点运维数据」。", "admin_read_required");
+    }
     return who;
   };
   // UC-31: scheduled site backups to a WebDAV target, admin-console managed.
@@ -391,6 +400,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAdminRoutes(app, {
     store,
     admin,
+    adminRead,
     tracker,
     passwordHash,
     isRegistrationOpen,
@@ -729,10 +739,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       avatar: z.string().max(100).optional(),
       avatarPreset: z.string().max(40).optional(),
       embed: z.boolean().optional(),
+      adminRead: z.boolean().optional(),
       webhookUrl: z.string().trim().min(1).max(2048).optional(),
       webhookEvents: webhookEventsSchema.optional(),
       webhookSharedTrigger: z.boolean().optional(),
     }).strict(), req.body);
+    if (input.adminRead && who.user.siteRole !== "admin") {
+      fail(403, "只有站点管理员可为令牌开启只读运维数据权限。", "forbidden");
+    }
     const avatar = tokenAvatarRef(input);
     const normalizedWebhookUrl = input.webhookUrl ? webhooks.validateUrl(input.webhookUrl) : null;
     const webhookSecret = normalizedWebhookUrl ? generateWebhookSecret() : null;
@@ -742,11 +756,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const tokenId = id(); const token = `notes_${secret()}`; const createdAt = currentTime();
     store.db.prepare(
       `INSERT INTO tokens(
-        id, hash, user_id, name, display_name, avatar, access, created_at, last_used_at, embed,
+        id, hash, user_id, name, display_name, avatar, access, created_at, last_used_at, embed, admin_read,
         webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
-      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)`,
+      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?)`,
     ).run(
-      tokenId, hash(token), who.user.id, input.name, input.displayName ?? null, avatar, input.access, createdAt, input.embed ? 1 : 0,
+      tokenId, hash(token), who.user.id, input.name, input.displayName ?? null, avatar, input.access, createdAt, input.embed ? 1 : 0, input.adminRead ? 1 : 0,
       normalizedWebhookUrl, webhookSecret, webhookEventsJson, webhookEnabled, webhookSharedTrigger,
     );
     res.status(201).json({
@@ -770,6 +784,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       displayName: z.string().trim().min(1).max(100).optional(),
       avatar: z.string().max(100).optional(),
       embed: z.boolean().optional(),
+      adminRead: z.boolean().optional(),
       webhookUrl: z.string().trim().max(2048).nullable().optional(),
       webhookEvents: webhookEventsSchema.optional(),
       webhookEnabled: z.boolean().optional(),
@@ -782,6 +797,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (input.displayName !== undefined) { fields.push("display_name=?"); params.push(input.displayName); }
     if (input.avatar !== undefined) { fields.push("avatar=?"); params.push(input.avatar); }
     if (input.embed !== undefined) { fields.push("embed=?"); params.push(input.embed ? 1 : 0); }
+    if (input.adminRead !== undefined) {
+      if (input.adminRead && who.user.siteRole !== "admin") {
+        fail(403, "只有站点管理员可为令牌开启只读运维数据权限。", "forbidden");
+      }
+      fields.push("admin_read=?"); params.push(input.adminRead ? 1 : 0);
+    }
 
     const clearingWebhook = input.webhookUrl === null || input.webhookUrl === "";
     if (clearingWebhook) {

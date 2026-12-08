@@ -294,3 +294,13 @@ test("ITEM-84 迁移 015：为既有 users/sessions 补齐治理与活跃列并�
   const user = store.one("SELECT disabled FROM users WHERE id='u1'");
   assert.equal(Number(user?.disabled), 0);
 });
+
+test("ITEM-84-1 迁移 016：为既有 tokens 补齐 admin_read=0 列", async () => {
+  const dataDir = dir();
+  createOldDatabase(dataDir);
+  await migrateDatabase(dataDir);
+
+  assert.equal(LATEST_VERSION >= 16, true);
+  assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
+  assert.ok(columnsOf(dbPath(dataDir), "tokens").includes("admin_read"));
+});

@@ -66,6 +66,7 @@ export function tokenDto(row: Row) {
     createdAt: String(row.created_at),
     lastUsedAt: row.last_used_at == null ? null : String(row.last_used_at),
     embed: Number(row.embed) === 1,
+    adminRead: Number(row.admin_read ?? 0) === 1,
     webhook: webhookConfigFromRow(row),
   };
 }
