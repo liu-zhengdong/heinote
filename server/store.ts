@@ -37,7 +37,7 @@ export const id = () => randomUUID();
 export const secret = () => randomBytes(32).toString("base64url");
 export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 export type User = Person & { siteRole: "admin" | "user"; createdAt: string | null };
-export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; displayName?: string; avatar?: string };
+export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; displayName?: string; avatar?: string };
 export const asAuthor = (actor: Actor) => actor.displayName ?? actor.user.displayName;
 export type Row = Record<string, unknown>;
 export type Write = { scope: string; collection: string; id: string; action: "put" | "patch" | "delete"; value?: Row; patch?: Row; base?: Row | null };
@@ -97,7 +97,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_parent ON records(scope,collection,json_extract(value,'$.parent_id'));
       CREATE INDEX IF NOT EXISTS records_memo_kind ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.created_at'));
       CREATE INDEX IF NOT EXISTS records_todo_completed ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.completed_at'));
-      CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0, webhook_url TEXT, webhook_secret TEXT, webhook_events TEXT NOT NULL DEFAULT '["chat.mention"]', webhook_enabled INTEGER NOT NULL DEFAULT 0, webhook_shared_trigger INTEGER NOT NULL DEFAULT 1, webhook_fail_count INTEGER NOT NULL DEFAULT 0, webhook_paused_reason TEXT, webhook_last_status INTEGER, webhook_last_at TEXT);
+      CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0, admin_read INTEGER NOT NULL DEFAULT 0, webhook_url TEXT, webhook_secret TEXT, webhook_events TEXT NOT NULL DEFAULT '["chat.mention"]', webhook_enabled INTEGER NOT NULL DEFAULT 0, webhook_shared_trigger INTEGER NOT NULL DEFAULT 1, webhook_fail_count INTEGER NOT NULL DEFAULT 0, webhook_paused_reason TEXT, webhook_last_status INTEGER, webhook_last_at TEXT);
       CREATE TABLE IF NOT EXISTS token_events(id TEXT PRIMARY KEY, token_id TEXT NOT NULL REFERENCES tokens(id), action TEXT NOT NULL, page_id TEXT NOT NULL, page_title TEXT NOT NULL, version_id TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS token_events_token ON token_events(token_id,created_at);
       CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL, page_id TEXT NOT NULL, created_at TEXT NOT NULL, allow_join INTEGER NOT NULL DEFAULT 1, chat_mode TEXT NOT NULL DEFAULT 'open');

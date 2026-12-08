@@ -4,6 +4,7 @@ import { AVATAR_PRESETS, AgentMark, TokenAvatar } from "../../components/AgentMa
 import { copyText } from "../../core/clipboard";
 import type { AccountPanelProps, TokenSecret } from "./account-panel";
 import { api, ApiError, errorMessage } from "./api";
+import { useSession } from "./AuthGate";
 import { ListStatus } from "./ListStatus";
 import { formatDate, useAccountList } from "./useAccountList";
 
@@ -28,6 +29,7 @@ interface AgentToken {
   avatar: string;
   access: "read" | "write";
   embed: boolean;
+  adminRead?: boolean;
   createdAt: string;
   lastUsedAt: string | null;
   webhook: WebhookConfig | null;
@@ -119,12 +121,15 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   onSecretChange(secret: TokenSecret | null): void;
   onOpenPage?(pageId: string): void;
 }) {
+  const { user: sessionUser } = useSession();
+  const isSiteAdmin = sessionUser?.siteRole === "admin";
   const { items, setItems, loading, error, setError, retry } = useAccountList<AgentToken>("/api/tokens", active);
   const [open, setOpen] = useState("");
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [access, setAccess] = useState<AgentToken["access"]>("write");
   const [embed, setEmbed] = useState(false);
+  const [adminRead, setAdminRead] = useState(false);
   const [createWebhookUrl, setCreateWebhookUrl] = useState("");
   const [createWebhookEvents, setCreateWebhookEvents] = useState<WebhookEventType[]>(["chat.mention"]);
   const [createWebhookShared, setCreateWebhookShared] = useState(true);
@@ -205,6 +210,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           displayName: displayName.trim() || undefined,
           access,
           embed,
+          ...(isSiteAdmin && adminRead ? { adminRead: true } : {}),
           ...(preset ? { avatar: `preset:${preset}` } : {}),
           ...(trimmedWebhook ? {
             webhookUrl: trimmedWebhook,
@@ -225,6 +231,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       setName("");
       setDisplayName("");
       setEmbed(false);
+      setAdminRead(false);
       setCreateWebhookUrl("");
       setCreateWebhookEvents(["chat.mention"]);
       setCreateWebhookShared(true);
@@ -271,6 +278,23 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       });
       setItems((current) => current.map((token) => token.id === item.id ? next : token));
       setNotice(enabled ? `「${item.name}」已允许嵌入工作台` : `「${item.name}」已关闭嵌入，已有嵌入会话随即失效`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+    finally { setPending(""); onBusyChange(false); }
+  };
+
+  const saveAdminRead = async (item: AgentToken, enabled: boolean) => {
+    if (pending) return;
+    setPending(item.id);
+    onBusyChange(true);
+    setError("");
+    try {
+      const next = await api<AgentToken>(`/api/tokens/${encodeURIComponent(item.id)}`, {
+        method: "PATCH", body: JSON.stringify({ adminRead: enabled }),
+      });
+      setItems((current) => current.map((token) => token.id === item.id ? next : token));
+      setNotice(enabled ? `「${item.name}」已开启只读运维数据权限` : `「${item.name}」已关闭只读运维数据权限`);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -431,6 +455,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
             <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={26} />
             <span className="token-row__main">
               <span className="token-row__name">{item.displayName || item.name}</span>
+              {item.adminRead ? <span className="tag">运维只读</span> : null}
               {wh ? (
                 <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
                   {isPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}
@@ -448,6 +473,12 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
               <input type="checkbox" aria-label={`嵌入工作台「${item.name}」`} checked={item.embed} disabled={Boolean(pending)} onChange={(event) => void saveEmbed(item, event.target.checked)} />
               <span>允许嵌入工作台<span className="account-muted">（iframe 中打开小黑笔记；关闭后已有嵌入会话随即失效）</span></span>
             </label>
+            {isSiteAdmin ? (
+              <label className="token-embed">
+                <input type="checkbox" aria-label={`只读运维数据「${item.name}」`} checked={Boolean(item.adminRead)} disabled={Boolean(pending)} onChange={(event) => void saveAdminRead(item, event.target.checked)} />
+                <span>允许只读访问站点运维数据<span className="account-muted">（供 Agent/CLI 读取概览、数据透视、用户与团队画像及审计日志，不含写入权限与私人正文）</span></span>
+              </label>
+            ) : null}
 
             <section className="token-webhook" aria-label={`Webhook 配置「${item.name}」`}>
               <div className="token-webhook__head">
@@ -802,6 +833,14 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           <span>允许嵌入工作台<span className="account-muted">（可用此令牌在 iframe 中打开小黑笔记）</span></span>
         </label>
       </div>
+      {isSiteAdmin ? (
+        <div className="create-block__row">
+          <label className="account-field create-block__embed">
+            <input type="checkbox" name="tokenAdminRead" checked={adminRead} disabled={Boolean(pending)} onChange={(event) => setAdminRead(event.target.checked)} />
+            <span>允许只读访问站点运维数据<span className="account-muted">（仅管理员令牌可用：供 CLI/Agent 拉取概览、数据透视与审计日志，不可执行后台写操作）</span></span>
+          </label>
+        </div>
+      ) : null}
       <div className="create-block__webhook">
         <label className="account-field">
           Webhook 地址（可选，用于页面聊天室 @ 唤醒）

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Express, Request } from "express";
+import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { LIMIT_BYTES, TEAM_LIMIT } from "./quotas.ts";
@@ -214,6 +214,7 @@ export class ActivityTracker {
 export interface AdminRoutesOptions {
   store: Store;
   admin: (req: Request) => Actor;
+  adminRead?: (req: Request) => Actor;
   tracker: ActivityTracker;
   passwordHash: (password: string) => Promise<string>;
   isRegistrationOpen: () => boolean;
@@ -259,6 +260,7 @@ function loadPageMetas(store: Store): PageMetaRow[] {
 
 export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): void {
   const { store, admin, tracker, passwordHash, isRegistrationOpen, setRegistrationOpen, getOnlineStats, aboutMeta } = options;
+  const adminRead = options.adminRead ?? admin;
 
   const hasTable = (name: string) =>
     Boolean(store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name));
@@ -445,8 +447,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
   };
 
   /* ── 1. Overview ─────────────────────────────────────────────────────── */
-  app.get("/api/admin/overview", (req, res) => {
-    admin(req);
+  const sendOverview = (_req: Request, res: Response) => {
     const tz = store.quotas.timezone;
     const today = store.quotas.today();
     const userRows = store.all("SELECT id, created_at, disabled FROM users");
@@ -522,11 +523,12 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
       registrationOpen: isRegistrationOpen(),
       pendingApprovals: { agentAuth: pendingAgentAuth, shareJoin: pendingShareJoin },
     });
-  });
+  };
+  app.get("/api/admin/overview", (req, res) => { admin(req); sendOverview(req, res); });
+  app.get("/api/v1/admin/overview", (req, res) => { adminRead(req); sendOverview(req, res); });
 
   /* ── 2. Users list, detail & governance ──────────────────────────────── */
-  app.get("/api/admin/users", (req, res) => {
-    admin(req);
+  const sendUsersList = (_req: Request, res: Response) => {
     const maps = {
       github: githubLoginsByUser(),
       sessions: sessionCountsByUser(),
@@ -534,10 +536,11 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
       stats: buildUserStats(),
     };
     res.json(store.all("SELECT * FROM users ORDER BY handle").map((row) => formatAdminUser(row, maps)));
-  });
+  };
+  app.get("/api/admin/users", (req, res) => { admin(req); sendUsersList(req, res); });
+  app.get("/api/v1/admin/users", (req, res) => { adminRead(req); sendUsersList(req, res); });
 
-  app.get("/api/admin/users/:id", (req, res) => {
-    admin(req);
+  const sendUserDetail = (req: Request, res: Response) => {
     const userId = text(req.params.id);
     const row = store.one("SELECT * FROM users WHERE id=?", userId);
     if (!row) fail(404, "用户不存在。", "not_found");
@@ -662,7 +665,9 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
     }));
 
     res.json({ user: base, assets, teams, sessions, tokens, recentLogins });
-  });
+  };
+  app.get("/api/admin/users/:id", (req, res) => { admin(req); sendUserDetail(req, res); });
+  app.get("/api/v1/admin/users/:id", (req, res) => { adminRead(req); sendUserDetail(req, res); });
 
   app.post("/api/admin/users", async (req, res, next) => {
     try {
@@ -846,17 +851,17 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
   });
 
   /* ── 3. Teams list, detail & governance ──────────────────────────────── */
-  app.get("/api/admin/teams", (req, res) => {
-    admin(req);
+  const sendTeamsList = (_req: Request, res: Response) => {
     const stats = buildTeamStats();
     res.json(
       store.all("SELECT s.* FROM spaces s JOIN knowledge_bases k ON k.space_id=s.id ORDER BY s.name")
         .map((row) => formatAdminTeam(row, stats)),
     );
-  });
+  };
+  app.get("/api/admin/teams", (req, res) => { admin(req); sendTeamsList(req, res); });
+  app.get("/api/v1/admin/teams", (req, res) => { adminRead(req); sendTeamsList(req, res); });
 
-  app.get("/api/admin/teams/:id", (req, res) => {
-    admin(req);
+  const sendTeamDetail = (req: Request, res: Response) => {
     const spaceId = text(req.params.id);
     const space = store.one("SELECT s.* FROM spaces s JOIN knowledge_bases k ON k.space_id=s.id WHERE s.id=?", spaceId);
     if (!space) fail(404, "知识库不存在。", "not_found");
@@ -902,7 +907,9 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
     assets.fileBytes = Number(fileAgg?.bytes ?? 0);
 
     res.json({ team, members, assets });
-  });
+  };
+  app.get("/api/admin/teams/:id", (req, res) => { admin(req); sendTeamDetail(req, res); });
+  app.get("/api/v1/admin/teams/:id", (req, res) => { adminRead(req); sendTeamDetail(req, res); });
 
   app.patch("/api/admin/teams/:id", (req, res) => {
     const who = admin(req);
@@ -1035,8 +1042,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
   });
 
   /* ── 5. Analytics / Data Pivot ───────────────────────────────────────── */
-  app.get("/api/admin/analytics", (req, res) => {
-    admin(req);
+  const sendAnalytics = (req: Request, res: Response) => {
     const rawDays = Number(req.query.days ?? 30);
     const days = rawDays === 7 || rawDays === 90 ? rawDays : 30;
     const tz = store.quotas.timezone;
@@ -1339,11 +1345,12 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
         topTokens,
       },
     });
-  });
+  };
+  app.get("/api/admin/analytics", (req, res) => { admin(req); sendAnalytics(req, res); });
+  app.get("/api/v1/admin/analytics", (req, res) => { adminRead(req); sendAnalytics(req, res); });
 
   /* ── 6. Site settings & runtime status ───────────────────────────────── */
-  app.get("/api/admin/settings", (req, res) => {
-    admin(req);
+  const sendSettings = (_req: Request, res: Response) => {
     const online = getOnlineStats();
     const limits = fileUploadLimits();
     res.json({
@@ -1359,7 +1366,9 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
         version: aboutMeta.version,
       },
     });
-  });
+  };
+  app.get("/api/admin/settings", (req, res) => { admin(req); sendSettings(req, res); });
+  app.get("/api/v1/admin/settings", (req, res) => { adminRead(req); sendSettings(req, res); });
 
   app.patch("/api/admin/settings", (req, res) => {
     const who = admin(req);
@@ -1396,8 +1405,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
   });
 
   /* ── 7. Admin audit logs ─────────────────────────────────────────────── */
-  app.get("/api/admin/audit-logs", (req, res) => {
-    admin(req);
+  const sendAuditLogs = (req: Request, res: Response) => {
     const limit = Math.max(1, Math.min(200, Number(req.query.limit ?? 50) || 50));
     const actionPrefix = text(req.query.action).trim();
     const rows = actionPrefix
@@ -1420,7 +1428,9 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
         createdAt: String(r.created_at),
       })),
     );
-  });
+  };
+  app.get("/api/admin/audit-logs", (req, res) => { admin(req); sendAuditLogs(req, res); });
+  app.get("/api/v1/admin/audit-logs", (req, res) => { adminRead(req); sendAuditLogs(req, res); });
 
   /* ── 8. About ────────────────────────────────────────────────────────── */
   app.get("/api/admin/about", (req, res) => {

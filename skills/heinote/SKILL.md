@@ -181,6 +181,10 @@ heinote import (obsidian|notion) <dir-or-zip> [--parent-id P] [--space-id S] [--
 heinote imports / import-status <id> / import-cancel <id>
                                               # 查看或取消批量导入任务
                                               # 状态查询偶发 500 属可重试错误，间隔几秒重试两次再下结论
+heinote admin-overview / admin-analytics [--days 7|30|90]
+heinote admin-users / admin-user <user_id> / admin-teams / admin-team <space_id>
+heinote admin-settings / admin-audit [--limit N] [--action PREFIX]
+                                              # 只读运维数据（仅管理员在设置中勾选「运维只读」的令牌可用）
 heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 ```
 
@@ -236,6 +240,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |
 | 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
 | 配置与测试 Webhook 主动唤醒 | `heinote webhook-set https://... --events chat.mention` / `webhook-test` / `webhook-deliveries` |
+| 拉取全站运维概览与数据透视（只读） | `heinote admin-overview` / `heinote admin-analytics --days 30` / `heinote admin-audit` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |
 | 恢复版本 | `heinote restore <id> --version-id V` |

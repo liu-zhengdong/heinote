@@ -294,3 +294,109 @@ test("ITEM-84: team governance, analytics pivot, and dynamic registration switch
     body: { handle: "stranger2", displayName: "Stranger 2", password },
   }), 403);
 });
+
+test("ITEM-84-1: adminRead token grants read-only /api/v1/admin/* access while blocking non-admins and writes", async (t) => {
+  const fx = await fixture(t);
+  const admin = fx.browser();
+  const adminUser = await register(admin, "opsadmin");
+  const member = fx.browser();
+  const memberUser = await register(member, "normaluser");
+
+  // Create a team KB so team detail endpoint has real data.
+  const kb = status(await admin.request("/api/knowledge-bases", {
+    method: "POST",
+    body: { requestId: randomUUID(), name: "运维测试库", description: "" },
+  }), 201);
+
+  // Non-admin cannot mint a token with adminRead=true or toggle it on.
+  status(await member.request("/api/tokens", {
+    method: "POST",
+    body: { name: "bad-bot", access: "read", adminRead: true },
+  }), 403);
+  const memberTok = status(await member.request("/api/tokens", {
+    method: "POST",
+    body: { name: "member-bot", access: "read" },
+  }), 201);
+  assert.equal(memberTok.adminRead, false);
+  status(await member.request(`/api/tokens/${memberTok.id}`, {
+    method: "PATCH",
+    body: { adminRead: true },
+  }), 403);
+
+  // Admin token WITHOUT adminRead is rejected on /api/v1/admin/*.
+  const plainAdminTok = status(await admin.request("/api/tokens", {
+    method: "POST",
+    body: { name: "content-bot", access: "write" },
+  }), 201);
+  assert.equal(plainAdminTok.adminRead, false);
+  const denied = status(await admin.request("/api/v1/admin/overview", { token: plainAdminTok.token }), 403);
+  assert.equal(denied.code, "admin_read_required");
+
+  // Enable adminRead on the token -> all 8 read-only /api/v1/admin/* endpoints succeed.
+  const upgraded = status(await admin.request(`/api/tokens/${plainAdminTok.id}`, {
+    method: "PATCH",
+    body: { adminRead: true },
+  }), 200);
+  assert.equal(upgraded.adminRead, true);
+
+  const ov = status(await admin.request("/api/v1/admin/overview", { token: plainAdminTok.token }), 200);
+  assert.equal(ov.users, 2);
+  const an = status(await admin.request("/api/v1/admin/analytics?days=7", { token: plainAdminTok.token }), 200);
+  assert.equal(an.days, 7);
+  const usersList = status(await admin.request("/api/v1/admin/users", { token: plainAdminTok.token }), 200);
+  assert.equal(usersList.length, 2);
+  const userDetail = status(await admin.request(`/api/v1/admin/users/${memberUser.id}`, { token: plainAdminTok.token }), 200);
+  assert.equal(userDetail.user.handle, "normaluser");
+  const teamsList = status(await admin.request("/api/v1/admin/teams", { token: plainAdminTok.token }), 200);
+  assert.equal(teamsList.length, 1);
+  const teamDetail = status(await admin.request(`/api/v1/admin/teams/${kb.spaceId}`, { token: plainAdminTok.token }), 200);
+  assert.equal(teamDetail.team.name, "运维测试库");
+  const siteSettings = status(await admin.request("/api/v1/admin/settings", { token: plainAdminTok.token }), 200);
+  assert.equal(siteSettings.registrationOpen, true);
+  const auditLogs = status(await admin.request("/api/v1/admin/audit-logs?limit=10", { token: plainAdminTok.token }), 200);
+  assert.ok(Array.isArray(auditLogs));
+
+  // Admin write endpoints remain strictly blocked for Bearer tokens even with adminRead=true.
+  status(await admin.request("/api/admin/settings", {
+    method: "PATCH",
+    token: plainAdminTok.token,
+    body: { registrationOpen: false },
+  }), 403);
+  status(await admin.request(`/api/admin/users/${memberUser.id}`, {
+    method: "PATCH",
+    token: plainAdminTok.token,
+    body: { disabled: true },
+  }), 403);
+  status(await admin.request("/api/v1/admin/settings", {
+    method: "PATCH",
+    token: plainAdminTok.token,
+    body: { registrationOpen: false },
+  }), 404);
+
+  // Turning off adminRead immediately revokes access.
+  status(await admin.request(`/api/tokens/${plainAdminTok.id}`, {
+    method: "PATCH",
+    body: { adminRead: false },
+  }), 200);
+  status(await admin.request("/api/v1/admin/overview", { token: plainAdminTok.token }), 403);
+
+  // Promoting member -> minting adminRead token -> demoting member immediately revokes access.
+  status(await admin.request(`/api/admin/users/${memberUser.id}`, {
+    method: "PATCH",
+    body: { siteRole: "admin" },
+  }), 200);
+  const promotedTok = status(await member.request("/api/tokens", {
+    method: "POST",
+    body: { name: "ops-read-bot", access: "read", adminRead: true },
+  }), 201);
+  assert.equal(promotedTok.adminRead, true);
+  status(await member.request("/api/v1/admin/overview", { token: promotedTok.token }), 200);
+
+  // Demote member back to regular user -> adminRead token immediately denied.
+  status(await admin.request(`/api/admin/users/${memberUser.id}`, {
+    method: "PATCH",
+    body: { siteRole: "user" },
+  }), 200);
+  assert.ok(adminUser.id);
+  status(await member.request("/api/v1/admin/overview", { token: promotedTok.token }), 403);
+});

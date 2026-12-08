@@ -28,6 +28,7 @@ var (
 		"闪念",
 		"待办",
 		"附件与批量导入",
+		"运维只读",
 		"认证、诊断与更新",
 	}
 )
@@ -773,6 +774,71 @@ func init() {
 		help:         "取消正在上传、排队或解析中的导入任务",
 		requireToken: true,
 		run:          cmdImportCancel,
+	})
+
+	// ── 运维只读（管理员令牌） ──
+	register("admin-overview", commandSpec{
+		group:        "运维只读",
+		usage:        "heinote admin-overview",
+		help:         "读取全站运维概览（活跃、容量、内容与超额队列；需管理员开启令牌运维只读）",
+		requireToken: true,
+		run:          cmdAdminOverview,
+	})
+	register("admin-analytics", commandSpec{
+		group: "运维只读",
+		usage: "heinote admin-analytics [--days 7|30|90]",
+		help:  "读取全站数据透视（活跃趋势、内容形态、存储/附件排行与 Agent 生态）",
+		flags: []flagSpec{
+			{name: "days", valueName: "DAYS", choices: []string{"7", "30", "90"}, help: "统计窗口天数：7、30（默认）或 90"},
+		},
+		requireToken: true,
+		run:          cmdAdminAnalytics,
+	})
+	register("admin-users", commandSpec{
+		group:        "运维只读",
+		usage:        "heinote admin-users",
+		help:         "列出全站用户摘要（角色、停用态、登录与活跃时间、配额及资产数）",
+		requireToken: true,
+		run:          cmdAdminUsers,
+	})
+	register("admin-user", commandSpec{
+		group:        "运维只读",
+		usage:        "heinote admin-user <user_id>",
+		help:         "读取单个用户的完整运维画像（资产、团队、会话、令牌与最近登录）",
+		requireToken: true,
+		run:          cmdAdminUser,
+	})
+	register("admin-teams", commandSpec{
+		group:        "运维只读",
+		usage:        "heinote admin-teams",
+		help:         "列出全站团队知识库摘要（成员数、归档态、存储与最近活跃）",
+		requireToken: true,
+		run:          cmdAdminTeams,
+	})
+	register("admin-team", commandSpec{
+		group:        "运维只读",
+		usage:        "heinote admin-team <space_id>",
+		help:         "读取单个团队知识库的成员清单与资产统计",
+		requireToken: true,
+		run:          cmdAdminTeam,
+	})
+	register("admin-settings", commandSpec{
+		group:        "运维只读",
+		usage:        "heinote admin-settings",
+		help:         "读取站点公开注册开关与实时运行态（在线人数、WS 连接与队列）",
+		requireToken: true,
+		run:          cmdAdminSettings,
+	})
+	register("admin-audit", commandSpec{
+		group: "运维只读",
+		usage: "heinote admin-audit [--limit N] [--action PREFIX]",
+		help:  "读取管理员操作审计日志（支持条数与动作前缀筛选）",
+		flags: []flagSpec{
+			{name: "limit", valueName: "N", help: "返回条数（1-200，默认 50）"},
+			{name: "action", valueName: "PREFIX", help: "按动作前缀筛选，如 user. / team. / site."},
+		},
+		requireToken: true,
+		run:          cmdAdminAudit,
 	})
 
 	// ── 认证、诊断与更新 ──

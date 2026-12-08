@@ -791,3 +791,19 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | GET | `/cli/install.sh` | 匿名获取 macOS / Linux 一键安装脚本（自动识别平台、校验 SHA-256、安装至 `~/.local/bin/heinote` 并写入服务地址） |
 | GET | `/cli/install.ps1` | 匿名获取 Windows PowerShell 一键安装脚本 |
 
+## 只读运维数据接口（ITEM-84-1，仅管理员显式授权令牌）
+
+站点管理员可在「设置 → Agent 令牌」中为特定令牌手动勾选 **「允许只读访问站点运维数据」**（`adminRead: true`）。启用后，该令牌可调用下方 8 个只读接口拉取站点运营与排障数据；普通令牌、非管理员账号或未开启该开关的令牌一律返回 `403`（`code: "admin_read_required"`）。所有管理员写操作（停用账号、重置密码、调整限额、开关注册、版本更新等）仍仅允许浏览器人类会话，不向 Agent 开放；所有运维端点均不返回用户私人笔记正文。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/admin/overview` | 读取站点运维概览（用户规模、日活/周活/月活、实时在线、内容资产、配额与磁盘分布、超额队列与 Webhook 告警） |
+| GET | `/admin/analytics` | 读取数据透视（支持 `?days=7\|30\|90`，返回人工与 Agent 分离活跃趋势、内容产出趋势、存储与附件类型拆解、Top 10 用户/团队、Top 20 大文件与 Agent/MCP/Webhook 生态） |
+| GET | `/admin/users` | 列出全站用户摘要（角色、停用态、最近登录与活跃时间、GitHub 绑定、会话与令牌数、配额与资产数） |
+| GET | `/admin/users/:id` | 读取单个用户的完整运维画像（资产明细、所属知识库、活跃会话、Agent/MCP 令牌与最近 10 条登录记录） |
+| GET | `/admin/teams` | 列出全站团队知识库摘要（成员数、归档态、存储配额、页面与附件数、最近活跃时间） |
+| GET | `/admin/teams/:id` | 读取单个团队知识库的成员清单与资产/存储拆解 |
+| GET | `/admin/settings` | 读取公开注册开关与实时运行状态（在线用户数、协作连接数、待清理队列、单附件上限与数据库版本） |
+| GET | `/admin/audit-logs` | 读取管理员操作审计日志（支持 `?limit=50`、`?action=user.\|team.\|quota.\|site.\|backup.`） |
+
+

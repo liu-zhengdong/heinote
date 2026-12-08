@@ -263,3 +263,43 @@ func TestUploadFileSwitchesToChunkedAboveThreshold(t *testing.T) {
 		t.Fatalf("chunked bytes mismatch: got %d bytes", len(reassembled))
 	}
 }
+
+func TestAdminReadCommandsRegisteredAndQueryPaths(t *testing.T) {
+	wantCmds := []string{
+		"admin-overview", "admin-analytics", "admin-users", "admin-user",
+		"admin-teams", "admin-team", "admin-settings", "admin-audit",
+	}
+	for _, name := range wantCmds {
+		spec, ok := commands[name]
+		if !ok {
+			t.Fatalf("expected command %q to be registered", name)
+		}
+		if !spec.requireToken {
+			t.Fatalf("expected command %q to require token", name)
+		}
+		if spec.group != "运维只读" {
+			t.Fatalf("expected command %q in group 运维只读, got %q", name, spec.group)
+		}
+	}
+
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_admin_read", AutoUpdate: false, HTTP: srv.Client()}
+	st, _ := c.request("GET", "/api/v1/admin/analytics?days=7", nil)
+	if st != 200 {
+		t.Fatalf("expected 200, got %d", st)
+	}
+	st, _ = c.request("GET", "/api/v1/admin/audit-logs?action=user.&limit=20", nil)
+	if st != 200 {
+		t.Fatalf("expected 200, got %d", st)
+	}
+	if len(seen) != 2 || seen[0] != "GET /api/v1/admin/analytics?days=7" || seen[1] != "GET /api/v1/admin/audit-logs?action=user.&limit=20" {
+		t.Fatalf("unexpected admin requests: %v", seen)
+	}
+}
