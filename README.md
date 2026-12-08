@@ -5,156 +5,99 @@
 <h1 align="center">小黑笔记 · HeiNote</h1>
 
 <p align="center">
-  数据归自己的自托管笔记本：页面、数据库、实时共编和 Agent API，都在一个 Node 进程里。
+  数据完全归自己的自托管知识库：文档写作、多视图数据库、闪念与待办、多人实时协作，以及面向 AI Agent 的原生工作台。
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-4f8a51" alt="License: MIT" />
-  <img src="https://img.shields.io/badge/node-%E2%89%A524-4f8a51" alt="Node.js ≥ 24" />
+  <img src="https://img.shields.io/badge/self--hosted-ready-4f8a51" alt="Self-Hosted" />
   <img src="https://img.shields.io/badge/docker-ready-4f8a51" alt="Docker" />
 </p>
 
 <p align="center">
-  <a href="#安装">安装</a> ·
-  <a href="#配置">配置</a> ·
-  <a href="#数据与备份">备份</a> ·
-  <a href="#agent-接入">Agent 接入</a> ·
-  <a href="#从源码构建">从源码构建</a>
+  <a href="#核心功能">核心功能</a> ·
+  <a href="#ai-agent-原生协作">AI Agent 协作</a> ·
+  <a href="#迁移与数据自主">迁移与数据自主</a> ·
+  <a href="#快速开始">快速开始</a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/readme/hero.jpg" alt="执笔黑猫" width="900" />
+  <img src="docs/assets/readme/hero.jpg" alt="小黑笔记" width="900" />
 </p>
 
-<br>
+---
 
-<h3 align="center">一页写完一件事</h3>
+## 核心功能
 
-<p align="center">块编辑器写文档：标题、清单、待办、引用、提示条。<code>/</code> 打开命令菜单，页面可以配图标和封面。</p>
+### 顺手的中文写作体验
+- **丰富的块级内容**：支持多级标题、列表、待办清单、引用、高亮提示、简单表格（支持合并单元格与单元格底色）、代码块语法高亮、Mermaid 图表、行内与块级数学公式。
+- **为中文输入法打磨**：全角与中文标点可直接触发 Markdown 快捷转换（如 `·代码·`、`～～删除线～～`、`1、`、`【】`、`···`、`、表格`），选中文本按键即可套用格式或建立双链，不打断输入法选词。
+- **富媒体与附件管理**：支持图片拖拽粘贴、大图预览与标注、行内与卡片文件附件、大文件分片上传，并可在空间附件面板中反查每个文件的引用页面。
+- **双链与内容导航**：支持 `[[` / `【【` 页面互链、`@` 页面与日期提及、反向链接面板、浮动大纲目录与页内查找。
 
-<p align="center">
-  <img src="docs/assets/readme/doc-page.jpg" alt="文档页面" width="880" />
-</p>
+### 多视图数据库
+- **五种视图自由切换**：同一份数据可同时以**表格、看板、列表、画廊、日历**视图呈现，支持多条件筛选、排序、分组与底部汇总统计。
+- **丰富的字段类型**：涵盖文本、数字、状态、单选与多选、日期、人员、关联、汇总、公式、复选框、文件图片等 20 余种属性。
+- **万物皆页面**：数据库的每一行都是一页完整文档；普通页面与数据库可随时互相转换，也可在任意文档中嵌入数据库的关联视图。
 
-<br>
+### 闪念笔记与极简待办
+- **闪念笔记（Memos）**：像发动态一样随时记下灵感，支持标签筛选、图片、批注，以及**直接录音与行内音频播放**。
+- **个人待办（Todos）**：轻量任务清单，支持关联多个知识库页面、展开编写带链接与图片的详细说明，并自动沉淀带时间戳的完成记录。
 
-<h3 align="center">数据库替笔记记结构</h3>
+### 多页签、分屏与知识网络
+- **像浏览器一样管理文档**：支持多页签打开、固定常用页签、**左右分屏对照编辑**，以及宽屏与全屏沉浸阅读模式。
+- **随时找到你要的内容**：全局快速搜索与跳转（`⌘K`）、页面树框选批量拖拽与归档，以及可视化的**知识关系图谱**。
+- **安心的版本历史**：自动记录页面历史修订，支持随时预览对比与恢复，也可手动钉住重要里程碑为命名版本。
 
-<p align="center">表格、看板、列表、画廊、日历视图；文本、状态、日期、人员、关联等 20 余种属性。每行本身也是一页文档。</p>
+### 团队知识库、实时共编与分享
+- **个人与团队空间分离**：个人空间仅自己可见；团队知识库支持成员邀请与分级权限（所有者、编辑者、查看者）。
+- **多人实时共编**：协作者光标实时可见，各自撤销互不覆盖；网络波动时自动保留本地草稿，避免内容丢失。
+- **页面专属讨论室**：每个页面自带侧边聊天室，支持划词引用正文段落并一键跳回高亮位置、`@` 提及成员、发送图片与文件，并提供未读角标与桌面提醒。
+- **对外公开分享与分享图**：一键生成公开访问链接（支持目录导航、跨页搜索与开放访客申请加入协作）；也可将任意页面导出为精美的**长图或 3:4 社交卡片图**。
 
-<p align="center">
-  <img src="docs/assets/readme/database.jpg" alt="数据库视图" width="880" />
-</p>
+## AI Agent 原生协作
 
-<br>
+小黑笔记把 AI Agent 视为一等协作者，而不只是外挂脚本：
 
-<h3 align="center">个人笔记与团队知识库分区</h3>
+- **精细授权与多种接入方式**：支持在设置页签发独立的只读 / 读写令牌，提供完整的开放接口、官方独立命令行工具（`heinote` CLI）与远程 MCP 服务，主流 AI 助手与自动化工作流均可直接接入。
+- **对话唤醒与事件推送**：支持配置 Webhook；在页面讨论室中 `@Agent`，即可自动唤醒你的 AI 助手读取上下文、整理笔记、更新数据库或记录待办。
+- **交互式应用页面（Apps）**：除普通文档与数据库外，还可直接在知识库中承载与运行 Agent 生成的交互式应用页面，支持全屏浏览与复用。
 
-<p align="center">个人空间只有自己可见；团队知识库按空间邀请成员，页面级权限区分所有者、编辑者和查看者。页面也可以生成公开链接分享。</p>
+详细接口与接入方式见 [Agent 接口文档](docs/agent-api.md) 与 [Agent 接入指南](skills/heinote/SKILL.md)。
 
-<p align="center">
-  <img src="docs/assets/readme/spaces.jpg" alt="空间切换" width="880" />
-</p>
+## 迁移与数据自主
 
-<br>
+- **无痛迁入**：支持直接导入 Obsidian 笔记库（保留双链与附件）、Notion 导出包与通用 Markdown 压缩包。
+- **随时带走**：支持单页 Markdown 导出与整库全量导出，你的所有文档与附件始终掌握在自己手里。
+- **自动备份与便捷运维**：支持配置 WebDAV 定时自动备份；管理后台内置用户与存储配额管理、使用统计、审计日志，以及**一键检查更新与自动升级**。
+- **桌面与移动端皆顺手**：支持安装为桌面或手机端 PWA 应用，移动端提供专属编辑栏，并支持从系统分享面板直接收集内容到笔记。
 
-## 可以做什么
+## 快速开始
 
-- 个人 Wiki：页面树 + 块编辑器 + 全文搜索 + 关系图谱。
-- 项目跟踪：数据库 + 多视图 + 负责人与状态。
-- 团队知识库：成员邀请、页面权限、公共维护。
-- Agent 工作流：令牌 API、页面操作、MCP 接入，接入任何 HTTP 客户端。
+### Docker Compose（推荐）
 
-## 安装
+```bash
+git clone https://github.com/liu-zhengdong/heinote.git
+cd heinote
+cp .env.example .env   # 按需调整端口、访问地址、注册开关或 GitHub 登录
+docker compose up -d
+```
 
-Node.js ≥ 24：
+启动后访问 `http://localhost:3000`。**首次注册的账号自动成为站点管理员。**
+
+### 本地运行
+
+需要 Node.js 24 及以上版本：
 
 ```bash
 git clone https://github.com/liu-zhengdong/heinote.git
 cd heinote
 npm ci
 npm run build
-npm start          # http://localhost:3000
+npm start
 ```
 
-Docker Compose：
-
-```bash
-docker compose up -d        # http://localhost:3000
-```
-
-首次打开创建的第一个账号自动成为管理员。关闭注册入口设 `REGISTRATION_OPEN=false`。
-
-## 配置
-
-环境变量写在 `.env`（`npm start` 自动加载）或 Compose environment 中：
-
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `HOST` / `PORT` | `0.0.0.0:3000` | 监听地址 |
-| `DATA_DIR` | `./data` | SQLite 数据库与附件目录 |
-| `PUBLIC_URL` | — | 对外访问地址，用于 GitHub 回调等 |
-| `REGISTRATION_OPEN` | `true` | 是否开放注册 |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | — | GitHub OAuth 登录，可留空 |
-
-### GitHub 登录
-
-在 GitHub OAuth App 设置 `Authorization callback URL` 为 `PUBLIC_URL/api/auth/github/callback`，填入上面两个变量即可。「使用 GitHub 登录」按钮自动出现。
-
-### 发布与自动部署
-
-`.github/workflows/release.yml` 串起发版与生产更新：推送 `v*` 标签（或 Actions 里手动 Run workflow 填标签）后，流水线跑类型检查与回归，构建并把运行时产物挂到 GitHub Release，随后登录生产站调用服务自身的更新接口（与后台「关于」页一键更新同一条路径：下载产物 → 校验 → 切换 `DATA_DIR/current` → 重启 → 健康检查失败自动回滚），最后核对线上版本号。
-
-需要在仓库配置一次：
-
-| 位置 | 名称 | 内容 |
-| --- | --- | --- |
-| Actions Variable | `HEINOTE_DEPLOY_URL` | 站点地址，如 `https://heinote.shrc.babelgo.cn` |
-| Actions Secret | `HEINOTE_DEPLOY_HANDLE` | 站点管理员用户名 |
-| Actions Secret | `HEINOTE_DEPLOY_PASSWORD` | 对应密码 |
-
-发版：`git tag v1.2.0 && git push origin v1.2.0`。进度看 Actions 页与服务器 `DATA_DIR/update-log/`；部署失败流水线标红，站点保留旧版本。
-
-也可不入 CI：管理员在后台「关于」页点「检查更新」走同一条链路手动升级。
-
-## 数据与备份
-
-- 数据库与附件都在 `DATA_DIR` 内。整体备份复制整个目录；容器内备份执行 `node scripts/backup.mjs`，产物写入 `./backups/`。
-- 页面支持单页 Markdown 导出；Admin 面板可导出全量数据。
-
-## Agent 接入
-
-设置页创建 Agent 令牌（read / write），然后走 REST API：
-
-```bash
-HEINOTE_URL=http://localhost:3000
-HEINOTE_TOKEN=你的令牌
-
-# 读页面
-curl -H "Authorization: Bearer $HEINOTE_TOKEN" $HEINOTE_URL/api/v1/pages
-
-# 写页面：通过 operations 直接修改正文
-curl -X POST -H "Authorization: Bearer $HEINOTE_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"requestId":"demo-1","generation":"…","operations":[{"type":"insert_text","blockId":"…","index":"end","text":"Hello"}]}' \
-  $HEINOTE_URL/api/v1/pages/PAGE_ID/operations
-```
-
-完整契约见 [docs/agent-api.md](docs/agent-api.md)；Node/CLI 接入示例见 [skills/heinote/SKILL.md](skills/heinote/SKILL.md)。
-
-## 从源码构建
-
-```bash
-npm ci
-npm run build      # 类型检查 + 生产构建
-npm start          # 生产模式
-npm run dev        # 开发模式（watch + --env-file）
-
-npm test           # 核心回归 + HTTP 验收
-npm run test:e2e   # Playwright 真实浏览器流程
-```
-
-源码布局：`server/` 服务端，`src/` 前端，`schema.ts` 共享字段声明，`tests/` 验收，`docs/` 接口与架构说明。
+更多配置说明见 [.env.example](.env.example)。
 
 ## 许可证
 
