@@ -146,7 +146,21 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const dataDir = resolve(options.dataDir ?? process.env.DATA_DIR ?? "data");
   await migrateDatabase(dataDir);
   const store = new Store(dataDir);
-  const webhooks = new WebhookManager(store, { siteUrl: publicUrl, ...options.webhooks });
+  const defaultWebhookAllowPrivateNet = options.webhooks?.allowPrivateNet
+    ?? /^(1|true|yes)$/i.test(process.env.WEBHOOK_ALLOW_PRIVATE_NET?.trim() ?? "");
+  const isWebhookPrivateNetAllowed = (): boolean => {
+    const saved = store.one("SELECT value FROM site_settings WHERE key='webhookAllowPrivateNet'");
+    if (saved) return String(saved.value) === "true";
+    return defaultWebhookAllowPrivateNet;
+  };
+  const setWebhookPrivateNetAllowed = (allow: boolean): void => {
+    store.db.prepare("INSERT OR REPLACE INTO site_settings(key,value) VALUES('webhookAllowPrivateNet',?)").run(allow ? "true" : "false");
+  };
+  const webhooks = new WebhookManager(store, {
+    siteUrl: publicUrl,
+    ...options.webhooks,
+    getAllowPrivateNet: isWebhookPrivateNetAllowed,
+  });
   initializeImports(store);
   store.purge.setPaused(importActive);
   store.purge.start();
@@ -160,8 +174,16 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const app = express();
   let collaborationSocket: ReturnType<typeof attachCollaborationSocket> | undefined;
   // ISS-12: record payloads are tens of MB of JSON; gzip them in-app so
-  // compression doesn't depend on the reverse proxy's gzip_types.
-  app.use(compression());
+  // compression doesn't depend on the reverse proxy's gzip_types. Skip SSE
+  // event streams so frames flush immediately without gzip buffering.
+  app.use(compression({
+    filter: (req, res) => {
+      if (req.path === "/api/v1/events" || req.headers.accept?.includes("text/event-stream")) {
+        return false;
+      }
+      return compression.filter(req, res);
+    },
+  }));
   app.disable("x-powered-by");
   const secure = publicUrl?.startsWith("https://") ?? false;
   const defaultRegistrationOpen = options.registrationOpen ?? process.env.REGISTRATION_OPEN !== "false";
@@ -405,6 +427,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     passwordHash,
     isRegistrationOpen,
     setRegistrationOpen,
+    isWebhookPrivateNetAllowed,
+    setWebhookPrivateNetAllowed,
     getOnlineStats: () => collaborationSocket?.stats() ?? { connections: 0, onlineUsers: 0 },
     aboutMeta: { name: packageMeta.name, version: appVersion, repository: packageMeta.repository, startedAt },
   });
@@ -908,6 +932,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       // UC-58: revoking the token kills its embed sessions in the same stroke.
       store.db.prepare("DELETE FROM sessions WHERE token_id=?").run(tokenId);
       store.db.prepare("DELETE FROM tokens WHERE id=?").run(tokenId);
+      webhooks.disconnectTokenStreams(tokenId);
       store.collaboration.notifyPermissionChange({ tokenId });
     });
     res.json({ ok: true });

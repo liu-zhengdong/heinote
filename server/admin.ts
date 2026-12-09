@@ -219,6 +219,8 @@ export interface AdminRoutesOptions {
   passwordHash: (password: string) => Promise<string>;
   isRegistrationOpen: () => boolean;
   setRegistrationOpen: (open: boolean) => void;
+  isWebhookPrivateNetAllowed?: () => boolean;
+  setWebhookPrivateNetAllowed?: (allow: boolean) => void;
   getOnlineStats: () => { connections: number; onlineUsers: number };
   aboutMeta: { name: string; version: string; repository: string; startedAt: Date };
 }
@@ -259,7 +261,18 @@ function loadPageMetas(store: Store): PageMetaRow[] {
 }
 
 export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): void {
-  const { store, admin, tracker, passwordHash, isRegistrationOpen, setRegistrationOpen, getOnlineStats, aboutMeta } = options;
+  const {
+    store,
+    admin,
+    tracker,
+    passwordHash,
+    isRegistrationOpen,
+    setRegistrationOpen,
+    isWebhookPrivateNetAllowed = () => false,
+    setWebhookPrivateNetAllowed = () => {},
+    getOnlineStats,
+    aboutMeta,
+  } = options;
   const adminRead = options.adminRead ?? admin;
 
   const hasTable = (name: string) =>
@@ -1355,6 +1368,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
     const limits = fileUploadLimits();
     res.json({
       registrationOpen: isRegistrationOpen(),
+      webhookAllowPrivateNet: isWebhookPrivateNetAllowed(),
       runtime: {
         onlineUsers: online.onlineUsers,
         wsConnections: online.connections,
@@ -1373,24 +1387,45 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
   app.patch("/api/admin/settings", (req, res) => {
     const who = admin(req);
     const input = z.object({
-      registrationOpen: z.boolean(),
-    }).parse(req.body);
-    const prev = isRegistrationOpen();
-    setRegistrationOpen(input.registrationOpen);
-    if (prev !== input.registrationOpen) {
-      tracker.audit(
-        who,
-        "site.registration",
-        "site",
-        "registrationOpen",
-        "公开注册",
-        input.registrationOpen ? "已开启公开注册" : "已关闭公开注册",
-      );
+      registrationOpen: z.boolean().optional(),
+      webhookAllowPrivateNet: z.boolean().optional(),
+    }).refine(
+      (v) => v.registrationOpen !== undefined || v.webhookAllowPrivateNet !== undefined,
+      { message: "至少需要提供一个站点设置项。" },
+    ).parse(req.body);
+    if (input.registrationOpen !== undefined) {
+      const prev = isRegistrationOpen();
+      setRegistrationOpen(input.registrationOpen);
+      if (prev !== input.registrationOpen) {
+        tracker.audit(
+          who,
+          "site.registration",
+          "site",
+          "registrationOpen",
+          "公开注册",
+          input.registrationOpen ? "已开启公开注册" : "已关闭公开注册",
+        );
+      }
+    }
+    if (input.webhookAllowPrivateNet !== undefined) {
+      const prev = isWebhookPrivateNetAllowed();
+      setWebhookPrivateNetAllowed(input.webhookAllowPrivateNet);
+      if (prev !== input.webhookAllowPrivateNet) {
+        tracker.audit(
+          who,
+          "site.webhook_policy",
+          "site",
+          "webhookAllowPrivateNet",
+          "本机与内网 Webhook",
+          input.webhookAllowPrivateNet ? "已允许本机与内网 Webhook" : "已恢复禁止本机与内网 Webhook",
+        );
+      }
     }
     const online = getOnlineStats();
     const limits = fileUploadLimits();
     res.json({
       registrationOpen: isRegistrationOpen(),
+      webhookAllowPrivateNet: isWebhookPrivateNetAllowed(),
       runtime: {
         onlineUsers: online.onlineUsers,
         wsConnections: online.connections,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -630,4 +630,345 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
   const retriedLog = expectStatus(await alice.request(`/api/tokens/${tokenId}/webhook/deliveries`), 200)
     .deliveries.find((d: Json) => d.id === failedDeliveryId);
   assert.equal(retriedLog.status, "delivered");
+});
+
+test("Local/private webhook site setting toggles live without restart and persists across reboot", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "heinote-webhooks-policy-"));
+  let server: RunningServer | undefined = await startServer({
+    dataDir: directory,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    webhooks: { allowPrivateNet: false, timeoutMs: 2000 },
+  });
+  t.after(async () => {
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const receiver = await startReceiver(t);
+  const adminBrowser = new Browser(() => server!.url);
+  await register(adminBrowser, "wh_admin", "Admin");
+
+  const created = expectStatus(await adminBrowser.request("/api/tokens", {
+    method: "POST",
+    body: { name: "LocalBot", access: "write" },
+  }), 201);
+  const token = String(created.token);
+
+  // 1. Default blocks localhost / 127.0.0.1.
+  const initialSettings = expectStatus(await adminBrowser.request("/api/admin/settings"), 200);
+  assert.equal(initialSettings.webhookAllowPrivateNet, false);
+  const blocked = await apiBearer(server.url, token, "/api/v1/webhook", {
+    method: "PUT",
+    body: JSON.stringify({ url: receiver.url, events: ["chat.mention"] }),
+  });
+  assert.equal(blocked.status, 400);
+  assert.equal(blocked.body.code, "webhook_ssrf_blocked");
+
+  // 2. Enabling via PATCH /api/admin/settings takes effect immediately without restart.
+  const updated = expectStatus(await adminBrowser.request("/api/admin/settings", {
+    method: "PATCH",
+    body: { webhookAllowPrivateNet: true },
+  }), 200);
+  assert.equal(updated.webhookAllowPrivateNet, true);
+
+  const allowed = await apiBearer(server.url, token, "/api/v1/webhook", {
+    method: "PUT",
+    body: JSON.stringify({ url: receiver.url, events: ["chat.mention"] }),
+  });
+  assert.equal(allowed.status, 200);
+
+  const ping = await apiBearer(server.url, token, "/api/v1/webhook/test", { method: "POST" });
+  assert.equal(ping.status, 200);
+  assert.equal(ping.body.ok, true);
+  assert.equal(receiver.received.length, 1);
+
+  // Cloud metadata remains strictly blocked even when webhookAllowPrivateNet=true.
+  const metadataBlocked = await apiBearer(server.url, token, "/api/v1/webhook", {
+    method: "PUT",
+    body: JSON.stringify({ url: "http://169.254.169.254/latest/meta-data" }),
+  });
+  assert.equal(metadataBlocked.status, 400);
+  assert.equal(metadataBlocked.body.code, "webhook_ssrf_blocked");
+
+  // Audit log records the change.
+  const logs = expectStatus(await adminBrowser.request("/api/admin/audit-logs?action=site."), 200);
+  assert.ok(logs.some((entry: Json) => entry.action === "site.webhook_policy"));
+
+  // 3. Restart persists the setting.
+  await server.close();
+  server = await startServer({
+    dataDir: directory,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    webhooks: { allowPrivateNet: false, timeoutMs: 2000 },
+  });
+  const afterReboot = await apiBearer(server.url, token, "/api/v1/webhook/test", { method: "POST" });
+  assert.equal(afterReboot.status, 200);
+  assert.equal(afterReboot.body.ok, true);
+});
+
+test("SSE GET /api/v1/events streams real-time chat events without webhook URL, enforces scope/anti-loop, replays Last-Event-ID, and drops on revoke", async (t) => {
+  const f = await fixture(t, { webhooks: { sseHeartbeatMs: 60_000 } });
+  const alice = f.browser();
+  const bob = f.browser();
+  await register(alice, "sse_alice", "Alice");
+  await register(bob, "sse_bob", "Bob");
+
+  const tokenResp = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "LocalClaude", access: "write" },
+  }), 201);
+  const token = String(tokenResp.token);
+  const tokenId = String(tokenResp.id);
+
+  // Create Alice's personal page and Bob's private personal page.
+  const alicePage = expectStatus(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "SSE 讨论页", text: "测试正文" },
+  }), 201);
+  const bobPage = expectStatus(await bob.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "Bob 私有页", text: "不应对 Alice 令牌可见" },
+  }), 201);
+
+  // Open live SSE connection without configuring any webhook URL!
+  const abort1 = new AbortController();
+  t.after(() => abort1.abort());
+  const sseRes = await fetch(`${f.server.url}/api/v1/events?events=chat.mention`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+    signal: abort1.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get("content-type") ?? "", /text\/event-stream/);
+  const reader = sseRes.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const nextFrame = async (timeoutMs = 3000): Promise<{ id: string; event: string; data: Json }> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const sep = buffer.indexOf("\n\n");
+      if (sep !== -1) {
+        const block = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        let idVal = "";
+        let eventVal = "";
+        const dataLines: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith(":")) continue;
+          if (line.startsWith("id:")) idVal = line.slice(3).trim();
+          else if (line.startsWith("event:")) eventVal = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length > 0) {
+          return { id: idVal, event: eventVal, data: JSON.parse(dataLines.join("\n")) };
+        }
+        continue;
+      }
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("SSE frame timeout")), Math.max(50, deadline - Date.now()))),
+      ]);
+      if (chunk.done) throw new Error("SSE stream ended unexpectedly");
+      buffer += decoder.decode(chunk.value, { stream: true });
+    }
+    throw new Error("SSE frame timeout");
+  };
+
+  // 1. Initial ready frame
+  const ready = await nextFrame();
+  assert.equal(ready.event, "ready");
+  assert.equal(ready.data.agent.tokenId, tokenId);
+
+  // 2. Bob's private page message + token's own message must NOT trigger SSE.
+  expectStatus(await bob.request(`/api/v1/pages/${bobPage.id}/messages`, {
+    method: "POST",
+    body: { body: `@[agent:${tokenId}:LocalClaude] 不应越权推送` },
+  }), 201);
+  const selfMsg = await apiBearer(f.server.url, token, `/api/v1/pages/${alicePage.id}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ body: `@[agent:${tokenId}:LocalClaude] 自己发的绝不回推` }),
+  });
+  assert.equal(selfMsg.status, 201);
+
+  // 3. Alice mentions the agent -> delivered immediately over SSE!
+  expectStatus(await alice.request(`/api/v1/pages/${alicePage.id}/messages`, {
+    method: "POST",
+    body: { body: `@[agent:${tokenId}:LocalClaude] 第一条实时通知` },
+  }), 201);
+  const firstEvt = await nextFrame();
+  assert.equal(firstEvt.event, "chat.mention");
+  assert.ok(Number(firstEvt.id) > 0);
+  assert.equal(firstEvt.data.data.page.id, alicePage.id);
+  assert.match(firstEvt.data.data.message.body, /第一条实时通知/);
+
+  // 4. Send a second mention while connected so it enters history, then test Last-Event-ID replay with once=1.
+  expectStatus(await alice.request(`/api/v1/pages/${alicePage.id}/messages`, {
+    method: "POST",
+    body: { body: `@[agent:${tokenId}:LocalClaude] 第二条补发通知` },
+  }), 201);
+  const secondEvt = await nextFrame();
+  assert.equal(secondEvt.event, "chat.mention");
+  assert.ok(Number(secondEvt.id) > Number(firstEvt.id));
+
+  const replayRes = await fetch(`${f.server.url}/api/v1/events?events=chat.mention&once=1`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Last-Event-ID": firstEvt.id,
+    },
+  });
+  assert.equal(replayRes.status, 200);
+  const replayText = await replayRes.text();
+  assert.match(replayText, /第二条补发通知/);
+  assert.doesNotMatch(replayText, /第一条实时通知/);
+
+  // 5. Revoking the token closes active SSE streams immediately.
+  expectStatus(await alice.request(`/api/tokens/${tokenId}`, { method: "DELETE" }), 200);
+  const endChunk = await Promise.race([
+    reader.read(),
+    new Promise<{ done: boolean }>((r) => setTimeout(() => r({ done: false }), 2000)),
+  ]);
+  assert.equal(endChunk.done, true, "revoking token should close SSE stream");
+});
+
+test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel work end-to-end", async (t) => {
+  const cliBin = ensureCliBinary();
+  const f = await fixture(t, { webhooks: { sseHeartbeatMs: 60_000 } });
+  const alice = f.browser();
+  await register(alice, "cli_evt_alice", "Alice");
+
+  const tokenResp = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "ClaudeLocal", access: "write" },
+  }), 201);
+  const token = String(tokenResp.token);
+  const tokenId = String(tokenResp.id);
+
+  const page = expectStatus(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "CLI 实时通道测试页", text: "页面正文内容" },
+  }), 201);
+
+  const env = {
+    ...process.env,
+    HEINOTE_URL: f.server.url,
+    HEINOTE_TOKEN: token,
+    HEINOTE_AUTO_UPDATE: "0",
+  };
+
+  // 1. Test `heinote listen --once`
+  const listenChild = spawn(cliBin, ["listen", "--once"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let listenOut = "";
+  listenChild.stdout.on("data", (d: Buffer) => { listenOut += d.toString("utf8"); });
+  await new Promise<void>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error("listen ready timeout")), 4000);
+    listenChild.stderr.on("data", (d: Buffer) => {
+      if (d.toString("utf8").includes("已连接")) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+  });
+
+  expectStatus(await alice.request(`/api/v1/pages/${page.id}/messages`, {
+    method: "POST",
+    body: { body: `@[agent:${tokenId}:ClaudeLocal] 触发 listen` },
+  }), 201);
+
+  const listenExit = await new Promise<number | null>((r) => listenChild.on("close", r));
+  assert.equal(listenExit, 0);
+  const listened = JSON.parse(listenOut.trim());
+  assert.equal(listened.event, "chat.mention");
+  assert.match(listened.data.message.body, /触发 listen/);
+
+  // 2. Test `heinote channel` (Claude Code MCP stdio Channel)
+  const chanChild = spawn(cliBin, ["channel"], { env, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => { try { chanChild.kill(); } catch { /* ignore */ } });
+
+  let chanBuf = "";
+  const waiters: Array<(line: string) => void> = [];
+  chanChild.stdout.on("data", (d: Buffer) => {
+    chanBuf += d.toString("utf8");
+    let nl = chanBuf.indexOf("\n");
+    while (nl !== -1) {
+      const line = chanBuf.slice(0, nl).trim();
+      chanBuf = chanBuf.slice(nl + 1);
+      if (line && waiters.length > 0) waiters.shift()!(line);
+      nl = chanBuf.indexOf("\n");
+    }
+  });
+  const readRpc = (timeoutMs = 4000): Promise<Json> => new Promise((resolveRpc, rejectRpc) => {
+    const timer = setTimeout(() => rejectRpc(new Error("channel stdout timeout")), timeoutMs);
+    const deliver = (line: string) => {
+      clearTimeout(timer);
+      resolveRpc(JSON.parse(line));
+    };
+    const nl = chanBuf.indexOf("\n");
+    if (nl !== -1) {
+      const line = chanBuf.slice(0, nl).trim();
+      chanBuf = chanBuf.slice(nl + 1);
+      if (line) { deliver(line); return; }
+    }
+    waiters.push(deliver);
+  });
+
+  // Wait until channel's SSE connection is established (logged on stderr)
+  await new Promise<void>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error("channel sse connect timeout")), 4000);
+    chanChild.stderr.on("data", (d: Buffer) => {
+      if (d.toString("utf8").includes("connected to")) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+  });
+
+  // MCP initialize handshake
+  chanChild.stdin.write(JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-03-26" },
+  }) + "\n");
+  const initRes = await readRpc();
+  assert.ok(initRes.result?.capabilities?.experimental?.["claude/channel"]);
+
+  // Send chat mention -> channel emits notifications/claude/channel
+  const mentionMsg = expectStatus(await alice.request(`/api/v1/pages/${page.id}/messages`, {
+    method: "POST",
+    body: { body: `@[agent:${tokenId}:ClaudeLocal] 请通过 channel 回复我` },
+  }), 201);
+  const notif = await readRpc();
+  assert.equal(notif.method, "notifications/claude/channel");
+  assert.equal(notif.params.meta.page_id, page.id);
+  assert.equal(notif.params.meta.message_id, mentionMsg.id);
+  assert.match(notif.params.content, /请通过 channel 回复我/);
+
+  // Call reply_page_chat via MCP stdio and verify message persisted in page chat
+  chanChild.stdin.write(JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name: "reply_page_chat",
+      arguments: {
+        page_id: page.id,
+        body: "已通过 Claude Code channel 收到并回复！",
+        reply_to_id: mentionMsg.id,
+      },
+    },
+  }) + "\n");
+  const toolRes = await readRpc();
+  assert.equal(toolRes.id, 2);
+  assert.ok(!toolRes.result?.isError, JSON.stringify(toolRes));
+
+  const messages = expectStatus(await alice.request(`/api/v1/pages/${page.id}/messages`), 200).messages;
+  assert.ok(messages.some((m: Json) => m.body === "已通过 Claude Code channel 收到并回复！" && m.replyTo?.id === mentionMsg.id));
+
+  chanChild.stdin.end();
+  const chanExit = await new Promise<number | null>((r) => chanChild.on("close", r));
+  assert.equal(chanExit, 0);
 });

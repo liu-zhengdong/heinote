@@ -20,6 +20,9 @@ const RATE_WINDOW_MS = 60_000;
 const MAX_DELIVERIES_PER_TOKEN = 50;
 const MAX_RESPONSE_EXCERPT = 500;
 const MAX_WEBHOOK_URL_LEN = 2048;
+const MAX_SSE_STREAMS_PER_TOKEN = 8;
+const MAX_SSE_HISTORY_PER_TOKEN = 100;
+const DEFAULT_SSE_HEARTBEAT_MS = 25_000;
 
 export interface WebhookSecurityPolicy {
   allowPrivateNet?: boolean;
@@ -33,7 +36,9 @@ export interface WebhookManagerOptions {
   maxConsecutiveFailures?: number;
   rateLimitPerMinute?: number;
   allowPrivateNet?: boolean;
+  getAllowPrivateNet?: () => boolean;
   allowedHosts?: string[];
+  sseHeartbeatMs?: number;
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
 }
@@ -346,7 +351,7 @@ export function validateWebhookUrl(rawUrl: string, policyOverrides?: WebhookSecu
 
   if (host === "localhost" || host.endsWith(".localhost")) {
     if (!hostAllowed) {
-      fail(400, "安全限制：默认禁止访问本地回环地址，如需放行自托管内网请配置 WEBHOOK_ALLOW_PRIVATE_NET=true 或 WEBHOOK_ALLOWED_HOSTS。", "webhook_ssrf_blocked");
+      fail(400, "安全限制：默认禁止访问本地回环地址，可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」，或配置 WEBHOOK_ALLOW_PRIVATE_NET=true / WEBHOOK_ALLOWED_HOSTS。", "webhook_ssrf_blocked");
     }
   } else if (isIP(host) !== 0) {
     const cls = classifyIpAddress(host);
@@ -354,7 +359,7 @@ export function validateWebhookUrl(rawUrl: string, policyOverrides?: WebhookSecu
       fail(400, "安全限制：禁止将 Webhook 指向云元数据、链路本地或保留地址。", "webhook_ssrf_blocked");
     }
     if (cls === "private" && !hostAllowed) {
-      fail(400, "安全限制：默认禁止访问私有网段或回环地址，如需放行自托管内网请配置 WEBHOOK_ALLOW_PRIVATE_NET=true 或 WEBHOOK_ALLOWED_HOSTS。", "webhook_ssrf_blocked");
+      fail(400, "安全限制：默认禁止访问私有网段或回环地址，可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」，或配置 WEBHOOK_ALLOW_PRIVATE_NET=true / WEBHOOK_ALLOWED_HOSTS。", "webhook_ssrf_blocked");
     }
   }
   return parsed.toString();
@@ -404,6 +409,23 @@ export async function verifyTargetHostBeforeSend(
 
 // ── Webhook Manager (Dispatch + Persistent Queue + Async Worker) ───────────
 
+interface SseSubscriber {
+  tokenId: string;
+  userId: string;
+  events: WebhookEventType[];
+  sharedTrigger: boolean;
+  once: boolean;
+  writeEvent: (seq: number, eventType: WebhookEventType, payloadJson: string) => void;
+  close: () => void;
+}
+
+interface SseEventRecord {
+  seq: number;
+  eventType: WebhookEventType;
+  triggeredByOther: boolean;
+  payloadJson: string;
+}
+
 export class WebhookManager {
   private readonly store: Store;
   private readonly retryDelaysMs: number[];
@@ -411,6 +433,8 @@ export class WebhookManager {
   private readonly maxConsecutiveFailures: number;
   private readonly rateLimitPerMinute: number;
   private readonly policy: WebhookSecurityPolicy;
+  private readonly getAllowPrivateNet?: () => boolean;
+  readonly sseHeartbeatMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly lookupImpl?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
   private defaultSiteUrl: string;
@@ -421,6 +445,9 @@ export class WebhookManager {
   private readonly activeControllers = new Set<AbortController>();
   private readonly rateLog = new Map<string, number[]>();
   private readonly idleWaiters = new Set<() => void>();
+  private readonly sseSubscribers = new Map<string, Set<SseSubscriber>>();
+  private readonly sseHistory = new Map<string, SseEventRecord[]>();
+  private sseSeq = 0;
   rateLimitDrops = 0;
 
   constructor(store: Store, options: WebhookManagerOptions = {}) {
@@ -434,6 +461,8 @@ export class WebhookManager {
       allowPrivateNet: options.allowPrivateNet,
       allowedHosts: options.allowedHosts,
     };
+    this.getAllowPrivateNet = options.getAllowPrivateNet;
+    this.sseHeartbeatMs = options.sseHeartbeatMs ?? DEFAULT_SSE_HEARTBEAT_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.lookupImpl = options.lookupImpl;
 
@@ -450,11 +479,14 @@ export class WebhookManager {
   }
 
   get securityPolicy(): WebhookSecurityPolicy {
+    if (this.getAllowPrivateNet) {
+      return { ...this.policy, allowPrivateNet: this.getAllowPrivateNet() };
+    }
     return this.policy;
   }
 
   validateUrl(rawUrl: string): string {
-    return validateWebhookUrl(rawUrl, this.policy);
+    return validateWebhookUrl(rawUrl, this.securityPolicy);
   }
 
   start(): void {
@@ -472,7 +504,69 @@ export class WebhookManager {
       try { ctrl.abort(); } catch { /* ignore */ }
     }
     this.activeControllers.clear();
+    for (const subs of [...this.sseSubscribers.values()]) {
+      for (const sub of [...subs]) {
+        try { sub.close(); } catch { /* ignore */ }
+      }
+    }
+    this.sseSubscribers.clear();
     this.resolveIdleWaiters();
+  }
+
+  subscribeStream(
+    subscriber: SseSubscriber,
+    lastEventId = 0,
+  ): { unsubscribe: () => void; closedImmediately: boolean } {
+    let set = this.sseSubscribers.get(subscriber.tokenId);
+    if (!set) {
+      set = new Set();
+      this.sseSubscribers.set(subscriber.tokenId, set);
+    }
+    if (set.size >= MAX_SSE_STREAMS_PER_TOKEN) {
+      fail(429, `单个令牌最多同时建立 ${MAX_SSE_STREAMS_PER_TOKEN} 条实时事件流连接。`, "too_many_streams");
+    }
+    set.add(subscriber);
+    const unsubscribe = () => {
+      const current = this.sseSubscribers.get(subscriber.tokenId);
+      if (!current) return;
+      current.delete(subscriber);
+      if (current.size === 0) this.sseSubscribers.delete(subscriber.tokenId);
+    };
+
+    let closedImmediately = false;
+    if (lastEventId > 0) {
+      const history = this.sseHistory.get(subscriber.tokenId) ?? [];
+      for (const rec of history) {
+        if (rec.seq <= lastEventId) continue;
+        if (rec.triggeredByOther && !subscriber.sharedTrigger) continue;
+        if (!subscriber.events.includes(rec.eventType)) continue;
+        subscriber.writeEvent(rec.seq, rec.eventType, rec.payloadJson);
+        if (subscriber.once) {
+          unsubscribe();
+          subscriber.close();
+          closedImmediately = true;
+          break;
+        }
+      }
+    }
+    return { unsubscribe, closedImmediately };
+  }
+
+  disconnectTokenStreams(tokenId: string): void {
+    this.sseHistory.delete(tokenId);
+    const subs = this.sseSubscribers.get(tokenId);
+    if (!subs) return;
+    this.sseSubscribers.delete(tokenId);
+    for (const sub of [...subs]) {
+      try { sub.close(); } catch { /* ignore */ }
+    }
+  }
+
+  activeStreamCount(tokenId?: string): number {
+    if (tokenId) return this.sseSubscribers.get(tokenId)?.size ?? 0;
+    let total = 0;
+    for (const set of this.sseSubscribers.values()) total += set.size;
+    return total;
   }
 
   private resolveIdleWaiters(): void {
@@ -542,13 +636,198 @@ export class WebhookManager {
     ).run(tokenId, tokenId, MAX_DELIVERIES_PER_TOKEN);
   }
 
+  private buildChatEventPayload(params: {
+    input: ChatWebhookEventInput;
+    eventType: WebhookEventType;
+    trigger: "mention" | "reply" | "message";
+    deliveryId: string;
+    createdAt: string;
+    siteUrl: string;
+    externalScope: string;
+    spaceName: string;
+    pageUrl: string;
+    tokenId: string;
+    agentName: string;
+    ownerUserId: string;
+  }) {
+    const { input, eventType, trigger, deliveryId, createdAt, siteUrl, externalScope, spaceName, pageUrl, tokenId, agentName, ownerUserId } = params;
+    return {
+      event: eventType,
+      deliveryId,
+      occurredAt: input.message.createdAt || createdAt,
+      siteUrl,
+      agent: {
+        tokenId,
+        name: agentName,
+        ownerUserId,
+      },
+      data: {
+        trigger,
+        scope: externalScope,
+        spaceName,
+        page: {
+          id: input.pageId,
+          title: input.pageTitle || "Untitled",
+          kind: input.pageKind,
+          url: pageUrl,
+        },
+        message: {
+          id: input.message.id,
+          body: input.message.body,
+          plainText: input.message.plainText,
+          createdAt: input.message.createdAt,
+          author: {
+            userId: input.message.author.userId,
+            name: input.message.author.name,
+            isAgent: input.message.author.isAgent,
+            tokenId: input.message.author.tokenId ?? null,
+          },
+          replyTo: input.message.replyTo,
+          quote: input.message.quoteBlockId
+            ? {
+              blockId: input.message.quoteBlockId,
+              preview: input.message.quotePreview,
+              snapshot: input.message.quoteSnapshot ?? null,
+            }
+            : null,
+          attachments: input.message.attachments.map((att) => ({
+            name: att.name,
+            type: att.type,
+            size: att.size,
+            path: att.path,
+          })),
+        },
+        contextHints: {
+          messagesEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/messages?around=${encodeURIComponent(input.message.id)}`,
+          markdownEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/markdown`,
+          replyEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/messages`,
+        },
+      },
+    };
+  }
+
+  private dispatchChatEventToStreams(
+    input: ChatWebhookEventInput,
+    meta: {
+      mentionedSet: Set<string>;
+      externalScope: string;
+      spaceName: string;
+      siteUrl: string;
+      pageUrl: string;
+      createdAt: string;
+    },
+  ): void {
+    if (this.sseSubscribers.size === 0) return;
+
+    for (const [tokenId, subs] of [...this.sseSubscribers.entries()]) {
+      if (subs.size === 0) continue;
+      // Anti-self-loop: a token never receives events for its own messages.
+      if (input.senderTokenId && input.senderTokenId === tokenId) continue;
+
+      const tokenRow = this.store.one(
+        "SELECT id, user_id, name, display_name FROM tokens WHERE id=?",
+        tokenId,
+      );
+      if (!tokenRow) {
+        this.disconnectTokenStreams(tokenId);
+        continue;
+      }
+      const ownerUserId = String(tokenRow.user_id);
+      if (!this.hasScopeReadPermission(ownerUserId, input.canonicalScope)) continue;
+
+      const isMention = meta.mentionedSet.has(tokenId);
+      const isReply = Boolean(input.replyToTokenId && input.replyToTokenId === tokenId);
+      const triggeredByOther = input.senderUserId !== ownerUserId;
+      const agentName = String(tokenRow.display_name || tokenRow.name);
+
+      const matched = new Map<WebhookEventType, { trigger: "mention" | "reply" | "message"; targets: SseSubscriber[] }>();
+      for (const sub of [...subs]) {
+        if (triggeredByOther && !sub.sharedTrigger) continue;
+        let eventType: WebhookEventType | null = null;
+        let trigger: "mention" | "reply" | "message" | null = null;
+        if ((isMention || isReply) && sub.events.includes("chat.mention")) {
+          eventType = "chat.mention";
+          trigger = isMention ? "mention" : "reply";
+        } else if (sub.events.includes("chat.message")) {
+          eventType = "chat.message";
+          trigger = "message";
+        }
+        if (!eventType || !trigger) continue;
+        const entry = matched.get(eventType);
+        if (entry) entry.targets.push(sub);
+        else matched.set(eventType, { trigger, targets: [sub] });
+      }
+
+      for (const [eventType, { trigger, targets }] of matched.entries()) {
+        const seq = ++this.sseSeq;
+        const deliveryId = `evt_${id().replace(/-/g, "")}`;
+        const payload = this.buildChatEventPayload({
+          input,
+          eventType,
+          trigger,
+          deliveryId,
+          createdAt: meta.createdAt,
+          siteUrl: meta.siteUrl,
+          externalScope: meta.externalScope,
+          spaceName: meta.spaceName,
+          pageUrl: meta.pageUrl,
+          tokenId,
+          agentName,
+          ownerUserId,
+        });
+        const payloadJson = JSON.stringify(payload);
+        let history = this.sseHistory.get(tokenId);
+        if (!history) {
+          history = [];
+          this.sseHistory.set(tokenId, history);
+        }
+        history.push({ seq, eventType, triggeredByOther, payloadJson });
+        if (history.length > MAX_SSE_HISTORY_PER_TOKEN) {
+          history.splice(0, history.length - MAX_SSE_HISTORY_PER_TOKEN);
+        }
+
+        for (const sub of targets) {
+          try {
+            sub.writeEvent(seq, eventType, payloadJson);
+            if (sub.once) {
+              subs.delete(sub);
+              sub.close();
+            }
+          } catch {
+            subs.delete(sub);
+            try { sub.close(); } catch { /* ignore */ }
+          }
+        }
+        if (subs.size === 0) this.sseSubscribers.delete(tokenId);
+      }
+    }
+  }
+
   /** Layer 1 + 2: Normalize a workspace chat message event, resolve authorized
    *  subscribed tokens (with self-loop protection, dedupe, shared-trigger checks,
-   *  and per-token rate limiting), and enqueue asynchronous deliveries. */
+   *  and per-token rate limiting), fan out to live SSE streams and enqueue
+   *  asynchronous Webhook deliveries. */
   enqueueChatMessageEvent(input: ChatWebhookEventInput): string[] {
     if (this.stopped || !this.store.db.isOpen) return [];
-    // Public external messages never trigger internal Agent webhooks.
+    // Public external messages never trigger internal Agent webhooks or streams.
     if (input.source === "public") return [];
+
+    const mentionedSet = new Set(input.mentionedAgentTokenIds);
+    const externalScope = input.canonicalScope.startsWith("user:") ? "personal" : input.canonicalScope;
+    const spaceName = this.resolveSpaceName(input.canonicalScope);
+    const siteUrl = (input.siteUrlOverride ?? this.defaultSiteUrl).replace(/\/+$/, "");
+    const pagePath = `/?page=${encodeURIComponent(input.pageId)}&chat=${encodeURIComponent(input.message.id)}`;
+    const pageUrl = siteUrl ? `${siteUrl}${pagePath}` : pagePath;
+    const createdAt = nowIso();
+
+    this.dispatchChatEventToStreams(input, {
+      mentionedSet,
+      externalScope,
+      spaceName,
+      siteUrl,
+      pageUrl,
+      createdAt,
+    });
 
     let candidates: TokenWebhookRow[];
     if (input.canonicalScope.startsWith("user:")) {
@@ -580,16 +859,8 @@ export class WebhookManager {
 
     if (!candidates.length) return [];
 
-    const mentionedSet = new Set(input.mentionedAgentTokenIds);
-    const externalScope = input.canonicalScope.startsWith("user:") ? "personal" : input.canonicalScope;
-    const spaceName = this.resolveSpaceName(input.canonicalScope);
-    const siteUrl = (input.siteUrlOverride ?? this.defaultSiteUrl).replace(/\/+$/, "");
-    const pagePath = `/?page=${encodeURIComponent(input.pageId)}&chat=${encodeURIComponent(input.message.id)}`;
-    const pageUrl = siteUrl ? `${siteUrl}${pagePath}` : pagePath;
-
     const enqueuedIds: string[] = [];
     const nowMs = Date.now();
-    const createdAt = nowIso();
 
     for (const token of candidates) {
       const tokenId = String(token.id);
@@ -625,59 +896,20 @@ export class WebhookManager {
       }
 
       const deliveryId = `dlv_${id().replace(/-/g, "")}`;
-      const payload = {
-        event: eventType,
+      const payload = this.buildChatEventPayload({
+        input,
+        eventType,
+        trigger,
         deliveryId,
-        occurredAt: input.message.createdAt || createdAt,
+        createdAt,
         siteUrl,
-        agent: {
-          tokenId,
-          name: String(token.display_name || token.name),
-          ownerUserId,
-        },
-        data: {
-          trigger,
-          scope: externalScope,
-          spaceName,
-          page: {
-            id: input.pageId,
-            title: input.pageTitle || "Untitled",
-            kind: input.pageKind,
-            url: pageUrl,
-          },
-          message: {
-            id: input.message.id,
-            body: input.message.body,
-            plainText: input.message.plainText,
-            createdAt: input.message.createdAt,
-            author: {
-              userId: input.message.author.userId,
-              name: input.message.author.name,
-              isAgent: input.message.author.isAgent,
-              tokenId: input.message.author.tokenId ?? null,
-            },
-            replyTo: input.message.replyTo,
-            quote: input.message.quoteBlockId
-              ? {
-                blockId: input.message.quoteBlockId,
-                preview: input.message.quotePreview,
-                snapshot: input.message.quoteSnapshot ?? null,
-              }
-              : null,
-            attachments: input.message.attachments.map((att) => ({
-              name: att.name,
-              type: att.type,
-              size: att.size,
-              path: att.path,
-            })),
-          },
-          contextHints: {
-            messagesEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/messages?around=${encodeURIComponent(input.message.id)}`,
-            markdownEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/markdown`,
-            replyEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/messages`,
-          },
-        },
-      };
+        externalScope,
+        spaceName,
+        pageUrl,
+        tokenId,
+        agentName: String(token.display_name || token.name),
+        ownerUserId,
+      });
 
       this.store.db.prepare(
         `INSERT INTO webhook_deliveries(
@@ -1005,7 +1237,7 @@ export class WebhookManager {
   }> {
     const started = Date.now();
     try {
-      await verifyTargetHostBeforeSend(targetUrl, this.policy, this.lookupImpl);
+      await verifyTargetHostBeforeSend(targetUrl, this.securityPolicy, this.lookupImpl);
     } catch (err) {
       const code = (err as { code?: string })?.code;
       return {
@@ -1223,5 +1455,106 @@ export function attachAgentWebhooks(
     const { tokenId } = requireTokenActor(req);
     const limit = req.query.limit ? Number(req.query.limit) : 20;
     res.json({ deliveries: webhooks.listDeliveries(tokenId, limit) });
+  });
+
+  /** Real-time Server-Sent Events stream for Agent tokens (works on localhost,
+   *  LAN HTTP, and public HTTPS without requiring a callback URL or open port). */
+  app.get("/api/v1/events", (req, res) => {
+    const { who, tokenId, row } = requireTokenActor(req);
+    const rawEvents = typeof req.query.events === "string" ? req.query.events.trim() : "";
+    let events: WebhookEventType[] = [...DEFAULT_WEBHOOK_EVENTS];
+    if (rawEvents) {
+      const parts = rawEvents.split(",").map((s) => s.trim()).filter(Boolean);
+      const parsedEvents = webhookEventsSchema.safeParse(parts);
+      if (!parsedEvents.success) {
+        fail(400, `不支持的事件类型：${rawEvents}。可选：${WEBHOOK_EVENTS.join(", ")}`, "bad_request");
+      }
+      events = parsedEvents.data;
+    }
+
+    const rawShared = typeof req.query.sharedTrigger === "string" ? req.query.sharedTrigger.trim().toLowerCase() : "";
+    const sharedTrigger = rawShared === "0" || rawShared === "false" ? false : true;
+    const rawOnce = typeof req.query.once === "string" ? req.query.once.trim().toLowerCase() : "";
+    const once = rawOnce === "1" || rawOnce === "true";
+
+    const rawAfter = req.get("last-event-id") ?? (typeof req.query.after === "string" ? req.query.after : "");
+    const parsedAfter = Number(rawAfter);
+    const lastEventId = Number.isFinite(parsedAfter) && parsedAfter > 0 ? Math.floor(parsedAfter) : 0;
+
+    // Validate stream quota before committing SSE headers so 429 stays clean JSON.
+    if (webhooks.activeStreamCount(tokenId) >= MAX_SSE_STREAMS_PER_TOKEN) {
+      fail(429, `单个令牌最多同时建立 ${MAX_SSE_STREAMS_PER_TOKEN} 条实时事件流连接。`, "too_many_streams");
+    }
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    const readyPayload = {
+      event: "ready",
+      connectedAt: nowIso(),
+      siteUrl: requestSiteUrl(req, publicUrl),
+      agent: {
+        tokenId,
+        name: String(row.display_name || row.name),
+        ownerUserId: who.user.id,
+      },
+      events,
+      sharedTrigger,
+    };
+    res.write(`event: ready\ndata: ${JSON.stringify(readyPayload)}\n\n`);
+
+    let closed = false;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let unsubscribe = () => {};
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = undefined;
+      }
+      unsubscribe();
+      if (!res.writableEnded) {
+        try { res.end(); } catch { /* ignore */ }
+      }
+    };
+
+    const sub = webhooks.subscribeStream(
+      {
+        tokenId,
+        userId: who.user.id,
+        events,
+        sharedTrigger,
+        once,
+        writeEvent: (seq, eventType, payloadJson) => {
+          if (closed || res.writableEnded) return;
+          res.write(`id: ${seq}\nevent: ${eventType}\ndata: ${payloadJson}\n\n`);
+        },
+        close: cleanup,
+      },
+      lastEventId,
+    );
+    unsubscribe = sub.unsubscribe;
+    if (sub.closedImmediately) return;
+
+    heartbeat = setInterval(() => {
+      if (closed || res.writableEnded) {
+        cleanup();
+        return;
+      }
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        cleanup();
+      }
+    }, webhooks.sseHeartbeatMs);
+    heartbeat.unref?.();
+
+    req.on("close", cleanup);
+    res.on("close", cleanup);
   });
 }

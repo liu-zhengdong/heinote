@@ -135,6 +135,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "team.limits": "调整知识库限额",
   "quota.default": "修改默认限额",
   "site.registration": "切换公开注册",
+  "site.webhook_policy": "切换本机/内网 Webhook",
   "site.update": "触发版本更新",
   "backup.settings": "修改备份配置",
   "backup.run": "手动触发备份",
