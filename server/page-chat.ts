@@ -1021,7 +1021,7 @@ export function listPageMessages(
   store: Store,
   who: Actor,
   pageId: string,
-  options: { limit?: number; before?: string; after?: string; around?: string; q?: string; blockId?: string; pinnedOnly?: boolean } = {},
+  options: { limit?: number; before?: string; after?: string; around?: string; q?: string; pinnedOnly?: boolean } = {},
 ): ChatPageListResponse {
   const { scope, page } = store.page(who, pageId);
   if (!supportsPageChat(page.kind)) fail(400, "该类型页面不支持聊天室。", "chat_unsupported");
@@ -1031,7 +1031,6 @@ export function listPageMessages(
   const perms = workspacePermissions(store, who, scope, pageId, trash.archived);
   const limit = Math.min(Math.max(Number(options.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
   const query = options.q?.trim() ? fold(options.q.trim()) : "";
-  const blockFilter = options.blockId?.trim() || "";
 
   let rows: MessageRow[];
   let hasMore = false;
@@ -1044,31 +1043,6 @@ export function listPageMessages(
       pageId,
       limit,
     ) as MessageRow[];
-  } else if (blockFilter) {
-    const allBlockRows = store.all(
-      "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND quote_block_id=? ORDER BY created_at DESC, id DESC",
-      scope,
-      pageId,
-      blockFilter,
-    ) as MessageRow[];
-    const matched = query
-      ? allBlockRows.filter((row) => {
-          const plain = formatChatPlainText(
-            String(row.body ?? ""),
-            (pid) => {
-              const rec = store.record(scope, "pages", pid);
-              return rec ? extractTitleFromRecord(rec) : null;
-            },
-            (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
-          );
-          return fold(plain).includes(query)
-            || fold(String(row.quote_preview ?? "")).includes(query)
-            || fold(resolveAuthorName(store, row)).includes(query);
-        })
-      : allBlockRows;
-    hasMore = matched.length > limit;
-    rows = matched.slice(0, limit).reverse();
-    nextBefore = hasMore && rows[0] ? String(rows[0].id) : null;
   } else if (options.around) {
     const anchor = store.one(
       "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND id=?",
@@ -1622,9 +1596,8 @@ export function attachPageChat(
     const after = typeof req.query.after === "string" ? req.query.after : undefined;
     const around = typeof req.query.around === "string" ? req.query.around : undefined;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
-    const blockId = typeof req.query.blockId === "string" ? req.query.blockId : undefined;
     const pinnedOnly = req.query.pinned === "1" || req.query.pinned === "true";
-    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, blockId, pinnedOnly }));
+    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, pinnedOnly }));
   });
 
   app.post("/api/v1/pages/:id/messages", (req, res) => {
@@ -1753,38 +1726,51 @@ export function attachPageChat(
 
     const limit = Math.min(Math.max(Number(req.query.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const before = typeof req.query.before === "string" ? req.query.before : undefined;
+    const around = typeof req.query.around === "string" ? req.query.around : undefined;
     const q = typeof req.query.q === "string" && req.query.q.trim() ? fold(req.query.q.trim()) : "";
-    const blockFilter = typeof req.query.blockId === "string" ? req.query.blockId.trim() : "";
 
     let rows: MessageRow[];
     let hasMore = false;
     let nextBefore: string | null = null;
 
-    if (blockFilter) {
-      const allBlockRows = store.all(
-        "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND quote_block_id=? ORDER BY created_at DESC, id DESC",
+    if (around) {
+      const anchor = store.one(
+        "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND id=?",
         ctx.scope,
         ctx.pageId,
-        blockFilter,
+        around,
+      ) as MessageRow | undefined;
+      if (!anchor) fail(404, "目标聊天消息不存在。", "not_found");
+      const half = Math.max(1, Math.floor((limit - 1) / 2));
+      const beforeFetched = store.all(
+        `SELECT * FROM page_messages
+         WHERE scope=? AND page_id=?
+           AND (created_at < ? OR (created_at = ? AND id < ?))
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`,
+        ctx.scope,
+        ctx.pageId,
+        String(anchor.created_at),
+        String(anchor.created_at),
+        String(anchor.id),
+        half + 1,
       ) as MessageRow[];
-      const matched = q
-        ? allBlockRows.filter((row) => {
-            const safe = redactPrivatePagesInBody(String(row.body ?? ""), ctx.allowedIds);
-            const plain = formatChatPlainText(
-              safe,
-              (pid) => {
-                const p = ctx.allowedPages.get(pid);
-                return p ? (pageName(p) || "Untitled") : null;
-              },
-              (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
-            );
-            return fold(plain).includes(q)
-              || fold(String(row.quote_preview ?? "")).includes(q)
-              || fold(resolveAuthorName(store, row)).includes(q);
-          })
-        : allBlockRows;
-      hasMore = matched.length > limit;
-      rows = matched.slice(0, limit).reverse();
+      hasMore = beforeFetched.length > half;
+      const beforeRows = (hasMore ? beforeFetched.slice(0, half) : beforeFetched).reverse();
+      const afterRows = store.all(
+        `SELECT * FROM page_messages
+         WHERE scope=? AND page_id=?
+           AND (created_at > ? OR (created_at = ? AND id > ?))
+         ORDER BY created_at ASC, id ASC
+         LIMIT ?`,
+        ctx.scope,
+        ctx.pageId,
+        String(anchor.created_at),
+        String(anchor.created_at),
+        String(anchor.id),
+        limit - 1 - beforeRows.length,
+      ) as MessageRow[];
+      rows = [...beforeRows, anchor, ...afterRows];
       nextBefore = hasMore && rows[0] ? String(rows[0].id) : null;
     } else if (q) {
       const allRows = store.all(

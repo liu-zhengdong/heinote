@@ -150,9 +150,6 @@ export function WorkspaceChatHost({
   const targetMessageId = chatTarget && (!chatTarget.pageId || chatTarget.pageId === pageId)
     ? (chatTarget.messageId ?? null)
     : null;
-  const targetFilterBlockId = chatTarget && (!chatTarget.pageId || chatTarget.pageId === pageId)
-    ? (chatTarget.filterBlockId ?? null)
-    : null;
   const targetNonce = chatTarget && (!chatTarget.pageId || chatTarget.pageId === pageId)
     ? chatTarget.nonce
     : undefined;
@@ -171,7 +168,6 @@ export function WorkspaceChatHost({
       members={members}
       pageBlocks={pageBlocks}
       targetMessageId={targetMessageId}
-      targetFilterBlockId={targetFilterBlockId}
       targetNonce={targetNonce}
       initialQuote={initialQuote}
       onClearTarget={clearChatTarget}

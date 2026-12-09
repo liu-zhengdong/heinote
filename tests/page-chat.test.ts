@@ -490,7 +490,7 @@ test("AC-06, AC-08 & AC-09: 树迁移与彻底删除、搜索含聊天/导出与
   assert.equal(remaining.reads, 0);
 });
 
-test("page chat quotes endpoint (read-only, no markRead) and blockId filter in workspace and public share", async (t) => {
+test("page chat quotes endpoint (read-only, no markRead) and public share around lookup", async (t) => {
   const f = await fixture(t);
   const alice = f.browser();
   const bob = f.browser();
@@ -575,12 +575,7 @@ test("page chat quotes endpoint (read-only, no markRead) and blockId filter in w
   const unreadStill = status(await alice.request("/api/v1/chat/unread"), 200);
   assert.equal(unreadStill.totalUnread, 1);
 
-  // 2. Workspace GET /messages?blockId=... filters to only messages quoting that block
-  const blk1Msgs = status(await alice.request(`/api/v1/pages/${doc.id}/messages?blockId=${encodeURIComponent(blk1)}`), 200);
-  assert.equal(blk1Msgs.messages.length, 1);
-  assert.equal(blk1Msgs.messages[0].id, q1.id);
-
-  // 3. Public share quotes endpoint redacts private page mention & supports ?blockId=
+  // 2. Public share quotes endpoint redacts private page mention & supports ?around= for jumping directly to chat stream position
   const share = status(await alice.request("/api/shares", {
     method: "POST",
     body: { pageId: doc.id, chatMode: "open" },
@@ -595,12 +590,12 @@ test("page chat quotes endpoint (read-only, no markRead) and blockId filter in w
   assert.equal(String(pubQ1.excerpt).includes("机密文档"), false);
   assert.equal(String(pubQ1.excerpt).includes("未公开页面"), true);
 
-  const pubBlk2Msgs = status(
-    await bob.request(`/api/public/${pubToken}/messages?pageId=${doc.id}&blockId=${encodeURIComponent(blk2)}`),
+  const pubAround = status(
+    await bob.request(`/api/public/${pubToken}/messages?pageId=${doc.id}&around=${encodeURIComponent(q2.id)}`),
     200,
   );
-  assert.equal(pubBlk2Msgs.messages.length, 1);
-  assert.equal(pubBlk2Msgs.messages[0].id, q2.id);
+  assert.equal(pubAround.messages.length, 3);
+  assert.ok((pubAround.messages as Json[]).some((m) => m.id === q2.id));
 
   // Hidden public chat returns 403 on quotes endpoint
   status(await alice.request(`/api/shares/${share.id}`, {

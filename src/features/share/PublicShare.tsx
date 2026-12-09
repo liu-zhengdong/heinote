@@ -161,7 +161,7 @@ function PublicShareShell({
   chatCount: number;
   onToggleChat(): void;
   onQuoteInChat?(quote: ChatQuoteDraft): void;
-  onOpenChatFromQuote?(options: { messageId?: string; filterBlockId?: string }): void;
+  onOpenChatFromQuote?(messageId: string): void;
 }) {
   const { peekPageId } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
@@ -511,7 +511,6 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const [joinPurpose, setJoinPurpose] = useState<"join" | "chat">("join");
   const [chatOpen, setChatOpen] = useState(() => Boolean(selectedChatMessage()));
   const [chatTargetMsgId, setChatTargetMsgId] = useState<string | null>(selectedChatMessage);
-  const [chatFilterBlockId, setChatFilterBlockId] = useState<string | null>(null);
   const [chatTargetNonce, setChatTargetNonce] = useState(0);
   const [chatInitialQuote, setChatInitialQuote] = useState<ChatQuoteDraft | null>(null);
   const [viewerVersion, setViewerVersion] = useState(0);
@@ -770,10 +769,9 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       pages={publicPageCandidates}
       pageBlocks={publicPageBlocks}
       targetMessageId={chatTargetMsgId}
-      targetFilterBlockId={chatFilterBlockId}
       targetNonce={chatTargetNonce}
       initialQuote={chatInitialQuote}
-      onClearTarget={() => { setChatTargetMsgId(null); setChatFilterBlockId(null); }}
+      onClearTarget={() => setChatTargetMsgId(null)}
       onClose={() => { setChatOpen(false); setChatInitialQuote(null); }}
       onNavigatePage={(targetId) => navigateToPage(targetId)}
       onLocateBlock={(blockId, quotePreview) => {
@@ -827,9 +825,8 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
           });
           setChatOpen(true);
         } : undefined}
-        onOpenChatFromQuote={chatVisible ? (options) => {
-          setChatTargetMsgId(options.messageId ?? null);
-          setChatFilterBlockId(options.filterBlockId ?? null);
+        onOpenChatFromQuote={chatVisible ? (messageId) => {
+          setChatTargetMsgId(messageId);
           setChatTargetNonce(Date.now() + Math.random());
           setChatOpen(true);
         } : undefined}

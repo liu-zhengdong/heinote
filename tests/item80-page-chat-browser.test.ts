@@ -695,7 +695,7 @@ test("ITEM-80 quote snapshots: edited diff card, deleted snapshot card, and oppo
   expect(errors).toEqual([]);
 });
 
-test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-interception, popover, docked filter, toggle & public share", async ({ page, browser, app }) => {
+test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-interception, popover, direct jump to chat stream, toggle & public share", async ({ page, browser, app }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -737,6 +737,7 @@ test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-int
     },
   });
   expect(m1Res.status()).toBe(201);
+  const m1 = await m1Res.json();
 
   const m2Res = await page.request.post(`${app.url}/api/v1/pages/${encodeURIComponent(doc.id)}/messages`, {
     headers: { Origin: app.url },
@@ -751,6 +752,7 @@ test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-int
     },
   });
   expect(m2Res.status()).toBe(201);
+  const m2 = await m2Res.json();
 
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.goto(`${app.url}/?page=${encodeURIComponent(doc.id)}`);
@@ -783,23 +785,18 @@ test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-int
   await expect(popover).toContainText("1 条讨论引用了此段");
   await expect(popover).toContainText("关键机制词组这里很值得展开说明");
 
-  // Clicking "在讨论中展开" opens docked chat drawer filtered to blk1
-  await popover.getByRole("button", { name: "在讨论中展开" }).click();
+  // Clicking "定位到讨论" opens docked chat drawer directly at m1 inside the FULL chat stream (no isolated filter)
+  await popover.getByRole("button", { name: "定位到讨论" }).click();
   const drawer = page.getByRole("complementary", { name: /页面讨论：正文引用反向定位测试/ });
   await expect(drawer).toBeVisible();
-  await expect(drawer.locator(".page-chat__block-filter")).toContainText("仅看此段相关讨论 (1)");
   await expect(drawer).toContainText("关键机制词组这里很值得展开说明");
-  await expect(drawer).not.toContainText("整段同意，方向很稳");
+  await expect(drawer).toContainText("整段同意，方向很稳");
+  await expect(drawer.locator(`article[data-chat-msg="${m1.id}"]`)).toHaveClass(/is-highlighted/);
 
-  // Clicking blk2's badge while drawer is docked directly switches the filter to blk2 (no popover)
+  // Clicking blk2's single-quote badge while drawer is docked jumps straight to m2 in the full stream (no popover)
   await badge2.click();
   await expect(page.locator(".quote-pop")).toHaveCount(0);
-  await expect(drawer.locator(".page-chat__block-filter")).toContainText("仅看此段相关讨论 (1)");
-  await expect(drawer).toContainText("整段同意，方向很稳");
-
-  // Clicking "显示全部" clears the block filter and reveals both messages
-  await drawer.getByRole("button", { name: "显示全部", exact: true }).click();
-  await expect(drawer.locator(".page-chat__block-filter")).toHaveCount(0);
+  await expect(drawer.locator(`article[data-chat-msg="${m2.id}"]`)).toHaveClass(/is-highlighted/);
   await expect(drawer).toContainText("关键机制词组这里很值得展开说明");
   await expect(drawer).toContainText("整段同意，方向很稳");
 
@@ -835,10 +832,12 @@ test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-int
     const pubPop = guestPage.locator(".quote-pop");
     await expect(pubPop).toBeVisible();
     await expect(pubPop).toContainText("关键机制词组这里很值得展开说明");
-    await pubPop.getByRole("button", { name: "在讨论中展开" }).click();
+    await pubPop.getByRole("button", { name: "定位到讨论" }).click();
     const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：正文引用反向定位测试/ });
     await expect(pubDrawer).toBeVisible();
-    await expect(pubDrawer.locator(".page-chat__block-filter")).toContainText("仅看此段相关讨论 (1)");
+    await expect(pubDrawer).toContainText("关键机制词组这里很值得展开说明");
+    await expect(pubDrawer).toContainText("整段同意，方向很稳");
+    await expect(pubDrawer.locator(`article[data-chat-msg="${m1.id}"]`)).toHaveClass(/is-highlighted/);
   } finally {
     await guestCtx.close();
   }

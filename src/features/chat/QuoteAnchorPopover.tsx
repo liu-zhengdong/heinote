@@ -28,23 +28,19 @@ function formatShortTime(iso: string): string {
 export function QuoteAnchorPopover({
   anchor,
   page,
-  blockId,
   blockText,
   quotes,
   focusedMessageId,
   onOpenMessage,
-  onOpenFilter,
   onQuoteBlock,
   onClose,
 }: {
   anchor: AnchorRect;
   page: NotePage;
-  blockId: string;
   blockText: string;
   quotes: readonly ChatBlockQuoteItem[];
   focusedMessageId?: string | null;
   onOpenMessage(messageId: string): void;
-  onOpenFilter(blockId: string): void;
   onQuoteBlock?(): void;
   onClose(): void;
 }) {
@@ -146,18 +142,20 @@ export function QuoteAnchorPopover({
               <span>围绕此段发起讨论</span>
             </button>
           ) : <span />}
-          <button
-            type="button"
-            className="quote-pop__action quote-pop__action--primary"
-            onClick={() => {
-              setHoveredQuoteAnchor(null);
-              onClose();
-              onOpenFilter(blockId);
-            }}
-          >
-            <span>在讨论中展开</span>
-            <ArrowRight size={12} aria-hidden="true" />
-          </button>
+          {ordered[0] ? (
+            <button
+              type="button"
+              className="quote-pop__action quote-pop__action--primary"
+              onClick={() => {
+                setHoveredQuoteAnchor(null);
+                onClose();
+                onOpenMessage(focusedMessageId ?? ordered[0].messageId);
+              }}
+            >
+              <span>定位到讨论</span>
+              <ArrowRight size={12} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </div>
     </Popover>
