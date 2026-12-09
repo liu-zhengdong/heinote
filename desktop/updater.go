@@ -22,6 +22,7 @@ import (
 const (
 	DefaultUpdateRepo    = "liu-zhengdong/heinote"
 	DefaultUpdateAPIBase = "https://api.github.com"
+	DefaultUpdateWebBase = "https://github.com"
 	maxArchiveBytes      = 128 * 1024 * 1024
 	maxInstallerBytes    = 256 * 1024 * 1024
 	maxExtractedFileSize = 64 * 1024 * 1024
@@ -245,13 +246,110 @@ func expectedInstallerSuffix(goos, goarch string) string {
 	}
 }
 
-func CheckForUpdate(client *http.Client, apiBase, repoSlug, currentAppVersion string) (UpdateCheckResult, error) {
-	if strings.TrimSpace(apiBase) == "" {
-		apiBase = DefaultUpdateAPIBase
+func expectedInstallerAssetName(tag, goos, goarch string) string {
+	switch goos {
+	case "windows":
+		return fmt.Sprintf("HeiNote-Setup-%s-win-x64.exe", tag)
+	case "darwin":
+		if goarch == "arm64" {
+			return fmt.Sprintf("HeiNote-%s-macos-arm64.dmg", tag)
+		}
+		return fmt.Sprintf("HeiNote-%s-macos-x64.dmg", tag)
+	default:
+		return ""
 	}
+}
+
+func parseTagFromReleaseLocation(location string) string {
+	const marker = "/releases/tag/"
+	idx := strings.Index(location, marker)
+	if idx < 0 {
+		return ""
+	}
+	tag := location[idx+len(marker):]
+	if q := strings.IndexAny(tag, "?#/"); q >= 0 {
+		tag = tag[:q]
+	}
+	return strings.TrimSpace(tag)
+}
+
+// checkUpdateViaWebRedirect resolves the latest release tag via GitHub's
+// /releases/latest HTTP 302 redirect. Unlike api.github.com, this endpoint is
+// not subject to the 60 req/hr unauthenticated IP rate limit that frequently
+// returns HTTP 403 behind shared corporate proxies.
+func checkUpdateViaWebRedirect(client *http.Client, webBase, repoSlug, currentAppVersion string) (UpdateCheckResult, error) {
+	base := strings.TrimRight(strings.TrimSpace(webBase), "/")
+	if base == "" {
+		base = DefaultUpdateWebBase
+	}
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	latestURL := fmt.Sprintf("%s/%s/releases/latest", base, repoSlug)
+	req, err := http.NewRequest(http.MethodHead, latestURL, nil)
+	if err != nil {
+		return UpdateCheckResult{}, err
+	}
+	req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		return UpdateCheckResult{}, fmt.Errorf("检查更新失败（请确认网络或系统代理）: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return UpdateCheckResult{CurrentVersion: normalizeVersion(currentAppVersion)}, fmt.Errorf("暂无已发布的版本")
+	}
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return UpdateCheckResult{}, fmt.Errorf("检查更新失败：服务器返回 HTTP %d", resp.StatusCode)
+	}
+
+	tag := parseTagFromReleaseLocation(resp.Header.Get("Location"))
+	if tag == "" {
+		return UpdateCheckResult{}, errors.New("检查更新失败：无法解析最新版本号")
+	}
+
+	latest := normalizeVersion(tag)
+	current := normalizeVersion(currentAppVersion)
+	dlBase := fmt.Sprintf("%s/%s/releases/download/%s", base, repoSlug, tag)
+	appName := fmt.Sprintf("heinote-desktop-app-%s.tar.gz", tag)
+	installerName := expectedInstallerAssetName(tag, runtime.GOOS, runtime.GOARCH)
+
+	result := UpdateCheckResult{
+		CurrentVersion:    current,
+		LatestVersion:     latest,
+		Tag:               tag,
+		HasUpdate:         IsNewerVersion(latest, current),
+		AppAssetURL:       dlBase + "/" + appName,
+		AppAssetSHA256URL: dlBase + "/" + appName + ".sha256",
+		ReleasePageURL:    fmt.Sprintf("%s/%s/releases/tag/%s", base, repoSlug, tag),
+	}
+	if installerName != "" {
+		result.InstallerAssetName = installerName
+		result.InstallerURL = dlBase + "/" + installerName
+		result.InstallerSHA256URL = dlBase + "/" + installerName + ".sha256"
+	}
+	return result, nil
+}
+
+func CheckForUpdate(client *http.Client, apiBase, repoSlug, currentAppVersion string) (UpdateCheckResult, error) {
+	trimmedBase := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if strings.TrimSpace(repoSlug) == "" {
 		repoSlug = DefaultUpdateRepo
 	}
+	if trimmedBase == "" || strings.EqualFold(trimmedBase, DefaultUpdateAPIBase) {
+		if res, err := checkUpdateViaWebRedirect(client, DefaultUpdateWebBase, repoSlug, currentAppVersion); err == nil {
+			return res, nil
+		}
+		trimmedBase = DefaultUpdateAPIBase
+	}
+	return checkUpdateViaAPI(client, trimmedBase, repoSlug, currentAppVersion)
+}
+
+func checkUpdateViaAPI(client *http.Client, apiBase, repoSlug, currentAppVersion string) (UpdateCheckResult, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(apiBase, "/"), repoSlug)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
