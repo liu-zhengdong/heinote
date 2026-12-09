@@ -413,7 +413,9 @@ test("todos rich editing: paste links, images & file attachments in composer and
     dt.items.add(new File(["%PDF-1.4\n%%EOF\n"], "detail-doc.pdf", { type: "application/pdf" }));
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
   });
-  await expect(detailEditor).toContainText("detail-doc.pdf");
+  const detailFileToken = detailEditor.locator('.mention[data-mention="file"][data-label="detail-doc.pdf"]');
+  await expect(detailFileToken).toBeVisible();
+  await expect(detailEditor.locator('.mention[data-mention="file"][data-upload]')).toHaveCount(0);
 
   // Trigger blur/save and wait for PATCH completion
   await page.keyboard.press("Meta+Enter").catch(() => undefined);
@@ -432,7 +434,7 @@ test("todos rich editing: paste links, images & file attachments in composer and
   const reloadedImageToken = reloadedEditor.locator('.mention[data-mention="image"][data-label="inline-shot.png"]');
   await expect(reloadedImageToken).toBeVisible();
   await expect(reloadedImageToken).toHaveCSS("background-image", /url\(/);
-  await expect(reloadedEditor).toContainText("detail-doc.pdf");
+  await expect(reloadedEditor.locator('.mention[data-mention="file"][data-label="detail-doc.pdf"]')).toBeVisible();
 
   expect(errors).toEqual([]);
 });
