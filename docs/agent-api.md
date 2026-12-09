@@ -765,6 +765,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
+| GET | `/events` | 建立令牌级 SSE 实时事件流（`?events=chat.mention,chat.message&sharedTrigger=1&once=0&after=0`，支持 `Last-Event-ID` 断点续接，无需回调地址与公网端口） |
 | GET | `/webhook` | 读取当前令牌的 Webhook 配置摘要（不回显密钥明文） |
 | PUT | `/webhook` | 注册或更新当前令牌的 Webhook（`{ url, events?, enabled?, sharedTrigger?, rotateSecret? }`；首次配置或轮换时一次性返回 `webhookSecret`） |
 | DELETE | `/webhook` | 清空当前令牌的 Webhook 配置、密钥并取消待投递任务 |
@@ -778,7 +779,10 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
   - `chat.message`（可选）：令牌所属账号可见的页面聊天室收到任意新工作区消息。同一条消息同时命中两者时仅投递一条 `chat.mention`。
 - **请求头与验签**：每次 POST 携带 `Content-Type: application/json; charset=utf-8`、`X-HeiNote-Event`、`X-HeiNote-Delivery`（幂等去重 ID）、`X-HeiNote-Timestamp`（Unix 秒级时间戳）、`X-HeiNote-Token-Id` 与 `X-HeiNote-Signature: sha256=<hex(HMAC_SHA256(webhookSecret, "${timestamp}.${rawBody}"))>`。
 - **标准 Payload**：包含顶层字段 `event`、`deliveryId`、`occurredAt`、`siteUrl`、`agent`（`tokenId`/`name`/`ownerUserId`）与 `data`（聊天事件含 `trigger`、`scope`、`spaceName`、`page`、`message` 及可直接回查上下文的 `contextHints`；`ping` 事件为 `{ "message": "ok" }`）。
-- **可靠性与安全边界**：异步投递不阻塞聊天发言；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身发言绝不回推给自己；单令牌每分钟最多投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管内网可通过 `WEBHOOK_ALLOW_PRIVATE_NET=true` 或 `WEBHOOK_ALLOWED_HOSTS` 放行。
+- **可靠性与安全边界**：异步投递不阻塞聊天发言；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身发言绝不回推给自己；单令牌每分钟最多投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管/本机部署可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」（对应站点设置 `webhookAllowPrivateNet`），或通过环境变量 `WEBHOOK_ALLOW_PRIVATE_NET=true` / `WEBHOOK_ALLOWED_HOSTS` 放行。
+- **零端口实时事件流与本机 stdio 通道（SSE / Claude Code Channels）**：
+  - 本机或公网部署均可通过 `GET /api/v1/events`（`text/event-stream`，任意有效 Bearer 令牌可用，无需配置 Webhook 回调 URL）实时接收与 Webhook 完全同构的事件信封；连接建立后先发送 `event: ready`，后续按 `id: <seq>` + `event: chat.mention|chat.message` 推送并定时发送 `: ping` 心跳，支持 `Last-Event-ID`（或 `?after=<seq>`）重连补发；单令牌最多 8 条并发流，令牌撤销时立即断连。
+  - CLI 提供两个开箱即用的零端口消费命令：`heinote listen`（逐行输出 NDJSON 到 `stdout`，支持 `--events`、`--no-shared-trigger`、`--once`、自动重连）与 `heinote channel`（作为 Claude Code 的 MCP `stdio` Channel 子进程运行，声明 `experimental["claude/channel"]`，收到事件发送 `notifications/claude/channel` 并暴露 `reply_page_chat` 与 `get_page_context` 两个双向工具）。
 
 ## 命令行二进制分发与自动更新（ITEM-82）
 
@@ -803,7 +807,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | GET | `/admin/users/:id` | 读取单个用户的完整运维画像（资产明细、所属知识库、活跃会话、Agent/MCP 令牌与最近 10 条登录记录） |
 | GET | `/admin/teams` | 列出全站团队知识库摘要（成员数、归档态、存储配额、页面与附件数、最近活跃时间） |
 | GET | `/admin/teams/:id` | 读取单个团队知识库的成员清单与资产/存储拆解 |
-| GET | `/admin/settings` | 读取公开注册开关与实时运行状态（在线用户数、协作连接数、待清理队列、单附件上限与数据库版本） |
+| GET | `/admin/settings` | 读取公开注册开关、本机与内网 Webhook 放行开关（`webhookAllowPrivateNet`）与实时运行状态（在线用户数、协作连接数、待清理队列、单附件上限与数据库版本） |
 | GET | `/admin/audit-logs` | 读取管理员操作审计日志（支持 `?limit=50`、`?action=user.\|team.\|quota.\|site.\|backup.`） |
 
 

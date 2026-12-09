@@ -185,6 +185,10 @@ heinote admin-overview / admin-analytics [--days 7|30|90]
 heinote admin-users / admin-user <user_id> / admin-teams / admin-team <space_id>
 heinote admin-settings / admin-audit [--limit N] [--action PREFIX]
                                               # 只读运维数据（仅管理员在设置中勾选「运维只读」的令牌可用）
+heinote listen [--events chat.mention,chat.message] [--no-shared-trigger] [--once]
+                                              # 零端口 SSE 实时监听事件流（逐行输出 NDJSON，本机/云端通用）
+heinote channel [--events chat.mention,chat.message] [--no-shared-trigger] [--name heinote]
+                                              # Claude Code MCP stdio Channel（推送实时事件 + 双向回复工具）
 heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 ```
 
@@ -240,6 +244,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |
 | 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
 | 配置与测试 Webhook 主动唤醒 | `heinote webhook-set https://... --events chat.mention` / `webhook-test` / `webhook-deliveries` |
+| 零端口实时监听事件 / 接入 Claude Code Channel | `heinote listen [--events chat.mention,chat.message]` / `heinote channel`（MCP stdio） |
 | 拉取全站运维概览与数据透视（只读） | `heinote admin-overview` / `heinote admin-analytics --days 30` / `heinote admin-audit` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |

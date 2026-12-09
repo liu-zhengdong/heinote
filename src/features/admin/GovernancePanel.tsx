@@ -53,6 +53,20 @@ export function GovernancePanel() {
     }).catch((reason) => toast(errorMessage(reason), "error"));
   };
 
+  const toggleWebhookPrivateNet = () => {
+    if (!settings) return;
+    const nextAllow = !settings.webhookAllowPrivateNet;
+    void run(async () => {
+      const updated = await api<AdminSiteSettings>("/api/admin/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ webhookAllowPrivateNet: nextAllow }),
+      });
+      setSettings(updated);
+      toast(nextAllow ? "已允许本机与内网 Webhook。" : "已恢复禁止本机与内网 Webhook。");
+      await load(actionFilter);
+    }).catch((reason) => toast(errorMessage(reason), "error"));
+  };
+
   if (error && !settings) {
     return <div className="ac-empty"><p>{error}</p><button type="button" className="btn" onClick={() => void load()}>重试</button></div>;
   }
@@ -89,6 +103,24 @@ export function GovernancePanel() {
               </button>
               <span className="ac-switch__label">{settings.registrationOpen ? "已开启" : "已关闭"}</span>
               <span className="ac-muted">关闭后外部访客无法自助注册，管理员仍可在「用户」页手动创建账号。</span>
+            </dd>
+          </div>
+          <div className="ac-field">
+            <dt>允许本机与内网 Webhook</dt>
+            <dd>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.webhookAllowPrivateNet}
+                aria-label="允许本机与内网 Webhook"
+                className={`ac-switch ${settings.webhookAllowPrivateNet ? "is-on" : ""}`}
+                disabled={busy}
+                onClick={toggleWebhookPrivateNet}
+              >
+                <span className="ac-switch__thumb" />
+              </button>
+              <span className="ac-switch__label">{settings.webhookAllowPrivateNet ? "已允许" : "已拦截"}</span>
+              <span className="ac-muted">适用于本机或局域网部署时接收 HTTP/HTTPS 回调（如 localhost / 127.0.0.1 / 内网地址）；云元数据与保留地址仍强制拦截。</span>
             </dd>
           </div>
         </dl>

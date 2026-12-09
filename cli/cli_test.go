@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -301,5 +304,146 @@ func TestAdminReadCommandsRegisteredAndQueryPaths(t *testing.T) {
 	}
 	if len(seen) != 2 || seen[0] != "GET /api/v1/admin/analytics?days=7" || seen[1] != "GET /api/v1/admin/audit-logs?action=user.&limit=20" {
 		t.Fatalf("unexpected admin requests: %v", seen)
+	}
+}
+
+func TestReadSSEStreamAndChannelServer(t *testing.T) {
+	for _, name := range []string{"listen", "channel"} {
+		spec, ok := commands[name]
+		if !ok || !spec.requireToken {
+			t.Fatalf("expected command %q registered with requireToken=true", name)
+		}
+	}
+
+	rawStream := ": ping\n\nevent: ready\ndata: {\"event\":\"ready\"}\n\nid: 7\nevent: chat.mention\ndata: {\"event\":\"chat.mention\",\"deliveryId\":\"evt_1\"}\n\n"
+	var frames []sseFrame
+	if err := readSSEStream(strings.NewReader(rawStream), func(f sseFrame) bool {
+		frames = append(frames, f)
+		return true
+	}); err != nil {
+		t.Fatalf("readSSEStream err: %v", err)
+	}
+	if len(frames) != 2 || frames[0].Event != "ready" || frames[1].ID != "7" || frames[1].Event != "chat.mention" {
+		t.Fatalf("unexpected frames: %#v", frames)
+	}
+
+	// End-to-end test of runChannelLoop against a local HTTP server simulating /api/v1/events and chat/markdown endpoints.
+	var repliedBody string
+	eventRelease := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			flusher, _ := w.(http.Flusher)
+			_, _ = io.WriteString(w, "event: ready\ndata: {\"event\":\"ready\"}\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			select {
+			case <-eventRelease:
+				_, _ = io.WriteString(w, "id: 11\nevent: chat.mention\ndata: {\"event\":\"chat.mention\",\"deliveryId\":\"evt_11\",\"data\":{\"trigger\":\"mention\",\"scope\":\"personal\",\"spaceName\":\"个人空间\",\"page\":{\"id\":\"p1\",\"title\":\"测试页\",\"kind\":\"document\",\"url\":\"http://127.0.0.1/?page=p1\"},\"message\":{\"id\":\"m1\",\"body\":\"@助手 帮我看下\",\"plainText\":\"@助手 帮我看下\",\"author\":{\"name\":\"张三\",\"isAgent\":false}}}}\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+			case <-r.Context().Done():
+				return
+			}
+			<-r.Context().Done()
+		case r.Method == "POST" && r.URL.Path == "/api/v1/pages/p1/messages":
+			b, _ := io.ReadAll(r.Body)
+			repliedBody = string(b)
+			w.WriteHeader(201)
+			_, _ = io.WriteString(w, `{"id":"m2","body":"收到"}`)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/pages/p1/messages":
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, `{"messages":[{"id":"m1","body":"@助手 帮我看下"}]}`)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/pages/p1/markdown":
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, `{"id":"p1","markdown":"# 测试页\n正文"}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client := &Client{URL: srv.URL, Token: "notes_channel_test", AutoUpdate: false, HTTP: srv.Client()}
+	done := make(chan error, 1)
+	go func() {
+		done <- runChannelLoop(ctx, client, "heinote", "chat.mention", true, inR, outW)
+		_ = outW.Close()
+	}()
+
+	reader := bufio.NewReader(outR)
+	readMsg := func() map[string]any {
+		t.Helper()
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read stdout err: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("invalid jsonrpc line %q: %v", line, err)
+		}
+		return m
+	}
+
+	// 1. Initialize handshake declares experimental claude/channel capability.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`+"\n")
+	initResp := readMsg()
+	resObj, _ := initResp["result"].(map[string]any)
+	caps, _ := resObj["capabilities"].(map[string]any)
+	exp, _ := caps["experimental"].(map[string]any)
+	if _, ok := exp["claude/channel"]; !ok {
+		t.Fatalf("expected experimental claude/channel capability, got %#v", initResp)
+	}
+
+	// 2. Release an SSE event and verify notifications/claude/channel arrives on stdout.
+	close(eventRelease)
+	notif := readMsg()
+	if notif["method"] != "notifications/claude/channel" {
+		t.Fatalf("expected notifications/claude/channel, got %#v", notif)
+	}
+	params, _ := notif["params"].(map[string]any)
+	content, _ := params["content"].(string)
+	meta, _ := params["meta"].(map[string]any)
+	if !strings.Contains(content, "@助手 帮我看下") || meta["page_id"] != "p1" || meta["event_id"] != "11" {
+		t.Fatalf("unexpected channel notification params: %#v", params)
+	}
+
+	// 3. tools/list and tools/call reply_page_chat + get_page_context.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
+	listResp := readMsg()
+	listRes, _ := listResp["result"].(map[string]any)
+	toolsList, _ := listRes["tools"].([]any)
+	if len(toolsList) != 2 {
+		t.Fatalf("expected 2 tools, got %#v", listResp)
+	}
+
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reply_page_chat","arguments":{"page_id":"p1","body":"马上处理","reply_to_id":"m1"}}}`+"\n")
+	callResp := readMsg()
+	callRes, _ := callResp["result"].(map[string]any)
+	if isErr, _ := callRes["isError"].(bool); isErr {
+		t.Fatalf("unexpected reply_page_chat error: %#v", callResp)
+	}
+	if !strings.Contains(repliedBody, "马上处理") || !strings.Contains(repliedBody, "m1") {
+		t.Fatalf("unexpected reply payload sent to server: %s", repliedBody)
+	}
+
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_page_context","arguments":{"page_id":"p1","around_message_id":"m1"}}}`+"\n")
+	ctxResp := readMsg()
+	ctxRes, _ := ctxResp["result"].(map[string]any)
+	if isErr, _ := ctxRes["isError"].(bool); isErr {
+		t.Fatalf("unexpected get_page_context error: %#v", ctxResp)
+	}
+
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("runChannelLoop returned error: %v", err)
 	}
 }

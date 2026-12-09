@@ -297,7 +297,8 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/pages/:id/messages/:messageId/reactions": { cli: "chat-react", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId/reactions" },
   "POST /api/v1/pages/:id/chat/read": { cli: "chat-read", mcp: "post_page_chat", docPath: "/pages/:id/chat/read" },
 
-  // ── Agent Webhooks (ITEM-81) ──
+  // ── Agent Webhooks & Realtime Event Stream (ITEM-81) ──
+  "GET /api/v1/events": { cli: "listen", docPath: "/events" },
   "GET /api/v1/webhook": { cli: "webhook", docPath: "/webhook" },
   "PUT /api/v1/webhook": { cli: "webhook-set", docPath: "/webhook" },
   "DELETE /api/v1/webhook": { cli: "webhook-delete", docPath: "/webhook" },

@@ -24,7 +24,7 @@ var (
 		"页面与搜索",
 		"数据库",
 		"页面聊天室",
-		"Webhook 主动唤醒",
+		"事件通知与 Webhook",
 		"闪念",
 		"待办",
 		"附件与批量导入",
@@ -469,16 +469,41 @@ func init() {
 		run:          cmdChatRead,
 	})
 
-	// ── Webhook 主动唤醒 ──
+	// ── 事件通知与 Webhook ──
+	register("listen", commandSpec{
+		group: "事件通知与 Webhook",
+		usage: "heinote listen [--events chat.mention,chat.message] [--no-shared-trigger] [--once] [--after ID]",
+		help:  "通过 SSE 实时监听小黑事件流（零端口、支持本机/云端，逐行输出 NDJSON）",
+		flags: []flagSpec{
+			{name: "events", valueName: "LIST", help: "逗号分隔订阅事件（chat.mention,chat.message，默认 chat.mention）"},
+			{name: "no-shared-trigger", isBool: true, help: "仅接收令牌拥有者本人触发的事件"},
+			{name: "once", isBool: true, help: "收到第一条事件输出后立即退出"},
+			{name: "after", valueName: "ID", help: "起始事件序号（对应 Last-Event-ID 断点续接）"},
+		},
+		requireToken: true,
+		run:          cmdListen,
+	})
+	register("channel", commandSpec{
+		group: "事件通知与 Webhook",
+		usage: "heinote channel [--events chat.mention,chat.message] [--no-shared-trigger] [--name heinote]",
+		help:  "作为 Claude Code MCP stdio Channel 运行，将小黑实时事件推送到活跃会话并提供双向回复工具",
+		flags: []flagSpec{
+			{name: "events", valueName: "LIST", help: "逗号分隔订阅事件（chat.mention,chat.message，默认 chat.mention）"},
+			{name: "no-shared-trigger", isBool: true, help: "仅接收令牌拥有者本人触发的事件"},
+			{name: "name", valueName: "NAME", help: "MCP serverInfo.name（默认 heinote）"},
+		},
+		requireToken: true,
+		run:          cmdChannel,
+	})
 	register("webhook", commandSpec{
-		group:        "Webhook 主动唤醒",
+		group:        "事件通知与 Webhook",
 		usage:        "heinote webhook",
 		help:         "查看当前令牌的 Webhook 配置摘要（不回显密钥）",
 		requireToken: true,
 		run:          cmdWebhook,
 	})
 	register("webhook-set", commandSpec{
-		group: "Webhook 主动唤醒",
+		group: "事件通知与 Webhook",
 		usage: "heinote webhook-set <url> [--events chat.mention,chat.message] [--enable|--disable] [--shared-trigger|--no-shared-trigger] [--rotate-secret]",
 		help:  "注册或更新当前令牌的 Webhook 回调配置",
 		flags: []flagSpec{
@@ -493,21 +518,21 @@ func init() {
 		run:          cmdWebhookSet,
 	})
 	register("webhook-delete", commandSpec{
-		group:        "Webhook 主动唤醒",
+		group:        "事件通知与 Webhook",
 		usage:        "heinote webhook-delete",
 		help:         "清空当前令牌的 Webhook 配置并停止投递",
 		requireToken: true,
 		run:          cmdWebhookDelete,
 	})
 	register("webhook-test", commandSpec{
-		group:        "Webhook 主动唤醒",
+		group:        "事件通知与 Webhook",
 		usage:        "heinote webhook-test",
 		help:         "同步发送一次 ping 测试通知并查看结果",
 		requireToken: true,
 		run:          cmdWebhookTest,
 	})
 	register("webhook-deliveries", commandSpec{
-		group: "Webhook 主动唤醒",
+		group: "事件通知与 Webhook",
 		usage: "heinote webhook-deliveries [--limit N]",
 		help:  "查看当前令牌最近的 Webhook 投递记录",
 		flags: []flagSpec{

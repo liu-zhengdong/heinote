@@ -243,6 +243,7 @@ export interface AdminAnalytics {
 
 export interface AdminSiteSettings {
   registrationOpen: boolean;
+  webhookAllowPrivateNet: boolean;
   runtime: {
     onlineUsers: number;
     wsConnections: number;
