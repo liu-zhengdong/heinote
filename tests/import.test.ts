@@ -410,3 +410,57 @@ test("重启后在途任务可查且标记失败", async (t) => {
   assert.ok(after.status === "failed" || after.status === "done",
     `重启后任务应为 failed/done，实际 ${after.status}`);
 });
+
+test("Notion：非 UTF-8（GBK）文件名的 Windows zip 导入标题不乱码", async (t) => {
+  const { browser } = await fixture(t);
+  const b = browser();
+  await register(b, "gbk-importer");
+
+  // GBK bytes for "测试3笔记 [abc123456789].md" (no UTF-8 flag bit 11).
+  const gbkName = Buffer.from([
+    0xb2, 0xe2, 0xca, 0xd4, 0x33, 0xb1, 0xca, 0xbc, 0xc7, // 测试3笔记
+    ...Buffer.from(" [abc123456789].md", "ascii"),
+  ]);
+  const body = Buffer.from("# 测试3笔记\n\n| 项目 | 内容 |\n| --- | --- |\n| 产品 | 正常中文 |\n", "utf8");
+  const sum = crc32(body);
+
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 6); // flags = 0 (no UTF-8 bit)
+  local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(sum, 14);
+  local.writeUInt32LE(body.length, 18);
+  local.writeUInt32LE(body.length, 22);
+  local.writeUInt16LE(gbkName.length, 26);
+
+  const cdOffset = local.length + gbkName.length + body.length;
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt16LE(20, 4);
+  cd.writeUInt16LE(20, 6);
+  cd.writeUInt16LE(0, 8);
+  cd.writeUInt16LE(0, 10);
+  cd.writeUInt32LE(sum, 16);
+  cd.writeUInt32LE(body.length, 20);
+  cd.writeUInt32LE(body.length, 24);
+  cd.writeUInt16LE(gbkName.length, 28);
+  cd.writeUInt32LE(0, 42);
+
+  const cdSize = cd.length + gbkName.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(cdOffset, 16);
+
+  const zip = Buffer.concat([local, gbkName, body, cd, gbkName, eocd]);
+  const job = await runImport(b, "notion", zip);
+  assert.equal(job.status, "done", JSON.stringify(job));
+
+  const all = await pages(b);
+  const titles = all.map(titleOf);
+  assert.ok(titles.includes("测试3笔记"), `应解码出正确标题，实际：${JSON.stringify(titles)}`);
+  assert.ok(!titles.some((title) => title.includes("\uFFFD")), `标题不应含乱码：${JSON.stringify(titles)}`);
+});

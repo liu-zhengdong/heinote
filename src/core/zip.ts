@@ -141,7 +141,66 @@ export interface ZipEntryInfo {
   flags: number;
 }
 
-const decoder = new TextDecoder();
+const UTF8_FLAG = 0x0800;
+const UNICODE_PATH_EXTRA_ID = 0x7075;
+
+const utf8Decoder = new TextDecoder("utf-8");
+const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true });
+let gb18030Decoder: TextDecoder | null | undefined;
+
+function getGb18030Decoder(): TextDecoder | null {
+  if (gb18030Decoder === undefined) {
+    try {
+      gb18030Decoder = new TextDecoder("gb18030");
+    } catch {
+      gb18030Decoder = null;
+    }
+  }
+  return gb18030Decoder;
+}
+
+/** Info-ZIP Unicode Path extra field (0x7075): version(1) + nameCRC32(4) + UTF-8 path. */
+function unicodePathExtra(extra: Uint8Array, nameBytes: Uint8Array): string | null {
+  const extraView = view(extra);
+  let at = 0;
+  while (at + 4 <= extra.length) {
+    const headerId = extraView.getUint16(at, true);
+    const dataSize = extraView.getUint16(at + 2, true);
+    const bodyStart = at + 4;
+    const bodyEnd = bodyStart + dataSize;
+    if (bodyEnd > extra.length) break;
+    if (headerId === UNICODE_PATH_EXTRA_ID && dataSize >= 5 && extra[bodyStart] === 1) {
+      if (extraView.getUint32(bodyStart + 1, true) === crc32(nameBytes)) {
+        return utf8Decoder.decode(extra.subarray(bodyStart + 5, bodyEnd));
+      }
+    }
+    at = bodyEnd;
+  }
+  return null;
+}
+
+/** Decode a zip entry name: UTF-8 flag (bit 11) → Info-ZIP Unicode Path extra
+ *  (0x7075) → strict UTF-8 → GB18030 fallback (Windows Chinese archives).
+ *  Also normalizes Windows backslash path separators to `/`. */
+export function decodeZipEntryName(nameBytes: Uint8Array, flags: number, extra?: Uint8Array): string {
+  let raw: string;
+  if (flags & UTF8_FLAG) {
+    raw = utf8Decoder.decode(nameBytes);
+  } else {
+    const unicode = extra?.length ? unicodePathExtra(extra, nameBytes) : null;
+    if (unicode !== null) {
+      raw = unicode;
+    } else {
+      try {
+        raw = utf8FatalDecoder.decode(nameBytes);
+      } catch {
+        const fallback = getGb18030Decoder();
+        raw = fallback ? fallback.decode(nameBytes) : utf8Decoder.decode(nameBytes);
+      }
+    }
+  }
+  return raw.includes("\\") ? raw.replace(/\\/g, "/") : raw;
+}
 
 /** Parse the end-of-central-directory record and list every file entry. */
 export function zipEntries(bytes: Uint8Array): ZipEntryInfo[] {
@@ -155,7 +214,7 @@ export function zipEntries(bytes: Uint8Array): ZipEntryInfo[] {
   let at = view.getUint32(end + 16, true);
   const entries: ZipEntryInfo[] = [];
   for (let i = 0; i < count; i += 1) {
-    if (view.getUint32(at, true) !== 0x02014b50) break;
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) break;
     const flags = view.getUint16(at + 8, true);
     const method = view.getUint16(at + 10, true);
     const size = view.getUint32(at + 24, true);
@@ -163,8 +222,16 @@ export function zipEntries(bytes: Uint8Array): ZipEntryInfo[] {
     const extraLength = view.getUint16(at + 30, true);
     const commentLength = view.getUint16(at + 32, true);
     const offset = view.getUint32(at + 42, true);
-    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
-    at += 46 + nameLength + extraLength + commentLength;
+    const nameStart = at + 46;
+    const extraStart = nameStart + nameLength;
+    const extraEnd = extraStart + extraLength;
+    if (extraEnd + commentLength > bytes.length) break;
+    const name = decodeZipEntryName(
+      bytes.subarray(nameStart, extraStart),
+      flags,
+      bytes.subarray(extraStart, extraEnd),
+    );
+    at = extraEnd + commentLength;
     if (!name.endsWith("/")) entries.push({ name, size, offset, method, flags });
   }
   return entries;
