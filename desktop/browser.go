@@ -157,3 +157,16 @@ func OpenAppWindow(targetURL, profileDir string) error {
 	go func() { _ = cmd.Wait() }()
 	return nil
 }
+
+// OpenExternalURL opens a URL in the OS default browser (used for downloading a
+// new full installer when a release requires a newer launcher version).
+func OpenExternalURL(targetURL string) error {
+	bc := ResolveBrowserCommand(runtime.GOOS, targetURL, "", nil, func(string) bool { return false })
+	cmd := exec.Command(bc.Path, bc.Args...)
+	hideConsoleWindow(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}

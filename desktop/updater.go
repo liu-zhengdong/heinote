@@ -1,0 +1,585 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	DefaultUpdateRepo    = "liu-zhengdong/heinote"
+	DefaultUpdateAPIBase = "https://api.github.com"
+	maxArchiveBytes      = 128 * 1024 * 1024
+	maxExtractedFileSize = 64 * 1024 * 1024
+)
+
+var ErrLauncherUpdateRequired = errors.New("launcher_update_required")
+
+type ActiveAppRecord struct {
+	Version         string    `json:"version"`
+	AppDir          string    `json:"appDir"`
+	PreviousVersion string    `json:"previousVersion,omitempty"`
+	PreviousAppDir  string    `json:"previousAppDir,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+type DesktopAppManifest struct {
+	Name               string `json:"name"`
+	Version            string `json:"version"`
+	MinLauncherVersion string `json:"minLauncherVersion"`
+	MinNodeMajor       int    `json:"minNodeMajor"`
+}
+
+type ActiveApp struct {
+	Version string
+	AppDir  string
+	Source  string // "bundled" or "hot_update"
+}
+
+type UpdateCheckResult struct {
+	CurrentVersion     string
+	LatestVersion      string
+	Tag                string
+	HasUpdate          bool
+	AppAssetURL        string
+	AppAssetSHA256     string
+	AppAssetSHA256URL  string
+	InstallerURL       string
+	ReleasePageURL     string
+	NeedsInstallerOnly bool
+}
+
+type githubReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Digest             string `json:"digest"`
+}
+
+type githubReleaseResponse struct {
+	TagName string               `json:"tag_name"`
+	HTMLURL string               `json:"html_url"`
+	Assets  []githubReleaseAsset `json:"assets"`
+}
+
+func updatesRootDir(baseDir string) string {
+	return filepath.Join(baseDir, "updates")
+}
+
+func activeAppRecordPath(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "active.json")
+}
+
+func updateVersionsDir(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "versions")
+}
+
+func updateStagingDir(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "staging")
+}
+
+func updateBackupsDir(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "backups")
+}
+
+func normalizeVersion(v string) string {
+	return strings.TrimPrefix(strings.TrimSpace(v), "v")
+}
+
+// CompareSemver returns >0 if a > b, <0 if a < b, 0 if equal.
+// Mirrors server/update.ts semantics (numeric core + optional prerelease).
+func CompareSemver(a, b string) int {
+	parse := func(raw string) ([]int, string) {
+		cleaned := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+		cleaned = strings.TrimPrefix(cleaned, "V")
+		core, pre, _ := strings.Cut(cleaned, "-")
+		parts := strings.Split(core, ".")
+		nums := make([]int, len(parts))
+		for i, p := range parts {
+			n, _ := strconv.Atoi(p)
+			nums[i] = n
+		}
+		return nums, pre
+	}
+	an, ap := parse(a)
+	bn, bp := parse(b)
+	maxLen := len(an)
+	if len(bn) > maxLen {
+		maxLen = len(bn)
+	}
+	for i := 0; i < maxLen; i++ {
+		av, bv := 0, 0
+		if i < len(an) {
+			av = an[i]
+		}
+		if i < len(bn) {
+			bv = bn[i]
+		}
+		if av != bv {
+			if av > bv {
+				return 1
+			}
+			return -1
+		}
+	}
+	if ap == bp {
+		return 0
+	}
+	if ap == "" {
+		return 1 // stable beats prerelease
+	}
+	if bp == "" {
+		return -1
+	}
+	if ap > bp {
+		return 1
+	}
+	return -1
+}
+
+func IsNewerVersion(candidate, current string) bool {
+	return CompareSemver(candidate, current) > 0
+}
+
+func ReadAppVersionFromDir(appDir, fallback string) string {
+	raw, err := os.ReadFile(filepath.Join(appDir, "package.json"))
+	if err != nil {
+		return normalizeVersion(fallback)
+	}
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &pkg); err != nil || strings.TrimSpace(pkg.Version) == "" {
+		return normalizeVersion(fallback)
+	}
+	return normalizeVersion(pkg.Version)
+}
+
+func LoadActiveAppRecord(baseDir string) (*ActiveAppRecord, error) {
+	raw, err := os.ReadFile(activeAppRecordPath(baseDir))
+	if err != nil {
+		return nil, err
+	}
+	var rec ActiveAppRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func SaveActiveAppRecord(baseDir string, rec ActiveAppRecord) error {
+	if err := os.MkdirAll(updatesRootDir(baseDir), 0o755); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	tmp := activeAppRecordPath(baseDir) + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, activeAppRecordPath(baseDir))
+}
+
+// ResolveActiveApp picks between the installer-bundled app directory and any
+// previously applied hot-update directory. If the user manually installed a
+// newer full installer, the newer bundled app automatically takes precedence.
+func ResolveActiveApp(baseDir, bundledAppDir, bundledVersion string) ActiveApp {
+	bundledVer := ReadAppVersionFromDir(bundledAppDir, bundledVersion)
+	rec, err := LoadActiveAppRecord(baseDir)
+	if err == nil && rec != nil && rec.AppDir != "" {
+		entry := filepath.Join(rec.AppDir, "server", "index.mjs")
+		if fileExists(entry) && IsNewerVersion(rec.Version, bundledVer) {
+			return ActiveApp{
+				Version: normalizeVersion(rec.Version),
+				AppDir:  rec.AppDir,
+				Source:  "hot_update",
+			}
+		}
+		// Bundled installer is newer or hot-update dir vanished: clear stale pointer.
+		_ = os.Remove(activeAppRecordPath(baseDir))
+	}
+	return ActiveApp{
+		Version: bundledVer,
+		AppDir:  bundledAppDir,
+		Source:  "bundled",
+	}
+}
+
+func expectedInstallerSuffix(goos, goarch string) string {
+	switch goos {
+	case "windows":
+		return "-win-x64.exe"
+	case "darwin":
+		if goarch == "arm64" {
+			return "-macos-arm64.dmg"
+		}
+		return "-macos-x64.dmg"
+	default:
+		return ""
+	}
+}
+
+func CheckForUpdate(client *http.Client, apiBase, repoSlug, currentAppVersion string) (UpdateCheckResult, error) {
+	if strings.TrimSpace(apiBase) == "" {
+		apiBase = DefaultUpdateAPIBase
+	}
+	if strings.TrimSpace(repoSlug) == "" {
+		repoSlug = DefaultUpdateRepo
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(apiBase, "/"), repoSlug)
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return UpdateCheckResult{}, err
+	}
+	req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return UpdateCheckResult{}, fmt.Errorf("检查更新失败（请确认网络或系统代理）: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return UpdateCheckResult{CurrentVersion: normalizeVersion(currentAppVersion)}, fmt.Errorf("暂无已发布的版本")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return UpdateCheckResult{}, fmt.Errorf("检查更新失败：服务器返回 HTTP %d", resp.StatusCode)
+	}
+
+	var rel githubReleaseResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4*1024*1024)).Decode(&rel); err != nil {
+		return UpdateCheckResult{}, fmt.Errorf("解析版本信息失败: %w", err)
+	}
+
+	latest := normalizeVersion(rel.TagName)
+	current := normalizeVersion(currentAppVersion)
+	result := UpdateCheckResult{
+		CurrentVersion: current,
+		LatestVersion:  latest,
+		Tag:            rel.TagName,
+		HasUpdate:      IsNewerVersion(latest, current),
+		ReleasePageURL: rel.HTMLURL,
+	}
+
+	installerSuffix := expectedInstallerSuffix(runtime.GOOS, runtime.GOARCH)
+	for _, asset := range rel.Assets {
+		name := asset.Name
+		if strings.HasPrefix(name, "heinote-desktop-app-") && strings.HasSuffix(name, ".tar.gz") {
+			result.AppAssetURL = asset.BrowserDownloadURL
+			if strings.HasPrefix(strings.ToLower(asset.Digest), "sha256:") {
+				result.AppAssetSHA256 = strings.ToLower(strings.TrimPrefix(asset.Digest, "sha256:"))
+			}
+		} else if strings.HasPrefix(name, "heinote-desktop-app-") && strings.HasSuffix(name, ".tar.gz.sha256") {
+			result.AppAssetSHA256URL = asset.BrowserDownloadURL
+		} else if installerSuffix != "" && strings.HasSuffix(name, installerSuffix) {
+			result.InstallerURL = asset.BrowserDownloadURL
+		}
+	}
+	if result.HasUpdate && result.AppAssetURL == "" {
+		result.NeedsInstallerOnly = true
+	}
+	return result, nil
+}
+
+func fetchExpectedSHA256(client *http.Client, check UpdateCheckResult) (string, error) {
+	if s := strings.TrimSpace(check.AppAssetSHA256); len(s) == 64 {
+		return strings.ToLower(s), nil
+	}
+	if check.AppAssetSHA256URL == "" {
+		return "", errors.New("该版本未提供 SHA-256 校验文件，已拒绝自动热更")
+	}
+	req, err := http.NewRequest(http.MethodGet, check.AppAssetSHA256URL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载校验文件失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载校验文件失败：HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return "", errors.New("SHA-256 校验文件格式无效")
+	}
+	return strings.ToLower(fields[0]), nil
+}
+
+// DownloadAndStageAppUpdate downloads, verifies SHA-256, extracts safely, validates
+// manifest compatibility with the current launcher, and moves the ready bundle into
+// updates/versions/<version>/.
+func DownloadAndStageAppUpdate(client *http.Client, baseDir string, check UpdateCheckResult, launcherVersion string) (string, DesktopAppManifest, error) {
+	if check.AppAssetURL == "" {
+		return "", DesktopAppManifest{}, ErrLauncherUpdateRequired
+	}
+	expectedSHA, err := fetchExpectedSHA256(client, check)
+	if err != nil {
+		return "", DesktopAppManifest{}, err
+	}
+
+	staging := updateStagingDir(baseDir)
+	_ = os.RemoveAll(staging)
+	if err := os.MkdirAll(staging, 0o755); err != nil {
+		return "", DesktopAppManifest{}, err
+	}
+	defer os.RemoveAll(staging)
+
+	archivePath := filepath.Join(staging, "app.tar.gz")
+	req, err := http.NewRequest(http.MethodGet, check.AppAssetURL, nil)
+	if err != nil {
+		return "", DesktopAppManifest{}, err
+	}
+	req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", DesktopAppManifest{}, fmt.Errorf("下载更新包失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", DesktopAppManifest{}, fmt.Errorf("下载更新包失败：HTTP %d", resp.StatusCode)
+	}
+
+	outFile, err := os.Create(archivePath)
+	if err != nil {
+		return "", DesktopAppManifest{}, err
+	}
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), io.LimitReader(resp.Body, maxArchiveBytes+1))
+	closeErr := outFile.Close()
+	if copyErr != nil {
+		return "", DesktopAppManifest{}, fmt.Errorf("写入更新包失败: %w", copyErr)
+	}
+	if closeErr != nil {
+		return "", DesktopAppManifest{}, closeErr
+	}
+	if written > maxArchiveBytes {
+		return "", DesktopAppManifest{}, errors.New("更新包超过体积上限")
+	}
+
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if actualSHA != expectedSHA {
+		return "", DesktopAppManifest{}, fmt.Errorf("更新包 SHA-256 校验不匹配（期望 %s，实际 %s）", expectedSHA[:12], actualSHA[:12])
+	}
+
+	extractDir := filepath.Join(staging, "extracted")
+	if err := extractTarGzSafely(archivePath, extractDir); err != nil {
+		return "", DesktopAppManifest{}, fmt.Errorf("解压更新包失败: %w", err)
+	}
+
+	// Verify essential runtime files exist.
+	for _, rel := range []string{
+		filepath.Join("server", "index.mjs"),
+		filepath.Join("dist", "index.html"),
+		"package.json",
+		"desktop-app-manifest.json",
+	} {
+		if !fileExists(filepath.Join(extractDir, rel)) {
+			return "", DesktopAppManifest{}, fmt.Errorf("更新包缺少必要文件: %s", rel)
+		}
+	}
+
+	manifestRaw, err := os.ReadFile(filepath.Join(extractDir, "desktop-app-manifest.json"))
+	if err != nil {
+		return "", DesktopAppManifest{}, fmt.Errorf("读取更新清单失败: %w", err)
+	}
+	var manifest DesktopAppManifest
+	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+		return "", DesktopAppManifest{}, fmt.Errorf("解析更新清单失败: %w", err)
+	}
+	if manifest.MinLauncherVersion != "" && CompareSemver(launcherVersion, manifest.MinLauncherVersion) < 0 {
+		return "", manifest, ErrLauncherUpdateRequired
+	}
+
+	versionLabel := normalizeVersion(check.LatestVersion)
+	if versionLabel == "" {
+		versionLabel = normalizeVersion(manifest.Version)
+	}
+	versionsDir := updateVersionsDir(baseDir)
+	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
+		return "", manifest, err
+	}
+	targetDir := filepath.Join(versionsDir, versionLabel)
+	_ = os.RemoveAll(targetDir)
+	if err := os.Rename(extractDir, targetDir); err != nil {
+		return "", manifest, fmt.Errorf("落盘新版本失败: %w", err)
+	}
+	return targetDir, manifest, nil
+}
+
+func extractTarGzSafely(archivePath, destDir string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
+	cleanDest := filepath.Clean(destDir) + string(os.PathSeparator)
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name := filepath.Clean(strings.TrimPrefix(hdr.Name, "./"))
+		if name == "." || name == "" {
+			continue
+		}
+		if filepath.IsAbs(name) || strings.HasPrefix(name, "..") {
+			return fmt.Errorf("非法归档路径: %s", hdr.Name)
+		}
+		target := filepath.Join(destDir, name)
+		if !strings.HasPrefix(filepath.Clean(target)+string(os.PathSeparator), cleanDest) && filepath.Clean(target) != filepath.Clean(destDir) {
+			return fmt.Errorf("归档路径越界: %s", hdr.Name)
+		}
+
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg, tar.TypeRegA:
+			if hdr.Size > maxExtractedFileSize {
+				return fmt.Errorf("归档单文件过大: %s", hdr.Name)
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, io.LimitReader(tr, maxExtractedFileSize+1))
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		case tar.TypeSymlink, tar.TypeLink:
+			return fmt.Errorf("更新包不允许包含符号链接: %s", hdr.Name)
+		}
+	}
+	return nil
+}
+
+// BackupSQLiteBeforeUpdate copies notes.sqlite after the old server has stopped
+// cleanly, keeping the newest 3 backups.
+func BackupSQLiteBeforeUpdate(baseDir, targetVersion string) error {
+	src := filepath.Join(dataDirPath(baseDir), "notes.sqlite")
+	if !fileExists(src) {
+		return nil
+	}
+	backupDir := updateBackupsDir(baseDir)
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return err
+	}
+	stamp := time.Now().UTC().Format("20060102-150405")
+	safeVer := strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(normalizeVersion(targetVersion))
+	dst := filepath.Join(backupDir, fmt.Sprintf("notes-pre-%s-%s.sqlite", safeVer, stamp))
+
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	pruneFilesByMtime(backupDir, 3)
+	return nil
+}
+
+func pruneFilesByMtime(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= keep {
+		return
+	}
+	type item struct {
+		path  string
+		mtime time.Time
+	}
+	var items []item
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, item{path: filepath.Join(dir, e.Name()), mtime: info.ModTime()})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].mtime.After(items[j].mtime) })
+	for i := keep; i < len(items); i++ {
+		_ = os.Remove(items[i].path)
+	}
+}
+
+func PruneOldUpdateVersions(baseDir string, keepDirs ...string) {
+	versionsDir := updateVersionsDir(baseDir)
+	entries, err := os.ReadDir(versionsDir)
+	if err != nil {
+		return
+	}
+	keep := make(map[string]bool)
+	for _, d := range keepDirs {
+		if d != "" {
+			keep[filepath.Clean(d)] = true
+		}
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		full := filepath.Clean(filepath.Join(versionsDir, e.Name()))
+		if !keep[full] {
+			_ = os.RemoveAll(full)
+		}
+	}
+}
