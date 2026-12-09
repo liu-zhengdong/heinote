@@ -211,6 +211,7 @@ test("all context menus and adjacent action menus share unified Chinese terminol
     "移动到…",
     "组合为块",
     "复制块链接",
+    "在聊天室讨论",
     "删除",
   ]);
   await assertCleanDividers(blockMenu);

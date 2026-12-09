@@ -345,3 +345,136 @@ test("Windows Chinese IME composition does not duplicate pinyin when naming data
   await expect(page.locator(".db--page .doc__title")).toHaveText("任务");
   await expect(page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name: "任务" })).toBeVisible();
 });
+
+test("table text cells and wrapped titles clamp to 2 lines and open an in-place floating editor", async ({ page }) => {
+  await mkdir(evidence, { recursive: true });
+  await register(page, "uc22_clamp");
+  const token = await createToken(page, "UC-22 行高收敛");
+
+  const db = await agent(token, "POST", "/api/v1/databases", {
+    requestId: "uc22-clamp-db",
+    title: "实验工作台",
+    database: {
+      title_name: "标题",
+      properties: [
+        { id: "code", name: "编号", type: "text" },
+        { id: "kind", name: "类型", type: "select", options: ["EXP", "ISS"], option_colors: { EXP: "purple", ISS: "red" } },
+        { id: "status", name: "状态", type: "status" },
+        { id: "waterline", name: "当前水位", type: "text" },
+      ],
+      views: [{
+        id: "main",
+        name: "主线推进",
+        kind: "table",
+        widths: { name: 260, code: 80, kind: 90, status: 110, waterline: 320 },
+      }],
+    },
+  });
+  expect(db.status).toBe(201);
+
+  const longNote = "🏆 242.3M (D=1024, L=16, N_wp=2048) 已在 A100-80GB 圆满收官 step 81,100 / 3.260B tokens：总均 PPL 23.70 (avg 3.1653)、zh_prose 47.43 / zh_qa 20.96 / en_prose 42.32 / code 7.50 全线破纪录，已归档 Drive 并拉回本地，A100 保活待命。";
+  const shortNote = "L4 D:512→768 零跳变并已上线续训；确立斜率变慢扩宽法则";
+  const longTitle = "Flagship v6 (115.5M) 端到端清醒实时学习实测 (0-BP 粒子场 vs 加性 Sink 残差槽实机生成与长期稳定性全量对照验证)";
+
+  const row1 = await addRow(token, db.body.id, "uc22-clamp-r1", {
+    title: "零注意力波主干与多语种预训练缩放",
+    properties: { code: "001", kind: "EXP", status: "In progress", waterline: longNote },
+  });
+  await addRow(token, db.body.id, "uc22-clamp-r2", {
+    title: "256维物理量子无损渐进扩宽",
+    properties: { code: "001-1", kind: "EXP", status: "In progress", waterline: shortNote },
+  });
+  const row3 = await addRow(token, db.body.id, "uc22-clamp-r3", {
+    title: longTitle,
+    properties: { code: "002-1", kind: "ISS", status: "Done", waterline: longNote },
+  });
+
+  await openTreePage(page, "实验工作台");
+  await expect(databaseTable(page)).toBeVisible();
+
+  const row1El = page.locator(`tbody tr[data-page-id="${row1.id}"]`);
+  const row3El = page.locator(`tbody tr[data-page-id="${row3.id}"]`);
+  const cell1 = row1El.getByLabel("当前水位", { exact: true });
+  await expect(cell1).toBeVisible();
+
+  // 1. Long text cell and long title both clamp strictly to 2 lines (row stays compact).
+  const metrics = await page.evaluate(({ r1, r3 }) => {
+    const tr1 = document.querySelector<HTMLElement>(`tbody tr[data-page-id="${r1}"]`)!;
+    const tr3 = document.querySelector<HTMLElement>(`tbody tr[data-page-id="${r3}"]`)!;
+    const clamp1 = tr1.querySelector<HTMLElement>('[aria-label="当前水位"] .db__text-clamp')!;
+    const title3 = tr3.querySelector<HTMLElement>(".db__row-title")!;
+    return {
+      row1Height: tr1.getBoundingClientRect().height,
+      row3Height: tr3.getBoundingClientRect().height,
+      cellClamped: clamp1.scrollHeight > clamp1.clientHeight + 2,
+      titleClamped: title3.scrollHeight > title3.clientHeight + 2,
+    };
+  }, { r1: row1.id, r3: row3.id });
+
+  expect(metrics.cellClamped).toBe(true);
+  expect(metrics.titleClamped).toBe(true);
+  expect(metrics.row1Height).toBeLessThan(72);
+  expect(metrics.row3Height).toBeLessThan(72);
+
+  // Capture dark & light clamped rest states for visual review.
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await shot(page, join(evidence, "table-clamp-rest-dark.png"));
+
+  // 2. Clicking the clamped cell opens the floating editor directly over the cell without reflowing row height.
+  const cellBox = (await cell1.boundingBox())!;
+  await cell1.click();
+  const dialog = page.getByRole("dialog", { name: "当前水位", exact: true });
+  const textarea = dialog.locator("textarea");
+  await expect(textarea).toBeFocused();
+  await expect(textarea).toHaveValue(longNote);
+
+  const openMetrics = await page.evaluate(({ r1 }) => {
+    const tr1 = document.querySelector<HTMLElement>(`tbody tr[data-page-id="${r1}"]`)!;
+    const pop = document.querySelector<HTMLElement>(".pop--cell-text")!;
+    const rect = pop.getBoundingClientRect();
+    return {
+      row1Height: tr1.getBoundingClientRect().height,
+      popTop: rect.top,
+      popLeft: rect.left,
+      popHeight: rect.height,
+    };
+  }, { r1: row1.id });
+
+  expect(Math.abs(openMetrics.row1Height - metrics.row1Height)).toBeLessThan(2);
+  expect(Math.abs(openMetrics.popTop - cellBox.y)).toBeLessThan(4);
+  expect(Math.abs(openMetrics.popLeft - cellBox.x)).toBeLessThan(4);
+  expect(openMetrics.popHeight).toBeGreaterThan(metrics.row1Height + 20);
+
+  await shot(page, join(evidence, "table-clamp-floating-dark.png"));
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await shot(page, join(evidence, "table-clamp-floating-light.png"));
+
+  // 3. Shift+Enter inserts a newline, Cmd/Ctrl+Z undoes inside the open floating editor, Enter saves and returns focus.
+  await textarea.press("Shift+Enter");
+  await textarea.type("追加一行指标");
+  await expect(textarea).toHaveValue(`${longNote}\n追加一行指标`);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(textarea).toBeFocused();
+  await expect(textarea).toHaveValue(`${longNote}\n`);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(textarea).toBeFocused();
+  await expect(textarea).toHaveValue(longNote);
+  await textarea.type(" [已核]");
+  await textarea.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(cell1).toBeFocused();
+  await expect(cell1).toContainText("[已核]");
+
+  // 4. Turning off "文本换行" clamps to 1 line, and clicking still opens the full multi-line floating editor.
+  await page.locator('th[data-column="waterline"] button.db__th').click();
+  await page.getByRole("menuitem", { name: "文本换行", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(row1El.locator(".db__text.is-one-line")).toHaveCount(1);
+  const oneLineHeight = await row1El.evaluate((el) => el.getBoundingClientRect().height);
+  expect(oneLineHeight).toBeLessThan(metrics.row1Height);
+
+  await cell1.click();
+  await expect(page.getByRole("dialog", { name: "当前水位", exact: true }).locator("textarea")).toHaveValue(`${longNote} [已核]`);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "当前水位", exact: true })).toHaveCount(0);
+});

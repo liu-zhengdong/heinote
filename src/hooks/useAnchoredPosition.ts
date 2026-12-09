@@ -15,7 +15,8 @@ export type Placement =
   | "top-start"
   | "top-end"
   | "right-start"
-  | "left-start";
+  | "left-start"
+  | "cover-start";
 
 const VIEWPORT_MARGIN = 8;
 
@@ -47,6 +48,11 @@ function resolve(
   gap: number,
 ): { left: number; top: number; placement: Placement } {
   const { minTop, maxBottom, maxWidth } = viewportBounds();
+  if (placement === "cover-start") {
+    const left = Math.min(Math.max(VIEWPORT_MARGIN, anchor.left), Math.max(VIEWPORT_MARGIN, maxWidth - size.width - VIEWPORT_MARGIN));
+    const top = Math.min(Math.max(minTop, anchor.top), Math.max(minTop, maxBottom - size.height));
+    return { left, top, placement };
+  }
   const vertical = placement.startsWith("top") || placement.startsWith("bottom");
   let side = placement.split("-")[0];
   if (vertical) {

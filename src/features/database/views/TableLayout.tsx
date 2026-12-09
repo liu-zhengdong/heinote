@@ -447,6 +447,7 @@ export function TableLayout({
               row={row}
               readOnly={readOnly}
               wrap={!keptToOneLine.has(property.id)}
+              surface="table"
               onChange={(next) => onSetProperty(row, property.id, next)}
             />
           </td>
