@@ -20,6 +20,7 @@ export interface DesktopAuthDeps {
 
 export interface DesktopAuthController {
   readonly enabled: boolean;
+  ownerUserId(): string | undefined;
   hasSetupGrant(req: Request): boolean;
   isFirstUserAllowed(req: Request): boolean;
   clearSetupCookie(res: Response): void;
@@ -134,7 +135,13 @@ export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopA
   };
 
   if (!enabled) {
-    return { enabled: false, hasSetupGrant: () => false, isFirstUserAllowed: () => true, clearSetupCookie };
+    return {
+      enabled: false,
+      ownerUserId: () => undefined,
+      hasSetupGrant: () => false,
+      isFirstUserAllowed: () => true,
+      clearSetupCookie,
+    };
   }
 
   // Called exclusively by the local Go desktop launcher over loopback to mint
@@ -226,5 +233,11 @@ export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopA
     res.status(201).json({ user: deps.store.userById(userId), hasPassword: false });
   });
 
-  return { enabled: true, hasSetupGrant, isFirstUserAllowed, clearSetupCookie };
+  return {
+    enabled: true,
+    ownerUserId: () => resolveDesktopOwner()?.id,
+    hasSetupGrant,
+    isFirstUserAllowed,
+    clearSetupCookie,
+  };
 }

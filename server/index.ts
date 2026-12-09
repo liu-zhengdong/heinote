@@ -412,7 +412,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       user,
       ...(hasPassword !== undefined ? { hasPassword } : {}),
       ...(desktopSetup ? { desktopSetup: true } : {}),
-      ...(desktopAuth.enabled ? { desktopMode: true } : {}),
+      ...(desktopAuth.enabled ? { desktopMode: true, localOrigin: `http://127.0.0.1:${listenPort}` } : {}),
       registrationOpen: canRegister(req),
       githubEnabled: github.enabled,
       limits,
@@ -1237,9 +1237,13 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     },
   });
   attachAgentSearch(app, store, actor);
+  const desktopOwnerId = () => desktopAuth.ownerUserId();
   attachAgentAuthRequests(app, store, actor, (userId) => {
-    collaborationSocket?.notifyAuthRequests(userId, pendingAuthRequests(store, userId));
-  }, options.authRequestTtlMs, webhooks);
+    collaborationSocket?.notifyAuthRequests(
+      userId,
+      pendingAuthRequests(store, userId, desktopOwnerId() === userId),
+    );
+  }, options.authRequestTtlMs, webhooks, desktopOwnerId);
   attachAgentWebhooks(app, { store, actor, webhooks, publicUrl });
   attachShareJoinRequests(app, {
     store,

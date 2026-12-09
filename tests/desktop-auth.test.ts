@@ -283,4 +283,68 @@ test("upgrading desktop with an existing admin account auto-signs into that admi
   assert.equal(session.body.user.handle, "boss");
   assert.equal(session.body.user.displayName, "老管理员");
   assert.equal(session.body.hasPassword, true);
+  assert.equal(session.body.localOrigin, `http://127.0.0.1:${upgraded.port}`);
+});
+
+test("desktop owner sees unclaimed agent auth requests in-app and can approve without external browser claim", async (t) => {
+  const desktopSecret = "agent-inapp-approve-secret-0123456789";
+  const { server } = await bootServer(t, { desktopSecret, registrationOpen: true });
+  const launcher = new CookieClient(() => server.url);
+  const owner = new CookieClient(() => server.url);
+  const colleague = new CookieClient(() => server.url);
+  const agent = new CookieClient(() => server.url);
+
+  // Desktop owner completes passwordless onboarding.
+  const ticketRes = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+  });
+  await owner.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(ticketRes.body.ticket)}`);
+  await owner.request("/api/auth/desktop/setup", {
+    method: "POST",
+    body: JSON.stringify({ displayName: "桌面主人" }),
+  });
+
+  // A second non-admin user registers on the LAN.
+  const regColleague = await colleague.request("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ handle: "colleague", displayName: "同事", password: "colleague-password-123" }),
+  });
+  assert.equal(regColleague.status, 201);
+
+  // Anonymous local agent creates an auth request without opening verificationUrl.
+  const reqRes = await agent.request("/api/v1/auth/requests", {
+    method: "POST",
+    body: JSON.stringify({ name: "Claude Code", access: "write" }),
+  });
+  assert.equal(reqRes.status, 201);
+  const reqId = String(reqRes.body.id);
+
+  // Desktop owner sees it immediately; non-admin colleague does not.
+  const ownerPending = await owner.request("/api/auth/requests");
+  assert.equal(ownerPending.status, 200);
+  assert.equal(ownerPending.body.requests.length, 1);
+  assert.equal(ownerPending.body.requests[0].id, reqId);
+  assert.equal(ownerPending.body.requests[0].name, "Claude Code");
+
+  const colleaguePending = await colleague.request("/api/auth/requests");
+  assert.equal(colleaguePending.status, 200);
+  assert.equal(colleaguePending.body.requests.length, 0);
+
+  // Owner approves directly in-app and agent receives a working token once.
+  const approve = await owner.request(`/api/auth/requests/${encodeURIComponent(reqId)}/approve`, { method: "POST" });
+  assert.equal(approve.status, 200);
+  assert.equal(approve.body.status, "approved");
+
+  const polled = await agent.request(`/api/v1/auth/requests/${encodeURIComponent(reqId)}`);
+  assert.equal(polled.status, 200);
+  assert.equal(polled.body.status, "approved");
+  assert.match(String(polled.body.token), /^notes_/);
+
+  const page = await agent.request("/api/v1/pages", {
+    method: "POST",
+    headers: { authorization: `Bearer ${polled.body.token}` },
+    body: JSON.stringify({ title: "本机 Agent 直连写入" }),
+  });
+  assert.equal(page.status, 201);
 });

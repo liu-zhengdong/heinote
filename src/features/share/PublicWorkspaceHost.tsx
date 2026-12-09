@@ -317,6 +317,7 @@ export function PublicWorkspaceHost({
     clearChatTarget: () => {},
     accountSettingsOpen: false,
     accountSettingsNotice: null,
+    accountSettingsSection: null,
     openAccountSettings: () => {},
     closeAccountSettings: () => {},
     importJobs: [],

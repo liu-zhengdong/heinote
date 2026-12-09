@@ -77,3 +77,74 @@ test("desktop first-run name onboarding, password setup in settings, and ticket 
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test("desktop agent onboarding card shows stable local URL and approves pending agent request in-app via live toast", async ({ page }) => {
+  const desktopSecret = "desktop-agent-e2e-secret-0123456789";
+  const dataDir = await mkdtemp(join(tmpdir(), "notes-desktop-agent-browser-"));
+  const server = await startServer({
+    dataDir,
+    host: "127.0.0.1",
+    port: 0,
+    github: null,
+    registrationOpen: false,
+    desktopSecret,
+    lanAddresses: [{ address: "192.168.50.88", iface: "en0", virtual: false, preferred: true }],
+  });
+
+  try {
+    const ticket = await mintTicket(server.url, desktopSecret);
+    await page.goto(`${server.url}/api/auth/desktop/enter?ticket=${encodeURIComponent(ticket)}`);
+    await page.locator('input[name="displayName"]').fill("李四");
+    await page.getByRole("button", { name: "开始使用", exact: true }).click();
+
+    const switcher = page.getByRole("button", { name: "切换空间", exact: true });
+    await expect(switcher).toBeVisible();
+
+    // Wait briefly so the workspace WebSocket subscribes to auth_requests before agent calls.
+    await page.waitForTimeout(300);
+
+    // Local agent initiates self-bootstrap auth request.
+    const createReq = await fetch(`${server.url}/api/v1/auth/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Claude Code", access: "write" }),
+    });
+    expect(createReq.status).toBe(201);
+    const { id: requestId } = await createReq.json() as { id: string };
+
+    // Live toast alerts the user and jumps straight to Settings -> Agent Tokens.
+    const toastAction = page.getByRole("button", { name: "去批准", exact: true });
+    await expect(toastAction).toBeVisible();
+    await toastAction.click();
+
+    const dialog = page.getByRole("dialog", { name: "账号设置", exact: true });
+    await expect(dialog).toBeVisible();
+
+    // Agent connection card defaults to stable loopback URL and can toggle to LAN URL.
+    const urlInput = dialog.getByRole("textbox", { name: "Agent 接入地址", exact: true });
+    await expect(urlInput).toHaveValue(`http://127.0.0.1:${server.port}`);
+    await dialog.getByRole("radio", { name: "局域网", exact: true }).click();
+    await expect(urlInput).toHaveValue(`http://192.168.50.88:${server.port}`);
+    await dialog.getByRole("radio", { name: "本机", exact: true }).click();
+    await expect(urlInput).toHaveValue(`http://127.0.0.1:${server.port}`);
+
+    // Pending agent request is displayed right inside Agent Tokens and can be approved in-app.
+    const pendingSection = dialog.getByRole("region", { name: "待批准的 Agent 请求", exact: true });
+    await expect(pendingSection).toBeVisible();
+    await expect(pendingSection.getByText("Claude Code")).toBeVisible();
+    await pendingSection.getByRole("button", { name: "批准", exact: true }).click();
+
+    await expect(pendingSection).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "令牌「Claude Code」", exact: true })).toBeVisible();
+
+    // Agent polls and gets its one-time token.
+    const poll = await fetch(`${server.url}/api/v1/auth/requests/${encodeURIComponent(requestId)}`);
+    expect(poll.status).toBe(200);
+    const polled = await poll.json() as { status: string; token?: string };
+    expect(polled.status).toBe("approved");
+    expect(polled.token).toMatch(/^notes_/);
+  } finally {
+    await server.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
