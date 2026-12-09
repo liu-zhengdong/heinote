@@ -50,6 +50,7 @@ jobs:
 
       - run: npm run typecheck
       - run: cd cli && go test ./...
+      - run: cd desktop && go test ./...
       - run: npm test
       - run: npm run build
 
@@ -78,6 +79,63 @@ jobs:
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "$TAG" --generate-notes --latest
           fi
+
+  desktop:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win-x64
+            use_local_node: "--use-local-node"
+          - os: macos-latest
+            target: darwin-arm64
+            use_local_node: "--use-local-node"
+          - os: macos-latest
+            target: darwin-x64
+            use_local_node: ""
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: desktop/go.mod
+
+      - run: npm ci
+
+      - name: Build desktop installer (${{ matrix.target }})
+        run: node scripts/build-desktop.mjs --target "${{ matrix.target }}" --tag "${{ needs.release.outputs.tag }}" ${{ matrix.use_local_node }}
+
+      - name: Upload desktop assets to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          ASSETS=(
+            release/HeiNote-"$TAG"-*.dmg
+            release/HeiNote-"$TAG"-*.dmg.sha256
+            release/HeiNote-"$TAG"-*.zip
+            release/HeiNote-"$TAG"-*.zip.sha256
+            release/HeiNote-Setup-"$TAG"-*.exe
+            release/HeiNote-Setup-"$TAG"-*.exe.sha256
+          )
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "No desktop artifacts produced for ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${ASSETS[@]}" --clobber
 
   deploy:
     needs: release

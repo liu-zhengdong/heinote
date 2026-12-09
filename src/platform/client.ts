@@ -1,5 +1,6 @@
 import type { AppBootstrap, CollaboratorPresence, Person, PresenceState, SidebarSort, SpaceMember, SpaceRoster, SpaceSummary } from "../core/types";
 import { getFileUploadLimits, setFileUploadLimits, type FileUploadLimits } from "../core/files";
+import { setShareOriginInfo, type ShareOriginInfo } from "../core/share-origin";
 import type { FileUrl } from "./schema";
 import { uuid } from "../core/ids";
 import { ApiError, poll, request } from "./http";
@@ -70,8 +71,9 @@ export interface PlatformClient {
 export async function createPlatformClient(knownUser?: Person | null): Promise<PlatformClient> {
   let user = knownUser ?? null;
   if (!user) {
-    const session = await request<{ user: Person | null; limits?: Partial<FileUploadLimits> }>("/api/session");
+    const session = await request<{ user: Person | null; limits?: Partial<FileUploadLimits> } & Partial<ShareOriginInfo>>("/api/session");
     setFileUploadLimits(session.limits);
+    setShareOriginInfo(session);
     user = session.user;
   }
   if (!user) throw new Error("请先登录小黑笔记。");

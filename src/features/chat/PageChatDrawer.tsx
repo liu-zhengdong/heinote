@@ -46,6 +46,7 @@ import { useLayer } from "../../components/layer-stack";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { copyText } from "../../core/clipboard";
+import { resolveShareOrigin } from "../../core/share-origin";
 import { downloadFileName } from "../../core/files";
 import { imeComposing } from "../../core/keyboard";
 import {
@@ -563,7 +564,7 @@ export function PageChatDrawer({
   }, [mentionTokens]);
 
   const copyMessageForAgent = useCallback(async (msg: ChatMessageDto) => {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const origin = resolveShareOrigin();
     const shareUrl = publicShareUrl
       ? `${publicShareUrl}${publicShareUrl.includes("#") ? "&" : "#"}chat=${encodeURIComponent(msg.id)}`
       : undefined;

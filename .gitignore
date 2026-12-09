@@ -9,6 +9,7 @@ backups/
 test-results/
 playwright-report/
 release/
+.cache/
 !.env.example
 
 # Local tool state and temp scripts

@@ -9,7 +9,7 @@ import { webhookConfigFromRow } from "./webhooks.ts";
  *  `initial` 走按名生成。 */
 
 const PRESET_IDS = new Set(["claude", "codex", "gpt", "gemini", "cursor", "deepseek"]);
-const UPLOAD_RE = /^upload:[0-9a-f]{64}\.webp$/;
+const UPLOAD_RE = /^upload:[0-9a-f]{64}\.(?:webp|png|jpg)$/;
 
 export type TokenAvatar =
   | { kind: "preset"; preset: string }

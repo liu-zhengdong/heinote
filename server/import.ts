@@ -581,12 +581,19 @@ function pump(): void {
   persist(job, actor);
   notifyImportChange(job, true);
 
-  const workerPath = new URL("./import-worker.ts", import.meta.url);
-  const tsxLoader = (() => {
-    try { return import.meta.resolve("tsx"); }
-    catch { return "tsx"; }
-  })();
-  const execArgv = ["--import", tsxLoader, `--max-old-space-size=${WORKER_MAX_HEAP_MB}`];
+  const bundledWorkerPath = new URL("./import-worker.mjs", import.meta.url);
+  const useBundledWorker = existsSync(bundledWorkerPath);
+  const workerPath = useBundledWorker ? bundledWorkerPath : new URL("./import-worker.ts", import.meta.url);
+  const execArgv = useBundledWorker
+    ? [`--max-old-space-size=${WORKER_MAX_HEAP_MB}`]
+    : [
+        "--import",
+        (() => {
+          try { return import.meta.resolve("tsx"); }
+          catch { return "tsx"; }
+        })(),
+        `--max-old-space-size=${WORKER_MAX_HEAP_MB}`,
+      ];
 
   const child = fork(workerPath, [], {
     execArgv,

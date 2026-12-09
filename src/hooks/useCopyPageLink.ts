@@ -1,14 +1,16 @@
 import { useCallback } from "react";
 import { useUi } from "../app/ui-context";
 import { copyText } from "../core/clipboard";
+import { resolveShareOrigin } from "../core/share-origin";
 
 /** A page's own address: this app's, landing on the page — a block, which is
  *  a page, lands on it in the page it is shown in. */
 export function pageUrl(pageId: string): string {
+  const origin = resolveShareOrigin();
   if (window.location.pathname.startsWith("/s/")) {
-    return `${window.location.origin}${window.location.pathname}#page=${encodeURIComponent(pageId)}`;
+    return `${origin}${window.location.pathname}#page=${encodeURIComponent(pageId)}`;
   }
-  return `${window.location.origin}${window.location.pathname}#${pageId}`;
+  return `${origin}${window.location.pathname}#${pageId}`;
 }
 
 /** Copies a page's link and says whether it could — one way wherever a page's

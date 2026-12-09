@@ -90,7 +90,27 @@
 
 ## 快速开始
 
-### Docker Compose（推荐）
+### 桌面安装包（Windows / macOS，适合本机与大内网零门槛使用）
+
+前往 [GitHub Releases](https://github.com/liu-zhengdong/heinote/releases) 下载对应系统的安装包：
+
+- **Windows**：`HeiNote-Setup-<版本>-win-x64.exe`（安装器会自动配置内网防火墙放行规则；无管理员权限可选便携版 `.zip`）
+- **macOS**：`HeiNote-<版本>-macos-arm64.dmg`（Apple Silicon）或 `x64.dmg`（Intel），拖入「应用程序」即可
+
+启动后程序常驻系统托盘 / macOS 菜单栏，自动在 `0.0.0.0:3000` 启动本机服务（默认关闭开放注册，首次注册的账号自动成为管理员）：
+- **独立应用窗口优先**：优先通过本机 Edge / Chrome 以无地址栏独立应用窗口打开，未安装时自动回退系统默认浏览器。
+- **大内网分享友好**：默认优先打开与复制本机局域网地址（自动过滤虚拟网卡），绝不复制出 `127.0.0.1`；多网卡环境下可在托盘「对外分享地址」子菜单一键切换。
+- **数据独立存放**：数据默认保存在用户目录（Windows `%LOCALAPPDATA%\HeiNote\data`，macOS `~/Library/Application Support/HeiNote/data`），卸载或升级不丢数据。
+- **首次运行提示**：当前安装包暂未购买商业代码签名证书。Windows 弹出 SmartScreen 时点击「更多信息 → 仍要运行」；macOS 首次打开可在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+
+如需从源码本地打包桌面安装包：
+
+```bash
+npm run build:desktop -- --target darwin-arm64 --use-local-node   # macOS Apple Silicon
+npm run build:desktop -- --target win-x64                         # Windows x64（CI/Windows 环境自动生成 .exe）
+```
+
+### Docker Compose（推荐服务器部署）
 
 ```bash
 git clone https://github.com/liu-zhengdong/heinote.git

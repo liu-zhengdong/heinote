@@ -1,0 +1,137 @@
+//go:build windows
+
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+//go:embed assets/tray.ico
+var trayIconBytes []byte
+
+const (
+	winRunRegPath   = `Software\Microsoft\Windows\CurrentVersion\Run`
+	winRunValueName = "HeiNote"
+	cfUnicodeText   = 13
+	gmemMoveable    = 0x0002
+)
+
+var (
+	user32           = windows.NewLazySystemDLL("user32.dll")
+	kernel32         = windows.NewLazySystemDLL("kernel32.dll")
+	procOpenClip     = user32.NewProc("OpenClipboard")
+	procCloseClip    = user32.NewProc("CloseClipboard")
+	procEmptyClip    = user32.NewProc("EmptyClipboard")
+	procSetClipData  = user32.NewProc("SetClipboardData")
+	procGlobalAlloc  = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock   = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock = kernel32.NewProc("GlobalUnlock")
+	procGlobalFree   = kernel32.NewProc("GlobalFree")
+)
+
+func platformTrayIcon() []byte {
+	return trayIconBytes
+}
+
+func hideConsoleWindow(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.CREATE_NO_WINDOW,
+	}
+}
+
+func requestGracefulStop(_ *exec.Cmd) {
+	// Windows child shutdown is coordinated cleanly via stdin EOF in ServerManager.Stop.
+}
+
+func tryLockFile(f *os.File) error {
+	var ov windows.Overlapped
+	return windows.LockFileEx(
+		windows.Handle(f.Fd()),
+		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
+		0, 1, 0, &ov,
+	)
+}
+
+func unlockAndCloseFile(f *os.File) error {
+	var ov windows.Overlapped
+	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &ov)
+	return f.Close()
+}
+
+func copyToClipboard(text string) error {
+	utf16Data, err := windows.UTF16FromString(text)
+	if err != nil {
+		return err
+	}
+	byteLen := uintptr(len(utf16Data) * 2)
+
+	r, _, callErr := procOpenClip.Call(0)
+	if r == 0 {
+		return fmt.Errorf("OpenClipboard failed: %w", callErr)
+	}
+	defer procCloseClip.Call()
+
+	procEmptyClip.Call()
+	hMem, _, allocErr := procGlobalAlloc.Call(gmemMoveable, byteLen)
+	if hMem == 0 {
+		return fmt.Errorf("GlobalAlloc failed: %w", allocErr)
+	}
+	ptr, _, lockErr := procGlobalLock.Call(hMem)
+	if ptr == 0 {
+		procGlobalFree.Call(hMem)
+		return fmt.Errorf("GlobalLock failed: %w", lockErr)
+	}
+	dst := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(utf16Data))
+	copy(dst, utf16Data)
+	procGlobalUnlock.Call(hMem)
+
+	res, _, setErr := procSetClipData.Call(cfUnicodeText, hMem)
+	if res == 0 {
+		procGlobalFree.Call(hMem)
+		return fmt.Errorf("SetClipboardData failed: %w", setErr)
+	}
+	return nil
+}
+
+func openPathInOS(path string) error {
+	cmd := exec.Command("explorer.exe", path)
+	return cmd.Start()
+}
+
+func isAutoStartEnabled() bool {
+	key, err := registry.OpenKey(registry.CURRENT_USER, winRunRegPath, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer key.Close()
+	val, _, err := key.GetStringValue(winRunValueName)
+	return err == nil && val != ""
+}
+
+func setAutoStartEnabled(enabled bool) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, winRunRegPath, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	if !enabled {
+		err := key.DeleteValue(winRunValueName)
+		if err == registry.ErrNotExist {
+			return nil
+		}
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return key.SetStringValue(winRunValueName, fmt.Sprintf(`"%s" --autostart`, exe))
+}

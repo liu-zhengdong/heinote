@@ -1,0 +1,347 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const maxLogBytes = 5 * 1024 * 1024
+
+type ServerLayout struct {
+	NodeBin    string
+	AppDir     string
+	Entrypoint string
+}
+
+// ResolveServerLayout locates the bundled Node 24 runtime and server bundle
+// relative to the launcher binary (macOS .app/Contents/Resources or Windows exe dir),
+// with env overrides for local development and tests.
+func ResolveServerLayout() (ServerLayout, error) {
+	nodeName := "node"
+	if runtime.GOOS == "windows" {
+		nodeName = "node.exe"
+	}
+
+	var searchRoots []string
+	if envApp := strings.TrimSpace(os.Getenv("HEINOTE_APP_DIR")); envApp != "" {
+		searchRoots = append(searchRoots, filepath.Dir(envApp))
+	}
+	if exe, err := os.Executable(); err == nil {
+		if realExe, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = realExe
+		}
+		exeDir := filepath.Dir(exe)
+		// macOS .app layout: HeiNote.app/Contents/MacOS/HeiNote -> ../Resources
+		searchRoots = append(searchRoots, filepath.Join(exeDir, "..", "Resources"))
+		// Windows / portable layout: <dir>/HeiNote.exe -> <dir>
+		searchRoots = append(searchRoots, exeDir)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		searchRoots = append(searchRoots, wd)
+	}
+
+	var nodeBin string
+	if envNode := strings.TrimSpace(os.Getenv("HEINOTE_NODE_BIN")); envNode != "" && fileExists(envNode) {
+		nodeBin = envNode
+	}
+	var appDir string
+	if envApp := strings.TrimSpace(os.Getenv("HEINOTE_APP_DIR")); envApp != "" && fileExists(filepath.Join(envApp, "server", "index.mjs")) {
+		appDir = envApp
+	}
+
+	for _, root := range searchRoots {
+		if nodeBin == "" {
+			candidate := filepath.Join(root, "runtime", nodeName)
+			if fileExists(candidate) {
+				nodeBin = candidate
+			}
+		}
+		if appDir == "" {
+			candidate := filepath.Join(root, "app")
+			if fileExists(filepath.Join(candidate, "server", "index.mjs")) {
+				appDir = candidate
+			}
+		}
+	}
+
+	if nodeBin == "" {
+		if found, err := exec.LookPath(nodeName); err == nil {
+			nodeBin = found
+		}
+	}
+	if nodeBin == "" {
+		return ServerLayout{}, fmt.Errorf("未找到内置 Node 24 运行时 (%s)", nodeName)
+	}
+	if appDir == "" {
+		return ServerLayout{}, fmt.Errorf("未找到小黑笔记服务端程序 (app/server/index.mjs)")
+	}
+	return ServerLayout{
+		NodeBin:    nodeBin,
+		AppDir:     appDir,
+		Entrypoint: filepath.Join(appDir, "server", "index.mjs"),
+	}, nil
+}
+
+type ServerManager struct {
+	mu      sync.Mutex
+	baseDir string
+	layout  ServerLayout
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	logFile *os.File
+	port    int
+	running bool
+	lastErr string
+	stopping bool
+	onCrash func(err error)
+}
+
+func NewServerManager(baseDir string, layout ServerLayout, onCrash func(err error)) *ServerManager {
+	return &ServerManager{
+		baseDir: baseDir,
+		layout:  layout,
+		onCrash: onCrash,
+	}
+}
+
+func (m *ServerManager) Status() (running bool, port int, lastErr string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running, m.port, m.lastErr
+}
+
+func openRotatingLog(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() >= maxLogBytes {
+		_ = os.Remove(path + ".1")
+		_ = os.Rename(path, path+".1")
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+}
+
+func (m *ServerManager) Start(cfg Config) (int, error) {
+	m.mu.Lock()
+	if m.running {
+		port := m.port
+		m.mu.Unlock()
+		return port, nil
+	}
+	m.mu.Unlock()
+
+	cfg = NormalizeConfig(cfg)
+	port, err := FindAvailablePort(cfg.Host, cfg.Port)
+	if err != nil {
+		m.setError(err)
+		return 0, err
+	}
+	dataDir := dataDirPath(m.baseDir)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		m.setError(err)
+		return 0, err
+	}
+	logFile, err := openRotatingLog(logFilePath(m.baseDir))
+	if err != nil {
+		m.setError(err)
+		return 0, err
+	}
+	_, _ = fmt.Fprintf(logFile, "\n--- HeiNote desktop %s starting on %s:%d (%s) ---\n", Version, cfg.Host, port, time.Now().Format(time.RFC3339))
+
+	cmd := exec.Command(m.layout.NodeBin, m.layout.Entrypoint)
+	cmd.Dir = m.layout.AppDir
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	hideConsoleWindow(cmd)
+
+	env := append([]string{}, os.Environ()...)
+	env = setEnv(env, "NODE_ENV", "production")
+	env = setEnv(env, "HOST", cfg.Host)
+	env = setEnv(env, "PORT", strconv.Itoa(port))
+	env = setEnv(env, "DATA_DIR", dataDir)
+	env = setEnv(env, "REGISTRATION_OPEN", strconv.FormatBool(cfg.RegistrationOpen))
+	env = setEnv(env, "HEINOTE_EXIT_ON_STDIN_EOF", "1")
+	if cfg.PublicURL != "" {
+		env = setEnv(env, "PUBLIC_URL", cfg.PublicURL)
+	} else if cfg.PreferredIP != "" {
+		env = setEnv(env, "PUBLIC_URL", FormatHTTPOrigin(cfg.PreferredIP, port))
+	} else {
+		env = unsetEnv(env, "PUBLIC_URL")
+	}
+	cmd.Env = env
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		_ = logFile.Close()
+		m.setError(err)
+		return 0, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = logFile.Close()
+		m.setError(err)
+		return 0, fmt.Errorf("启动服务进程失败: %w", err)
+	}
+
+	exitCh := make(chan error, 1)
+	go func() {
+		exitCh <- cmd.Wait()
+	}()
+
+	if err := waitForHealth(port, 15*time.Second, exitCh); err != nil {
+		_ = stdin.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = logFile.Close()
+		m.setError(err)
+		return 0, err
+	}
+
+	m.mu.Lock()
+	m.cmd = cmd
+	m.stdin = stdin
+	m.logFile = logFile
+	m.port = port
+	m.running = true
+	m.stopping = false
+	m.lastErr = ""
+	m.mu.Unlock()
+
+	go func() {
+		waitErr := <-exitCh
+		m.mu.Lock()
+		wasStopping := m.stopping
+		if m.cmd == cmd {
+			m.running = false
+			m.cmd = nil
+			m.stdin = nil
+			if m.logFile != nil {
+				_ = m.logFile.Close()
+				m.logFile = nil
+			}
+			if !wasStopping {
+				if waitErr != nil {
+					m.lastErr = waitErr.Error()
+				} else {
+					m.lastErr = "服务进程意外退出"
+				}
+			}
+		}
+		crashCb := m.onCrash
+		m.mu.Unlock()
+		if !wasStopping && crashCb != nil {
+			if waitErr == nil {
+				waitErr = errors.New("服务进程意外退出")
+			}
+			crashCb(waitErr)
+		}
+	}()
+
+	return port, nil
+}
+
+func (m *ServerManager) Stop() {
+	m.mu.Lock()
+	cmd := m.cmd
+	stdin := m.stdin
+	if cmd == nil {
+		m.mu.Unlock()
+		return
+	}
+	m.stopping = true
+	m.mu.Unlock()
+
+	// Closing stdin triggers a clean server.close() + SQLite checkpoint on both
+	// Windows and macOS without relying on POSIX signals.
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	requestGracefulStop(cmd)
+
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		stillSame := m.cmd == cmd && m.running
+		m.mu.Unlock()
+		if !stillSame {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	RemoveRuntimeState(m.baseDir)
+}
+
+func (m *ServerManager) Restart(cfg Config) (int, error) {
+	m.Stop()
+	return m.Start(cfg)
+}
+
+func (m *ServerManager) setError(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.lastErr = err.Error()
+	}
+}
+
+func waitForHealth(port int, timeout time.Duration, exitCh <-chan error) error {
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/health", port)
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-exitCh:
+			if err != nil {
+				return fmt.Errorf("服务启动后立即退出: %w", err)
+			}
+			return errors.New("服务启动后意外退出")
+		default:
+		}
+		resp, err := client.Get(healthURL)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return fmt.Errorf("等待服务就绪超时 (:%d)", port)
+}
+
+func setEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, entry := range env {
+		if strings.EqualFold(entry[:min(len(entry), len(prefix))], prefix) && runtime.GOOS == "windows" || strings.HasPrefix(entry, prefix) {
+			env[i] = prefix + value
+			return env
+		}
+	}
+	return append(env, prefix+value)
+}
+
+func unsetEnv(env []string, key string) []string {
+	prefix := key + "="
+	out := env[:0]
+	for _, entry := range env {
+		if strings.EqualFold(entry[:min(len(entry), len(prefix))], prefix) && runtime.GOOS == "windows" || strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}

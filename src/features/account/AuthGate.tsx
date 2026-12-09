@@ -15,11 +15,12 @@ import {
 } from "../../platform/pwa";
 import { AgentAuthRequest } from "./AgentAuthRequest";
 import { setFileUploadLimits, type FileUploadLimits } from "../../core/files";
+import { setShareOriginInfo, type ShareOriginInfo } from "../../core/share-origin";
 import { OAuthAuthorize } from "./OAuthAuthorize";
 import { GithubMark, GithubSignupChoice } from "./Github";
 
 export type SessionUser = Person & { siteRole: "admin" | "user" };
-interface SessionResponse { user: SessionUser | null; registrationOpen: boolean; githubEnabled?: boolean; limits?: Partial<FileUploadLimits> }
+interface SessionResponse extends Partial<ShareOriginInfo> { user: SessionUser | null; registrationOpen: boolean; githubEnabled?: boolean; limits?: Partial<FileUploadLimits> }
 interface SessionContextValue {
   user: SessionUser | null;
   offlineSession: boolean;
@@ -37,6 +38,7 @@ let pendingInitialSession: Promise<SessionResponse> | null = (() => {
   const promise = api<SessionResponse>("/api/session");
   promise.then((data) => {
     setFileUploadLimits(data.limits);
+    setShareOriginInfo(data);
     if (data.user) {
       prefetchSpaces(data.user.id);
       void import("../../app/WorkspaceShell");
@@ -108,6 +110,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       const next = await (initial ?? api<SessionResponse>("/api/session"));
       if (id !== requestId.current) return;
       setFileUploadLimits(next.limits);
+      setShareOriginInfo(next);
       if (next.user) writeOfflineSession(next.user);
       else clearOfflineSession();
       if (identity.current && next.user?.id !== identity.current) {
