@@ -199,6 +199,50 @@ test("UC-22: new property types, relation, views and linked view render and are 
   const tableWidth = await table.evaluate((element) => element.scrollWidth);
   await page.setViewportSize({ width: Math.ceil(tableWidth) + 80, height: 1000 });
   await shot(page, join(evidence, "uc22-table-all-types@2x.png"), page.locator(".dbv").first());
+
+  // Verify uniform 14px font-size across every non-pill cell type in both the
+  // table and the row page's frontmatter (.page-props), plus left-aligned
+  // frontmatter numbers.
+  const tableFonts = await firstRow.evaluate((tr) => {
+    const sizes = (selector: string) =>
+      [...tr.querySelectorAll<HTMLElement>(selector)].map((el) => getComputedStyle(el).fontSize);
+    return {
+      meta: sizes(".db__meta"),
+      person: sizes(".db__person input"),
+      line: sizes(".db__cell--line"),
+      dateArrow: sizes(".db__date-arrow"),
+    };
+  });
+  for (const list of Object.values(tableFonts)) {
+    expect(list.length).toBeGreaterThan(0);
+    for (const size of list) expect(size).toBe("14px");
+  }
+
+  await firstRow.hover();
+  await firstRow.locator(".db__open").click();
+  const frontmatter = page.locator(".side-peek .page-props");
+  await expect(frontmatter).toBeVisible();
+  const frontmatterMetrics = await frontmatter.evaluate((props) => {
+    const sizes = (selector: string) =>
+      [...props.querySelectorAll<HTMLElement>(selector)].map((el) => getComputedStyle(el).fontSize);
+    const numInput = props.querySelector<HTMLElement>(".db__cell--number")!;
+    return {
+      names: sizes(".page-props__name"),
+      meta: sizes(".db__meta"),
+      person: sizes(".db__person input"),
+      line: sizes(".db__cell--line"),
+      dateArrow: sizes(".db__date-arrow"),
+      numberAlign: getComputedStyle(numInput).textAlign,
+    };
+  });
+  for (const list of [frontmatterMetrics.names, frontmatterMetrics.meta, frontmatterMetrics.person, frontmatterMetrics.line, frontmatterMetrics.dateArrow]) {
+    expect(list.length).toBeGreaterThan(0);
+    for (const size of list) expect(size).toBe("14px");
+  }
+  expect(frontmatterMetrics.numberAlign).toBe("left");
+  await shot(page, join(evidence, "uc22-frontmatter-props@2x.png"), page.locator(".side-peek"));
+  await page.keyboard.press("Escape");
+
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   /* ── The property-type chooser (one screen) ────────────────────────── */

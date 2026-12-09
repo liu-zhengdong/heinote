@@ -173,14 +173,14 @@ const EXPORT_CSS = `
   .db__cell--line { height: var(--db-row); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--db-row); }
   .db__cell--number { font-variant-numeric: tabular-nums; text-align: right; }
   .db__link, .db__cell--link { color: inherit; opacity: .7; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-decoration-thickness: max(1px, .05em); text-underline-offset: .2em; }
-  .db__line { display: block; min-width: 0; }
+  .db__line { display: block; min-width: 0; font-size: 14px; }
   .db__check { display: flex; height: var(--db-row); align-items: center; padding-left: 8px; }
-  .db__meta { display: flex; height: var(--db-row); align-items: center; gap: 6px; padding: 0 8px; color: var(--ink-2); overflow: hidden; white-space: nowrap; }
+  .db__meta { display: flex; height: var(--db-row); align-items: center; gap: 6px; padding: 0 8px; color: var(--ink-2); font-size: 14px; overflow: hidden; white-space: nowrap; }
   .db__meta-value:empty::after { content: "—"; }
   .db__multi { display: block; min-width: 0; }
   .db__multi-pills { display: inline-flex; min-width: 0; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; }
   .db__multi-pill { display: inline-flex; align-items: center; gap: 2px; }
-  .db__person { display: flex; height: var(--db-row); align-items: center; gap: 6px; padding-left: 8px; }
+  .db__person { display: flex; height: var(--db-row); align-items: center; gap: 6px; padding-left: 8px; font-size: 14px; }
   .db__images { display: flex; width: 100%; height: var(--db-row); align-items: center; padding: 0 8px; text-align: left; }
   .db__images .img-thumb { height: calc(var(--db-row) - 11px); }
   .img-thumbs { display: inline-flex; min-width: 0; align-items: center; gap: 4px; overflow: hidden; }

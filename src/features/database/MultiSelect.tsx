@@ -69,7 +69,7 @@ export function MultiSelect({
     <span className="db__multi-empty">Empty</span>
   );
 
-  if (readOnly) return <span className="db__multi">{pills}</span>;
+  if (readOnly) return <span className="db__multi"><span className="db__multi-cell">{pills}</span></span>;
 
   /* The list: what's offered, minus what the filter hides, with the picked
    *  ones marked. Enter takes the row under the highlight; Tab, as Notion's,
