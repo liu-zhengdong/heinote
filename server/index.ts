@@ -2,7 +2,7 @@ import express, { type Request, type Response, type NextFunction } from "express
 import compression from "compression";
 import { scrypt, timingSafeEqual, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -65,7 +65,7 @@ import { attachMcp } from "./mcp.ts";
 import { activePage, mutation } from "./mutation.ts";
 import { attachKnowledgeBases, spaceSummary } from "./knowledge-bases.ts";
 import { ActivityTracker, attachAdminRoutes, clientUserAgent } from "./admin.ts";
-import { MAX_AVATAR_BYTES, prepareAvatar } from "./avatars.ts";
+import { MAX_AVATAR_BYTES, prepareAvatarAsset } from "./avatars.ts";
 import { AVATAR_PRESETS, eventDto, parseTokenAvatar, recordTokenEvent, tokenAvatarRef, tokenAvatarScope, tokenAvatarUrl, tokenDto } from "./token-identity.ts";
 import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from "./github-auth.ts";
 import { clearEmbedCookie, createEmbed } from "./embed.ts";
@@ -74,6 +74,7 @@ import { cancelImport, importActive, importCommitting, importJob, initializeImpo
 import { migrateDatabase } from "./migrations/index.ts";
 import { applyUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, type UpdateConfig } from "./update.ts";
 import { attachAdminBackupRoutes, Backups } from "./backups.ts";
+import { resolveShareOrigin, type LanAddress } from "./network.ts";
 
 const derive = promisify(scrypt);
 const passwordHash = async (password: string) => {
@@ -116,9 +117,9 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">> } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[] } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
-  const publicUrl = githubConfig?.publicUrl ?? process.env.PUBLIC_URL;
+  const publicUrl = options.publicUrl !== undefined ? (options.publicUrl ?? undefined) : (githubConfig?.publicUrl ?? process.env.PUBLIC_URL);
   const startedAt = new Date();
   const serverDir = dirname(fileURLToPath(import.meta.url));
   const publicDir = resolve(serverDir, "../public");
@@ -372,11 +373,27 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.set("Cache-Control", "no-store");
     res.json({ name: packageMeta.name, version: appVersion, buildId: resolveBuildId(), startedAt: startedAt.toISOString() });
   });
+  let listenPort = options.port ?? Number(process.env.PORT ?? 3000);
+  const shareOriginForRequest = (req: Request) => {
+    const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",", 1)[0]?.trim().toLowerCase();
+    const requestProtocol = forwardedProto === "https" || forwardedProto === "http"
+      ? forwardedProto
+      : (req.protocol || (secure ? "https" : "http"));
+    const requestHost = String(req.headers["x-forwarded-host"] ?? "").split(",", 1)[0]?.trim() || req.get("host") || "";
+    return resolveShareOrigin({
+      publicUrl,
+      requestHost,
+      requestProtocol,
+      listenPort,
+      lanAddresses: options.lanAddresses,
+    });
+  };
   app.get("/api/session", (req, res) => {
     const limits = fileUploadLimits();
+    const shareNetwork = shareOriginForRequest(req);
     const embedded = embed.resolve(req);
-    if (embedded) return res.json({ user: embedded.user, embed: true, registrationOpen: registrationAllowed(), githubEnabled: false, limits });
-    res.json({ user: sessionUser(req) ?? null, registrationOpen: registrationAllowed(), githubEnabled: github.enabled, limits });
+    if (embedded) return res.json({ user: embedded.user, embed: true, registrationOpen: registrationAllowed(), githubEnabled: false, limits, ...shareNetwork });
+    res.json({ user: sessionUser(req) ?? null, registrationOpen: registrationAllowed(), githubEnabled: github.enabled, limits, ...shareNetwork });
   });
   app.patch("/api/account/profile", (req, res) => {
     const who = actor(req); const { displayName } = parse(z.object({ displayName: z.string().trim().min(1).max(100) }).strict(), req.body);
@@ -667,11 +684,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.put("/api/account/avatar", (req, _res, next) => { actor(req); next(); }, express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
     const who = actor(req);
     if (!Buffer.isBuffer(req.body)) fail(400, "需要照片内容。", "bad_request");
-    const bytes = await prepareAvatar(req.body, req.get("content-type") ?? "");
+    const prepared = await prepareAvatarAsset(req.body, req.get("content-type") ?? "");
     store.transaction(() => {
       const current = actor(req);
       if (current.user.id !== who.user.id) fail(401, "账号已变化，请重新登录。", "unauthorized");
-      store.avatars.put(current.user.id, bytes);
+      store.avatars.put(current.user.id, prepared.bytes, prepared);
     });
     res.json({ user: store.userById(who.user.id) });
   });
@@ -904,10 +921,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.put("/api/tokens/:id/avatar", (req, _res, next) => { actor(req); next(); }, express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
     const who = actor(req); const tokenId = text(req.params.id); ownedToken(who, tokenId);
     if (!Buffer.isBuffer(req.body)) fail(400, "需要照片内容。", "bad_request");
-    const bytes = await prepareAvatar(req.body, req.get("content-type") ?? "");
-    const path = `${hash(bytes)}.webp`;
+    const prepared = await prepareAvatarAsset(req.body, req.get("content-type") ?? "");
+    const path = `${hash(prepared.bytes)}.${prepared.ext}`;
     store.transaction(() => {
-      if (!store.files.write(tokenAvatarScope(tokenId), path, "image/webp", bytes)) fail(409, "头像版本冲突，请重试。");
+      if (!store.files.write(tokenAvatarScope(tokenId), path, prepared.contentType, prepared.bytes)) fail(409, "头像版本冲突，请重试。");
       store.db.prepare("UPDATE tokens SET avatar=? WHERE id=?").run(`upload:${path}`, tokenId);
     });
     res.json(tokenDto(ownedToken(who, tokenId)));
@@ -1321,15 +1338,45 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
   reconcileUpdateOnBoot(updateConfig);
   const address = server.address();
-  const url = `http://${options.host && options.host !== "0.0.0.0" ? options.host : "127.0.0.1"}:${typeof address === "object" && address ? address.port : 3000}`;
-  webhooks.setDefaultSiteUrl(url);
+  listenPort = typeof address === "object" && address ? address.port : listenPort;
+  const boundHost = options.host ?? process.env.HOST ?? "0.0.0.0";
+  const url = `http://${boundHost && boundHost !== "0.0.0.0" ? boundHost : "127.0.0.1"}:${listenPort}`;
+  const defaultShare = resolveShareOrigin({ publicUrl, listenPort, lanAddresses: options.lanAddresses });
+  webhooks.setDefaultSiteUrl(defaultShare.shareOrigin ?? url);
   webhooks.start();
-  return { url, webhooks, async close() { webhooks.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
+  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  const resolved = resolve(process.argv[1]);
+  if (import.meta.url === pathToFileURL(resolved).href) return true;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(resolved)).href;
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectRun) {
   const server = await startServer({ dev: process.argv.includes("--dev") });
   console.log(`HeiNote: ${server.url}`);
-  const stop = () => void server.close().then(() => process.exit(0));
-  process.once("SIGTERM", stop); process.once("SIGINT", stop);
+  if (server.shareOrigin && server.shareOrigin !== server.url) {
+    console.log(`HeiNote LAN: ${server.shareOrigin}`);
+  }
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void server.close().then(() => process.exit(0), () => process.exit(1));
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  // Desktop launcher keeps stdin open and closes it to request a clean
+  // cross-platform shutdown (including on Windows where SIGTERM is unsupported).
+  if (process.env.HEINOTE_EXIT_ON_STDIN_EOF === "1") {
+    process.stdin.resume();
+    process.stdin.once("end", stop);
+    process.stdin.once("close", stop);
+  }
 }

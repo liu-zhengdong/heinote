@@ -3,6 +3,7 @@ import { Copy, ExternalLink, Link, Plus } from "lucide-react";
 import { useState } from "react";
 import { useUi } from "../../app/ui-context";
 import { copyText } from "../../core/clipboard";
+import { buildShareUrl, isLoopbackOnlyShareOrigin } from "../../core/share-origin";
 import { api, errorMessage } from "../account/api";
 import { ListStatus } from "../account/ListStatus";
 import { formatDate, useAccountList } from "../account/useAccountList";
@@ -94,8 +95,11 @@ export function PublicLinks({ pageId }: { pageId: string }) {
     finally { setPending(""); }
   };
   const copy = async (url: string) => {
-    const absolute = new URL(url, window.location.origin).href;
-    try { await copyText(absolute); toast("链接已复制", "success"); }
+    const absolute = buildShareUrl(url);
+    try {
+      await copyText(absolute);
+      toast(isLoopbackOnlyShareOrigin() ? "链接已复制（当前仅本机可访问，联网后将自动使用局域网地址）" : "链接已复制", "success");
+    }
     catch { toast("复制失败，请选中地址手动复制", "error"); }
   };
   return <section className="public-links" aria-label="公开只读链接" aria-busy={loading || Boolean(pending)}>
@@ -111,7 +115,7 @@ export function PublicLinks({ pageId }: { pageId: string }) {
     <ListStatus loading={loading} error={error} retry={retry} empty={!items.length} emptyText="暂无公开链接" />
     <ul className="public-links__list" aria-label="此页的公开链接">
       {items.map((item) => {
-        const absolute = new URL(item.url, window.location.origin).href;
+        const absolute = buildShareUrl(item.url);
         return <li className="public-links__item" key={item.id}>
           <div className="public-links__address">
             <input className="public-links__input" aria-label="公开链接地址" title={absolute} value={absolute} readOnly onFocus={(event) => event.target.select()} />

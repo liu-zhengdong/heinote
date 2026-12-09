@@ -1,0 +1,286 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestConfigRoundTripAndNormalize(t *testing.T) {
+	dir := t.TempDir()
+
+	// Missing config falls back to defaults.
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadConfig empty dir: %v", err)
+	}
+	if cfg.Host != DefaultHost || cfg.Port != DefaultPort || cfg.RegistrationOpen || !cfg.OpenOnStartup {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+
+	// Out-of-range values normalize cleanly.
+	cfg.Host = "  "
+	cfg.Port = 99999
+	cfg.PublicURL = "https://notes.corp.internal/ "
+	cfg.PreferredIP = " 10.1.2.3 "
+	if err := SaveConfig(dir, cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	loaded, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadConfig saved: %v", err)
+	}
+	if loaded.Host != DefaultHost {
+		t.Fatalf("expected default host, got %q", loaded.Host)
+	}
+	if loaded.Port != DefaultPort {
+		t.Fatalf("expected default port, got %d", loaded.Port)
+	}
+	if loaded.PublicURL != "https://notes.corp.internal" {
+		t.Fatalf("expected trimmed publicUrl, got %q", loaded.PublicURL)
+	}
+	if loaded.PreferredIP != "10.1.2.3" {
+		t.Fatalf("expected trimmed preferredIp, got %q", loaded.PreferredIP)
+	}
+}
+
+func TestFindAvailablePortStepsPastOccupied(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	occupiedPort := ln.Addr().(*net.TCPAddr).Port
+
+	got, err := FindAvailablePort("127.0.0.1", occupiedPort)
+	if err != nil {
+		t.Fatalf("FindAvailablePort: %v", err)
+	}
+	if got == occupiedPort || got <= 0 {
+		t.Fatalf("expected port != %d, got %d", occupiedPort, got)
+	}
+}
+
+func TestRankLANAddressesAndResolveActiveURLs(t *testing.T) {
+	ranked := RankLANAddresses([]LANAddress{
+		{Address: "172.17.0.1", Interface: "docker0", Virtual: true},
+		{Address: "100.64.0.8", Interface: "utun4", Virtual: true},
+		{Address: "192.168.50.12", Interface: "en1", Virtual: false},
+		{Address: "10.10.20.30", Interface: "en0", Virtual: false, Outbound: true},
+	})
+	if ranked[0].Address != "10.10.20.30" || !ranked[0].Preferred {
+		t.Fatalf("expected outbound physical NIC first, got %+v", ranked)
+	}
+	if ranked[1].Address != "192.168.50.12" || ranked[1].Preferred {
+		t.Fatalf("expected second physical NIC next, got %+v", ranked[1])
+	}
+
+	// Default auto mode uses preferred LAN IP for both ShareURL and OpenURL.
+	auto := ResolveActiveURLs(DefaultConfig(), 3000, ranked)
+	if auto.ShareURL != "http://10.10.20.30:3000" || auto.OpenURL != "http://10.10.20.30:3000" {
+		t.Fatalf("unexpected auto urls: %+v", auto)
+	}
+
+	// Pinned NIC overrides auto detection.
+	pinnedCfg := DefaultConfig()
+	pinnedCfg.PreferredIP = "192.168.50.12"
+	pinned := ResolveActiveURLs(pinnedCfg, 3456, ranked)
+	if pinned.ShareURL != "http://192.168.50.12:3456" || pinned.OpenURL != "http://192.168.50.12:3456" {
+		t.Fatalf("unexpected pinned urls: %+v", pinned)
+	}
+
+	// Explicit PublicURL wins over PreferredIP.
+	pubCfg := pinnedCfg
+	pubCfg.PublicURL = "https://notes.team.internal/"
+	pub := ResolveActiveURLs(pubCfg, 3000, ranked)
+	if pub.ShareURL != "https://notes.team.internal" || pub.OpenURL != "https://notes.team.internal" {
+		t.Fatalf("unexpected public urls: %+v", pub)
+	}
+
+	// Offline fallback: ShareURL is empty, OpenURL falls back to loopback.
+	offline := ResolveActiveURLs(DefaultConfig(), 3000, nil)
+	if offline.ShareURL != "" || offline.OpenURL != "http://127.0.0.1:3000" {
+		t.Fatalf("unexpected offline urls: %+v", offline)
+	}
+}
+
+func TestResolveBrowserCommandPrefersAppModeAndFallsBack(t *testing.T) {
+	url := "http://10.1.2.3:3000"
+
+	// Windows with Edge installed -> --app mode
+	winCmd := ResolveBrowserCommand(
+		"windows",
+		url,
+		[]string{`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`, `C:\Program Files\Google\Chrome\Application\chrome.exe`},
+		func(p string) bool { return p == `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` },
+	)
+	if !winCmd.IsAppMode || winCmd.Path != `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` || len(winCmd.Args) != 1 || winCmd.Args[0] != "--app="+url {
+		t.Fatalf("unexpected win app cmd: %+v", winCmd)
+	}
+
+	// Windows with no Chromium browsers -> rundll32 fallback
+	winFallback := ResolveBrowserCommand("windows", url, []string{"nope.exe"}, func(string) bool { return false })
+	if winFallback.IsAppMode || winFallback.Path != "rundll32" {
+		t.Fatalf("unexpected win fallback: %+v", winFallback)
+	}
+
+	// macOS with Chrome installed -> --app mode
+	macCmd := ResolveBrowserCommand(
+		"darwin",
+		url,
+		[]string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"},
+		func(p string) bool { return true },
+	)
+	if !macCmd.IsAppMode || macCmd.Args[0] != "--app="+url {
+		t.Fatalf("unexpected mac app cmd: %+v", macCmd)
+	}
+
+	// macOS with only Safari -> open fallback
+	macFallback := ResolveBrowserCommand("darwin", url, nil, func(string) bool { return false })
+	if macFallback.IsAppMode || macFallback.Path != "open" || macFallback.Args[0] != url {
+		t.Fatalf("unexpected mac fallback: %+v", macFallback)
+	}
+}
+
+func TestSingleInstanceActivatesFirstInstance(t *testing.T) {
+	dir := t.TempDir()
+	var activated atomic.Int32
+	done := make(chan struct{}, 1)
+
+	first, already, err := AcquireSingleInstance(dir, func() {
+		activated.Add(1)
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil || already || first == nil {
+		t.Fatalf("first acquire failed: already=%v err=%v", already, err)
+	}
+	defer first.Close()
+
+	second, already2, err := AcquireSingleInstance(dir, nil)
+	if err != nil || !already2 || second != nil {
+		t.Fatalf("second acquire should detect running instance: already=%v err=%v", already2, err)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for activation callback")
+	}
+	if activated.Load() != 1 {
+		t.Fatalf("expected 1 activation, got %d", activated.Load())
+	}
+}
+
+func TestServerManagerStartAndGracefulStdinShutdown(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node binary not on PATH")
+	}
+
+	baseDir := t.TempDir()
+	appDir := filepath.Join(t.TempDir(), "app")
+	if err := os.MkdirAll(filepath.Join(appDir, "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tiny Node script mimicking HeiNote's /api/health and HEINOTE_EXIT_ON_STDIN_EOF shutdown.
+	stub := `
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+
+const port = Number(process.env.PORT);
+const host = process.env.HOST || "127.0.0.1";
+const marker = path.join(process.env.DATA_DIR, "env-check.json");
+fs.writeFileSync(marker, JSON.stringify({
+  host,
+  port,
+  publicUrl: process.env.PUBLIC_URL || "",
+  registrationOpen: process.env.REGISTRATION_OPEN || "",
+}));
+
+const server = http.createServer((req, res) => {
+  if (req.url === "/api/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok" }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+server.listen(port, host);
+
+const shutdown = () => {
+  fs.writeFileSync(path.join(process.env.DATA_DIR, "clean-exit"), "ok");
+  server.close(() => process.exit(0));
+};
+if (process.env.HEINOTE_EXIT_ON_STDIN_EOF === "1") {
+  process.stdin.resume();
+  process.stdin.once("end", shutdown);
+  process.stdin.once("close", shutdown);
+}
+process.once("SIGTERM", shutdown);
+`
+	entry := filepath.Join(appDir, "server", "index.mjs")
+	if err := os.WriteFile(entry, []byte(stub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewServerManager(baseDir, ServerLayout{
+		NodeBin:    nodeBin,
+		AppDir:     appDir,
+		Entrypoint: entry,
+	}, nil)
+
+	cfg := DefaultConfig()
+	cfg.Host = "127.0.0.1"
+	cfg.Port = 39123
+	cfg.PreferredIP = "10.8.8.8"
+
+	port, err := mgr.Start(cfg)
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	if port <= 0 {
+		t.Fatalf("expected valid port, got %d", port)
+	}
+	running, activePort, lastErr := mgr.Status()
+	if !running || activePort != port || lastErr != "" {
+		t.Fatalf("unexpected status: running=%v port=%d err=%q", running, activePort, lastErr)
+	}
+
+	rawEnv, err := os.ReadFile(filepath.Join(dataDirPath(baseDir), "env-check.json"))
+	if err != nil {
+		t.Fatalf("read env marker: %v", err)
+	}
+	expectedPublic := fmt.Sprintf("http://10.8.8.8:%d", port)
+	if string(rawEnv) == "" || !containsSubstring(string(rawEnv), expectedPublic) {
+		t.Fatalf("expected PUBLIC_URL %q in %s", expectedPublic, string(rawEnv))
+	}
+
+	mgr.Stop()
+	if _, err := os.Stat(filepath.Join(dataDirPath(baseDir), "clean-exit")); err != nil {
+		t.Fatalf("expected graceful shutdown marker file: %v", err)
+	}
+}
+
+func containsSubstring(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
