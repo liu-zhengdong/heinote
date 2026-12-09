@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.96",
+    "date": "2026-12-09",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复中文输入法在待办输入框快速上屏后文字短暂回退、光标跳回前面的问题（感谢 @wbbeyourself 贡献 PR #22）。"
+      }
+    ]
+  },
+  {
     "version": "0.1.95",
     "date": "2026-12-09",
     "items": [
