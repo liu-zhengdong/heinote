@@ -437,3 +437,101 @@ func TestCheckUpdateViaWebRedirectBuildsCanonicalAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshPendingUpdateHydratesMissingInstallerAndHandlesFallback(t *testing.T) {
+	suffix := expectedInstallerSuffix(runtime.GOOS, runtime.GOARCH)
+	if suffix == "" {
+		t.Skip("no installer suffix for current platform")
+	}
+	installer93 := "HeiNote-Setup-v0.1.93" + suffix
+	var stage atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/liu-zhengdong/heinote/releases/latest" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch stage.Load() {
+		case 0:
+			// Simulate partial release window before desktop job uploads installer.
+			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+				TagName: "v0.1.93",
+				HTMLURL: srv.URL + "/releases/v0.1.93",
+				Assets: []githubReleaseAsset{
+					{Name: "heinote-desktop-app-v0.1.93.tar.gz", BrowserDownloadURL: srv.URL + "/app-93.tar.gz"},
+					{Name: "heinote-desktop-app-v0.1.93.tar.gz.sha256", BrowserDownloadURL: srv.URL + "/app-93.tar.gz.sha256"},
+				},
+			})
+		case 1:
+			// Desktop installer finished uploading for the same release.
+			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+				TagName: "v0.1.93",
+				HTMLURL: srv.URL + "/releases/v0.1.93",
+				Assets: []githubReleaseAsset{
+					{Name: "heinote-desktop-app-v0.1.93.tar.gz", BrowserDownloadURL: srv.URL + "/app-93.tar.gz"},
+					{Name: "heinote-desktop-app-v0.1.93.tar.gz.sha256", BrowserDownloadURL: srv.URL + "/app-93.tar.gz.sha256"},
+					{Name: installer93, BrowserDownloadURL: srv.URL + "/installer-93"},
+					{Name: installer93 + ".sha256", BrowserDownloadURL: srv.URL + "/installer-93.sha256"},
+				},
+			})
+		case 2:
+			// Newer release published later; should replace cached NeedsInstallerOnly.
+			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+				TagName: "v0.1.94",
+				HTMLURL: srv.URL + "/releases/v0.1.94",
+				Assets: []githubReleaseAsset{
+					{Name: "heinote-desktop-app-v0.1.94.tar.gz", BrowserDownloadURL: srv.URL + "/app-94.tar.gz"},
+					{Name: "heinote-desktop-app-v0.1.94.tar.gz.sha256", BrowserDownloadURL: srv.URL + "/app-94.tar.gz.sha256"},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewUpdateHTTPClient(10*time.Second, "")
+
+	// Stage 0: stale cached check missing installer, marked NeedsInstallerOnly after hot-update manifest check.
+	stale, err := CheckForUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.92")
+	if err != nil {
+		t.Fatalf("stage 0 check: %v", err)
+	}
+	if stale.HasInstallerAsset() {
+		t.Fatalf("expected stage 0 check to lack installer asset: %+v", stale)
+	}
+	stale.NeedsInstallerOnly = true
+
+	// Stage 1: installer uploaded; RefreshPendingUpdate hydrates installer URL & checksum and keeps NeedsInstallerOnly.
+	stage.Store(1)
+	hydrated, err := RefreshPendingUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.92", &stale)
+	if err != nil {
+		t.Fatalf("stage 1 refresh: %v", err)
+	}
+	if !hydrated.HasInstallerAsset() || !hydrated.NeedsInstallerOnly || hydrated.InstallerURL != srv.URL+"/installer-93" {
+		t.Fatalf("expected hydrated v0.1.93 installer with NeedsInstallerOnly=true, got %+v", hydrated)
+	}
+
+	// Stage 2: newer release appears; NeedsInstallerOnly must NOT carry over from v0.1.93.
+	stage.Store(2)
+	newer, err := RefreshPendingUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.92", &hydrated)
+	if err != nil {
+		t.Fatalf("stage 2 refresh: %v", err)
+	}
+	if newer.LatestVersion != "0.1.94" || newer.NeedsInstallerOnly {
+		t.Fatalf("expected fresh v0.1.94 with NeedsInstallerOnly=false, got %+v", newer)
+	}
+
+	// Stage 3: transient failure falls back to cached result alongside error, and fails cleanly when uncached.
+	stage.Store(3)
+	fallback, err := RefreshPendingUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.92", &hydrated)
+	if err == nil {
+		t.Fatal("expected error on stage 3 server 500")
+	}
+	if fallback.LatestVersion != hydrated.LatestVersion || fallback.InstallerURL != hydrated.InstallerURL {
+		t.Fatalf("expected fallback to cached v0.1.93, got %+v", fallback)
+	}
+	if _, err := RefreshPendingUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.92", nil); err == nil {
+		t.Fatal("expected error when uncached refresh fails")
+	}
+}

@@ -347,40 +347,34 @@ func (a *DesktopApp) handleUpdateClick() {
 		a.refreshMenu()
 	}()
 
-	// If a known update requires a full installer, download & launch it directly in-app.
-	if pending != nil && pending.HasUpdate && pending.NeedsInstallerOnly {
-		a.runLauncherInstallerUpdate(cfg, *pending)
-		return
-	}
-
+	a.mUpdate.SetTitle("正在检查更新…")
+	a.mUpdate.Disable()
 	client := NewUpdateHTTPClient(30*time.Second, cfg.ProxyURL)
-	var check UpdateCheckResult
-	if pending != nil && pending.HasUpdate {
-		check = *pending
-	} else {
-		a.mUpdate.SetTitle("正在检查更新…")
-		a.mUpdate.Disable()
-		res, err := CheckForUpdate(client, cfg.UpdateAPIBase, DefaultUpdateRepo, curVer)
-		if err != nil {
+	check, err := RefreshPendingUpdate(client, cfg.UpdateAPIBase, DefaultUpdateRepo, curVer, pending)
+	if err != nil {
+		if pending == nil || !pending.HasUpdate {
 			a.appendUpdateLog("check failed: %v", err)
 			a.setTemporaryUpdateNote("检查更新失败（请查看运行日志）", 4*time.Second)
 			return
 		}
-		if !res.HasUpdate {
-			a.mu.Lock()
+		a.appendUpdateLog("refresh check before update failed (using cached v%s): %v", check.LatestVersion, err)
+	} else {
+		a.mu.Lock()
+		if check.HasUpdate {
+			cp := check
+			a.pendingUpdate = &cp
+		} else {
 			a.pendingUpdate = nil
-			a.mu.Unlock()
-			a.setTemporaryUpdateNote(fmt.Sprintf("已是最新版本 (v%s)", curVer), 3*time.Second)
-			return
 		}
-		if res.NeedsInstallerOnly {
-			a.mu.Lock()
-			a.pendingUpdate = &res
-			a.mu.Unlock()
-			a.runLauncherInstallerUpdate(cfg, res)
-			return
-		}
-		check = res
+		a.mu.Unlock()
+	}
+	if !check.HasUpdate {
+		a.setTemporaryUpdateNote(fmt.Sprintf("已是最新版本 (v%s)", curVer), 3*time.Second)
+		return
+	}
+	if check.NeedsInstallerOnly {
+		a.runLauncherInstallerUpdate(cfg, check)
+		return
 	}
 
 	// Download & verify hot-update app archive (~8 MB) using system proxy.
@@ -443,7 +437,20 @@ func (a *DesktopApp) runLauncherInstallerUpdate(cfg Config, check UpdateCheckRes
 		a.setTemporaryUpdateNote(note, 5*time.Second)
 	}
 
-	if check.InstallerURL == "" || (check.InstallerSHA256 == "" && check.InstallerSHA256URL == "") {
+	if !check.HasInstallerAsset() {
+		a.mUpdate.SetTitle("正在获取新版客户端信息…")
+		a.mUpdate.Disable()
+		refreshClient := NewUpdateHTTPClient(30*time.Second, cfg.ProxyURL)
+		if refreshed, err := RefreshPendingUpdate(refreshClient, cfg.UpdateAPIBase, DefaultUpdateRepo, a.currentAppVersion(), &check); err == nil && refreshed.HasUpdate && refreshed.HasInstallerAsset() {
+			check = refreshed
+			a.mu.Lock()
+			cp := check
+			a.pendingUpdate = &cp
+			a.mu.Unlock()
+		}
+	}
+
+	if !check.HasInstallerAsset() {
 		a.appendUpdateLog("v%s installer asset or checksum unavailable; falling back to browser download", check.LatestVersion)
 		openFallback(fmt.Sprintf("v%s 需安装新版客户端，已打开下载页", check.LatestVersion))
 		return

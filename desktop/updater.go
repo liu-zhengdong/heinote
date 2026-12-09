@@ -70,6 +70,34 @@ type UpdateCheckResult struct {
 	NeedsInstallerOnly bool
 }
 
+// HasInstallerAsset reports whether the check result contains both a platform
+// installer download URL and a SHA-256 verification source.
+func (r UpdateCheckResult) HasInstallerAsset() bool {
+	return strings.TrimSpace(r.InstallerURL) != "" &&
+		(strings.TrimSpace(r.InstallerSHA256) != "" || strings.TrimSpace(r.InstallerSHA256URL) != "")
+}
+
+// RefreshPendingUpdate fetches the latest release metadata before acting on a
+// user-initiated update click so stale background-check results (for example,
+// cached before platform installers finished uploading) never block in-app
+// upgrades. When the same version was already marked NeedsInstallerOnly, that
+// requirement is preserved on the refreshed result. On transient network error,
+// any previously cached update is returned alongside the error for fallback.
+func RefreshPendingUpdate(client *http.Client, apiBase, repoSlug, currentAppVersion string, cached *UpdateCheckResult) (UpdateCheckResult, error) {
+	fresh, err := CheckForUpdate(client, apiBase, repoSlug, currentAppVersion)
+	if err != nil {
+		if cached != nil && cached.HasUpdate {
+			return *cached, err
+		}
+		return UpdateCheckResult{}, err
+	}
+	if fresh.HasUpdate && cached != nil && cached.HasUpdate && cached.NeedsInstallerOnly &&
+		CompareSemver(fresh.LatestVersion, cached.LatestVersion) == 0 {
+		fresh.NeedsInstallerOnly = true
+	}
+	return fresh, nil
+}
+
 type githubReleaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
