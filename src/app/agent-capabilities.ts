@@ -288,7 +288,8 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "DELETE /api/v1/todos/:id": { cli: "todo-delete", docPath: "/todos/:id" },
   "POST /api/v1/todos/:id/restore": { cli: "todo-restore", docPath: "/todos/:id/restore" },
 
-  // ── Page Chat Room (ITEM-80) ──
+  // ── Page Chat Room (ITEM-80 & ITEM-86) ──
+  "GET /api/v1/agents": { cli: "agents", mcp: "list_agents", docPath: "/agents" },
   "GET /api/v1/chat/unread": { cli: "chat-unread", mcp: "list_page_chat", docPath: "/chat/unread" },
   "GET /api/v1/pages/:id/chat/quotes": { cli: "chat-quotes", mcp: "list_page_chat", docPath: "/pages/:id/chat/quotes" },
   "GET /api/v1/pages/:id/messages": { cli: "chat-list", mcp: "list_page_chat", docPath: "/pages/:id/messages" },

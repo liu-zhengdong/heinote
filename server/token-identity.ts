@@ -55,6 +55,50 @@ export function presetForName(name: string): string | undefined {
   return NAME_PRESETS.find(([re]) => re.test(name))?.[1];
 }
 
+/** 解析令牌空间白名单：null/undefined 表示不限空间（全空间兼容）；非空数组仅放行列表内空间（"personal" 或空间 ID）。 */
+export function parseAllowedScopes(raw: unknown): string[] | null {
+  if (raw == null) return null;
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed)) return null;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== "string") continue;
+    const val = item.trim();
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    deduped.push(val);
+  }
+  return deduped;
+}
+
+export function normalizeAllowedScopesInput(raw: unknown): string[] | null {
+  if (raw == null) return null;
+  if (!Array.isArray(raw)) fail(400, "空间白名单格式无效。", "bad_request");
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") fail(400, "空间白名单包含无效条目。", "bad_request");
+    const val = item.trim();
+    if (!val || val.length > 128) fail(400, "空间白名单包含无效空间 ID。", "bad_request");
+    if (!seen.has(val)) {
+      seen.add(val);
+      deduped.push(val);
+    }
+  }
+  if (deduped.length > 100) fail(400, "空间白名单条目过多。", "bad_request");
+  return deduped;
+}
+
 /** 令牌行的对外形状。avatar 只给 `preset`/`upload` 引用，不给密钥。 */
 export function tokenDto(row: Row) {
   return {
@@ -67,6 +111,7 @@ export function tokenDto(row: Row) {
     lastUsedAt: row.last_used_at == null ? null : String(row.last_used_at),
     embed: Number(row.embed) === 1,
     adminRead: Number(row.admin_read ?? 0) === 1,
+    allowedScopes: parseAllowedScopes(row.allowed_scopes),
     webhook: webhookConfigFromRow(row),
   };
 }

@@ -23,11 +23,16 @@ var (
 	globalQuiet      bool
 	globalURL        string
 	globalToken      string
+	globalInstance   string
+	globalAgent      string
 	globalTimeoutSec = 60
 	currentCmdUsage  string
 )
 
 func envFilePath() string {
+	if override := strings.TrimSpace(os.Getenv("HEINOTE_CONFIG_DIR")); override != "" {
+		return filepath.Join(filepath.Clean(override), "env")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ".config/heinote/env"
@@ -209,12 +214,16 @@ func makeRequestID(parts ...any) string {
 }
 
 type Client struct {
-	URL        string
-	URLSource  string
-	Token      string
-	AutoUpdate bool
-	HTTP       *http.Client
-	updateDone bool
+	URL          string
+	URLSource    string
+	InstanceName string
+	AgentName    string
+	AgentSource  string
+	Token        string
+	TokenSource  string
+	AutoUpdate   bool
+	HTTP         *http.Client
+	updateDone   bool
 }
 
 func newClient(requireToken bool) *Client {
@@ -222,13 +231,20 @@ func newClient(requireToken bool) *Client {
 	if raw := strings.ToLower(strings.TrimSpace(cfg["HEINOTE_COMPACT"])); raw == "1" || raw == "true" || raw == "yes" {
 		globalCompact = true
 	}
-	baseURL, urlSource := resolveBaseURL(cfg, globalURL)
-	token := cfg["HEINOTE_TOKEN"]
-	if globalToken != "" {
-		token = globalToken
+	pc, err := loadProfilesConfig()
+	if err != nil {
+		die(err.Error(), 2)
 	}
-	if requireToken && token == "" {
-		die("缺少 HEINOTE_TOKEN。先用 `heinote auth-request --name \"MyAgent\"` 申请一条，或在账号 → Agent 令牌创建后 export HEINOTE_TOKEN=notes_... 或写入 "+envFilePath(), 2)
+	resolved, err := resolveClientTarget(cfg, pc, globalURL, globalToken, globalInstance, globalAgent, discoverDesktopURL)
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	if requireToken && resolved.Token == "" {
+		hint := "先用 `heinote auth-request --name \"MyAgent\"` 申请一条"
+		if resolved.InstanceName != "" {
+			hint = fmt.Sprintf("实例 %q（Agent %q）尚未配置令牌，请运行 `heinote auth-request --instance %s --agent %s`", resolved.InstanceName, resolved.AgentName, resolved.InstanceName, resolved.AgentName)
+		}
+		die("缺少 HEINOTE_TOKEN。"+hint+"，或在账号 → Agent 令牌创建后写入 "+profilesConfigPath(), 2)
 	}
 	auto := true
 	if raw := strings.ToLower(strings.TrimSpace(cfg["HEINOTE_AUTO_UPDATE"])); raw == "0" || raw == "false" || raw == "off" || raw == "no" {
@@ -239,11 +255,15 @@ func newClient(requireToken bool) *Client {
 		timeout = 60 * time.Second
 	}
 	return &Client{
-		URL:        baseURL,
-		URLSource:  urlSource,
-		Token:      token,
-		AutoUpdate: auto,
-		HTTP:       &http.Client{Timeout: timeout},
+		URL:          resolved.URL,
+		URLSource:    resolved.URLSource,
+		InstanceName: resolved.InstanceName,
+		AgentName:    resolved.AgentName,
+		AgentSource:  resolved.AgentSource,
+		Token:        resolved.Token,
+		TokenSource:  resolved.TokenSource,
+		AutoUpdate:   auto,
+		HTTP:         &http.Client{Timeout: timeout},
 	}
 }
 

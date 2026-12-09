@@ -27,6 +27,7 @@ export const PAGE_CHAT_DDL = `
     pinned_at TEXT,
     pinned_by TEXT,
     edited_at TEXT,
+    agent_hop INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_page_messages_scope_page_created ON page_messages(scope, page_id, created_at, id);

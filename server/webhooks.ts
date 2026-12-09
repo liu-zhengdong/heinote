@@ -8,7 +8,7 @@ import { extractTagsFromBlockTree, memoMatchesTag, normalizeMemoTag } from "../s
 import type { ChatMessageDto, ChatMessageSource } from "../src/core/page-chat.ts";
 import { contentOfRuns } from "../src/core/stored-runs.ts";
 import { fail, id, secret, type Actor, type PageMutationEvent, type Row, type Store } from "./store.ts";
-import { recordTokenEvent } from "./token-identity.ts";
+import { parseAllowedScopes, recordTokenEvent } from "./token-identity.ts";
 
 export const WEBHOOK_EVENTS = [
   "chat.mention",
@@ -34,6 +34,7 @@ const MAX_WEBHOOK_URL_LEN = 2048;
 const MAX_SSE_STREAMS_PER_TOKEN = 8;
 const MAX_SSE_REPLAY_EVENTS = 200;
 const DEFAULT_SSE_HEARTBEAT_MS = 25_000;
+export const DEFAULT_MAX_AGENT_HOP = 4;
 
 export interface WebhookSecurityPolicy {
   allowPrivateNet?: boolean;
@@ -51,6 +52,7 @@ export interface WebhookManagerOptions {
   isImportActive?: () => boolean;
   allowedHosts?: string[];
   sseHeartbeatMs?: number;
+  maxAgentHop?: number;
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
 }
@@ -105,6 +107,7 @@ export interface ChatWebhookEventInput {
   senderTokenId: string | null;
   mentionedAgentTokenIds: string[];
   replyToTokenId: string | null;
+  agentHop?: number;
   siteUrlOverride?: string;
 }
 
@@ -113,6 +116,7 @@ interface TokenWebhookRow extends Row {
   user_id: string;
   name: string;
   display_name: string | null;
+  allowed_scopes: string | null;
   webhook_url: string | null;
   webhook_secret: string | null;
   webhook_events: string | null;
@@ -559,6 +563,7 @@ export class WebhookManager {
   private readonly getAllowPrivateNet?: () => boolean;
   private readonly isImportActive?: () => boolean;
   readonly sseHeartbeatMs: number;
+  readonly maxAgentHop: number;
   private readonly fetchImpl: typeof fetch;
   private readonly lookupImpl?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
   private defaultSiteUrl: string;
@@ -571,6 +576,7 @@ export class WebhookManager {
   private readonly idleWaiters = new Set<() => void>();
   private readonly sseSubscribers = new Map<string, Set<SseSubscriber>>();
   rateLimitDrops = 0;
+  agentHopSuppressed = 0;
 
   constructor(store: Store, options: WebhookManagerOptions = {}) {
     this.store = store;
@@ -586,6 +592,9 @@ export class WebhookManager {
     this.getAllowPrivateNet = options.getAllowPrivateNet;
     this.isImportActive = options.isImportActive;
     this.sseHeartbeatMs = options.sseHeartbeatMs ?? DEFAULT_SSE_HEARTBEAT_MS;
+    const envHop = Number(process.env.HEINOTE_MAX_AGENT_HOP);
+    const configuredHop = options.maxAgentHop ?? (Number.isFinite(envHop) && envHop >= 1 ? Math.floor(envHop) : DEFAULT_MAX_AGENT_HOP);
+    this.maxAgentHop = Math.max(1, configuredHop);
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.lookupImpl = options.lookupImpl;
 
@@ -729,6 +738,9 @@ export class WebhookManager {
       const replayedMentionMsgIds = new Set<string>();
       const wantsMention = subscriber.events.includes("chat.mention");
 
+      const subscriberTokenRow = this.store.one("SELECT allowed_scopes FROM tokens WHERE id=?", subscriber.tokenId);
+      const subscriberAllowedScopes = parseAllowedScopes(subscriberTokenRow?.allowed_scopes);
+
       for (const row of rows) {
         const eventType = String(row.event_type) as WebhookEventType;
         if (!subscriber.events.includes(eventType)) continue;
@@ -736,8 +748,8 @@ export class WebhookManager {
         if (row.actor_token_id && String(row.actor_token_id) === subscriber.tokenId) continue;
         // Shared-space trigger guard.
         if (String(row.actor_user_id) !== subscriber.userId && !subscriber.sharedTrigger) continue;
-        // Live permission re-verification: revoked space membership must not replay past space events.
-        if (!this.hasScopeReadPermission(subscriber.userId, String(row.scope))) continue;
+        // Live permission re-verification: revoked space membership or scope whitelist must not replay past space events.
+        if (!this.hasScopeReadPermission(subscriber.userId, String(row.scope), subscriberAllowedScopes)) continue;
 
         const resourceId = String(row.resource_id);
         if (eventType === "chat.mention") {
@@ -844,8 +856,12 @@ export class WebhookManager {
     }
   }
 
-  private hasScopeReadPermission(userId: string, canonicalScope: string): boolean {
+  private hasScopeReadPermission(userId: string, canonicalScope: string, allowedScopes?: string[] | null): boolean {
     if (!canonicalScope) return true;
+    if (allowedScopes != null) {
+      const external = canonicalScope === `user:${userId}` ? "personal" : canonicalScope;
+      if (!allowedScopes.includes(external)) return false;
+    }
     if (canonicalScope === `user:${userId}`) return true;
     if (canonicalScope.startsWith("user:")) return false;
     return Boolean(this.store.one("SELECT 1 FROM members WHERE space_id=? AND user_id=?", canonicalScope, userId));
@@ -890,6 +906,8 @@ export class WebhookManager {
     const { input, trigger, externalScope, spaceName, pageUrl } = params;
     return {
       trigger,
+      senderIsAgent: Boolean(input.senderTokenId),
+      agentHop: input.agentHop ?? 0,
       scope: externalScope,
       spaceName,
       page: {
@@ -987,7 +1005,7 @@ export class WebhookManager {
       if (actorTokenId && actorTokenId === tokenId) continue;
 
       const tokenRow = this.store.one(
-        "SELECT id, user_id, name, display_name FROM tokens WHERE id=?",
+        "SELECT id, user_id, name, display_name, allowed_scopes FROM tokens WHERE id=?",
         tokenId,
       );
       if (!tokenRow) {
@@ -995,7 +1013,7 @@ export class WebhookManager {
         continue;
       }
       const ownerUserId = String(tokenRow.user_id);
-      if (!this.hasScopeReadPermission(ownerUserId, canonicalScope)) continue;
+      if (!this.hasScopeReadPermission(ownerUserId, canonicalScope, parseAllowedScopes(tokenRow.allowed_scopes))) continue;
 
       const triggeredByOther = actorUserId !== ownerUserId;
       const agentName = String(tokenRow.display_name || tokenRow.name);
@@ -1030,7 +1048,7 @@ export class WebhookManager {
     if (canonicalScope.startsWith("user:")) {
       const ownerId = canonicalScope.slice("user:".length);
       return this.store.all(
-        `SELECT id, user_id, name, display_name, webhook_url, webhook_secret, webhook_events,
+        `SELECT id, user_id, name, display_name, allowed_scopes, webhook_url, webhook_secret, webhook_events,
                 webhook_enabled, webhook_shared_trigger, webhook_fail_count, webhook_paused_reason,
                 webhook_last_status, webhook_last_at
          FROM tokens
@@ -1042,7 +1060,7 @@ export class WebhookManager {
       ) as TokenWebhookRow[];
     }
     return this.store.all(
-      `SELECT t.id, t.user_id, t.name, t.display_name, t.webhook_url, t.webhook_secret, t.webhook_events,
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.allowed_scopes, t.webhook_url, t.webhook_secret, t.webhook_events,
               t.webhook_enabled, t.webhook_shared_trigger, t.webhook_fail_count, t.webhook_paused_reason,
               t.webhook_last_status, t.webhook_last_at
        FROM tokens t
@@ -1074,6 +1092,7 @@ export class WebhookManager {
       const tokenId = String(token.id);
       const ownerUserId = String(token.user_id);
       if (params.actorTokenId && params.actorTokenId === tokenId) continue;
+      if (!this.hasScopeReadPermission(ownerUserId, params.canonicalScope, parseAllowedScopes(token.allowed_scopes))) continue;
       if (params.actorUserId !== ownerUserId && Number(token.webhook_shared_trigger ?? 1) === 0) continue;
 
       const events = parseWebhookEvents(token.webhook_events);
@@ -1126,6 +1145,14 @@ export class WebhookManager {
     if (this.stopped || !this.store.db.isOpen) return [];
     // Public external messages never trigger internal Agent webhooks or streams.
     if (input.source === "public") return [];
+    // ITEM-86: Anti-cross-agent ping-pong circuit breaker. The message is already
+    // stored and shown in the UI, but wakeup dispatch stops once consecutive
+    // agent hops reach `maxAgentHop`.
+    const hop = input.agentHop ?? 0;
+    if (input.senderTokenId && hop >= this.maxAgentHop) {
+      this.agentHopSuppressed += 1;
+      return [];
+    }
 
     const mentionedSet = new Set(input.mentionedAgentTokenIds);
     const externalScope = input.canonicalScope.startsWith("user:") ? "personal" : input.canonicalScope;
@@ -1217,6 +1244,7 @@ export class WebhookManager {
 
       // Anti-self-loop: a token never receives webhooks for its own messages.
       if (input.senderTokenId && input.senderTokenId === tokenId) continue;
+      if (!this.hasScopeReadPermission(ownerUserId, input.canonicalScope, parseAllowedScopes(token.allowed_scopes))) continue;
 
       // Shared-space trigger guard: if triggered by another user, require sharedTrigger=1.
       if (input.senderUserId !== ownerUserId && Number(token.webhook_shared_trigger ?? 1) === 0) {

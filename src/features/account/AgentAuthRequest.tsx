@@ -27,10 +27,17 @@ const WEBHOOK_EVENT_LABELS: ReadonlyArray<{ id: WebhookEventType; title: string;
 ];
 
 interface PendingRequest {
-  id: string; name: string; access: "read" | "write";
+  id: string; name: string; displayName?: string;
+  avatar?: string | null; avatarData?: string | null;
+  requestedScopes?: string[] | null;
+  access: "read" | "write";
   ip: string; createdAt: string; expiresAt: string;
   webhookUrl?: string | null;
   webhookEvents?: WebhookEventType[];
+}
+interface SpaceOption {
+  id: string;
+  name: string;
 }
 type View =
   | { kind: "loading" }
@@ -84,8 +91,17 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
   const [webhookEnabled, setWebhookEnabled] = useState(true);
   const [webhookEvents, setWebhookEvents] = useState<WebhookEventType[]>(["chat.mention"]);
   const [webhookSharedTrigger, setWebhookSharedTrigger] = useState(true);
+  const [spaces, setSpaces] = useState<SpaceOption[]>([]);
+  const [scopeRestricted, setScopeRestricted] = useState(false);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
 
   useStandaloneTheme();
+
+  useEffect(() => {
+    api<SpaceOption[]>("/api/spaces")
+      .then((list) => setSpaces(Array.isArray(list) ? list : []))
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     api<{ request: PendingRequest; status: string }>(`/api/auth/requests/${encodeURIComponent(requestId)}/claim`, { method: "POST" })
@@ -94,6 +110,13 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
           setWebhookEnabled(Boolean(request.webhookUrl));
           setWebhookEvents(request.webhookEvents?.length ? request.webhookEvents : ["chat.mention"]);
           setWebhookSharedTrigger(true);
+          if (request.requestedScopes && request.requestedScopes.length > 0) {
+            setScopeRestricted(true);
+            setSelectedScopes(request.requestedScopes);
+          } else {
+            setScopeRestricted(false);
+            setSelectedScopes(["personal"]);
+          }
           setView({ kind: "pending", request });
         } else {
           setView({ kind: "gone", message: "这个链接已被处理。" });
@@ -101,6 +124,12 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
       })
       .catch((reason) => setView({ kind: "gone", message: errorMessage(reason) }));
   }, [requestId]);
+
+  const toggleScope = (scopeId: string) => {
+    setSelectedScopes((prev) => (
+      prev.includes(scopeId) ? prev.filter((item) => item !== scopeId) : [...prev, scopeId]
+    ));
+  };
 
   const toggleWebhookEvent = (evt: WebhookEventType) => {
     setWebhookEvents((prev) => {
@@ -116,17 +145,27 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
     setBusy(approve ? "approve" : "deny");
     try {
       const hasWebhook = Boolean(view.request.webhookUrl);
-      const body = approve && hasWebhook
-        ? JSON.stringify({
-          webhookEnabled,
-          ...(webhookEnabled ? { webhookEvents, webhookSharedTrigger } : {}),
-        })
+      const approvePayload: Record<string, unknown> = {};
+      if (approve) {
+        if (hasWebhook) {
+          approvePayload.webhookEnabled = webhookEnabled;
+          if (webhookEnabled) {
+            approvePayload.webhookEvents = webhookEvents;
+            approvePayload.webhookSharedTrigger = webhookSharedTrigger;
+          }
+        }
+        if (scopeRestricted) {
+          approvePayload.allowedScopes = selectedScopes;
+        }
+      }
+      const body = approve && Object.keys(approvePayload).length > 0
+        ? JSON.stringify(approvePayload)
         : undefined;
       await api(`/api/auth/requests/${encodeURIComponent(requestId)}/${approve ? "approve" : "deny"}`, {
         method: "POST",
         ...(body ? { body } : {}),
       });
-      setView({ kind: "done", approved: approve, name: view.request.name, webhookEnabled: hasWebhook && webhookEnabled });
+      setView({ kind: "done", approved: approve, name: view.request.displayName || view.request.name, webhookEnabled: hasWebhook && webhookEnabled });
     } catch (reason) {
       setView({ kind: "gone", message: errorMessage(reason) });
     } finally { setBusy(null); }
@@ -144,16 +183,59 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
         {req ? (
           <>
             <div className="agent-auth__who">
-              <AgentMark id={presetFor(req.name)} name={req.name} size={32} />
+              {req.avatarData ? (
+                <img src={req.avatarData} width={32} height={32} alt="" style={{ borderRadius: "50%", objectFit: "cover" }} />
+              ) : (
+                <AgentMark
+                  id={req.avatar?.startsWith("preset:") ? req.avatar.slice("preset:".length) : presetFor(req.displayName || req.name)}
+                  name={req.displayName || req.name}
+                  size={32}
+                />
+              )}
               <div>
-                <div className="agent-auth__name">{req.name}</div>
+                <div className="agent-auth__name">{req.displayName || req.name}</div>
                 <div className="agent-auth__meta">来源 {req.ip} · {expiresIn(req.expiresAt)}</div>
               </div>
             </div>
-            <h3 className="agent-auth__title">授权 {req.name} {access}权限？</h3>
+            <h3 className="agent-auth__title">授权 {req.displayName || req.name} {access}权限？</h3>
             <p className="agent-auth__body">
               它可以<b>{req.access === "read" ? "读取你的页面" : "读取、创建和修改你的页面"}</b>。身份自称未验证。
             </p>
+            <div className="agent-auth__webhook">
+              <label className="agent-auth__wh-toggle">
+                <input
+                  type="checkbox"
+                  checked={scopeRestricted}
+                  disabled={Boolean(busy)}
+                  onChange={(e) => setScopeRestricted(e.target.checked)}
+                />
+                <span>限制可访问空间（空间白名单）</span>
+              </label>
+              {scopeRestricted ? (
+                <div className="agent-auth__wh-opts">
+                  <label className="agent-auth__wh-opt">
+                    <input
+                      type="checkbox"
+                      checked={selectedScopes.includes("personal")}
+                      disabled={Boolean(busy)}
+                      onChange={() => toggleScope("personal")}
+                    />
+                    <span><strong>个人空间</strong><small>允许访问个人笔记、闪念与待办</small></span>
+                  </label>
+                  {spaces.map((sp) => (
+                    <label key={sp.id} className="agent-auth__wh-opt">
+                      <input
+                        type="checkbox"
+                        checked={selectedScopes.includes(sp.id)}
+                        disabled={Boolean(busy)}
+                        onChange={() => toggleScope(sp.id)}
+                      />
+                      <span><strong>{sp.name}</strong><small>{sp.id}</small></span>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             {req.webhookUrl ? (
               <div className="agent-auth__webhook">
                 <label className="agent-auth__wh-toggle">

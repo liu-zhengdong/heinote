@@ -1,8 +1,16 @@
+import { createHash } from "node:crypto";
 import type { Express, Request } from "express";
 import { z } from "zod";
+import { prepareAvatarAsset } from "./avatars.ts";
 import type { Actor, Row, Store } from "./store.ts";
 import { fail, hash, id, secret } from "./store.ts";
-import { presetForName } from "./token-identity.ts";
+import {
+  normalizeAllowedScopesInput,
+  parseAllowedScopes,
+  parseTokenAvatar,
+  presetForName,
+  tokenAvatarScope,
+} from "./token-identity.ts";
 import {
   DEFAULT_WEBHOOK_EVENTS,
   generateWebhookSecret,
@@ -11,24 +19,34 @@ import {
   type WebhookManager,
 } from "./webhooks.ts";
 
-/** UC-41 + ITEM-81: an anonymous agent asks for a token (optionally declaring a
- *  webhook callback URL and desired events). The site's logged-in user reviews
- *  and approves or denies it; the agent polls its request URL and receives the
- *  bearer token (and one-time `webhookSecret`, if approved) exactly once. */
+/** UC-41 + ITEM-81 + ITEM-86: an anonymous agent asks for a token (optionally
+ *  carrying its displayName, avatar/avatarData, requestedScopes, and webhook
+ *  callback config). The site's logged-in user reviews and approves or denies
+ *  it; the agent polls its request URL and receives the bearer token (and
+ *  one-time `webhookSecret`, if approved) exactly once. */
 
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const CREATE_WINDOW_MS = 10 * 60 * 1000;
 const CREATE_PER_IP = 10;
 const MAX_PENDING = 50;
+export const MAX_AUTH_AVATAR_BYTES = 64 * 1024;
+const AVATAR_DATA_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
 
 const requestBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
+  displayName: z.string().trim().min(1).max(100).optional(),
+  avatar: z.string().trim().max(100).optional(),
+  avatarData: z.string().max(140_000).optional(),
+  requestedScopes: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
   access: z.enum(["read", "write"]).default("write"),
   webhookUrl: z.string().trim().min(1).max(2048).optional(),
   webhookEvents: webhookEventsSchema.optional(),
 }).strict();
 
 const approveBodySchema = z.object({
+  displayName: z.string().trim().min(1).max(100).optional(),
+  avatar: z.string().trim().max(100).optional(),
+  allowedScopes: z.array(z.string().trim().min(1).max(128)).max(100).nullable().optional(),
   webhookEnabled: z.boolean().optional(),
   webhookEvents: webhookEventsSchema.optional(),
   webhookSharedTrigger: z.boolean().optional(),
@@ -50,12 +68,68 @@ const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
 
 const now = () => new Date().toISOString();
 
+async function parseAndNormalizeAvatarData(raw: string): Promise<string> {
+  const match = AVATAR_DATA_RE.exec(raw.trim());
+  if (!match) fail(400, "头像数据必须为 PNG、JPEG 或 WebP Base64 Data URL。", "bad_request");
+  const contentType = match[1]!;
+  const decoded = Buffer.from(match[2]!, "base64");
+  if (!decoded.length || decoded.length > MAX_AUTH_AVATAR_BYTES) {
+    fail(413, `头像数据大小必须在 1 字节到 ${MAX_AUTH_AVATAR_BYTES / 1024} KiB 之间。`, "too_large");
+  }
+  const prepared = await prepareAvatarAsset(decoded, contentType);
+  if (prepared.bytes.length > MAX_AUTH_AVATAR_BYTES) {
+    fail(413, `处理后的头像超过 ${MAX_AUTH_AVATAR_BYTES / 1024} KiB 上限。`, "too_large");
+  }
+  return `data:${prepared.contentType};base64,${prepared.bytes.toString("base64")}`;
+}
+
+function decodeStoredAvatarData(raw: string): { bytes: Buffer; contentType: string; ext: "webp" | "png" | "jpg" } | null {
+  const match = AVATAR_DATA_RE.exec(raw.trim());
+  if (!match) return null;
+  const contentType = match[1]!;
+  const bytes = Buffer.from(match[2]!, "base64");
+  if (!bytes.length || bytes.length > MAX_AUTH_AVATAR_BYTES) return null;
+  const ext = contentType === "image/webp" ? "webp" : contentType === "image/png" ? "png" : "jpg";
+  return { bytes, contentType, ext };
+}
+
+function validateRequestAvatarRef(raw: string | undefined): string | null {
+  if (raw === undefined || raw === "") return null;
+  const parsed = parseTokenAvatar(raw);
+  if (parsed.kind === "upload") {
+    fail(400, "跨实例授权请求不能直接引用 upload 路径，请改用 avatarData 或 preset。", "bad_request");
+  }
+  return raw;
+}
+
+function assertUserOwnsAllowedScopes(store: Store, userId: string, scopes: string[] | null): void {
+  if (!scopes) return;
+  for (const scope of scopes) {
+    if (scope === "personal") continue;
+    const member = store.one("SELECT 1 FROM members WHERE space_id=? AND user_id=?", scope, userId);
+    if (!member) fail(400, `空间白名单包含当前账号无权访问的空间：${scope}`, "invalid_scope");
+  }
+}
+
 interface AuthRequestRow extends Row {
-  id: string; name: string; access: string; ip: string;
+  id: string;
+  name: string;
+  display_name: string | null;
+  avatar: string | null;
+  avatar_data: string | null;
+  requested_scopes: string | null;
+  access: string;
+  ip: string;
   status: "pending" | "approved" | "denied";
-  user_id: string | null; token_id: string | null; granted_token: string | null;
-  webhook_url: string | null; webhook_events: string | null; granted_webhook_secret: string | null;
-  created_at: string; expires: number; resolved_at: string | null;
+  user_id: string | null;
+  token_id: string | null;
+  granted_token: string | null;
+  webhook_url: string | null;
+  webhook_events: string | null;
+  granted_webhook_secret: string | null;
+  created_at: string;
+  expires: number;
+  resolved_at: string | null;
 }
 
 type Status = "pending" | "approved" | "denied" | "expired";
@@ -68,6 +142,8 @@ const agentDto = (row: AuthRequestRow, includeSecrets: boolean) => ({
   id: String(row.id),
   status: statusOf(row),
   name: String(row.name),
+  displayName: row.display_name ? String(row.display_name) : String(row.name),
+  ...(row.avatar ? { avatar: String(row.avatar) } : {}),
   access: String(row.access),
   createdAt: String(row.created_at),
   expiresAt: new Date(Number(row.expires)).toISOString(),
@@ -79,10 +155,14 @@ const agentDto = (row: AuthRequestRow, includeSecrets: boolean) => ({
   ...(includeSecrets && row.granted_webhook_secret ? { webhookSecret: String(row.granted_webhook_secret) } : {}),
 });
 
-/** DTO for the approver: who claims to be asking, where from, and optional webhook request. */
+/** DTO for the approver: who claims to be asking, where from, optional profile & webhook request. */
 const pendingDto = (row: AuthRequestRow) => ({
   id: String(row.id),
   name: String(row.name),
+  displayName: row.display_name ? String(row.display_name) : String(row.name),
+  avatar: row.avatar ? String(row.avatar) : null,
+  avatarData: row.avatar_data ? String(row.avatar_data) : null,
+  requestedScopes: parseAllowedScopes(row.requested_scopes),
   access: String(row.access),
   ip: String(row.ip),
   webhookUrl: row.webhook_url ? String(row.webhook_url) : null,
@@ -115,8 +195,13 @@ export function attachAgentAuthRequests(
 
   /** Agent-facing. Anonymous: the requester holds no credentials by design. */
   const createLog = new Map<string, number[]>();
-  app.post("/api/v1/auth/requests", (req, res) => {
+  app.post("/api/v1/auth/requests", async (req, res) => {
     const input = parse(requestBodySchema, req.body);
+    const avatarRef = validateRequestAvatarRef(input.avatar);
+    const normalizedAvatarData = input.avatarData ? await parseAndNormalizeAvatarData(input.avatarData) : null;
+    const requestedScopes = input.requestedScopes !== undefined
+      ? normalizeAllowedScopesInput(input.requestedScopes)
+      : null;
     const normalizedWebhookUrl = input.webhookUrl
       ? (webhooks ? webhooks.validateUrl(input.webhookUrl) : input.webhookUrl)
       : null;
@@ -137,9 +222,23 @@ export function attachAgentAuthRequests(
     const expires = Date.now() + ttlMs;
     store.db.prepare(
       `INSERT INTO agent_auth_requests(
-        id, name, access, ip, status, webhook_url, webhook_events, created_at, expires
-      ) VALUES(?,?,?,?,'pending',?,?,?,?)`,
-    ).run(requestId, input.name, input.access, ip, normalizedWebhookUrl, webhookEventsJson, now(), expires);
+        id, name, display_name, avatar, avatar_data, requested_scopes, access, ip, status,
+        webhook_url, webhook_events, created_at, expires
+      ) VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?,?)`,
+    ).run(
+      requestId,
+      input.name,
+      input.displayName ?? null,
+      avatarRef,
+      normalizedAvatarData,
+      requestedScopes ? JSON.stringify(requestedScopes) : null,
+      input.access,
+      ip,
+      normalizedWebhookUrl,
+      webhookEventsJson,
+      now(),
+      expires,
+    );
     windowFor(createLog, ip, Date.now()).push(Date.now());
     const desktopOwner = getDesktopOwnerId?.();
     if (desktopOwner) broadcastPending(desktopOwner);
@@ -149,6 +248,8 @@ export function attachAgentAuthRequests(
       status: "pending",
       verificationUrl: `${base}/?auth_request=${requestId}`,
       expiresAt: new Date(expires).toISOString(),
+      ...(input.displayName ? { displayName: input.displayName } : {}),
+      ...(avatarRef ? { avatar: avatarRef } : {}),
       ...(normalizedWebhookUrl ? {
         webhookUrl: normalizedWebhookUrl,
         webhookEvents: input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS,
@@ -203,6 +304,13 @@ export function attachAgentAuthRequests(
     const approveOpts = req.body && typeof req.body === "object" && Object.keys(req.body as object).length > 0
       ? parse(approveBodySchema, req.body)
       : {};
+    if (approveOpts.avatar !== undefined) validateRequestAvatarRef(approveOpts.avatar);
+
+    const requestedScopes = parseAllowedScopes(row.requested_scopes);
+    const allowedScopes = approveOpts.allowedScopes !== undefined
+      ? normalizeAllowedScopesInput(approveOpts.allowedScopes)
+      : requestedScopes;
+    assertUserOwnsAllowedScopes(store, who.user.id, allowedScopes);
 
     return store.transaction(() => {
       // A second approve on the same row must hit the conflict above, so the
@@ -211,7 +319,21 @@ export function attachAgentAuthRequests(
       if (!again || again.status !== "pending") fail(409, "请求已被处理。", "conflict");
       const tokenId = id();
       const token = `notes_${secret()}`;
-      const avatar = presetForName(row.name) ? `preset:${presetForName(row.name)}` : "initial";
+      const displayName = approveOpts.displayName ?? (again.display_name ? String(again.display_name) : String(again.name));
+
+      let avatar = approveOpts.avatar
+        ?? (again.avatar ? String(again.avatar) : null)
+        ?? (presetForName(displayName) ? `preset:${presetForName(displayName)}` : (presetForName(again.name) ? `preset:${presetForName(again.name)}` : "initial"));
+
+      if (!approveOpts.avatar && again.avatar_data) {
+        const decoded = decodeStoredAvatarData(String(again.avatar_data));
+        if (decoded) {
+          const filename = `${createHash("sha256").update(decoded.bytes).digest("hex")}.${decoded.ext}`;
+          if (store.files.write(tokenAvatarScope(tokenId), filename, decoded.contentType, decoded.bytes)) {
+            avatar = `upload:${filename}`;
+          }
+        }
+      }
 
       const hasWebhook = Boolean(again.webhook_url) && approveOpts.webhookEnabled !== false;
       const webhookUrl = hasWebhook ? String(again.webhook_url) : null;
@@ -224,19 +346,31 @@ export function attachAgentAuthRequests(
 
       store.db.prepare(
         `INSERT INTO tokens(
-          id, hash, user_id, name, display_name, avatar, access, created_at,
+          id, hash, user_id, name, display_name, avatar, access, created_at, allowed_scopes,
           webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
-        tokenId, hash(token), who.user.id, row.name, row.name, avatar, row.access, now(),
-        webhookUrl, webhookSecret, webhookEvents, webhookEnabled, webhookSharedTrigger,
+        tokenId,
+        hash(token),
+        who.user.id,
+        again.name,
+        displayName,
+        avatar,
+        again.access,
+        now(),
+        allowedScopes ? JSON.stringify(allowedScopes) : null,
+        webhookUrl,
+        webhookSecret,
+        webhookEvents,
+        webhookEnabled,
+        webhookSharedTrigger,
       );
       store.db.prepare(
         `UPDATE agent_auth_requests
          SET status='approved', user_id=?, token_id=?, granted_token=?, granted_webhook_secret=?, resolved_at=?
          WHERE id=?`,
       ).run(who.user.id, tokenId, token, webhookSecret, now(), row.id);
-      return { status: "approved", tokenId };
+      return { status: "approved", tokenId, displayName, avatar, allowedScopes };
     });
   };
 

@@ -891,13 +891,51 @@ func init() {
 	})
 
 	// ── 认证、诊断与更新 ──
+	register("instance", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote instance [list | add <name> --url <URL> [--default] | use <name> | remove <name>]",
+		help:  "管理多实例配置（~/.config/heinote/config.json）",
+		flags: []flagSpec{
+			{name: "url", valueName: "URL", help: "实例地址（add 子操作必填）"},
+			{name: "default", isBool: true, help: "设为默认实例"},
+		},
+		requireToken: false,
+		run:          cmdInstance,
+	})
+	register("agent", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote agent [list | set <key> [--name N] [--display-name D] [--avatar A] [--avatar-file F] [--access read|write] [--default] | use <key> | remove <key>]",
+		help:  "管理本地 Agent 身份档案（跨实例申请令牌时自动捎带）",
+		flags: []flagSpec{
+			{name: "name", valueName: "NAME", help: "Agent 标识名"},
+			{name: "display-name", valueName: "TEXT", help: "Agent 显示名"},
+			{name: "avatar", valueName: "REF", help: "预设头像（preset:claude/gpt/gemini/cursor/deepseek 或 initial）"},
+			{name: "avatar-file", valueName: "FILE", help: "本地小头像图片（PNG/JPEG/WebP，≤ 64 KiB）"},
+			{name: "access", valueName: "ACCESS", choices: []string{"read", "write"}, help: "默认权限级别（read 或 write）"},
+			{name: "default", isBool: true, help: "设为默认 Agent"},
+		},
+		requireToken: false,
+		run:          cmdAgent,
+	})
+	register("agents", commandSpec{
+		group: "页面聊天室",
+		usage: "heinote agents [--space SCOPE]",
+		help:  "发现当前实例或指定空间中可 @ 协作的 Agent（含归属人、头像与共享触发状态）",
+		flags: []flagSpec{
+			{name: "space", valueName: "SCOPE", help: "限定空间：personal 或空间 ID；省略时列出全部可见空间中的 Agent"},
+		},
+		requireToken: true,
+		run:          cmdAgents,
+	})
 	register("config", commandSpec{
 		group: "认证、诊断与更新",
-		usage: "heinote config [--url URL] [--token TOKEN] [--show]",
-		help:  "读写 ~/.config/heinote/env 中的 HEINOTE_URL / HEINOTE_TOKEN",
+		usage: "heinote config [--url URL] [--token TOKEN] [--instance NAME] [--agent KEY] [--show]",
+		help:  "读写配置（支持多实例/多 Agent 二维 config.json 与兼容旧 env）",
 		flags: []flagSpec{
 			{name: "url", valueName: "URL", help: "小黑笔记服务地址"},
 			{name: "token", valueName: "TOKEN", help: "notes_ 开头的 Agent 令牌"},
+			{name: "instance", valueName: "NAME", help: "写入 config.json 的目标实例名"},
+			{name: "agent", valueName: "KEY", help: "写入 config.json 的目标 Agent 键名"},
 			{name: "show", isBool: true, help: "查看当前生效配置"},
 		},
 		requireToken: false,
@@ -905,10 +943,16 @@ func init() {
 	})
 	register("auth-request", commandSpec{
 		group: "认证、诊断与更新",
-		usage: "heinote auth-request --name <NAME> [--access read|write] [--webhook-url URL] [--webhook-events LIST] [--no-open] [--timeout SEC]",
-		help:  "申请一条 Agent 令牌（未持凭据时的自举）",
+		usage: "heinote auth-request [--name NAME] [--display-name D] [--avatar A] [--avatar-file F] [--scopes S1,S2] [--instance I] [--agent KEY] [--access read|write] [--webhook-url URL] [--webhook-events LIST] [--no-open] [--timeout SEC]",
+		help:  "申请一条 Agent 令牌（自动捎带本地 Agent 档案并按实例保存，不覆盖旧凭证）",
 		flags: []flagSpec{
-			{name: "name", valueName: "NAME", required: true, help: "显示在授权页上的 Agent 自称"},
+			{name: "name", valueName: "NAME", help: "显示在授权页上的 Agent 自称（使用已保存 --agent 档案时可省）"},
+			{name: "display-name", valueName: "TEXT", help: "可选：Agent 显示名（缺省取本地档案或 --name）"},
+			{name: "avatar", valueName: "REF", help: "可选：预设头像（preset:<id> 或 initial）"},
+			{name: "avatar-file", valueName: "FILE", help: "可选：本地头像图片（PNG/JPEG/WebP，≤ 64 KiB）"},
+			{name: "scopes", valueName: "LIST", help: "可选：逗号分隔的期望空间白名单（如 personal,space_id）"},
+			{name: "instance", valueName: "NAME", help: "可选：保存到 config.json 的实例别名"},
+			{name: "agent", valueName: "KEY", help: "可选：本地 Agent 档案键名（读取资料并隔离凭证）"},
 			{name: "access", valueName: "ACCESS", choices: []string{"read", "write"}, help: "权限级别（默认 write）"},
 			{name: "webhook-url", valueName: "URL", help: "可选：同时声明的 Webhook 回调地址"},
 			{name: "webhook-events", valueName: "LIST", help: "可选：逗号分隔订阅事件（chat.mention,chat.message）"},
@@ -981,8 +1025,8 @@ func printGroupedUsage() {
 			fmt.Fprintf(os.Stderr, "  %-20s %s\n", spec.name, spec.help)
 		}
 	}
-	fmt.Fprintln(os.Stderr, "\n全局选项:\n  --compact            输出单行紧凑 JSON（省 token，也可用 HEINOTE_COMPACT=1）\n  --quiet, -q          静默 stderr 的 HTTP 状态日志行\n  --url <URL>          临时覆盖 HEINOTE_URL\n  --token <TOKEN>      临时覆盖 HEINOTE_TOKEN\n  --timeout <秒>       自定义 HTTP 超时秒数（默认 60）")
-	fmt.Fprintln(os.Stderr, "\n环境变量:\n  HEINOTE_URL          小黑笔记服务地址（未设置时自动发现本机桌面端，否则默认 http://localhost:3000）\n  HEINOTE_TOKEN        Agent Bearer 令牌\n  HEINOTE_AUTO_UPDATE  默认开启（设为 0/false 可禁用后台自动静默更新）\n  HEINOTE_COMPACT      设为 1/true 默认输出单行紧凑 JSON")
+	fmt.Fprintln(os.Stderr, "\n全局选项:\n  --compact            输出单行紧凑 JSON（省 token，也可用 HEINOTE_COMPACT=1）\n  --quiet, -q          静默 stderr 的 HTTP 状态日志行\n  --instance <NAME>    选择已保存实例别名（也可用 HEINOTE_INSTANCE）\n  --agent <KEY>        选择本机 Agent 身份档案（也可用 HEINOTE_AGENT）\n  --url <URL>          临时覆盖 HEINOTE_URL（自动按域名匹配已保存实例）\n  --token <TOKEN>      临时覆盖 HEINOTE_TOKEN\n  --timeout <秒>       自定义 HTTP 超时秒数（默认 60）")
+	fmt.Fprintln(os.Stderr, "\n环境变量:\n  HEINOTE_INSTANCE     指定实例别名\n  HEINOTE_AGENT        指定本机 Agent 档案键名（多 Agent 共用一台机器时隔离凭证与游标）\n  HEINOTE_URL          小黑笔记服务地址（未设置时按 config.json / 本机桌面端 / 默认值回退）\n  HEINOTE_TOKEN        Agent Bearer 令牌\n  HEINOTE_CONFIG_DIR   覆盖配置目录（默认 ~/.config/heinote）\n  HEINOTE_AUTO_UPDATE  默认开启（设为 0/false 可禁用后台自动静默更新）\n  HEINOTE_COMPACT      设为 1/true 默认输出单行紧凑 JSON")
 }
 
 func cmdHelp(args []string) {
@@ -1080,6 +1124,24 @@ func consumeLeadingGlobalFlags(args []string) []string {
 			i++
 		case a == "--quiet" || a == "-q":
 			globalQuiet = true
+			i++
+		case a == "--instance":
+			if i+1 >= len(args) {
+				die("全局选项 --instance 缺少参数值", 2)
+			}
+			globalInstance = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--instance="):
+			globalInstance = a[len("--instance="):]
+			i++
+		case a == "--agent":
+			if i+1 >= len(args) {
+				die("全局选项 --agent 缺少参数值", 2)
+			}
+			globalAgent = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--agent="):
+			globalAgent = a[len("--agent="):]
 			i++
 		case a == "--url":
 			if i+1 >= len(args) {

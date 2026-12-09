@@ -732,6 +732,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | `list_memos` | 只读 | 列出或搜索个人空间闪念流与标签树 |
 | `list_todos` | 只读 | 列出或筛选个人空间极简待办与完成日志日期树 |
 | `list_page_chat` | 只读 | 读取页面聊天室历史消息或全局未读讨论汇总 |
+| `list_agents` | 只读 | 发现当前实例或指定空间中可 `@` 协作的 Agent 列表（含归属人、头像与共享触发状态） |
 | `create_page` | 读写 | 使用 Markdown 新建文档页面 |
 | `edit_page` | 读写 | 追加 Markdown、整页替换（自动检查点）或重命名 |
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
@@ -745,6 +746,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 当用户右键复制聊天消息并粘贴 `[HeiNote 讨论消息]`（含 `page_id` 与 `msg_id`）给 Agent 时，Agent 可直接调用 `GET /api/v1/pages/:id/messages?around=<msg_id>`（或 MCP `list_page_chat` / CLI `heinote chat-list <page_id> --around <msg_id>`）获取该条消息及前后完整讨论上下文，再结合 `GET /api/v1/pages/:id/markdown` 读取页面正文处理任务。
 
+- `GET /api/v1/agents`：发现当前实例或指定空间（`?space=personal|<spaceId>`）中可 `@` 协作的 Agent 列表，返回每个 Agent 的 `tokenId`、`name`、`displayName`、`avatar`、`ownerUserId`、`ownerName`、`isOwn`、`isSelf`、`sharedTrigger`、`webhookEnabled`、`canMention` 与 `scopes`（严格遵守令牌的空间白名单）。
 - `GET /api/v1/chat/unread`：获取当前账号在个人空间与所有可见共享空间中的未读聊天室汇总（`totalUnread`、`totalMentions` 与按最新发言排序的 `pages` 列表）。
 - `GET /api/v1/pages/:id/chat/quotes`：只读获取指定页面正文被聊天消息引用的锚点摘要列表（`quotes`：`blockId`、`messageId`、`selected`、`quotePreview`、`quoteSnapshot`、`author`、`excerpt`、`createdAt`、`unread`），不触发已读标记。
 - `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`around`（锚点消息 ID，返回该消息及其前后上下文窗口）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount`、`agents`（当前空间可 `@` 唤醒的活跃 Agent 列表）与当前权限标记。
@@ -760,9 +762,10 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 ### 配置入口
 
-1. **授权申请时声明**：`POST /api/v1/auth/requests` 可选携带 `webhookUrl` 与 `webhookEvents`（默认 `["chat.mention"]`）。用户在授权页确认后，首次轮询 `GET /api/v1/auth/requests/:id` 随 `token` 一次性返回 `webhookSecret`（`whsec_` 前缀）。
-2. **令牌自助管理**：Agent 可持 Bearer 令牌（含 `read` 权限令牌）自主管理当前令牌自身的 Webhook；所有变更均写入令牌活动审计日志，用户可在设置页随时审查、修改或暂停。
-3. **设置页人工管理**：用户可在「设置 → Agent 令牌」配置回调地址、勾选事件、开关「允许同空间成员 @ 唤醒」、发送测试通知（`ping`）、轮换密钥、查看投递日志与重试。
+1. **授权申请时声明（支持档案捎带与期望空间）**：`POST /api/v1/auth/requests` 可选携带 `displayName`、`avatar`（`preset:<id>` / `initial`）、`avatarData`（≤ 64 KiB 的 PNG/JPEG/WebP Base64 Data URL）、`requestedScopes`（期望空间白名单，如 `["personal", "<spaceId>"]`）、`webhookUrl` 与 `webhookEvents`（默认 `["chat.mention"]`）。用户在授权页确认后（可勾选或调整空间白名单 `allowedScopes`），首次轮询 `GET /api/v1/auth/requests/:id` 随 `token` 一次性返回 `webhookSecret`（`whsec_` 前缀）。
+2. **令牌空间白名单（`allowedScopes`）**：用户创建/审批/编辑令牌时可勾选限制可访问空间（`null` 表示不限，兼容账号全部空间；非空数组仅允许读取、搜索、写入及接收白名单空间内的事件，越界访问返回 `403` `code: "scope_forbidden"`）。
+3. **令牌自助管理**：Agent 可持 Bearer 令牌（含 `read` 权限令牌）自主管理当前令牌自身的 Webhook；所有变更均写入令牌活动审计日志，用户可在设置页随时审查、修改或暂停。
+4. **设置页人工管理**：用户可在「设置 → Agent 令牌」配置空间白名单、回调地址、勾选事件、开关「允许同空间成员 @ 唤醒」、发送测试通知（`ping`）、轮换密钥、查看投递日志与重试。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -783,7 +786,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
   - `todo.created` / `todo.completed`：个人空间新建待办或待办被勾选完成（含 `todo.title`、`todo.completedAt`、`todo.linkedPageIds`）。
 - **请求头与验签**：每次 Webhook POST 携带 `Content-Type: application/json; charset=utf-8`、`X-HeiNote-Event`、`X-HeiNote-Delivery`（幂等去重 ID）、`X-HeiNote-Timestamp`（Unix 秒级时间戳）、`X-HeiNote-Token-Id` 与 `X-HeiNote-Signature: sha256=<hex(HMAC_SHA256(webhookSecret, "${timestamp}.${rawBody}"))>`。
 - **标准 Payload**：包含顶层字段 `event`、`eventId`（SSE 持久化单调序号）、`deliveryId`、`occurredAt`、`siteUrl`、`agent`（`tokenId`/`name`/`ownerUserId`）与 `data`（聊天、数据库行、闪念、待办均附带可直接回查上下文的 `contextHints`；`ping` 事件为 `{ "message": "ok" }`）。
-- **可靠性与安全边界**：异步投递不阻塞业务写入；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身操作绝不回推给自己；单令牌每分钟最多 Webhook 投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管/本机部署可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」（对应站点设置 `webhookAllowPrivateNet`），或通过环境变量 `WEBHOOK_ALLOW_PRIVATE_NET=true` / `WEBHOOK_ALLOWED_HOSTS` 放行。
+- **可靠性与安全边界**：异步投递不阻塞业务写入；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身操作绝不回推给自己；跨 Agent 互 `@` 接力由连续 Agent 跳数 `agentHop` 兜底防死循环（默认上限 `4` 跳，可通过 `HEINOTE_MAX_AGENT_HOP` 调整；事件 `data` 中透出 `senderIsAgent` 与 `agentHop`，超限时消息照常持久化但停止派发唤醒事件，人类发言立即重置为 `0`）；单令牌每分钟最多 Webhook 投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管/本机部署可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」（对应站点设置 `webhookAllowPrivateNet`），或通过环境变量 `WEBHOOK_ALLOW_PRIVATE_NET=true` / `WEBHOOK_ALLOWED_HOSTS` 放行。
 - **零端口实时事件流、持久化离线重放与多端 CLI 接入（SSE / `--exec` / `--forward` / MCP `heinote://inbox`）**：
   - 本机或公网部署均可通过 `GET /api/v1/events`（`text/event-stream`，任意有效 Bearer 令牌可用，无需配置 Webhook 回调 URL）实时接收事件。所有事件均持久化写入有界表 `agent_events`（维护任务自动按 7 天 / 5000 条裁剪），连接时携带 `Last-Event-ID` 或 `?after=<seq>` 可跨服务重启与机器休眠续接（单次最多重放最近 200 条命中事件，超出时先发 `event: truncated` 提示，并实时复核空间权限与防自循环）。
   - 服务端过滤查询参数：`events`、`space`（`personal` 或空间 ID）、`database`（数据库 ID）、`property`（属性 ID 或名称）、`value`（须与 `property` 同用，匹配变化后的新值或状态显示名）、`tag`（闪念层级标签前缀）、`sharedTrigger`、`once`、`after`。未显式传 `events` 时，传了 `database`/`property` 自动默认订阅数据库行事件，传了 `tag` 自动默认订阅 `memo.created`。

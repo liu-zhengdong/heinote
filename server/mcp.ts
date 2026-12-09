@@ -14,6 +14,7 @@ import { createPersonalTodo, listPersonalTodos, readPersonalTodo, updatePersonal
 import {
   deleteWorkspaceMessage,
   getChatUnreadSummary,
+  listDiscoverableAgents,
   listPageMessages,
   listPageQuotes,
   markPageChatRead,
@@ -842,6 +843,22 @@ const TOOLS: ToolDefinition[] = [
       }
       if (!input.emoji) fail(400, "react 操作必须提供 emoji。", "bad_request");
       return toggleWorkspaceReaction(store, who, input.pageId, input.messageId, { emoji: input.emoji }, context?.notifyChat);
+    },
+  },
+  {
+    name: "list_agents",
+    description: "发现当前实例或指定空间内可 @ 协作的 Agent 列表（含显示名、头像、归属人、是否允许共享触发与可见空间）。",
+    readOnly: true,
+    annotations: readOnlyAnnotations,
+    inputSchema: {
+      type: "object",
+      properties: {
+        space: { type: "string", description: "可选：限定空间（personal 或空间 ID）；省略时列出全部可见空间内的 Agent" },
+      },
+    },
+    execute(store, who, rawArgs) {
+      const input = z.object({ space: z.string().trim().min(1).max(128).optional() }).strict().parse(rawArgs ?? {});
+      return listDiscoverableAgents(store, who, input.space);
     },
   },
 ];

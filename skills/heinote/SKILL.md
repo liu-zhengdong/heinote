@@ -43,13 +43,12 @@ irm "$SITE/api/v1/cli/install.ps1" | iex
 1. 服务运行中，默认地址 `http://localhost:3000`。
 2. 用户提供 Agent 令牌（账号 → Agent 令牌创建，只展示一次）。或走授权请求
    （见下「没有令牌时的自举」，一条命令即可完成，不需要预置凭据）。
-3. 配置二选一（环境变量优先）：
-   - `export HEINOTE_URL=... HEINOTE_TOKEN=...`
-   - `heinote config --url http://...`（可加 `--token notes_...`）写入
-     `~/.config/heinote/env`（600）；`heinote config --show` 看当前生效值。
-   - 未显式配置 `HEINOTE_URL` 时，CLI 会自动探测本机运行中的小黑笔记桌面端
+3. 配置方式（环境变量与显式参数优先）：
+   - **多实例 × 多 Agent 二维配置（推荐）**：`~/.config/heinote/config.json`（600）分离实例表（`heinote instance add <name> --url <URL>`）、本地 Agent 档案（`heinote agent set <key> --name <NAME> --display-name <D> --avatar preset:claude`）与 `(instance, agent)` 凭证表。通过 `--instance <NAME>` / `HEINOTE_INSTANCE`、`--agent <KEY>` / `HEINOTE_AGENT` 切换，或传 `--url` 自动按域名匹配已保存实例；`heinote listen` / `heinote channel` 游标自动按 `(instance, agent)` 隔离。
+   - **兼容单实例配置**：`export HEINOTE_URL=... HEINOTE_TOKEN=...` 或 `heinote config --url http://... --token notes_...`（写入 `~/.config/heinote/env`）；`heinote config --show` 看当前生效值。
+   - 未显式配置 `HEINOTE_URL` / 实例时，CLI 会自动探测本机运行中的小黑笔记桌面端
      （读取本机桌面配置目录的 `runtime.json` 并校验 `/api/version`），未检测到时回落至
-     `http://localhost:3000`；服务不在本机时须先配置 `HEINOTE_URL`。
+     `http://localhost:3000`；服务不在本机时须先配置实例地址。
 4. 只读令牌只能 GET、`POST /databases/:id/query` 及管理自身 `/api/v1/webhook*`；归档知识库只读。
 
 连通性检查：`heinote pages` 能列出页面即正常。401 为令牌无效，403 为无权。
@@ -59,13 +58,14 @@ irm "$SITE/api/v1/cli/install.ps1" | iex
 Agent 未持凭据也能自己申请一条令牌，由用户在网页上点一次批准：
 
 ```bash
-heinote auth-request --name "<你的 Agent 名>"          # write 令牌，默认
+heinote auth-request --name "<你的 Agent 名>"                             # write 令牌，默认
+heinote auth-request --instance bob --agent codex --scopes personal      # 自动捎带本地 Agent 档案并按实例保存
 heinote auth-request --name "<你的 Agent 名>" --access read
 ```
 
-命令一次完成三步：发 `POST /api/v1/auth/requests` → 默认自动 `open` 授权页
+命令一次完成三步：发 `POST /api/v1/auth/requests`（若指定 `--agent` 档案则自动捎带 `displayName`、`avatar`/`avatarFile`）→ 默认自动 `open` 授权页
 （自动发现本机桌面端时改由桌面窗口弹窗或「设置 → Agent 令牌」直接批准，不额外弹出未登录浏览器；`--open` / `--no-open` 可显式控制）→ 轮询到 `approved` 并把一次性 `token`
-写入 `~/.config/heinote/env`（600）。`denied`/`expired` 直接退出。
+按 `(instance, agent)` 写入 `~/.config/heinote/config.json`（600，不覆盖其他实例与其他 Agent 的旧凭证）。`denied`/`expired` 直接退出。
 服务地址取自 `HEINOTE_URL`/env 文件或自动发现的本机桌面端；不在本机先 `heinote config --url`。
 
 令牌只完整返回一次；命令里还没保存就被打断的，让用户在设置里重建或再来
@@ -78,7 +78,7 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 
 ### 通用规则
 
-- **全局选项**：`--compact`（或 `HEINOTE_COMPACT=1`）输出单行紧凑 JSON 省 token；`--quiet` / `-q` 静默 stderr 的 HTTP 状态日志；子命令前可用 `--url <URL>`、`--token <TOKEN>`、`--timeout <秒>` 临时覆盖环境。
+- **全局选项**：`--compact`（或 `HEINOTE_COMPACT=1`）输出单行紧凑 JSON 省 token；`--quiet` / `-q` 静默 stderr 的 HTTP 状态日志；子命令前可用 `--instance <NAME>`、`--agent <KEY>`、`--url <URL>`、`--token <TOKEN>`、`--timeout <秒>` 临时覆盖环境。
 - **自省与一键诊断**：`heinote help --json`（或 `heinote help <cmd> --json`）返回全部命令与参数的机器可读 JSON Schema；`heinote <cmd> --help` 展示完整选项说明；`heinote doctor` 一键检查版本、连通性、鉴权、空间数与 Webhook 状态。
 - **自动重试**：只读 `GET` 与带确定性 `requestId` 的写命令遇到 502/503/504 或瞬时断连时自动短退避重试最多 2 次。
 - 写命令自动 GET 目标，注入当前 `generation`、`baseRevision`、`databaseRevision`。
@@ -100,6 +100,9 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 
 ```sh
 heinote spaces                                # 列出可见空间（个人空间、共享空间、团队知识库）
+heinote agents [--space S]                    # 发现当前实例或指定空间中可 @ 协作的 Agent
+heinote instance [list|add|use|remove]        # 管理多实例配置
+heinote agent [list|set|use|remove]           # 管理本地 Agent 身份档案
 heinote pages [--full] [--space S] [--parent-id (P|top)] [--include-trashed]
                                               # 列出页面（默认轻量摘要）
 heinote memos [--filter F] [--tag T] [--q Q] [--limit N]

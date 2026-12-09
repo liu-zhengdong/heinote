@@ -66,8 +66,9 @@ import { activePage, mutation } from "./mutation.ts";
 import { attachKnowledgeBases, spaceSummary } from "./knowledge-bases.ts";
 import { ActivityTracker, attachAdminRoutes, clientUserAgent } from "./admin.ts";
 import { MAX_AVATAR_BYTES, prepareAvatarAsset } from "./avatars.ts";
-import { AVATAR_PRESETS, eventDto, parseTokenAvatar, recordTokenEvent, tokenAvatarRef, tokenAvatarScope, tokenAvatarUrl, tokenDto } from "./token-identity.ts";
+import { AVATAR_PRESETS, eventDto, normalizeAllowedScopesInput, parseAllowedScopes, parseTokenAvatar, recordTokenEvent, tokenAvatarRef, tokenAvatarScope, tokenAvatarUrl, tokenDto } from "./token-identity.ts";
 import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from "./github-auth.ts";
+import { attachPeerAuth } from "./peer-auth.ts";
 import { attachDesktopAuth, type LoginMethod } from "./desktop-auth.ts";
 import { clearEmbedCookie, createEmbed } from "./embed.ts";
 import { writeExport } from "./export.ts";
@@ -309,6 +310,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       const avatar = String(row.avatar ?? "initial");
       return { user, tokenId, tokenAccess: row.access as "read" | "write",
         tokenAdminRead: Number(row.admin_read ?? 0) === 1,
+        tokenAllowedScopes: parseAllowedScopes(row.allowed_scopes),
         displayName: row.display_name == null ? String(row.name) : String(row.display_name),
         avatar: tokenAvatarUrl(tokenId, avatar) ?? avatar };
     }
@@ -374,6 +376,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   };
   const github = attachGithubAuth(app, {
     store, config: githubConfig, secure, establish, registrationAllowed,
+    session: (req) => ({ user: sessionUser(req), key: cookie(req) ? hash(cookie(req)!) : undefined }),
+  });
+  attachPeerAuth(app, {
+    store,
+    publicUrl,
+    secure,
+    establish,
+    registrationAllowed,
     session: (req) => ({ user: sessionUser(req), key: cookie(req) ? hash(cookie(req)!) : undefined }),
   });
   app.get("/api/health", (_req, res) => { store.one("SELECT 1"); res.json({ status: "ok" }); });
@@ -849,12 +859,22 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       avatarPreset: z.string().max(40).optional(),
       embed: z.boolean().optional(),
       adminRead: z.boolean().optional(),
+      allowedScopes: z.array(z.string().trim().min(1).max(128)).max(100).nullable().optional(),
       webhookUrl: z.string().trim().min(1).max(2048).optional(),
       webhookEvents: webhookEventsSchema.optional(),
       webhookSharedTrigger: z.boolean().optional(),
     }).strict(), req.body);
     if (input.adminRead && who.user.siteRole !== "admin") {
       fail(403, "只有站点管理员可为令牌开启只读运维数据权限。", "forbidden");
+    }
+    const allowedScopes = input.allowedScopes !== undefined ? normalizeAllowedScopesInput(input.allowedScopes) : null;
+    if (allowedScopes) {
+      for (const s of allowedScopes) {
+        if (s === "personal") continue;
+        if (!store.one("SELECT 1 FROM members WHERE space_id=? AND user_id=?", s, who.user.id)) {
+          fail(400, `空间白名单包含当前账号无权访问的空间：${s}`, "invalid_scope");
+        }
+      }
     }
     const avatar = tokenAvatarRef(input);
     const normalizedWebhookUrl = input.webhookUrl ? webhooks.validateUrl(input.webhookUrl) : null;
@@ -865,11 +885,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const tokenId = id(); const token = `notes_${secret()}`; const createdAt = currentTime();
     store.db.prepare(
       `INSERT INTO tokens(
-        id, hash, user_id, name, display_name, avatar, access, created_at, last_used_at, embed, admin_read,
+        id, hash, user_id, name, display_name, avatar, access, created_at, last_used_at, embed, admin_read, allowed_scopes,
         webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
-      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?)`,
+      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?,?)`,
     ).run(
       tokenId, hash(token), who.user.id, input.name, input.displayName ?? null, avatar, input.access, createdAt, input.embed ? 1 : 0, input.adminRead ? 1 : 0,
+      allowedScopes ? JSON.stringify(allowedScopes) : null,
       normalizedWebhookUrl, webhookSecret, webhookEventsJson, webhookEnabled, webhookSharedTrigger,
     );
     res.status(201).json({
@@ -894,6 +915,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       avatar: z.string().max(100).optional(),
       embed: z.boolean().optional(),
       adminRead: z.boolean().optional(),
+      allowedScopes: z.array(z.string().trim().min(1).max(128)).max(100).nullable().optional(),
       webhookUrl: z.string().trim().max(2048).nullable().optional(),
       webhookEvents: webhookEventsSchema.optional(),
       webhookEnabled: z.boolean().optional(),
@@ -911,6 +933,19 @@ export async function startServer(options: { dataDir?: string; host?: string; po
         fail(403, "只有站点管理员可为令牌开启只读运维数据权限。", "forbidden");
       }
       fields.push("admin_read=?"); params.push(input.adminRead ? 1 : 0);
+    }
+    if (input.allowedScopes !== undefined) {
+      const normalized = normalizeAllowedScopesInput(input.allowedScopes);
+      if (normalized) {
+        for (const s of normalized) {
+          if (s === "personal") continue;
+          if (!store.one("SELECT 1 FROM members WHERE space_id=? AND user_id=?", s, who.user.id)) {
+            fail(400, `空间白名单包含当前账号无权访问的空间：${s}`, "invalid_scope");
+          }
+        }
+      }
+      fields.push("allowed_scopes=?");
+      params.push(normalized ? JSON.stringify(normalized) : null);
     }
 
     const clearingWebhook = input.webhookUrl === null || input.webhookUrl === "";

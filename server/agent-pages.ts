@@ -139,13 +139,17 @@ export function listAgentSpaces(store: Store, who: Actor) {
     role: string;
     homePageId?: string;
     archived?: boolean;
-  }> = [{ id: "personal", name: "个人空间", kind: "personal", role: "owner" }];
+  }> = [];
+  if (store.scopeAllowed(who, "personal")) {
+    spaces.push({ id: "personal", name: "个人空间", kind: "personal", role: "owner" });
+  }
   const rows = store.all(
     "SELECT s.id, s.name, m.role FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=? ORDER BY s.name",
     who.user.id,
   );
   for (const row of rows) {
     const sid = String(row.id);
+    if (!store.scopeAllowed(who, sid)) continue;
     const kb = store.knowledgeBases.get(sid);
     spaces.push({
       id: sid,
