@@ -26,6 +26,7 @@ import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store
 import { WorkspacePane } from "./WorkspacePane";
 import { consumePendingShare } from "../platform/pwa";
 import { useJoinRequestNotifications } from "../features/share/useJoinRequests";
+import { subscribeAuthRequests } from "../collaboration/client";
 import { useChatNotifications } from "../features/chat/usePageChat";
 
 /* Sharing, page history, the graph, databases, apps, settings and the admin
@@ -68,6 +69,7 @@ export function App() {
     openChat,
     accountSettingsOpen,
     accountSettingsNotice,
+    accountSettingsSection,
     openAccountSettings,
     closeAccountSettings,
     focusMemoComposer,
@@ -96,6 +98,29 @@ export function App() {
     openAccountSettings(githubOutcome);
     clearGithubOutcome();
   }, [clearGithubOutcome, githubOutcome, openAccountSettings, user]);
+  const seenAgentAuthIdsRef = useRef<Set<string>>(new Set());
+  const accountSettingsOpenRef = useRef(accountSettingsOpen);
+  accountSettingsOpenRef.current = accountSettingsOpen;
+  useEffect(() => {
+    if (!user) return;
+    seenAgentAuthIdsRef.current.clear();
+    return subscribeAuthRequests((pending) => {
+      const items = Array.isArray(pending)
+        ? pending.filter((entry): entry is { id: string; name: string } => Boolean(entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"))
+        : [];
+      const fresh = items.filter((entry) => !seenAgentAuthIdsRef.current.has(entry.id));
+      for (const entry of items) seenAgentAuthIdsRef.current.add(entry.id);
+      if (fresh.length > 0 && !accountSettingsOpenRef.current) {
+        const latest = fresh[fresh.length - 1];
+        toast(`「${latest.name || "Agent"}」请求接入小黑笔记`, "info", {
+          action: {
+            label: "去批准",
+            onClick: () => openAccountSettings(null, "tokens"),
+          },
+        });
+      }
+    });
+  }, [openAccountSettings, toast, user]);
   /* Opened once, the panel stays mounted, so it can slide out as it closes. */
   const [historyUsed, setHistoryUsed] = useState(false);
   useEffect(() => {
@@ -685,8 +710,9 @@ export function App() {
       {user && accountSettingsOpen ? (
         <Suspense fallback={null}>
           <AccountSettings
-            key={`${user.id}:${accountSettingsNotice || "default"}`}
+            key={`${user.id}:${accountSettingsNotice || "default"}:${accountSettingsSection || "profile"}`}
             notice={accountSettingsNotice}
+            initialSection={accountSettingsSection}
             onClose={() => {
               closeAccountSettings();
               requestAnimationFrame(() => {

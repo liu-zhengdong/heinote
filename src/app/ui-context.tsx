@@ -55,6 +55,8 @@ export interface ToastOptions {
   action?: ToastAction;
 }
 
+export type AccountSettingsSection = "profile" | "preferences" | "invitations" | "tokens" | "data" | "users";
+
 export interface UiContextValue {
   toast(message: string, tone?: ToastTone, options?: ToastOptions): void;
   quickFindOpen: boolean;
@@ -119,7 +121,8 @@ export interface UiContextValue {
    *  the 560px breakpoint do not unmount open settings inside Sidebar. */
   accountSettingsOpen: boolean;
   accountSettingsNotice: GithubResult | null;
-  openAccountSettings(notice?: GithubResult | null): void;
+  accountSettingsSection: AccountSettingsSection | null;
+  openAccountSettings(notice?: GithubResult | null, section?: AccountSettingsSection | null): void;
   closeAccountSettings(): void;
   importJobs: ImportJobDto[];
   selectedImportId: string | null;
@@ -194,6 +197,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const clearChatTarget = useCallback(() => setChatTarget(null), []);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [accountSettingsNotice, setAccountSettingsNotice] = useState<GithubResult | null>(null);
+  const [accountSettingsSection, setAccountSettingsSection] = useState<AccountSettingsSection | null>(null);
   const [memoQuickFilter, setMemoQuickFilter] = useState<MemoQuickFilter>("all");
   const [memoTagFilter, setMemoTagFilter] = useState<string | null>(null);
   const [memoTarget, setMemoTarget] = useState<MemoJumpTarget | null>(null);
@@ -244,13 +248,15 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const closeShareImage = useCallback(() => setShareImagePageId(null), []);
   const openPeek = useCallback((pageId: string) => setPeekPageId(pageId), []);
   const closePeek = useCallback(() => setPeekPageId(null), []);
-  const openAccountSettings = useCallback((notice: GithubResult | null = null) => {
+  const openAccountSettings = useCallback((notice: GithubResult | null = null, section: AccountSettingsSection | null = null) => {
     setAccountSettingsNotice(notice);
+    setAccountSettingsSection(section);
     setAccountSettingsOpen(true);
   }, []);
   const closeAccountSettings = useCallback(() => {
     setAccountSettingsOpen(false);
     setAccountSettingsNotice(null);
+    setAccountSettingsSection(null);
   }, []);
   const openAdmin = useCallback(() => {
     if (window.location.pathname !== "/admin") window.history.pushState(null, "", "/admin");
@@ -358,6 +364,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       clearChatTarget,
       accountSettingsOpen,
       accountSettingsNotice,
+      accountSettingsSection,
       openAccountSettings,
       closeAccountSettings,
       importJobs,
@@ -367,7 +374,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, chatOpen, chatTarget, clearChatTarget, clearHistoryTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, historyTarget, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openChat, openHistoryVersion, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
+    [accountSettingsNotice, accountSettingsOpen, accountSettingsSection, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, chatOpen, chatTarget, clearChatTarget, clearHistoryTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, historyTarget, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openChat, openHistoryVersion, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
   );
 
   return (

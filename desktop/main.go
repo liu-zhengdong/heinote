@@ -36,6 +36,7 @@ type DesktopApp struct {
 	// Menu items
 	mOpen      *systray.MenuItem
 	mStatus    *systray.MenuItem
+	mCopyAgent *systray.MenuItem
 	mCopyShare *systray.MenuItem
 	mNICAuto   *systray.MenuItem
 	mNICSlots  []*systray.MenuItem
@@ -112,6 +113,8 @@ func (a *DesktopApp) onReady() {
 	a.mOpen = systray.AddMenuItem("打开小黑笔记", "以独立应用窗口打开小黑笔记")
 	a.mStatus = systray.AddMenuItem("状态：正在启动…", "服务运行状态")
 	a.mStatus.Disable()
+	a.mCopyAgent = systray.AddMenuItem("复制 Agent 接入地址", "复制供本机 AI Agent（Claude / Codex 等）接入的稳定本地地址")
+	a.mCopyAgent.Disable()
 	a.mCopyShare = systray.AddMenuItem("复制内网分享地址", "复制可供大内网同事访问的地址")
 	a.mCopyShare.Disable()
 
@@ -212,6 +215,8 @@ func (a *DesktopApp) onReady() {
 				return
 			case <-a.mOpen.ClickedCh:
 				a.openWindow()
+			case <-a.mCopyAgent.ClickedCh:
+				a.copyAgentURL()
 			case <-a.mCopyShare.ClickedCh:
 				a.copyShareURL()
 			case <-mOpenData.ClickedCh:
@@ -543,6 +548,12 @@ func (a *DesktopApp) refreshMenu() {
 		})
 		a.mStatus.SetTitle(fmt.Sprintf("状态：运行中 (v%s · 端口 %d)", curVer, port))
 		a.mOpen.Enable()
+		if urls.LocalURL != "" {
+			a.mCopyAgent.SetTitle(fmt.Sprintf("复制 Agent 地址 (%s)", urls.LocalURL))
+			a.mCopyAgent.Enable()
+		} else {
+			a.mCopyAgent.Disable()
+		}
 		if urls.ShareURL != "" {
 			a.mCopyShare.SetTitle(fmt.Sprintf("复制内网地址 (%s)", urls.ShareURL))
 			a.mCopyShare.Enable()
@@ -554,10 +565,12 @@ func (a *DesktopApp) refreshMenu() {
 		}
 	} else if lastErr != "" {
 		a.mStatus.SetTitle("状态：启动失败（请查看运行日志）")
+		a.mCopyAgent.Disable()
 		a.mCopyShare.Disable()
 		systray.SetTooltip("小黑笔记 · 服务未运行")
 	} else {
 		a.mStatus.SetTitle("状态：未运行")
+		a.mCopyAgent.Disable()
 		a.mCopyShare.Disable()
 		systray.SetTooltip("小黑笔记")
 	}
@@ -615,6 +628,22 @@ func (a *DesktopApp) openWindow() {
 		target = BuildDesktopEnterURL(target, ticket)
 	}
 	_ = OpenAppWindow(target, browserProfileDirPath(a.baseDir))
+}
+
+func (a *DesktopApp) copyAgentURL() {
+	a.mu.Lock()
+	localURL := a.urls.LocalURL
+	a.mu.Unlock()
+	if localURL == "" {
+		return
+	}
+	if err := copyToClipboard(localURL); err == nil {
+		a.mCopyAgent.SetTitle(fmt.Sprintf("已复制 Agent 地址：%s", localURL))
+		go func() {
+			time.Sleep(2 * time.Second)
+			a.refreshMenu()
+		}()
+	}
 }
 
 func (a *DesktopApp) copyShareURL() {

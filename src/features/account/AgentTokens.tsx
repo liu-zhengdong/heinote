@@ -1,8 +1,11 @@
-import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Pencil, Plus, RefreshCw, RotateCcw, Send, Terminal, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AVATAR_PRESETS, AgentMark, TokenAvatar } from "../../components/AgentMark";
+import { subscribeAuthRequests } from "../../collaboration/client";
 import { copyText } from "../../core/clipboard";
+import { getShareOriginInfo, isLoopbackOrigin } from "../../core/share-origin";
 import type { AccountPanelProps, TokenSecret } from "./account-panel";
+import { expiresIn, presetFor } from "./AgentAuthRequest";
 import { api, ApiError, errorMessage } from "./api";
 import { useSession } from "./AuthGate";
 import { ListStatus } from "./ListStatus";
@@ -78,6 +81,29 @@ interface TokenEvent {
   createdAt: string;
 }
 
+interface PendingAgentRequest {
+  id: string;
+  name: string;
+  access: "read" | "write";
+  ip: string;
+  webhookUrl: string | null;
+  webhookEvents: WebhookEventType[];
+  createdAt: string;
+  expiresAt: string;
+}
+
+function formatRequesterIp(ip: string): string {
+  const cleaned = ip.trim().toLowerCase();
+  if (!cleaned || cleaned === "127.0.0.1" || cleaned === "::1" || cleaned === "::ffff:127.0.0.1" || cleaned.startsWith("127.")) {
+    return "本机";
+  }
+  return cleaned.replace(/^::ffff:/, "");
+}
+
+function buildAgentPrompt(origin: string): string {
+  return `请接入我的小黑笔记：${origin} 。先访问该地址获取接入说明，按指引发起授权请求，我在小黑笔记里批准后即可开始使用。`;
+}
+
 const ACTIONS: Record<string, string> = {
   create: "创建",
   edit: "修改",
@@ -128,9 +154,12 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   onSecretChange(secret: TokenSecret | null): void;
   onOpenPage?(pageId: string): void;
 }) {
-  const { user: sessionUser } = useSession();
+  const { user: sessionUser, desktopMode, localOrigin } = useSession();
   const isSiteAdmin = sessionUser?.siteRole === "admin";
   const { items, setItems, loading, error, setError, retry } = useAccountList<AgentToken>("/api/tokens", active);
+  const [addressScope, setAddressScope] = useState<"local" | "lan">("local");
+  const [pendingRequests, setPendingRequests] = useState<PendingAgentRequest[]>([]);
+  const [resolvingReq, setResolvingReq] = useState("");
   const [open, setOpen] = useState("");
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -159,6 +188,79 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [deliveriesLoading, setDeliveriesLoading] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
+
+  const shareInfo = getShareOriginInfo();
+  const browserOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const lanOrigin = shareInfo?.shareOrigin && !isLoopbackOrigin(shareInfo.shareOrigin)
+    ? shareInfo.shareOrigin
+    : (!isLoopbackOrigin(browserOrigin) ? browserOrigin : null);
+  const primaryLocalOrigin = desktopMode ? (localOrigin || (isLoopbackOrigin(browserOrigin) ? browserOrigin : null)) : null;
+  const canToggleOrigin = Boolean(primaryLocalOrigin && lanOrigin && primaryLocalOrigin !== lanOrigin);
+  const agentOrigin = (canToggleOrigin
+    ? (addressScope === "lan" ? lanOrigin! : primaryLocalOrigin!)
+    : (primaryLocalOrigin || lanOrigin || browserOrigin));
+
+  const fetchPendingRequests = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await api<{ requests?: PendingAgentRequest[] }>("/api/auth/requests", { signal });
+      if (!signal?.aborted && Array.isArray(res.requests)) {
+        setPendingRequests(res.requests);
+      }
+    } catch {
+      /* Keep current pending requests if refresh fails transiently. */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    void fetchPendingRequests(controller.signal);
+    const stopSocket = subscribeAuthRequests((pending) => {
+      if (Array.isArray(pending)) {
+        setPendingRequests(pending as PendingAgentRequest[]);
+      }
+    });
+    const onFocus = () => { void fetchPendingRequests(); };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      controller.abort();
+      stopSocket();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [active, fetchPendingRequests]);
+
+  const resolvePendingRequest = async (req: PendingAgentRequest, approve: boolean) => {
+    if (resolvingReq || pending) return;
+    setResolvingReq(`${req.id}:${approve ? "approve" : "deny"}`);
+    onBusyChange(true);
+    setError("");
+    setNotice("");
+    try {
+      await api(`/api/auth/requests/${encodeURIComponent(req.id)}/${approve ? "approve" : "deny"}`, {
+        method: "POST",
+        ...(approve && req.webhookUrl ? {
+          body: JSON.stringify({
+            webhookEnabled: true,
+            webhookEvents: req.webhookEvents.length ? req.webhookEvents : ["chat.mention"],
+            webhookSharedTrigger: true,
+          }),
+        } : {}),
+      });
+      setPendingRequests((current) => current.filter((item) => item.id !== req.id));
+      if (approve) {
+        retry();
+        setNotice(`已批准「${req.name}」接入`);
+      } else {
+        setNotice(`已拒绝「${req.name}」的接入请求`);
+      }
+    } catch (reason) {
+      setError(errorMessage(reason));
+      void fetchPendingRequests();
+    } finally {
+      setResolvingReq("");
+      onBusyChange(false);
+    }
+  };
 
   useEffect(() => {
     if (!open || activities[open]) return;
@@ -444,6 +546,108 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   };
 
   return <>
+    {agentOrigin && !creating ? (
+      <section className="agent-connect" aria-label="Agent 接入地址">
+        <div className="agent-connect__head">
+          <div className="agent-connect__title">
+            <Terminal size={15} aria-hidden="true" />
+            <strong>Agent 接入地址</strong>
+          </div>
+          {canToggleOrigin ? (
+            <div className="seg agent-connect__seg" role="radiogroup" aria-label="接入地址类型">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={addressScope === "local"}
+                className={addressScope === "local" ? "is-on" : ""}
+                onClick={() => setAddressScope("local")}
+              >
+                本机
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={addressScope === "lan"}
+                className={addressScope === "lan" ? "is-on" : ""}
+                onClick={() => setAddressScope("lan")}
+              >
+                局域网
+              </button>
+            </div>
+          ) : null}
+        </div>
+        <div className="agent-connect__line">
+          <input
+            className="agent-connect__url"
+            aria-label="Agent 接入地址"
+            value={agentOrigin}
+            readOnly
+            spellCheck={false}
+            onFocus={(event) => event.target.select()}
+          />
+          <button type="button" className="btn" onClick={() => void copyValue(agentOrigin, "接入地址")}>
+            <Copy size={14} aria-hidden="true" />复制地址
+          </button>
+          <button type="button" className="btn btn--primary" onClick={() => void copyValue(buildAgentPrompt(agentOrigin), "接入指令")}>
+            复制接入指令
+          </button>
+        </div>
+        <p className="agent-connect__hint">
+          {primaryLocalOrigin && (!canToggleOrigin || addressScope === "local")
+            ? "把地址或指令直接发给本机 Agent（Claude Code / Codex / OpenClaw 等），它会自动读取说明并发起授权；本机回环地址切换 Wi-Fi 也不会掉线。"
+            : "把地址或指令发给 Agent，它会自动读取接入说明并发起授权，你在此页批准即可生效。"}
+        </p>
+      </section>
+    ) : null}
+    {pendingRequests.length ? (
+      <section className="agent-pending" aria-label="待批准的 Agent 请求">
+        <div className="agent-pending__head">
+          <strong>待批准的接入请求</strong>
+          <span className="tag">{pendingRequests.length}</span>
+        </div>
+        <ul className="agent-pending__list">
+          {pendingRequests.map((req) => {
+            const matchedPreset = presetFor(req.name);
+            const busyThis = resolvingReq.startsWith(`${req.id}:`);
+            return (
+              <li key={req.id} className="agent-pending__item">
+                {matchedPreset
+                  ? <AgentMark id={matchedPreset} name={req.name} size={28} />
+                  : <TokenAvatar tokenId={req.id} avatar="initial" name={req.name} size={28} />}
+                <div className="agent-pending__meta">
+                  <div className="agent-pending__row">
+                    <strong>{req.name}</strong>
+                    <span className="tag">{req.access === "write" ? "读写" : "只读"}</span>
+                  </div>
+                  <small>
+                    来源 {formatRequesterIp(req.ip)} · {expiresIn(req.expiresAt)}
+                  </small>
+                  {req.webhookUrl ? <small className="agent-pending__wh">Webhook：{req.webhookUrl}</small> : null}
+                </div>
+                <div className="agent-pending__actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={Boolean(resolvingReq) || Boolean(pending)}
+                    onClick={() => void resolvePendingRequest(req, false)}
+                  >
+                    {resolvingReq === `${req.id}:deny` ? "处理中…" : "拒绝"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={Boolean(resolvingReq) || Boolean(pending)}
+                    onClick={() => void resolvePendingRequest(req, true)}
+                  >
+                    {busyThis && resolvingReq.endsWith(":approve") ? "批准中…" : "批准"}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    ) : null}
     <p className="account-muted">令牌供 Agent 调用 API。每个令牌携带一个 Agent 身份，可配置 Webhook 在页面聊天室 @ 唤醒。</p>
     <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
     {items.length ? <ul className="account-token-list" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>

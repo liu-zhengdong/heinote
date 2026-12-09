@@ -34,7 +34,7 @@ const sections = [
   { id: "invitations", label: "邀请", title: "邀请", group: "功能", description: "查看和处理空间邀请。", icon: Inbox,
     fields: [{ name: "邀请 空间 接受 拒绝", target: "invitations" }] },
   { id: "tokens", label: "Agent 令牌", title: "Agent 令牌", group: "功能", description: "管理 Agent 调用小黑笔记 API 的访问凭据。", icon: KeyRound,
-    fields: [{ name: "令牌 token API 权限 名称 接入", target: "tokens" }] },
+    fields: [{ name: "令牌 token API 权限 名称 接入 地址 URL 批准", target: "tokens" }] },
   { id: "data", label: "数据", title: "数据", group: "功能", description: "导入导出笔记，并查看各空间附件占用。", icon: Archive,
     fields: [
       { name: "导出 备份 zip Markdown 数据 下载 export backup 导入 Obsidian Notion 迁移 import", target: "export-download" },
@@ -45,7 +45,7 @@ const sections = [
 ] satisfies { id: SectionId; label: string; title: string; group: string; description: string; icon: typeof Inbox | null; fields: { name: string; target: string }[] }[];
 const exitsSettings = (action: Action) => action.type === "close" || action.type === "logout" || action.type === "external";
 
-export function AccountSettings({ onClose, notice }: { onClose(): void; notice: GithubResult | null }) {
+export function AccountSettings({ onClose, notice, initialSection }: { onClose(): void; notice: GithubResult | null; initialSection?: SectionId | null }) {
   const { user, logout, refresh } = useSession();
   const { openAdmin } = useUi();
   const { document: workspaceDocument, spaces, selectPage } = useWorkspace();
@@ -53,8 +53,9 @@ export function AccountSettings({ onClose, notice }: { onClose(): void; notice: 
     { id: "personal", label: "个人空间" },
     ...Object.values(spaces).map((space) => ({ id: space.spaceId, label: space.name || "共享空间" })),
   ];
-  const [section, setSection] = useState<SectionId>("profile");
-  const [visited, setVisited] = useState<SectionId[]>(["profile"]);
+  const startSection: SectionId = initialSection && (initialSection !== "users" || user?.siteRole === "admin") ? initialSection : "profile";
+  const [section, setSection] = useState<SectionId>(startSection);
+  const [visited, setVisited] = useState<SectionId[]>([startSection]);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [methodsVersion, setMethodsVersion] = useState(0);
@@ -63,7 +64,7 @@ export function AccountSettings({ onClose, notice }: { onClose(): void; notice: 
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 719px)").matches);
-  const [mobileDetail, setMobileDetail] = useState(Boolean(notice));
+  const [mobileDetail, setMobileDetail] = useState(Boolean(notice || initialSection));
   const scope = useRef<HTMLDivElement>(null);
   const prompt = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);

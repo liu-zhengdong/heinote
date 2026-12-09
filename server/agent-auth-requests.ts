@@ -91,10 +91,15 @@ const pendingDto = (row: AuthRequestRow) => ({
   expiresAt: new Date(Number(row.expires)).toISOString(),
 });
 
-/** What a subscribed socket needs right now: that user's actionable rows. */
-export const pendingAuthRequests = (store: Store, userId: string) =>
+/** What a subscribed socket needs right now: that user's actionable rows.
+ *  When `includeUnclaimed` is true (the local desktop owner), newly created
+ *  anonymous requests are surfaced immediately in-app without needing an
+ *  external browser round-trip to claim the verification URL. */
+export const pendingAuthRequests = (store: Store, userId: string, includeUnclaimed = false) =>
   (store.all(
-    "SELECT * FROM agent_auth_requests WHERE status='pending' AND user_id=? AND expires>? ORDER BY created_at",
+    includeUnclaimed
+      ? "SELECT * FROM agent_auth_requests WHERE status='pending' AND (user_id=? OR user_id IS NULL) AND expires>? ORDER BY created_at"
+      : "SELECT * FROM agent_auth_requests WHERE status='pending' AND user_id=? AND expires>? ORDER BY created_at",
     userId, Date.now(),
   ) as AuthRequestRow[]).map(pendingDto);
 
@@ -105,6 +110,7 @@ export function attachAgentAuthRequests(
   broadcastPending: (userId: string) => void,
   ttlMs: number = REQUEST_TTL_MS,
   webhooks?: WebhookManager,
+  getDesktopOwnerId?: () => string | undefined,
 ): void {
 
   /** Agent-facing. Anonymous: the requester holds no credentials by design. */
@@ -135,6 +141,8 @@ export function attachAgentAuthRequests(
       ) VALUES(?,?,?,?,'pending',?,?,?,?)`,
     ).run(requestId, input.name, input.access, ip, normalizedWebhookUrl, webhookEventsJson, now(), expires);
     windowFor(createLog, ip, Date.now()).push(Date.now());
+    const desktopOwner = getDesktopOwnerId?.();
+    if (desktopOwner) broadcastPending(desktopOwner);
     const base = `${req.protocol}://${req.get("host")}`;
     res.status(201).json({
       id: requestId,
@@ -160,10 +168,12 @@ export function attachAgentAuthRequests(
     res.json(agentDto(row, fresh));
   });
 
-  /** User-facing: the calling user's own pending requests (bound ones). */
+  /** User-facing: the calling user's own pending requests (plus unclaimed ones
+   *  for the local desktop owner so approval happens directly in-app). */
   app.get("/api/auth/requests", (req, res) => {
     const who = actor(req);
-    res.json({ requests: pendingAuthRequests(store, who.user.id) });
+    const includeUnclaimed = Boolean(getDesktopOwnerId && getDesktopOwnerId() === who.user.id);
+    res.json({ requests: pendingAuthRequests(store, who.user.id, includeUnclaimed) });
   });
 
   /** Claim-on-open: the logged-in user opening a request's link binds it to

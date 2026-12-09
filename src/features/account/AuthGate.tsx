@@ -25,6 +25,7 @@ interface SessionResponse extends Partial<ShareOriginInfo> {
   hasPassword?: boolean;
   desktopSetup?: boolean;
   desktopMode?: boolean;
+  localOrigin?: string | null;
   registrationOpen: boolean;
   githubEnabled?: boolean;
   limits?: Partial<FileUploadLimits>;
@@ -33,6 +34,7 @@ interface SessionContextValue {
   user: SessionUser | null;
   hasPassword: boolean;
   desktopMode: boolean;
+  localOrigin: string | null;
   offlineSession: boolean;
   githubOutcome: GithubResult | null;
   clearGithubOutcome(): void;
@@ -216,12 +218,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     user: session?.user ?? null,
     hasPassword: session?.hasPassword ?? true,
     desktopMode: Boolean(session?.desktopMode),
+    localOrigin: session?.localOrigin ?? null,
     offlineSession,
     githubOutcome,
     clearGithubOutcome,
     refresh,
     logout,
-  }), [session?.user, session?.hasPassword, session?.desktopMode, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout]);
+  }), [session?.user, session?.hasPassword, session?.desktopMode, session?.localOrigin, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout]);
   const registering = mode === "register" && Boolean(session?.registrationOpen);
   const submitDesktopSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -243,6 +246,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           user: reply.user,
           hasPassword: reply.hasPassword ?? false,
           desktopMode: session?.desktopMode ?? true,
+          localOrigin: session?.localOrigin ?? null,
           registrationOpen: session?.registrationOpen ?? false,
           githubEnabled: session?.githubEnabled,
         }
@@ -271,7 +275,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         body: JSON.stringify({ handle: handle.trim().replace(/^@/, ""), password, ...(registering ? { displayName: displayName.trim() } : {}) }),
       });
       const next: SessionResponse = reply?.user
-        ? { user: reply.user, hasPassword: true, desktopMode: session?.desktopMode, registrationOpen: session?.registrationOpen ?? false, githubEnabled: session?.githubEnabled }
+        ? { user: reply.user, hasPassword: true, desktopMode: session?.desktopMode, localOrigin: session?.localOrigin ?? null, registrationOpen: session?.registrationOpen ?? false, githubEnabled: session?.githubEnabled }
         : await api<SessionResponse>("/api/session");
       if (!next.user) throw new Error("登录未完成，请重试");
       ++requestId.current;
