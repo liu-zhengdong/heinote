@@ -1,9 +1,12 @@
+import { useRef, useState, type CSSProperties } from "react";
 import { ALargeSmall, ArrowLeftRight, AtSign, Calendar, Check, Clock, Fingerprint, Hash, History, ImageIcon, Link as LinkIcon, ListFilter, Phone, SquareCheckBig, Tags, Text as TextIcon, UserCheck, UserPlus, UserRound } from "lucide-react";
 import { Avatar } from "../../components/Avatar";
 import { ImeInput, useImeValue } from "../../components/ImeInput";
+import { Popover } from "../../components/Popover";
 import { Select } from "../../components/Select";
 import { imeComposing } from "../../core/keyboard";
 import type { DatabaseProperty, NotePage, OptionColor } from "../../core/types";
+import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { dateRange, ISO_DAY, isMetaType, OPTION_COLORS as OPTION_COLOR_NAMES, propertyName, propertyOptions, propertyValue, STATUS_GROUPS, statusOf, statusOptions } from "./database-model";
 import { ImageProperty } from "./ImageProperty";
 import { MultiSelect } from "./MultiSelect";
@@ -106,13 +109,12 @@ export function formatMoment(value: string): string {
   }).format(date);
 }
 
-/** A Text value, as Notion's is: its words wrap onto the lines below and the
- *  row grows to hold them — unless its column keeps to one line (`wrap`
- *  false), where they are cut off at the column's edge. A textarea cannot
- *  grow to its words in every browser (`field-sizing` is Chromium's alone),
- *  so it stands in one grid cell with an unseen copy of them (`data-value`),
- *  and the copy is what makes the cell as tall as the words. Enter puts the
- *  value down, as in Notion; Shift+Enter is a new line in it. */
+/** A Text value in a page's properties: its words wrap onto the lines below and
+ *  the field grows to hold them. A textarea cannot grow to its words in every
+ *  browser (`field-sizing` is Chromium's alone), so it stands in one grid cell
+ *  with an unseen copy of them (`data-value`), and the copy is what makes the
+ *  field as tall as the words. Enter puts the value down; Shift+Enter is a new
+ *  line in it. */
 function TextValue({
   property,
   value,
@@ -147,6 +149,146 @@ function TextValue({
   );
 }
 
+/** A table Text cell: scans cleanly at up to 2 lines (or 1 when "文本换行" is
+ *  off) with ellipsis so long notes never stretch a row, and opens an in-place
+ *  floating editor (or read-only viewer) directly over the cell on click or
+ *  Enter/Space. */
+export function TableTextCell({
+  property,
+  value,
+  onChange,
+  readOnly,
+  wrap,
+  rowId,
+}: {
+  property: DatabaseProperty;
+  value: string;
+  onChange(next: string): void;
+  readOnly: boolean;
+  wrap: boolean;
+  rowId?: string;
+}) {
+  const [anchor, setAnchor] = useState<AnchorRect | null>(null);
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const didFocusRef = useRef(false);
+  const ime = useImeValue<HTMLTextAreaElement>(value, onChange);
+  const open = Boolean(anchor);
+  const interactive = !readOnly || Boolean(value);
+  const label = propertyName(property);
+
+  const openOverlay = () => {
+    if (!interactive || !triggerRef.current) return;
+    didFocusRef.current = false;
+    setAnchor(rectOf(triggerRef.current));
+  };
+
+  const close = (restoreFocus: boolean) => {
+    editorRef.current?.blur();
+    didFocusRef.current = false;
+    setAnchor(null);
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const focusEditor = (element: HTMLTextAreaElement | null) => {
+    editorRef.current = element;
+    if (!element || !open || didFocusRef.current) return;
+    didFocusRef.current = true;
+    element.focus({ preventScroll: true });
+    const end = element.value.length;
+    element.setSelectionRange(end, end);
+  };
+
+  const focusReader = (element: HTMLDivElement | null) => {
+    if (!element || !open || didFocusRef.current) return;
+    didFocusRef.current = true;
+    element.focus({ preventScroll: true });
+  };
+
+  const popStyle = anchor
+    ? ({
+      "--cell-pop-width": `${Math.min(Math.max(anchor.width, 300), window.innerWidth - 16)}px`,
+      "--cell-pop-min-h": `${Math.max(anchor.height, 33)}px`,
+    } as CSSProperties)
+    : undefined;
+
+  return (
+    <span
+      className={`db__text db__text--table ${wrap ? "" : "is-one-line"} ${ime.value ? "" : "is-empty"} ${readOnly ? "is-readonly" : ""} ${open ? "is-open" : ""}`}
+    >
+      <div
+        ref={triggerRef}
+        className="db__cell db__cell--text-preview"
+        role={interactive ? "button" : undefined}
+        tabIndex={interactive ? 0 : undefined}
+        aria-label={label}
+        aria-haspopup={interactive ? "dialog" : undefined}
+        aria-expanded={interactive ? open : undefined}
+        data-history-field={!readOnly && !open ? `property:${property.id}` : undefined}
+        onClick={(event) => {
+          if (!interactive) return;
+          event.stopPropagation();
+          openOverlay();
+        }}
+        onKeyDown={(event) => {
+          if (!interactive || open || imeComposing(event)) return;
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          openOverlay();
+        }}
+      >
+        {ime.value ? (
+          <span className="db__text-clamp">{ime.value}</span>
+        ) : !readOnly ? (
+          <span className="db__text-placeholder" aria-hidden="true">Empty</span>
+        ) : null}
+      </div>
+      <Popover
+        open={open}
+        anchor={anchor}
+        placement="cover-start"
+        gap={0}
+        className={`pop--cell-text ${readOnly ? "is-readonly" : ""}`}
+        role="dialog"
+        label={label}
+        mobileSheet={{ title: label }}
+        onDismiss={(reason) => close(reason === "escape")}
+      >
+        <div className="db__cell-pop" style={popStyle} data-page-id={rowId} aria-hidden={!open || undefined}>
+          {readOnly ? (
+            <div ref={focusReader} className="db__cell-pop-read" tabIndex={open ? 0 : -1}>
+              {value}
+            </div>
+          ) : (
+            <span className="db__text db__text--pop" data-value={ime.value}>
+              <textarea
+                ref={focusEditor}
+                className="db__cell db__cell--text"
+                rows={1}
+                aria-label={label}
+                tabIndex={open ? 0 : -1}
+                data-history-field={open ? `property:${property.id}` : undefined}
+                placeholder="Empty"
+                {...ime}
+                onKeyDown={(event) => {
+                  if (imeComposing(event)) return;
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    close(true);
+                  } else if (event.key === "Tab") {
+                    event.preventDefault();
+                    close(true);
+                  }
+                }}
+              />
+            </span>
+          )}
+        </div>
+      </Popover>
+    </span>
+  );
+}
+
 export function PropertyEditor({
   property,
   value,
@@ -154,6 +296,7 @@ export function PropertyEditor({
   readOnly = false,
   row,
   wrap = true,
+  surface = "page",
 }: {
   property: DatabaseProperty;
   value: string;
@@ -165,6 +308,9 @@ export function PropertyEditor({
   /** A Text value's words wrap onto more lines (a page's properties, and a
    *  table column that wraps) or keep to one (a column set not to). */
   wrap?: boolean;
+  /** Where the editor lives: in a database table, Text cells clamp cleanly and
+   *  open a floating overlay on focus; on a page/peek they expand inline. */
+  surface?: "table" | "page";
 }) {
   if (property.type === "image") {
     return row ? <ImageProperty row={row} property={property} readOnly={readOnly} /> : null;
@@ -319,6 +465,18 @@ export function PropertyEditor({
   }
   if (property.type === "date") {
     return <DateValue property={property} value={value} readOnly={readOnly} onChange={onChange} />;
+  }
+  if (surface === "table") {
+    return (
+      <TableTextCell
+        property={property}
+        value={value}
+        readOnly={readOnly}
+        wrap={wrap}
+        rowId={row?.id}
+        onChange={onChange}
+      />
+    );
   }
   return <TextValue property={property} value={value} readOnly={readOnly} wrap={wrap} onChange={onChange} />;
 }

@@ -266,6 +266,11 @@ test("shared database matches edit width, scrolls wide tables, and switches acro
     // Summary calculation footer renders Sum = 13, and wrap: { note: false } applies .is-one-line.
     await expect(reader.locator(".db--page tfoot .db__calc-val")).toContainText("13");
     await expect(reader.locator(".db--page .db__text.is-one-line")).toHaveCount(2);
+    // Clicking a read-only text cell opens the full-text floating viewer and Escape closes it.
+    await reader.locator(".db--page .db__text.is-one-line .db__cell--text-preview").first().click();
+    await expect(reader.locator(".pop--cell-text.is-readonly .db__cell-pop-read")).toBeVisible();
+    await reader.keyboard.press("Escape");
+    await expect(reader.locator(".pop--cell-text")).toHaveCount(0);
     await reader.screenshot({ path: "test-results/public-reader-db-table-wide.png" });
 
     // 2. View switcher tabs (click & keyboard) render Board, List, Gallery, and Calendar.

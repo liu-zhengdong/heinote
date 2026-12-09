@@ -224,15 +224,18 @@ test("UC-71 AC-03 & AC-05: single parent page <-> database conversion preserves 
   await page.locator('.menu[role="menu"][aria-label="属性类型"]').getByRole("menuitem", { name: "文本", exact: true }).click();
   await page.keyboard.press("Escape");
 
-  const textInput = table.getByLabel("Text", { exact: true }).first();
-  await textInput.click();
-  await textInput.fill("关键备注99");
-  await textInput.press("Enter");
+  const textCell = table.getByLabel("Text", { exact: true }).first();
+  await textCell.click();
+  const textEditor = page.getByRole("dialog", { name: "Text", exact: true }).locator("textarea");
+  await expect(textEditor).toBeFocused();
+  await textEditor.fill("关键备注99");
+  await textEditor.press("Enter");
+  await expect(textCell).toHaveText("关键备注99");
 
   // Reload to verify DB + rows + property value persisted.
   await page.reload();
   await expect(page.locator(".db__table-wrap")).toContainText("研发周报（原正文）");
-  await expect(page.locator(".db__table-wrap").getByLabel("Text", { exact: true }).first()).toHaveValue("关键备注99");
+  await expect(page.locator(".db__table-wrap").getByLabel("Text", { exact: true }).first()).toHaveText("关键备注99");
 
   // Convert database back to ordinary document via database toolbar Turn into -> 普通页面.
   await page.getByRole("button", { name: "View and database settings", exact: true }).click();
@@ -250,5 +253,5 @@ test("UC-71 AC-03 & AC-05: single parent page <-> database conversion preserves 
   // Undo back to database -> schema & custom property value "关键备注99" are restored losslessly.
   await page.locator(".toast").getByRole("button", { name: "撤销", exact: true }).click();
   await expect(page.locator(".db__table-wrap")).toBeVisible();
-  await expect(page.locator(".db__table-wrap").getByLabel("Text", { exact: true }).first()).toHaveValue("关键备注99");
+  await expect(page.locator(".db__table-wrap").getByLabel("Text", { exact: true }).first()).toHaveText("关键备注99");
 });

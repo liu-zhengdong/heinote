@@ -39,7 +39,7 @@ import {
   type CardPreview,
   type ViewGroup,
 } from "../database/database-model";
-import { formatDay, formatMoment, OptionTag, PropertyIcon, PropertyLink, TitleIcon } from "../database/properties";
+import { formatDay, formatMoment, OptionTag, PropertyIcon, PropertyLink, TableTextCell, TitleIcon } from "../database/properties";
 import { tableEdges } from "../database/table-edges";
 import { ViewIcon } from "../database/view-icons";
 
@@ -81,8 +81,10 @@ function NameCell({ row, wrap, context }: { row: NotePage; wrap: boolean; contex
   );
 }
 
+const NOOP = () => {};
+
 /** One property cell, read-only — the table's shapes with nothing to type. */
-function PublicCell({ row, property, wrap, context }: { row: NotePage; property: DatabaseProperty; wrap: boolean; context: PublicDbContext }) {
+function PublicCell({ row, property, wrap, interactive, context }: { row: NotePage; property: DatabaseProperty; wrap: boolean; interactive: boolean; context: PublicDbContext }) {
   const value = propertyValue(row, property);
   switch (property.type) {
     case "image": {
@@ -154,6 +156,18 @@ function PublicCell({ row, property, wrap, context }: { row: NotePage; property:
             {who && shown ? <Avatar name={value} size={20} /> : null}
             <span className="db__meta-value">{shown}</span>
           </span>
+        );
+      }
+      if (interactive) {
+        return (
+          <TableTextCell
+            property={property}
+            value={value}
+            readOnly
+            wrap={wrap}
+            rowId={row.id}
+            onChange={NOOP}
+          />
         );
       }
       return (
@@ -336,7 +350,7 @@ function PublicTableLayout({ database, view, properties, rows, groups, groupedBy
       <td className="db__name"><NameCell row={row} wrap={namesWrap} context={context} /></td>
       {properties.map((property) => (
         <td key={property.id}>
-          <PublicCell row={row} property={property} wrap={columnWraps(view, property.id)} context={context} />
+          <PublicCell row={row} property={property} wrap={columnWraps(view, property.id)} interactive={interactive} context={context} />
         </td>
       ))}
     </tr>

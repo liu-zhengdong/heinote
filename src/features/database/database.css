@@ -599,33 +599,38 @@ button.db__th:hover,
 }
 
 /* A name in a column that wraps — every column, until its "Wrap text" is
-   turned off — runs on to the lines below instead of ending in "…", and the
-   row grows to hold it, as Notion's does. Its first line stays exactly where
-   a one-line name sits (the padding is what centring left above it), and
-   the mark and the row's pencil and Open stand level with that line. */
+   turned off — wraps cleanly up to two lines with an ellipsis so long titles
+   never stretch a row out of rhythm. Its first line stays level with every
+   other cell, and editing opens the full inline field at the same baseline. */
 .db__row-name.is-wrapped {
   align-items: flex-start;
-  padding-block: calc((var(--db-row, 33px) - 1lh) / 2 - 0.2em);
+  padding-block: calc((var(--db-row, 33px) - 1lh) / 2);
 }
 
 .db__row-name.is-wrapped .db__row-icon,
 .db__row-name.is-wrapped > .db__row-actions {
-  height: calc(1lh + 0.4em);
+  height: 1lh;
 }
 
 .db__row-name.is-wrapped > .db__row-title:not([data-empty]):not(.title-field) {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-block: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
 .db__row-name.is-wrapped > .db__row-title[data-empty] {
-  padding-block: 0.2em;
+  padding-block: 0;
 }
 
 /* Typed, a wrapping name keeps the lines it has at rest. */
 .db__row-name.is-wrapped .db__row-title.title-field {
   height: auto;
-  padding-block: 0.2em;
+  padding-block: 0;
   line-height: inherit;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -764,7 +769,7 @@ button.db__th:hover,
   }
 
   .db__row-name.is-wrapped > .db__row-actions {
-    top: calc((var(--db-row, 33px) - 1lh) / 2 - 0.2em);
+    top: calc((var(--db-row, 33px) - 1lh) / 2);
     transform: none;
   }
 
@@ -836,16 +841,145 @@ button.db__th:hover,
    is the row's whole height, as an input's is, so a value holding a line
    break shows its first line alone — padding would let the next one peek in
    under it. */
-.db__text.is-one-line::after {
+.db__text.is-one-line:not(.db__text--table)::after {
   content: none;
 }
 
-.db__text.is-one-line > .db__cell {
+.db__text.is-one-line:not(.db__text--table) > .db__cell {
   height: var(--db-row, 33px);
   padding-block: 0;
   line-height: var(--db-row, 33px);
   overflow-wrap: normal;
   white-space: pre;
+}
+
+/* A table Text cell at rest: scans cleanly at up to 2 lines (or 1 when "文本换行"
+   is off) with ellipsis so long notes never stretch a row. Padding lives on the
+   outer cell rather than the clamped span so a third line never peeks beneath
+   the clamp. Clicking or pressing Enter/Space opens the floating editor directly
+   over the cell without reflowing the table. */
+.db__text--table {
+  display: block;
+}
+
+.db__text--table::after {
+  content: none;
+}
+
+.db__text--table > .db__cell--text-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: var(--db-row, 33px);
+  padding: calc((var(--db-row, 33px) - 1lh) / 2) 8px;
+  cursor: text;
+  line-height: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+.db__text--table > .db__cell--text-preview:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+
+.db__text--table.is-readonly > .db__cell--text-preview {
+  cursor: pointer;
+}
+
+.db__text--table.is-readonly.is-empty > .db__cell--text-preview {
+  cursor: default;
+}
+
+.db__text-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.db__text--table.is-one-line .db__text-clamp {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+
+.db__text-placeholder {
+  display: block;
+  overflow: hidden;
+  color: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--e-out);
+}
+
+.db__table tr:hover .db__text-placeholder,
+.db__cell--text-preview:focus-visible .db__text-placeholder {
+  color: var(--ink-4);
+}
+
+/* Floating in-place editor / viewer anchored directly over a table Text cell. */
+.pop.pop--cell-text {
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-pop), inset 0 0 0 2px var(--blue);
+  transform: scale(0.99);
+  transform-origin: top left;
+}
+
+.pop.pop--cell-text.is-readonly {
+  box-shadow: var(--shadow-pop);
+}
+
+.pop.pop--cell-text.is-shown {
+  transform: none;
+}
+
+.pop.pop--cell-text:not(.is-shown) {
+  pointer-events: none;
+}
+
+.db__cell-pop {
+  width: var(--cell-pop-width, 300px);
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.db__text--pop > .db__cell,
+.db__text--pop::after {
+  min-height: var(--cell-pop-min-h, var(--db-row, 33px));
+}
+
+.db__text--pop > .db__cell:focus {
+  box-shadow: none;
+}
+
+.db__cell-pop-read {
+  min-height: var(--cell-pop-min-h, var(--db-row, 33px));
+  padding: calc((var(--db-row, 33px) - 1lh) / 2) 8px;
+  color: var(--ink);
+  font-size: 14px;
+  outline: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.pop--sheet .db__cell-pop {
+  width: 100%;
+  max-width: none;
+  max-height: 55dvh;
+}
+
+.pop--sheet .db__text--pop > .db__cell,
+.pop--sheet .db__text--pop::after,
+.pop--sheet .db__cell-pop-read {
+  min-height: 112px;
+  padding: 8px 2px;
 }
 
 .db__cell--select {

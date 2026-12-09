@@ -171,8 +171,8 @@ test("UC-14: agent-built database renders, filters and sorts like HTTP, and edit
   await expect(table(page).locator("thead")).toContainText("优先级");
   await expect(table(page).locator("thead")).toContainText("截止日期");
   await expect.poll(() => rowTitles(page)).toEqual(["修改笔记", "创建笔记", "查询笔记"]);
-  await expect(row(page, first.id).getByLabel("UC 编号")).toHaveValue("UC-02");
-  await expect(row(page, second.id).getByLabel("UC 编号")).toHaveValue("UC-01");
+  await expect(row(page, first.id).getByLabel("UC 编号")).toHaveText("UC-02");
+  await expect(row(page, second.id).getByLabel("UC 编号")).toHaveText("UC-01");
   await expect(row(page, first.id).getByRole("combobox", { name: "状态" })).toContainText("In progress");
   await expect(row(page, second.id).getByRole("combobox", { name: "优先级" })).toContainText("P2");
 
