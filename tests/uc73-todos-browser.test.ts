@@ -49,6 +49,62 @@ function todoRailTab(page: Page) {
     .getByRole("tab", { name: "Todos", exact: true });
 }
 
+test("new todo keeps the caret and committed IME words before the next render", async ({ page, app }) => {
+  await register(page, app, "todo_caret");
+  await todoRailTab(page).click();
+  const composer = page.getByRole("textbox", { name: "新建待办", exact: true });
+  await composer.fill("prefix");
+  await composer.press("End");
+
+  // Finish composition, then run its queued timer and frame in the same
+  // browser task, before the parent's state update can render.
+  const immediatelyAfterFrame = await composer.evaluate((element) => {
+    const setTimer = window.setTimeout;
+    const requestFrame = window.requestAnimationFrame;
+    const timers: Array<() => void> = [];
+    const frames: FrameRequestCallback[] = [];
+    try {
+      element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      document.execCommand("insertText", false, "中文");
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay !== 0 || typeof handler !== "function") return setTimer(handler, delay, ...args);
+        timers.push(() => handler(...args));
+        return 0;
+      }) as typeof window.setTimeout;
+      element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "中文" }));
+      window.setTimeout = setTimer;
+      if (timers.length !== 1) throw new Error(`Expected the composition finish timer, got ${timers.length}`);
+      window.requestAnimationFrame = (callback) => { frames.push(callback); return 0; };
+      timers[0]!();
+      frames.forEach((callback) => callback(performance.now()));
+      return element.textContent;
+    } finally {
+      window.setTimeout = setTimer;
+      window.requestAnimationFrame = requestFrame;
+    }
+  });
+  expect(immediatelyAfterFrame).toBe("prefix中文");
+  await expect(composer).toHaveText("prefix中文");
+  // Check the DOM range too: a later render can restore text but not the caret.
+  await expect.poll(() => composer.evaluate((element) => {
+    const selection = getSelection();
+    if (!selection?.focusNode || !element.contains(selection.focusNode)) return -1;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    return range.toString().length;
+  })).toBe("prefix中文".length);
+
+  await page.keyboard.type("ABCdef123");
+  await expect(composer).toHaveText("prefix中文ABCdef123");
+  await composer.press("ArrowLeft");
+  await composer.press("ArrowLeft");
+  await page.keyboard.type("XY");
+  await expect(composer).toHaveText("prefix中文ABCdef1XY23");
+  await composer.press("Enter");
+  await expect(page.locator(".todo-row", { hasText: "prefix中文ABCdef1XY23" })).toBeVisible();
+});
+
 test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, SidePeek backlinks, backfill, QuickFind, Trash & KB isolation", async ({ page, app }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

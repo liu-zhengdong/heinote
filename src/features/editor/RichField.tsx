@@ -685,7 +685,11 @@ export function RichField({
     }
     commit.current();
     compositionDraft.current = null;
-    if (scheduleSync) {
+    // A local field's onChange is still waiting for its parent to render.
+    // Replaying the old props in an earlier frame can erase the committed IME
+    // text and move the caret. Local fields sync on that render; shared fields
+    // still need a frame to pick up collaboration changes deferred during IME.
+    if (scheduleSync && collaboration) {
       compositionFrame.current = window.requestAnimationFrame(() => {
         compositionFrame.current = null;
         sync.current();
