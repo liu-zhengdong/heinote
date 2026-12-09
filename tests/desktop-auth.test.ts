@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { startServer } from "../server/index.ts";
+import { deriveDesktopHandle, isLoopbackAddress } from "../server/desktop-auth.ts";
+
+class CookieClient {
+  private readonly cookies = new Map<string, string>();
+  private readonly baseUrl: () => string;
+  constructor(baseUrl: () => string) {
+    this.baseUrl = baseUrl;
+  }
+
+  clear(): void {
+    this.cookies.clear();
+  }
+
+  has(name: string): boolean {
+    return this.cookies.has(name);
+  }
+
+  private cookieHeader(): string {
+    return Array.from(this.cookies.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+
+  private absorb(response: Response): void {
+    const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+    const lines = typeof headers.getSetCookie === "function"
+      ? headers.getSetCookie()
+      : (response.headers.get("set-cookie") ? [response.headers.get("set-cookie")!] : []);
+    for (const line of lines) {
+      const [pair, ...attrs] = line.split(";");
+      const eq = pair.indexOf("=");
+      if (eq <= 0) continue;
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      const expired = attrs.some((attr) => {
+        const lower = attr.trim().toLowerCase();
+        return lower === "max-age=0" || lower.startsWith("expires=thu, 01 jan 1970");
+      });
+      if (!value || expired) this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+  }
+
+  async request(path: string, init: RequestInit = {}): Promise<{ status: number; location: string | null; body: any }> {
+    const headers = new Headers(init.headers);
+    const cookie = this.cookieHeader();
+    if (cookie) headers.set("cookie", cookie);
+    if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+    const response = await fetch(`${this.baseUrl()}${path}`, {
+      ...init,
+      headers,
+      redirect: "manual",
+    });
+    this.absorb(response);
+    const text = await response.text();
+    let body: any = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+    return { status: response.status, location: response.headers.get("location"), body };
+  }
+}
+
+async function bootServer(t: TestContext, options: Parameters<typeof startServer>[0] = {}) {
+  const dataDir = await mkdtemp(join(tmpdir(), "heinote-desktop-auth-"));
+  const server = await startServer({
+    dataDir,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    registrationOpen: false,
+    ...options,
+  });
+  t.after(async () => {
+    await server.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  return { server, dataDir };
+}
+
+test("deriveDesktopHandle and isLoopbackAddress cover edge inputs", () => {
+  assert.equal(deriveDesktopHandle("张三"), "owner");
+  assert.equal(deriveDesktopHandle("  Alice Chen  "), "alice-chen");
+  assert.equal(deriveDesktopHandle("A"), "owner");
+  assert.equal(deriveDesktopHandle("---"), "owner");
+  assert.equal(deriveDesktopHandle("Bob_2026.dev"), "bob_2026.dev");
+  assert.equal(deriveDesktopHandle("a".repeat(60)).length, 40);
+
+  assert.equal(isLoopbackAddress("127.0.0.1"), true);
+  assert.equal(isLoopbackAddress("::1"), true);
+  assert.equal(isLoopbackAddress("::ffff:127.0.0.1"), true);
+  assert.equal(isLoopbackAddress("10.0.0.8"), false);
+  assert.equal(isLoopbackAddress("192.168.1.20"), false);
+  assert.equal(isLoopbackAddress(undefined), false);
+});
+
+test("desktop auth endpoints are disabled when desktopSecret is absent", async (t) => {
+  const { server } = await bootServer(t, { desktopSecret: "" });
+  const client = new CookieClient(() => server.url);
+  const reply = await client.request("/api/auth/desktop/ticket", { method: "POST" });
+  assert.equal(reply.status, 404);
+});
+
+test("desktop first-run onboarding creates passwordless admin, supports ticket re-entry, and allows setting/rotating password", async (t) => {
+  const desktopSecret = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+  const { server } = await bootServer(t, { desktopSecret });
+  const launcher = new CookieClient(() => server.url);
+  const browser = new CookieClient(() => server.url);
+  const otherDevice = new CookieClient(() => server.url);
+
+  // Wrong or missing secret is rejected.
+  const missing = await launcher.request("/api/auth/desktop/ticket", { method: "POST" });
+  assert.equal(missing.status, 403);
+  const wrong = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": "wrong-secret-0000000000000000000" },
+  });
+  assert.equal(wrong.status, 403);
+
+  // Calling setup directly without a desktop setup grant cookie is rejected.
+  const directSetup = await otherDevice.request("/api/auth/desktop/setup", {
+    method: "POST",
+    body: JSON.stringify({ displayName: "不速之客" }),
+  });
+  assert.equal(directSetup.status, 403);
+
+  // Launcher mints a one-time ticket and opens /api/auth/desktop/enter.
+  const ticketRes = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+  });
+  assert.equal(ticketRes.status, 201);
+  const ticket = String(ticketRes.body.ticket);
+  assert.ok(ticket.length >= 32);
+
+  const enterRes = await browser.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(ticket)}`);
+  assert.equal(enterRes.status, 302);
+  assert.equal(enterRes.location, "/");
+  assert.equal(browser.has("notes_desktop_setup"), true);
+
+  // Replaying the same one-time ticket on another device grants nothing.
+  const replay = await otherDevice.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(ticket)}`);
+  assert.equal(replay.status, 302);
+  assert.equal(otherDevice.has("notes_desktop_setup"), false);
+  assert.equal(otherDevice.has("notes_session"), false);
+
+  // Session reflects first-run desktop setup mode.
+  const preSession = await browser.request("/api/session");
+  assert.equal(preSession.status, 200);
+  assert.equal(preSession.body.user, null);
+  assert.equal(preSession.body.desktopSetup, true);
+  assert.equal(preSession.body.desktopMode, true);
+
+  // User submits only their display name.
+  const setupRes = await browser.request("/api/auth/desktop/setup", {
+    method: "POST",
+    body: JSON.stringify({ displayName: "刘政东" }),
+  });
+  assert.equal(setupRes.status, 201);
+  assert.equal(setupRes.body.user.displayName, "刘政东");
+  assert.equal(setupRes.body.user.handle, "owner");
+  assert.equal(setupRes.body.user.siteRole, "admin");
+  assert.equal(setupRes.body.hasPassword, false);
+  assert.equal(browser.has("notes_session"), true);
+  assert.equal(browser.has("notes_desktop_setup"), false);
+
+  // Password login must fail while the account is passwordless.
+  const badLogin = await otherDevice.request("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ handle: "owner", password: "any-password-123" }),
+  });
+  assert.equal(badLogin.status, 401);
+
+  // After cookies are cleared (e.g. 30d expiry), clicking Open from desktop signs right back in.
+  browser.clear();
+  const reentryTicket = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+  });
+  assert.equal(reentryTicket.status, 201);
+  const reentry = await browser.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(reentryTicket.body.ticket)}`);
+  assert.equal(reentry.status, 302);
+  assert.equal(reentry.location, "/");
+
+  const resumed = await browser.request("/api/session");
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.body.user.handle, "owner");
+  assert.equal(resumed.body.hasPassword, false);
+  assert.equal(resumed.body.desktopSetup, undefined);
+
+  // User sets a password in Settings so they can log in from another device.
+  const shortPw = await browser.request("/api/account/password", {
+    method: "PUT",
+    body: JSON.stringify({ newPassword: "short" }),
+  });
+  assert.equal(shortPw.status, 400);
+
+  const setPw = await browser.request("/api/account/password", {
+    method: "PUT",
+    body: JSON.stringify({ newPassword: "first-strong-password" }),
+  });
+  assert.equal(setPw.status, 200);
+  assert.equal(setPw.body.hasPassword, true);
+
+  const afterSet = await browser.request("/api/session");
+  assert.equal(afterSet.body.hasPassword, true);
+
+  // Other device can now sign in with handle + password.
+  const remoteLogin = await otherDevice.request("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ handle: "owner", password: "first-strong-password" }),
+  });
+  assert.equal(remoteLogin.status, 200);
+  assert.equal(remoteLogin.body.user.handle, "owner");
+
+  // Rotating an existing password requires currentPassword and revokes other sessions.
+  const wrongCurrent = await browser.request("/api/account/password", {
+    method: "PUT",
+    body: JSON.stringify({ currentPassword: "wrong-password", newPassword: "second-strong-password" }),
+  });
+  assert.equal(wrongCurrent.status, 401);
+
+  const rotatePw = await browser.request("/api/account/password", {
+    method: "PUT",
+    body: JSON.stringify({ currentPassword: "first-strong-password", newPassword: "second-strong-password" }),
+  });
+  assert.equal(rotatePw.status, 200);
+
+  // Current browser stays signed in; otherDevice's old session is revoked.
+  assert.equal((await browser.request("/api/session")).body.user.handle, "owner");
+  assert.equal((await otherDevice.request("/api/session")).body.user, null);
+});
+
+test("upgrading desktop with an existing admin account auto-signs into that admin via ticket", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "heinote-desktop-upgrade-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+
+  // First boot without desktopSecret (simulates older desktop or migrated DB with existing admin).
+  const legacy = await startServer({
+    dataDir,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    registrationOpen: false,
+  });
+  const legacyClient = new CookieClient(() => legacy.url);
+  const reg = await legacyClient.request("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ handle: "boss", displayName: "老管理员", password: "legacy-password-123" }),
+  });
+  assert.equal(reg.status, 201);
+  await legacy.close();
+
+  // Reboot with desktopSecret enabled.
+  const desktopSecret = "f0e1d2c3b4a5f0e1d2c3b4a5f0e1d2c3";
+  const upgraded = await startServer({
+    dataDir,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    registrationOpen: false,
+    desktopSecret,
+  });
+  t.after(() => upgraded.close());
+
+  const launcher = new CookieClient(() => upgraded.url);
+  const freshBrowser = new CookieClient(() => upgraded.url);
+
+  const ticketRes = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+  });
+  assert.equal(ticketRes.status, 201);
+
+  const enter = await freshBrowser.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(ticketRes.body.ticket)}`);
+  assert.equal(enter.status, 302);
+  assert.equal(enter.location, "/");
+
+  const session = await freshBrowser.request("/api/session");
+  assert.equal(session.status, 200);
+  assert.equal(session.body.user.handle, "boss");
+  assert.equal(session.body.user.displayName, "老管理员");
+  assert.equal(session.body.hasPassword, true);
+});

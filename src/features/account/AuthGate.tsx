@@ -20,9 +20,19 @@ import { OAuthAuthorize } from "./OAuthAuthorize";
 import { GithubMark, GithubSignupChoice } from "./Github";
 
 export type SessionUser = Person & { siteRole: "admin" | "user" };
-interface SessionResponse extends Partial<ShareOriginInfo> { user: SessionUser | null; registrationOpen: boolean; githubEnabled?: boolean; limits?: Partial<FileUploadLimits> }
+interface SessionResponse extends Partial<ShareOriginInfo> {
+  user: SessionUser | null;
+  hasPassword?: boolean;
+  desktopSetup?: boolean;
+  desktopMode?: boolean;
+  registrationOpen: boolean;
+  githubEnabled?: boolean;
+  limits?: Partial<FileUploadLimits>;
+}
 interface SessionContextValue {
   user: SessionUser | null;
+  hasPassword: boolean;
+  desktopMode: boolean;
   offlineSession: boolean;
   githubOutcome: GithubResult | null;
   clearGithubOutcome(): void;
@@ -59,6 +69,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [desktopSetupFallback, setDesktopSetupFallback] = useState(false);
   const [handle, setHandle] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -201,10 +212,54 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   const clearGithubOutcome = useCallback(() => setGithubOutcome(null), []);
-  const value = useMemo<SessionContextValue>(() => (
-    { user: session?.user ?? null, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout }
-  ), [session?.user, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout]);
+  const value = useMemo<SessionContextValue>(() => ({
+    user: session?.user ?? null,
+    hasPassword: session?.hasPassword ?? true,
+    desktopMode: Boolean(session?.desktopMode),
+    offlineSession,
+    githubOutcome,
+    clearGithubOutcome,
+    refresh,
+    logout,
+  }), [session?.user, session?.hasPassword, session?.desktopMode, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout]);
   const registering = mode === "register" && Boolean(session?.registrationOpen);
+  const submitDesktopSetup = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const trimmed = displayName.trim();
+    if (!trimmed) {
+      setError("请输入你的姓名");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const reply = await api<{ user?: SessionUser; hasPassword?: boolean }>("/api/auth/desktop/setup", {
+        method: "POST",
+        body: JSON.stringify({ displayName: trimmed }),
+      });
+      const next: SessionResponse = reply?.user
+        ? {
+          user: reply.user,
+          hasPassword: reply.hasPassword ?? false,
+          desktopMode: session?.desktopMode ?? true,
+          registrationOpen: session?.registrationOpen ?? false,
+          githubEnabled: session?.githubEnabled,
+        }
+        : await api<SessionResponse>("/api/session");
+      if (!next.user) throw new Error("初始化未完成，请重试");
+      ++requestId.current;
+      identity.current = next.user.id;
+      writeOfflineSession(next.user);
+      setOfflineSession(false);
+      prefetchSpaces(next.user.id);
+      setSession(next);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -216,7 +271,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         body: JSON.stringify({ handle: handle.trim().replace(/^@/, ""), password, ...(registering ? { displayName: displayName.trim() } : {}) }),
       });
       const next: SessionResponse = reply?.user
-        ? { user: reply.user, registrationOpen: session?.registrationOpen ?? false, githubEnabled: session?.githubEnabled }
+        ? { user: reply.user, hasPassword: true, desktopMode: session?.desktopMode, registrationOpen: session?.registrationOpen ?? false, githubEnabled: session?.githubEnabled }
         : await api<SessionResponse>("/api/session");
       if (!next.user) throw new Error("登录未完成，请重试");
       ++requestId.current;
@@ -280,13 +335,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
   };
   const signupMode = Boolean(signupTicket);
+  const desktopSetupMode = Boolean(!signupMode && session?.desktopSetup && !desktopSetupFallback);
 
   return (
     <SessionContext.Provider value={value}>
       <main className="account-gate">
-        <section className="account-gate__card" aria-label={signupMode ? "GitHub 登录选择" : registering ? "创建小黑笔记账号" : "登录小黑笔记"} aria-busy={loading || busy}>
+        <section className="account-gate__card" aria-label={signupMode ? "GitHub 登录选择" : desktopSetupMode ? "首次使用小黑笔记" : registering ? "创建小黑笔记账号" : "登录小黑笔记"} aria-busy={loading || busy}>
           <div className="account-gate__brand"><span className="account-gate__mark"><img src="/brand/heinote-icon-64.png" width="34" height="34" alt="" /></span>小黑笔记</div>
-          <h1>{loading ? "正在连接" : signupMode ? "GitHub 登录" : registering ? "创建账号" : "登录"}</h1>
+          <h1>{loading ? "正在连接" : signupMode ? "GitHub 登录" : desktopSetupMode ? "欢迎使用小黑笔记" : registering ? "创建账号" : "登录"}</h1>
           {loading ? <p className="account-muted" role="status">正在读取登录状态…</p> : !session ? (
             <>
               <p className="account-error" role="alert">{error || "无法连接服务器"}</p>
@@ -295,6 +351,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
           ) : signupMode && signupTicket ? (
             <GithubSignupChoice ticket={signupTicket} enabled={Boolean(session.githubEnabled)}
               onCreate={createWithTicket} onDismissed={() => setSignupTicket(null)} />
+          ) : desktopSetupMode ? (
+            <>
+              <p className="account-gate__subtitle">输入你的姓名即可开始使用。本机桌面端会自动免密登录，后续如需在手机或其他设备登录，可在账号设置中设置密码。</p>
+              <form className="account-form" onSubmit={(event) => void submitDesktopSetup(event)}>
+                <label className="account-field">你的姓名
+                  <input name="displayName" autoComplete="name" placeholder="请输入你的姓名" value={displayName}
+                    onFocus={warmWorkspace} onChange={(event) => { setDisplayName(event.target.value); setError(""); }}
+                    required maxLength={100} disabled={busy} autoFocus />
+                </label>
+                {error ? <p className="account-error" role="alert">{error}</p> : null}
+                <button type="submit" className="btn btn--primary account-gate__submit" disabled={busy}>
+                  {busy ? <><LoaderCircle size={16} className="account-gate__progress" aria-hidden="true" />正在准备…</> : "开始使用"}
+                </button>
+              </form>
+            </>
           ) : (
             <>
             {githubOutcome ? <p className="account-notice" role={githubOutcome === "linked" ? "status" : "alert"}>{githubMessages[githubOutcome]}</p> : null}
@@ -334,7 +405,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
           )}
         </section>
         {!loading && session && !signupMode ? <div className="account-gate__footer">
-          {session.registrationOpen ? <><span>{registering ? "已经有账号？" : "还没有账号？"}</span><button type="button" className="account-gate__switch" aria-label={registering ? "已有账号，登录" : "创建账号"} disabled={busy}
+          {desktopSetupMode ? (
+            <button type="button" className="account-gate__switch" disabled={busy}
+              onClick={() => { setDesktopSetupFallback(true); setMode(session.registrationOpen ? "register" : "login"); setError(""); }}>
+              {session.registrationOpen ? "改用自定义账号与密码注册" : "登录已有账号"}
+            </button>
+          ) : session.desktopSetup ? (
+            <button type="button" className="account-gate__switch" disabled={busy}
+              onClick={() => { setDesktopSetupFallback(false); setError(""); }}>
+              返回快速开始（仅输入姓名）
+            </button>
+          ) : session.registrationOpen ? <><span>{registering ? "已经有账号？" : "还没有账号？"}</span><button type="button" className="account-gate__switch" aria-label={registering ? "已有账号，登录" : "创建账号"} disabled={busy}
             onClick={() => { setMode(registering ? "login" : "register"); setPasswordVisible(false); setError(""); }}>
             {registering ? "登录" : "创建账号"}
           </button></> : <span>暂未开放注册</span>}

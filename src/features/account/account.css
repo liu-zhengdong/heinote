@@ -32,6 +32,7 @@
 .account-gate__mark { display: grid; place-items: center; flex: none; width: 34px; height: 34px; }
 .account-gate__mark img { display: block; width: 34px; height: 34px; }
 .account-gate h1 { margin: 0 0 24px; color: var(--ink); font-size: 24px; font-weight: 600; letter-spacing: -.03em; }
+.account-gate__subtitle { margin: -12px 0 22px; color: var(--auth-secondary); font-size: 13.5px; line-height: 1.6; }
 .account-gate .account-form { gap: 20px; }
 .account-gate .account-field { gap: 8px; color: var(--auth-secondary); font-size: 13px; }
 .account-gate .account-hint, .account-gate .account-muted { color: var(--auth-secondary); }
@@ -39,7 +40,11 @@
 .account-gate .account-field input { min-height: 42px; padding: 10px 12px; border-radius: 8px; color: var(--ink); font-size: 14px; }
 .account-gate .account-field input:focus-visible { outline: none; border-color: #216eaf; box-shadow: 0 0 0 3px #216eaf14; }
 .account-password { position: relative; min-width: 0; }
+.account-password input { padding-right: 42px; }
 .account-gate .account-password input { padding-right: 46px; }
+.account-password-method { padding-bottom: 4px; border-bottom: 1px solid var(--hairline); }
+.account-password-form { margin: 4px 0 14px; padding: 14px; border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--sidebar); }
+.account-password-form__actions { display: flex; align-items: center; gap: 8px; }
 .account-password__toggle { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 42px; height: 100%; border-radius: 0 8px 8px 0; color: var(--auth-secondary); transition: color 140ms ease, background 140ms ease; }
 .account-password__toggle:hover:not(:disabled) { color: var(--ink); background: var(--fill); }
 .account-password__toggle:focus-visible { outline: 2px solid #216eaf; outline-offset: -5px; }

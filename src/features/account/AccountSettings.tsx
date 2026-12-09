@@ -15,6 +15,7 @@ import { AgentTokens } from "./AgentTokens";
 import { DataExport } from "./DataExport";
 import { SpaceAttachmentsPanel } from "./SpaceAttachmentsPanel";
 import { GithubLoginMethods } from "./GithubLoginMethods";
+import { PasswordLoginMethod } from "./PasswordLoginMethod";
 import "./settings.css";
 
 type SectionId = "profile" | "preferences" | "invitations" | "tokens" | "data" | "users";
@@ -22,7 +23,7 @@ type Action = { type: "section"; id: SectionId; target?: string } | { type: "clo
 type Confirmation = { kind: "secret" | "draft"; action: Action };
 const sections = [
   { id: "profile", label: "我的账号", title: "账号", group: "账号", description: "管理你的资料和登录方式。", icon: null,
-    fields: [{ name: "显示名 名字 资料 用户名 profile", target: "displayName" }, { name: "头像 照片 上传 更换 移除 avatar photo", target: "avatar" }, { name: "登录方式 GitHub 绑定", target: "methods" }] },
+    fields: [{ name: "显示名 名字 资料 用户名 profile", target: "displayName" }, { name: "头像 照片 上传 更换 移除 avatar photo", target: "avatar" }, { name: "登录方式 密码 修改 设置 GitHub 绑定 password", target: "methods" }] },
   { id: "preferences", label: "偏好", title: "偏好", group: "账号", description: "调整小黑笔记的显示方式。", icon: Settings2,
     fields: [
       { name: "外观 主题 浅色 深色 跟随系统 theme", target: "theme" },
@@ -56,6 +57,7 @@ export function AccountSettings({ onClose, notice }: { onClose(): void; notice: 
   const [visited, setVisited] = useState<SectionId[]>(["profile"]);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [methodsVersion, setMethodsVersion] = useState(0);
   const [secret, setSecret] = useState<TokenSecret | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [query, setQuery] = useState("");
@@ -230,7 +232,8 @@ export function AccountSettings({ onClose, notice }: { onClose(): void; notice: 
                   <ProfileSettings onBusyChange={setBusy} onDirtyChange={setDirty} />
                   <section className="settings-group" aria-label="登录方式" tabIndex={-1} data-setting="methods">
                     <h2>登录方式</h2>
-                    <GithubLoginMethods active={active} onBusyChange={setBusy} requestExternal={(run) => request({ type: "external", run })}
+                    <PasswordLoginMethod onBusyChange={setBusy} onPasswordChanged={() => setMethodsVersion((v) => v + 1)} />
+                    <GithubLoginMethods active={active} refreshKey={methodsVersion} onBusyChange={setBusy} requestExternal={(run) => request({ type: "external", run })}
                       notice={notice ? githubMessages[notice] : undefined} noticeError={notice !== "linked"} />
                   </section>
                 </> : key === "preferences" ? <PreferenceSettings onBusyChange={setBusy} />

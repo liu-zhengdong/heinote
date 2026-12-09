@@ -1,10 +1,14 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,17 +97,18 @@ func ResolveServerLayout() (ServerLayout, error) {
 }
 
 type ServerManager struct {
-	mu      sync.Mutex
-	baseDir string
-	layout  ServerLayout
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	logFile *os.File
-	port    int
-	running bool
-	lastErr string
-	stopping bool
-	onCrash func(err error)
+	mu            sync.Mutex
+	baseDir       string
+	layout        ServerLayout
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
+	logFile       *os.File
+	port          int
+	desktopSecret string
+	running       bool
+	lastErr       string
+	stopping      bool
+	onCrash       func(err error)
 }
 
 func NewServerManager(baseDir string, layout ServerLayout, onCrash func(err error)) *ServerManager {
@@ -177,6 +182,13 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 	cmd.Stderr = logFile
 	hideConsoleWindow(cmd)
 
+	desktopSecret, err := generateDesktopSecret()
+	if err != nil {
+		_ = logFile.Close()
+		m.setError(err)
+		return 0, err
+	}
+
 	env := append([]string{}, os.Environ()...)
 	env = setEnv(env, "NODE_ENV", "production")
 	env = setEnv(env, "HOST", cfg.Host)
@@ -185,6 +197,7 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 	env = setEnv(env, "REGISTRATION_OPEN", strconv.FormatBool(cfg.RegistrationOpen))
 	env = setEnv(env, "HEINOTE_EXIT_ON_STDIN_EOF", "1")
 	env = setEnv(env, "HEINOTE_DESKTOP_MODE", "1")
+	env = setEnv(env, "HEINOTE_DESKTOP_SECRET", desktopSecret)
 	if cfg.PublicURL != "" {
 		env = setEnv(env, "PUBLIC_URL", cfg.PublicURL)
 	} else if cfg.PreferredIP != "" {
@@ -227,6 +240,7 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 	m.stdin = stdin
 	m.logFile = logFile
 	m.port = port
+	m.desktopSecret = desktopSecret
 	m.running = true
 	m.stopping = false
 	m.lastErr = ""
@@ -240,6 +254,7 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 			m.running = false
 			m.cmd = nil
 			m.stdin = nil
+			m.desktopSecret = ""
 			if m.logFile != nil {
 				_ = m.logFile.Close()
 				m.logFile = nil
@@ -325,6 +340,68 @@ func (m *ServerManager) SwitchAppAndRestart(cfg Config, nextAppDir, targetVersio
 		return 0, fmt.Errorf("新版本启动失败 (%v)，回滚也失败 (%v)", err, rollbackErr)
 	}
 	return 0, fmt.Errorf("新版本健康检查失败，已自动回滚到上一版本: %w", err)
+}
+
+func generateDesktopSecret() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate desktop secret: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// BuildDesktopEnterURL builds the browser navigation URL carrying a single-use
+// desktop entry ticket so the browser lands signed in or in first-run name setup.
+func BuildDesktopEnterURL(baseURL, ticket string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmed == "" || strings.TrimSpace(ticket) == "" {
+		return trimmed
+	}
+	return trimmed + "/api/auth/desktop/enter?ticket=" + url.QueryEscape(strings.TrimSpace(ticket))
+}
+
+// MintLaunchTicket exchanges the in-memory desktop secret over loopback for a
+// short-lived single-use browser entry ticket.
+func (m *ServerManager) MintLaunchTicket() (string, error) {
+	m.mu.Lock()
+	running := m.running
+	port := m.port
+	secret := m.desktopSecret
+	m.mu.Unlock()
+	if !running || port <= 0 || secret == "" {
+		return "", errors.New("desktop server not ready")
+	}
+
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/auth/desktop/ticket", port)
+	req, err := http.NewRequest(http.MethodPost, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("X-Desktop-Secret", secret)
+
+	// Explicitly bypass any system HTTP proxy when talking to loopback.
+	client := &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("mint launch ticket failed: HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&payload); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(payload.Ticket) == "" {
+		return "", errors.New("empty launch ticket")
+	}
+	return strings.TrimSpace(payload.Ticket), nil
 }
 
 func (m *ServerManager) setError(err error) {

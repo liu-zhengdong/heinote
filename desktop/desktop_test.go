@@ -216,6 +216,16 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ status: "ok" }));
     return;
   }
+  if (req.method === "POST" && req.url === "/api/auth/desktop/ticket") {
+    if (!process.env.HEINOTE_DESKTOP_SECRET || req.headers["x-desktop-secret"] !== process.env.HEINOTE_DESKTOP_SECRET) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "forbidden" }));
+      return;
+    }
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ticket: "stub-ticket-123456" }));
+    return;
+  }
   res.writeHead(404);
   res.end();
 });
@@ -267,6 +277,18 @@ process.once("SIGTERM", shutdown);
 	expectedPublic := fmt.Sprintf("http://10.8.8.8:%d", port)
 	if string(rawEnv) == "" || !containsSubstring(string(rawEnv), expectedPublic) {
 		t.Fatalf("expected PUBLIC_URL %q in %s", expectedPublic, string(rawEnv))
+	}
+
+	ticket, err := mgr.MintLaunchTicket()
+	if err != nil {
+		t.Fatalf("MintLaunchTicket failed: %v", err)
+	}
+	if ticket != "stub-ticket-123456" {
+		t.Fatalf("unexpected ticket: %q", ticket)
+	}
+	enterURL := BuildDesktopEnterURL(expectedPublic, ticket)
+	if enterURL != expectedPublic+"/api/auth/desktop/enter?ticket=stub-ticket-123456" {
+		t.Fatalf("unexpected enter url: %q", enterURL)
 	}
 
 	mgr.Stop()
