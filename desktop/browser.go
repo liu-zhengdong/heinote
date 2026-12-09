@@ -43,16 +43,16 @@ func macOSBrowserCandidates() []string {
 	if home != "" {
 		roots = append(roots, filepath.Join(home, "Applications"))
 	}
-	rels := []string{
-		filepath.Join("Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
-		filepath.Join("Microsoft Edge.app", "Contents", "MacOS", "Microsoft Edge"),
-		filepath.Join("Brave Browser.app", "Contents", "MacOS", "Brave Browser"),
-		filepath.Join("Chromium.app", "Contents", "MacOS", "Chromium"),
+	apps := []string{
+		"Google Chrome.app",
+		"Microsoft Edge.app",
+		"Brave Browser.app",
+		"Chromium.app",
 	}
 	var out []string
-	for _, rel := range rels {
+	for _, app := range apps {
 		for _, root := range roots {
-			out = append(out, filepath.Join(root, rel))
+			out = append(out, filepath.Join(root, app))
 		}
 	}
 	return out
@@ -69,14 +69,36 @@ func linuxBrowserCandidates() []string {
 	return out
 }
 
-func ResolveBrowserCommand(goos, targetURL string, candidates []string, exists func(string) bool) BrowserCommand {
-	for _, bin := range candidates {
-		if bin != "" && exists(bin) {
+func appModeFlags(targetURL, profileDir string) []string {
+	args := []string{"--app=" + targetURL}
+	if strings.TrimSpace(profileDir) != "" {
+		args = append(args, "--user-data-dir="+profileDir)
+	}
+	args = append(args, "--no-first-run", "--no-default-browser-check")
+	return args
+}
+
+func ResolveBrowserCommand(goos, targetURL, profileDir string, candidates []string, exists func(string) bool) BrowserCommand {
+	for _, candidate := range candidates {
+		if candidate == "" || !exists(candidate) {
+			continue
+		}
+		flags := appModeFlags(targetURL, profileDir)
+		if goos == "darwin" {
+			// Launch via LaunchServices (`open -n -a`) with an isolated profile so
+			// Chrome/Edge does not collide with the user's primary profile or crash
+			// with SIGTRAP when invoked directly from its inner binary.
+			args := append([]string{"-n", "-a", candidate, "--args"}, flags...)
 			return BrowserCommand{
-				Path:      bin,
-				Args:      []string{"--app=" + targetURL},
+				Path:      "open",
+				Args:      args,
 				IsAppMode: true,
 			}
+		}
+		return BrowserCommand{
+			Path:      candidate,
+			Args:      flags,
+			IsAppMode: true,
 		}
 	}
 	switch goos {
@@ -106,17 +128,27 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func OpenAppWindow(targetURL string) error {
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func OpenAppWindow(targetURL, profileDir string) error {
+	if strings.TrimSpace(profileDir) != "" {
+		_ = os.MkdirAll(profileDir, 0o755)
+	}
 	var candidates []string
+	existsFn := fileExists
 	switch runtime.GOOS {
 	case "windows":
 		candidates = windowsBrowserCandidates()
 	case "darwin":
 		candidates = macOSBrowserCandidates()
+		existsFn = dirExists
 	default:
 		candidates = linuxBrowserCandidates()
 	}
-	bc := ResolveBrowserCommand(runtime.GOOS, targetURL, candidates, fileExists)
+	bc := ResolveBrowserCommand(runtime.GOOS, targetURL, profileDir, candidates, existsFn)
 	cmd := exec.Command(bc.Path, bc.Args...)
 	hideConsoleWindow(cmd)
 	if err := cmd.Start(); err != nil {
