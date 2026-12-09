@@ -616,10 +616,10 @@
   text-decoration-thickness: 1.5px;
 }
 
-/* Whole-block hover emphasis when hovering a badge or whole-paragraph quote. */
+/* Whole-block hover emphasis when hovering a badge or whole-paragraph quote:
+   pure soft background wash matching `.block.is-selected` / `.block.is-flash`, never a left stripe. */
 .block.is-quote-hover > :is(.block__content, .mount, .db-frame) {
   background: var(--quote-anchor-bg);
-  box-shadow: inset 2px 0 0 var(--quote-anchor-active-line);
 }
 
 /* Right-margin subtle quote count pill on quoted blocks. */
@@ -832,9 +832,8 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 6px;
-  border-left: 2px solid var(--quote-anchor-line);
-  border-radius: 0 4px 4px 0;
+  padding: 3px 7px;
+  border-radius: var(--r-sm);
   background: var(--quote-anchor-bg);
   color: var(--ink-2);
   font-size: 11.5px;
