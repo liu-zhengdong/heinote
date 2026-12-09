@@ -69,7 +69,7 @@ jobs:
       - name: Build cross-platform CLI binaries
         run: node scripts/build-cli.mjs "${{ steps.meta.outputs.tag }}"
 
-      - name: Publish GitHub Release
+      - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
@@ -90,10 +90,10 @@ jobs:
             fi
           elif [ -s "$NOTES_FILE" ]; then
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$TAG" --notes-file "$NOTES_FILE" --latest
+              --title "$TAG" --notes-file "$NOTES_FILE" --draft
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$TAG" --generate-notes --latest
+              --title "$TAG" --generate-notes --draft
           fi
           rm -f "$NOTES_FILE"
 
@@ -154,8 +154,25 @@ jobs:
           fi
           gh release upload "$TAG" "${ASSETS[@]}" --clobber
 
+  publish:
+    needs: [release, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
+          if [ "$IS_DRAFT" = "true" ]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
+
   deploy:
-    needs: release
+    needs: [release, publish]
     runs-on: ubuntu-latest
     environment: production
     env:
