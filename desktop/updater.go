@@ -23,10 +23,14 @@ const (
 	DefaultUpdateRepo    = "liu-zhengdong/heinote"
 	DefaultUpdateAPIBase = "https://api.github.com"
 	maxArchiveBytes      = 128 * 1024 * 1024
+	maxInstallerBytes    = 256 * 1024 * 1024
 	maxExtractedFileSize = 64 * 1024 * 1024
 )
 
-var ErrLauncherUpdateRequired = errors.New("launcher_update_required")
+var (
+	ErrLauncherUpdateRequired = errors.New("launcher_update_required")
+	ErrInstallerCancelled     = errors.New("installer_cancelled")
+)
 
 type ActiveAppRecord struct {
 	Version         string    `json:"version"`
@@ -57,7 +61,10 @@ type UpdateCheckResult struct {
 	AppAssetURL        string
 	AppAssetSHA256     string
 	AppAssetSHA256URL  string
+	InstallerAssetName string
 	InstallerURL       string
+	InstallerSHA256    string
+	InstallerSHA256URL string
 	ReleasePageURL     string
 	NeedsInstallerOnly bool
 }
@@ -92,6 +99,10 @@ func updateStagingDir(baseDir string) string {
 
 func updateBackupsDir(baseDir string) string {
 	return filepath.Join(updatesRootDir(baseDir), "backups")
+}
+
+func updateInstallersDir(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "installers")
 }
 
 func normalizeVersion(v string) string {
@@ -288,7 +299,13 @@ func CheckForUpdate(client *http.Client, apiBase, repoSlug, currentAppVersion st
 		} else if strings.HasPrefix(name, "heinote-desktop-app-") && strings.HasSuffix(name, ".tar.gz.sha256") {
 			result.AppAssetSHA256URL = asset.BrowserDownloadURL
 		} else if installerSuffix != "" && strings.HasSuffix(name, installerSuffix) {
+			result.InstallerAssetName = name
 			result.InstallerURL = asset.BrowserDownloadURL
+			if strings.HasPrefix(strings.ToLower(asset.Digest), "sha256:") {
+				result.InstallerSHA256 = strings.ToLower(strings.TrimPrefix(asset.Digest, "sha256:"))
+			}
+		} else if installerSuffix != "" && strings.HasSuffix(name, installerSuffix+".sha256") {
+			result.InstallerSHA256URL = asset.BrowserDownloadURL
 		}
 	}
 	if result.HasUpdate && result.AppAssetURL == "" {
@@ -297,14 +314,14 @@ func CheckForUpdate(client *http.Client, apiBase, repoSlug, currentAppVersion st
 	return result, nil
 }
 
-func fetchExpectedSHA256(client *http.Client, check UpdateCheckResult) (string, error) {
-	if s := strings.TrimSpace(check.AppAssetSHA256); len(s) == 64 {
+func fetchAssetSHA256(client *http.Client, inlineSHA, shaURL string) (string, error) {
+	if s := strings.TrimSpace(inlineSHA); len(s) == 64 {
 		return strings.ToLower(s), nil
 	}
-	if check.AppAssetSHA256URL == "" {
-		return "", errors.New("该版本未提供 SHA-256 校验文件，已拒绝自动热更")
+	if strings.TrimSpace(shaURL) == "" {
+		return "", errors.New("该版本未提供 SHA-256 校验文件，已拒绝自动更新")
 	}
-	req, err := http.NewRequest(http.MethodGet, check.AppAssetSHA256URL, nil)
+	req, err := http.NewRequest(http.MethodGet, shaURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -326,6 +343,113 @@ func fetchExpectedSHA256(client *http.Client, check UpdateCheckResult) (string, 
 		return "", errors.New("SHA-256 校验文件格式无效")
 	}
 	return strings.ToLower(fields[0]), nil
+}
+
+func fetchExpectedSHA256(client *http.Client, check UpdateCheckResult) (string, error) {
+	return fetchAssetSHA256(client, check.AppAssetSHA256, check.AppAssetSHA256URL)
+}
+
+func sanitizeInstallerFileName(name, latestVersion string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "" || base == "." || base == string(os.PathSeparator) {
+		suffix := expectedInstallerSuffix(runtime.GOOS, runtime.GOARCH)
+		if suffix == "" {
+			suffix = ".bin"
+		}
+		ver := normalizeVersion(latestVersion)
+		if ver == "" {
+			ver = "latest"
+		}
+		base = "HeiNote-Setup-v" + ver + suffix
+	}
+	return strings.NewReplacer("/", "_", "\\", "_", ":", "_", "..", "_").Replace(base)
+}
+
+func fileMatchesSHA256(path, expectedSHA string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == expectedSHA
+}
+
+// DownloadInstallerUpdate downloads the platform installer (.exe on Windows,
+// .dmg on macOS), strictly verifies its SHA-256 digest, and stores it under
+// updates/installers/. If a matching verified installer is already cached, it
+// reuses it without re-downloading.
+func DownloadInstallerUpdate(client *http.Client, baseDir string, check UpdateCheckResult) (string, error) {
+	if strings.TrimSpace(check.InstallerURL) == "" {
+		return "", errors.New("当前平台暂无可用的安装包资源")
+	}
+	expectedSHA, err := fetchAssetSHA256(client, check.InstallerSHA256, check.InstallerSHA256URL)
+	if err != nil {
+		return "", err
+	}
+
+	installersDir := updateInstallersDir(baseDir)
+	if err := os.MkdirAll(installersDir, 0o755); err != nil {
+		return "", err
+	}
+	fileName := sanitizeInstallerFileName(check.InstallerAssetName, check.LatestVersion)
+	finalPath := filepath.Join(installersDir, fileName)
+	if fileMatchesSHA256(finalPath, expectedSHA) {
+		return finalPath, nil
+	}
+	partPath := finalPath + ".part"
+	_ = os.Remove(partPath)
+
+	req, err := http.NewRequest(http.MethodGet, check.InstallerURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载安装包失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载安装包失败：HTTP %d", resp.StatusCode)
+	}
+
+	outFile, err := os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
+	if err != nil {
+		return "", err
+	}
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), io.LimitReader(resp.Body, maxInstallerBytes+1))
+	closeErr := outFile.Close()
+	if copyErr != nil {
+		_ = os.Remove(partPath)
+		return "", fmt.Errorf("写入安装包失败: %w", copyErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(partPath)
+		return "", closeErr
+	}
+	if written > maxInstallerBytes {
+		_ = os.Remove(partPath)
+		return "", errors.New("安装包超过体积上限")
+	}
+
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if actualSHA != expectedSHA {
+		_ = os.Remove(partPath)
+		return "", fmt.Errorf("安装包 SHA-256 校验不匹配（期望 %s，实际 %s）", expectedSHA[:12], actualSHA[:12])
+	}
+
+	_ = os.Remove(finalPath)
+	if err := os.Rename(partPath, finalPath); err != nil {
+		_ = os.Remove(partPath)
+		return "", fmt.Errorf("落盘安装包失败: %w", err)
+	}
+	pruneFilesByMtime(installersDir, 2)
+	return finalPath, nil
 }
 
 // DownloadAndStageAppUpdate downloads, verifies SHA-256, extracts safely, validates

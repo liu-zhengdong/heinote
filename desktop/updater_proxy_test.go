@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -312,5 +314,94 @@ process.stdin.once("close", stop);
 	backups, err := os.ReadDir(updateBackupsDir(baseDir))
 	if err != nil || len(backups) == 0 {
 		t.Fatalf("expected pre-update sqlite backup, err=%v count=%d", err, len(backups))
+	}
+}
+
+func TestDownloadInstallerUpdateVerifiesCachesAndRejectsBadSha(t *testing.T) {
+	suffix := expectedInstallerSuffix(runtime.GOOS, runtime.GOARCH)
+	if suffix == "" {
+		t.Skip("no installer suffix for current platform")
+	}
+	installerName := "HeiNote-Setup-v0.1.92" + suffix
+	installerBytes := []byte("fake-heinote-installer-binary-payload-v0.1.92")
+	sum := sha256.Sum256(installerBytes)
+	installerSHA := hex.EncodeToString(sum[:])
+
+	var downloads atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/liu-zhengdong/heinote/releases/latest":
+			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+				TagName: "v0.1.92",
+				HTMLURL: srv.URL + "/releases/v0.1.92",
+				Assets: []githubReleaseAsset{
+					{
+						Name:               installerName,
+						BrowserDownloadURL: srv.URL + "/download/installer",
+					},
+					{
+						Name:               installerName + ".sha256",
+						BrowserDownloadURL: srv.URL + "/download/installer.sha256",
+					},
+				},
+			})
+		case "/download/installer":
+			downloads.Add(1)
+			_, _ = w.Write(installerBytes)
+		case "/download/installer.sha256":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", installerSHA, installerName)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewUpdateHTTPClient(10*time.Second, "")
+	check, err := CheckForUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.91")
+	if err != nil {
+		t.Fatalf("CheckForUpdate: %v", err)
+	}
+	if !check.HasUpdate || !check.NeedsInstallerOnly || check.InstallerAssetName != installerName || check.InstallerSHA256URL == "" {
+		t.Fatalf("unexpected installer check result: %+v", check)
+	}
+
+	baseDir := t.TempDir()
+	gotPath, err := DownloadInstallerUpdate(client, baseDir, check)
+	if err != nil {
+		t.Fatalf("DownloadInstallerUpdate: %v", err)
+	}
+	if filepath.Base(gotPath) != installerName || downloads.Load() != 1 {
+		t.Fatalf("unexpected download path=%s downloads=%d", gotPath, downloads.Load())
+	}
+
+	// Second call must reuse the verified cached installer without re-downloading.
+	gotPath2, err := DownloadInstallerUpdate(client, baseDir, check)
+	if err != nil {
+		t.Fatalf("DownloadInstallerUpdate cached: %v", err)
+	}
+	if gotPath2 != gotPath || downloads.Load() != 1 {
+		t.Fatalf("expected cached installer hit, got path=%s downloads=%d", gotPath2, downloads.Load())
+	}
+
+	// Bad SHA-256 must fail and leave no file behind.
+	badDir := t.TempDir()
+	badCheck := check
+	badCheck.InstallerSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+	badCheck.InstallerSHA256URL = ""
+	if _, err := DownloadInstallerUpdate(client, badDir, badCheck); err == nil {
+		t.Fatal("expected SHA-256 mismatch error")
+	}
+	entries, _ := os.ReadDir(updateInstallersDir(badDir))
+	if len(entries) != 0 {
+		t.Fatalf("expected no leftover files after bad sha, got %d", len(entries))
+	}
+
+	// Missing checksum must be refused.
+	noShaCheck := check
+	noShaCheck.InstallerSHA256 = ""
+	noShaCheck.InstallerSHA256URL = ""
+	if _, err := DownloadInstallerUpdate(client, badDir, noShaCheck); err == nil {
+		t.Fatal("expected error when checksum is missing")
 	}
 }
