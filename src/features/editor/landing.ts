@@ -20,10 +20,13 @@ export interface SegmentMatchSpan {
 const SEARCH_HIGHLIGHT_NAME = "search-landing";
 const PAGE_FIND_HIGHLIGHT_NAME = "page-find";
 const PAGE_FIND_CURRENT_HIGHLIGHT_NAME = "page-find-current";
+const CHAT_QUOTE_HIGHLIGHT_NAME = "chat-quote";
+const CHAT_QUOTE_ACTIVE_HIGHLIGHT_NAME = "chat-quote-active";
 const CLUSTER_RE = /\P{M}\p{M}*|./gu;
 
 let pending: LandingTarget | null = null;
 let highlightTimer: number | null = null;
+const chatQuoteOwners = new Map<string, { passive: Range[]; active: Range[] }>();
 
 /** Dispatched on the window when a landing is asked for on the page already
  *  open, so its editor takes it at once. */
@@ -305,4 +308,58 @@ export function flashSearchHighlight(ranges: readonly Range[], durationMs = 2600
       getHighlightRegistry()?.delete(SEARCH_HIGHLIGHT_NAME);
     }, durationMs);
   }
+}
+
+function syncChatQuoteHighlights(): void {
+  const registry = getHighlightRegistry();
+  if (!registry) return;
+  const passive: Range[] = [];
+  const active: Range[] = [];
+  for (const entry of chatQuoteOwners.values()) {
+    for (const r of entry.passive) passive.push(r);
+    for (const r of entry.active) active.push(r);
+  }
+  if (passive.length) registry.set(CHAT_QUOTE_HIGHLIGHT_NAME, new Highlight(...passive));
+  else registry.delete(CHAT_QUOTE_HIGHLIGHT_NAME);
+  if (active.length) registry.set(CHAT_QUOTE_ACTIVE_HIGHLIGHT_NAME, new Highlight(...active));
+  else registry.delete(CHAT_QUOTE_ACTIVE_HIGHLIGHT_NAME);
+}
+
+/** Registers passive and active chat-quote phrase ranges for a given document
+ *  surface without mutating `contentEditable` DOM. Supports multiple mounted
+ *  panes (e.g. split view) without clobbering each other. */
+export function setChatQuoteHighlights(
+  ownerId: string,
+  passiveRanges: readonly Range[],
+  activeRanges: readonly Range[] = [],
+): void {
+  if (!passiveRanges.length && !activeRanges.length) {
+    chatQuoteOwners.delete(ownerId);
+  } else {
+    chatQuoteOwners.set(ownerId, {
+      passive: [...passiveRanges],
+      active: [...activeRanges],
+    });
+  }
+  syncChatQuoteHighlights();
+}
+
+/** Removes chat-quote CSS custom highlights registered by `ownerId`. */
+export function clearChatQuoteHighlights(ownerId: string): void {
+  if (!chatQuoteOwners.delete(ownerId)) return;
+  syncChatQuoteHighlights();
+}
+
+/** Hit-tests whether a viewport coordinate `(x, y)` falls within any line box
+ *  of a DOM `Range`. */
+export function rangeContainsPoint(range: Range, x: number, y: number, pad = 2): boolean {
+  const rects = range.getClientRects();
+  for (let i = 0; i < rects.length; i += 1) {
+    const r = rects[i];
+    if (r.width <= 0 && r.height <= 0) continue;
+    if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) {
+      return true;
+    }
+  }
+  return false;
 }

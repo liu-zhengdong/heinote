@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, GripVertical, Plus } from "lucide-react";
+import { Check, ChevronRight, Copy, GripVertical, MessageSquareText, Plus } from "lucide-react";
 import { memo, type CSSProperties, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { rectOf } from "../../hooks/useAnchoredPosition";
@@ -82,6 +82,14 @@ export interface BlockRowProps {
    *  links — its mark and count at the start of the line — the link's name
    *  after them. */
   linkLine?: LinkLine;
+  /** Number of page chat messages quoting this block (0 / undefined hides badge). */
+  quoteCount?: number;
+  /** True when any chat message quoting this block is unread. */
+  quoteUnread?: boolean;
+  /** True when all quotes on this block no longer match its current text. */
+  quoteEdited?: boolean;
+  /** True when this block's quote popover is currently open. */
+  quoteActive?: boolean;
   surfaceContainer?: "main" | "peek";
   actions: BlockActions;
 }
@@ -124,6 +132,10 @@ export interface BlockActions extends MediaActions, TableActions, EmbedActions {
   /** A page's name pressed: beside the page, in the side peek — or, `full`
    *  (⌘-click), full-page. */
   openLinkedPage(pageId: string, full: boolean): void;
+  /** Click on a block's right-margin chat-quote badge. */
+  openQuoteBadge?(block: Block, anchor: AnchorRect): void;
+  /** Hover enter/leave on a block's right-margin chat-quote badge. */
+  hoverQuoteBadge?(block: Block | null): void;
   setLanguage(block: Block, language: string): void;
   copyCode(block: Block): void;
   editEquation(block: Block, anchor: AnchorRect): void;
@@ -384,6 +396,35 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             {editable}
           </div>
         ) : definition.editable ? editable : null}
+
+        {props.quoteCount && props.quoteCount > 0 ? (
+          <button
+            type="button"
+            className={[
+              "block__quote-badge",
+              props.quoteUnread ? "has-unread" : "",
+              props.quoteEdited ? "is-edited" : "",
+              props.quoteActive ? "is-open" : "",
+            ].filter(Boolean).join(" ")}
+            contentEditable={false}
+            tabIndex={-1}
+            aria-label={`${props.quoteCount} 条讨论引用了此段${props.quoteUnread ? "（含未读）" : ""}${props.quoteEdited ? "（原文已改）" : ""}`}
+            aria-expanded={props.quoteActive ? true : undefined}
+            title={`${props.quoteCount} 条讨论引用了此段${props.quoteEdited ? "（引用后原文已修改）" : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onMouseEnter={() => actions.hoverQuoteBadge?.(block)}
+            onMouseLeave={() => actions.hoverQuoteBadge?.(null)}
+            onClick={(event) => {
+              event.stopPropagation();
+              actions.openQuoteBadge?.(block, rectOf(event.currentTarget));
+            }}
+          >
+            <MessageSquareText size={11} aria-hidden="true" />
+            <span>{props.quoteCount > 99 ? "99+" : props.quoteCount}</span>
+            {props.quoteEdited ? <span className="block__quote-badge-edited" aria-hidden="true">·改</span> : null}
+            {props.quoteUnread ? <span className="block__quote-badge-unread" aria-hidden="true" /> : null}
+          </button>
+        ) : null}
 
         {props.slot}
       </div>}

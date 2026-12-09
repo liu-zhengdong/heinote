@@ -7,10 +7,13 @@ import {
   findQuoteHistoryVersion,
   formatChatAgentReference,
   formatChatPlainText,
+  groupQuotesByBlock,
+  isPhraseQuote,
   normalizeChatMode,
   parseChatBodySegments,
   redactPrivatePagesInBody,
   supportsPageChat,
+  type ChatBlockQuoteItem,
   type ChatMessageDto,
 } from "./page-chat";
 import type { NotePage, PageVersion } from "./types";
@@ -220,5 +223,38 @@ describe("core/page-chat", () => {
       quoteSnapshot: snap,
       createdAt: "2026-12-06T10:00:00.000Z",
     })).toBeNull();
+  });
+
+  it("distinguishes sub-block phrase quotes from whole-block quotes and groups by blockId", () => {
+    const blockText = "第一版采用单机 SQLite 存储，零外部依赖。";
+    expect(isPhraseQuote(blockText, "单机 SQLite 存储")).toBe(true);
+    expect(isPhraseQuote(blockText, "单机 sqlite 存储")).toBe(true);
+    // Whole paragraph or near-whole paragraph should NOT be treated as an inline phrase quote
+    expect(isPhraseQuote(blockText, blockText)).toBe(false);
+    expect(isPhraseQuote(blockText, "第一版采用单机 SQLite 存储，零外部依赖")).toBe(false);
+    // Mismatched (edited) or empty text
+    expect(isPhraseQuote(blockText, "分布式对象存储")).toBe(false);
+    expect(isPhraseQuote(blockText, "")).toBe(false);
+    expect(isPhraseQuote("", "SQLite")).toBe(false);
+
+    const makeItem = (id: string, blockId: string): ChatBlockQuoteItem => ({
+      messageId: id,
+      blockId,
+      selected: "SQLite",
+      quotePreview: "SQLite",
+      author: { userId: "u1", name: "Alice", avatarUrl: null, isAgent: false },
+      source: "workspace",
+      excerpt: "msg " + id,
+      createdAt: "2026-12-09T10:00:00.000Z",
+      unread: false,
+    });
+    const grouped = groupQuotesByBlock([
+      makeItem("m1", "blk_a"),
+      makeItem("m2", "blk_b"),
+      makeItem("m3", "blk_a"),
+    ]);
+    expect([...grouped.keys()]).toEqual(["blk_a", "blk_b"]);
+    expect(grouped.get("blk_a")?.map((x) => x.messageId)).toEqual(["m1", "m3"]);
+    expect(grouped.get("blk_b")?.map((x) => x.messageId)).toEqual(["m2"]);
   });
 });

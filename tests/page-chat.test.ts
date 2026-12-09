@@ -489,3 +489,123 @@ test("AC-06, AC-08 & AC-09: 树迁移与彻底删除、搜索含聊天/导出与
   assert.equal(remaining.msgs, 0);
   assert.equal(remaining.reads, 0);
 });
+
+test("page chat quotes endpoint (read-only, no markRead) and blockId filter in workspace and public share", async (t) => {
+  const f = await fixture(t);
+  const alice = f.browser();
+  const bob = f.browser();
+  await register(alice, "alice_q", "AliceQ");
+  await register(bob, "bob_q", "BobQ");
+
+  const doc = status(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: {
+      title: "引用锚点测试页",
+      markdown: "第一段包含核心关键词算法。\n\n第二段描述存储引擎细节。",
+      requestId: "req-quotes-doc",
+    },
+  }), 201);
+  const secretDoc = status(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "机密文档", markdown: "不可公开内容", requestId: "req-quotes-secret" },
+  }), 201);
+
+  const pageDetail = status(await alice.request(`/api/v1/pages/${doc.id}`), 200);
+  const blockIds = (Object.values(pageDetail.page.block_tree.by_id) as Array<{ id: string; order: number }>)
+    .sort((a, b) => a.order - b.order)
+    .map((b) => b.id);
+  assert.ok(blockIds.length >= 2);
+  const [blk1, blk2] = blockIds;
+
+  // Alice posts a quote on blk2 and an unquoted message first
+  const q2 = status(await alice.request(`/api/v1/pages/${doc.id}/messages`, {
+    method: "POST",
+    body: {
+      body: "第二段整段讨论",
+      quoteBlockId: blk2,
+      quotePreview: "第二段描述存储引擎细节。",
+      quoteSnapshot: {
+        selected: "第二段描述存储引擎细节。",
+        blockText: "第二段描述存储引擎细节。",
+      },
+    },
+  }), 201);
+  status(await alice.request(`/api/v1/pages/${doc.id}/messages`, {
+    method: "POST",
+    body: { body: "普通消息不带引用" },
+  }), 201);
+
+  // Agent posts a quoted message AFTER Alice's messages so it is unread for Alice
+  const writeTok = status(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "Quote Agent", displayName: "引用助手", access: "write" },
+  }), 201).token as string;
+
+  await new Promise((r) => setTimeout(r, 15));
+  const q1Res = await fetch(`${f.url()}/api/v1/pages/${doc.id}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${writeTok}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      body: `关于这段，参考 [[page:${secretDoc.id}]] 里的约束`,
+      quoteBlockId: blk1,
+      quotePreview: "核心关键词算法",
+      quoteSnapshot: {
+        selected: "核心关键词算法",
+        blockText: "第一段包含核心关键词算法。",
+      },
+    }),
+  });
+  assert.equal(q1Res.status, 201);
+  const q1 = (await q1Res.json()) as Json;
+
+  // 1. Workspace GET /chat/quotes returns both quoted anchors and preserves unread state
+  const quotesRes = status(await alice.request(`/api/v1/pages/${doc.id}/chat/quotes`), 200);
+  assert.equal(quotesRes.totalCount, 3);
+  assert.equal(quotesRes.quotes.length, 2);
+  assert.equal(quotesRes.quotes[0].messageId, q2.id);
+  assert.equal(quotesRes.quotes[0].blockId, blk2);
+  assert.equal(quotesRes.quotes[0].unread, false);
+  assert.equal(quotesRes.quotes[1].messageId, q1.id);
+  assert.equal(quotesRes.quotes[1].blockId, blk1);
+  assert.equal(quotesRes.quotes[1].selected, "核心关键词算法");
+  assert.equal(quotesRes.quotes[1].unread, true);
+  assert.equal(quotesRes.quotes[1].author.isAgent, true);
+
+  // Verify GET /chat/quotes did NOT mark messages as read
+  const unreadStill = status(await alice.request("/api/v1/chat/unread"), 200);
+  assert.equal(unreadStill.totalUnread, 1);
+
+  // 2. Workspace GET /messages?blockId=... filters to only messages quoting that block
+  const blk1Msgs = status(await alice.request(`/api/v1/pages/${doc.id}/messages?blockId=${encodeURIComponent(blk1)}`), 200);
+  assert.equal(blk1Msgs.messages.length, 1);
+  assert.equal(blk1Msgs.messages[0].id, q1.id);
+
+  // 3. Public share quotes endpoint redacts private page mention & supports ?blockId=
+  const share = status(await alice.request("/api/shares", {
+    method: "POST",
+    body: { pageId: doc.id, chatMode: "open" },
+  }), 201);
+  const pubToken = tokenOf(share.url);
+
+  const pubQuotes = status(await bob.request(`/api/public/${pubToken}/chat/quotes?pageId=${doc.id}`), 200);
+  assert.equal(pubQuotes.quotes.length, 2);
+  const pubQ1 = (pubQuotes.quotes as Json[]).find((item) => item.messageId === q1.id);
+  assert.ok(pubQ1);
+  assert.equal(pubQ1.blockId, blk1);
+  assert.equal(String(pubQ1.excerpt).includes("机密文档"), false);
+  assert.equal(String(pubQ1.excerpt).includes("未公开页面"), true);
+
+  const pubBlk2Msgs = status(
+    await bob.request(`/api/public/${pubToken}/messages?pageId=${doc.id}&blockId=${encodeURIComponent(blk2)}`),
+    200,
+  );
+  assert.equal(pubBlk2Msgs.messages.length, 1);
+  assert.equal(pubBlk2Msgs.messages[0].id, q2.id);
+
+  // Hidden public chat returns 403 on quotes endpoint
+  status(await alice.request(`/api/shares/${share.id}`, {
+    method: "PATCH",
+    body: { chatMode: "hidden" },
+  }), 200);
+  status(await bob.request(`/api/public/${pubToken}/chat/quotes?pageId=${doc.id}`), 403);
+});

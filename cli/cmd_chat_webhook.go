@@ -14,6 +14,16 @@ func cmdChatUnread(c *Client, rawArgs []string) {
 	emit(st, payload)
 }
 
+func cmdChatQuotes(c *Client, rawArgs []string) {
+	a, err := parseFlags(rawArgs, nil)
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	pageID := a.requirePos(0, "page_id")
+	st, payload := c.request("GET", "/api/v1/pages/"+url.PathEscape(pageID)+"/chat/quotes", nil)
+	emit(st, payload)
+}
+
 func cmdChatList(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "limit"},
@@ -21,6 +31,7 @@ func cmdChatList(c *Client, rawArgs []string) {
 		{name: "after"},
 		{name: "around"},
 		{name: "q"},
+		{name: "block"},
 		{name: "pinned", isBool: true},
 	})
 	if err != nil {
@@ -42,6 +53,9 @@ func cmdChatList(c *Client, rawArgs []string) {
 	}
 	if a.str("q") != "" {
 		q.Set("q", a.str("q"))
+	}
+	if a.str("block") != "" {
+		q.Set("blockId", a.str("block"))
 	}
 	if a.flag("pinned") {
 		q.Set("pinned", "1")

@@ -38,6 +38,7 @@ export interface TodoJumpTarget {
 export interface ChatOpenTarget {
   pageId?: string;
   messageId?: string;
+  filterBlockId?: string;
   quoteBlockId?: string;
   quotePreview?: string;
   nonce: number;
@@ -115,7 +116,7 @@ export interface UiContextValue {
   chatOpen: boolean;
   setChatOpen(open: boolean): void;
   chatTarget: ChatOpenTarget | null;
-  openChat(options?: { pageId?: string; messageId?: string; quoteBlockId?: string; quotePreview?: string }): void;
+  openChat(options?: { pageId?: string; messageId?: string; filterBlockId?: string; quoteBlockId?: string; quotePreview?: string }): void;
   clearChatTarget(): void;
   /** Account settings dialog state lives at app level so viewport changes across
    *  the 560px breakpoint do not unmount open settings inside Sidebar. */
@@ -187,10 +188,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
     setChatOpenRaw(open);
     if (open) setHistoryOpenRaw(false);
   }, []);
-  const openChat = useCallback((options?: { pageId?: string; messageId?: string; quoteBlockId?: string; quotePreview?: string }) => {
+  const openChat = useCallback((options?: { pageId?: string; messageId?: string; filterBlockId?: string; quoteBlockId?: string; quotePreview?: string }) => {
     setHistoryOpenRaw(false);
     setChatOpenRaw(true);
-    if (options && (options.pageId || options.messageId || options.quoteBlockId || options.quotePreview)) {
+    if (options && (options.pageId || options.messageId || options.filterBlockId || options.quoteBlockId || options.quotePreview)) {
       setChatTarget({ ...options, nonce: Date.now() + Math.random() });
     }
   }, []);

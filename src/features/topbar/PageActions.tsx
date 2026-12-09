@@ -12,6 +12,7 @@ import {
   Link,
   Maximize2,
   MessageSquare,
+  MessageSquareQuote,
   Minimize2,
   MoreHorizontal,
   MoveHorizontal,
@@ -45,6 +46,7 @@ import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { sameItems, usePage, useWorkspaceState } from "../../app/workspace-store";
 import { supportsPageChat } from "../../core/page-chat";
 import { useChatUnread } from "../chat/usePageChat";
+import { useShowQuoteAnchors } from "../chat/usePageQuotes";
 
 const ExportDialog = lazy(() => import("../export/ExportDialog").then((module) => ({ default: module.ExportDialog })));
 
@@ -108,6 +110,7 @@ export function PageActions({
   const fullWidth = isPageFullWidth(page, preferences.default_full_width);
   const { toast, sharePageId, requestShare, closeShare, openShareImage, closePeek, chatOpen, setChatOpen, openChat } = useUi();
   const { unreadByPage } = useChatUnread();
+  const [showQuoteAnchors, setShowQuoteAnchors] = useShowQuoteAnchors();
   const pageChatSupported = supportsPageChat(page.kind);
   const pageUnread = pageChatSupported ? unreadByPage.get(page.id) : undefined;
   const toggleChat = () => {
@@ -163,7 +166,7 @@ export function PageActions({
   const isLibraryHome = library?.homePageId === page.id;
   const shareLabel = library ? "成员" : "Share";
   const mobileShareLabel = library ? "成员…" : "分享…";
-  const hasStyleOrView = (editable && page.kind === "document") || (widthOption && editable) || Boolean(onToggleFullscreen);
+  const hasStyleOrView = (editable && page.kind === "document") || (widthOption && editable) || Boolean(onToggleFullscreen) || page.kind === "document";
   // Where to, the picker asks the one move rule.
   const movable = canMovePage(page.id, undefined);
   const font = pageFont(page);
@@ -359,6 +362,14 @@ export function PageActions({
               label={fullscreen ? "退出全屏" : "全屏视图"}
               selected={fullscreen}
               onSelect={() => { setMoreAnchor(null); onToggleFullscreen(); }}
+            />
+          ) : null}
+          {page.kind === "document" ? (
+            <MenuItem
+              icon={<MessageSquareQuote size={16} />}
+              label="正文引用标记"
+              selected={showQuoteAnchors}
+              onSelect={() => { setShowQuoteAnchors(!showQuoteAnchors); setMoreAnchor(null); }}
             />
           ) : null}
           {hasStyleOrView ? <MenuDivider /> : null}

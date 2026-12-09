@@ -47,6 +47,11 @@
   --search-match-underline: #cb912f;
   --search-match-active-bg: #f6b756;
   --search-match-active-ink: #2b1d0e;
+  --quote-anchor-bg: rgba(203, 145, 47, 0.11);
+  --quote-anchor-line: rgba(203, 145, 47, 0.56);
+  --quote-anchor-active-bg: rgba(203, 145, 47, 0.28);
+  --quote-anchor-active-line: #cb912f;
+  --quote-anchor-ink: #946317;
   --marquee-fill: rgba(35, 131, 226, 0.08);
   --marquee-edge: rgba(35, 131, 226, 0.35);
 
@@ -214,6 +219,11 @@
   --search-match-underline: #ffdc49;
   --search-match-active-bg: #b87a1c;
   --search-match-active-ink: #ffffff;
+  --quote-anchor-bg: rgba(255, 220, 73, 0.12);
+  --quote-anchor-line: rgba(255, 220, 73, 0.52);
+  --quote-anchor-active-bg: rgba(255, 220, 73, 0.28);
+  --quote-anchor-active-line: #ffdc49;
+  --quote-anchor-ink: #f0c954;
   --marquee-fill: rgba(35, 131, 226, 0.12);
   --marquee-edge: rgba(35, 131, 226, 0.45);
 

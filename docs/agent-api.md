@@ -746,7 +746,8 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 当用户右键复制聊天消息并粘贴 `[HeiNote 讨论消息]`（含 `page_id` 与 `msg_id`）给 Agent 时，Agent 可直接调用 `GET /api/v1/pages/:id/messages?around=<msg_id>`（或 MCP `list_page_chat` / CLI `heinote chat-list <page_id> --around <msg_id>`）获取该条消息及前后完整讨论上下文，再结合 `GET /api/v1/pages/:id/markdown` 读取页面正文处理任务。
 
 - `GET /api/v1/chat/unread`：获取当前账号在个人空间与所有可见共享空间中的未读聊天室汇总（`totalUnread`、`totalMentions` 与按最新发言排序的 `pages` 列表）。
-- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`around`（锚点消息 ID，返回该消息及其前后上下文窗口）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount`、`agents`（当前空间可 `@` 唤醒的活跃 Agent 列表）与当前权限标记。
+- `GET /api/v1/pages/:id/chat/quotes`：只读获取指定页面正文被聊天消息引用的锚点摘要列表（`quotes`：`blockId`、`messageId`、`selected`、`quotePreview`、`quoteSnapshot`、`author`、`excerpt`、`createdAt`、`unread`），不触发已读标记。
+- `GET /api/v1/pages/:id/messages`：按时间顺序分页读取指定页面聊天记录。查询参数：`limit`（1–100，默认 50）、`before` / `after`（消息 ID 游标）、`around`（锚点消息 ID，返回该消息及其前后上下文窗口）、`blockId`（仅返回引用指定正文段落 ID 的讨论）、`q`（本页聊天搜索）、`pinned=1`（仅置顶）。返回 `messages`、`pinnedMessages`、`blockCounts`、`totalCount`、`unreadCount`、`agents`（当前空间可 `@` 唤醒的活跃 Agent 列表）与当前权限标记。
 - `POST /api/v1/pages/:id/messages`：向页面聊天室发送消息。请求体：`{ body, attachments?, replyToId?, quoteBlockId?, quotePreview?, quoteSnapshot? }`。`quoteSnapshot` 为可选的轻量引用原文快照（`{ selected, blockText, sectionTitle?, before?, after? }`），随消息永久保存以便原文修改或删除后仍可对照。正文支持使用 `[[page:<id>]]` 提及页面、`@[user:<id>]` 提及空间成员、`@[agent:<tokenId>:<name>]` 提及并唤醒已启用 Webhook 的 Agent；附件须先经 `PUT /api/v1/files/:scope` 上传至页面所属空间。
 - `PATCH /api/v1/pages/:id/messages/:messageId`：置顶或取消置顶消息（`{ pinned: boolean }`，需编辑权限；不支持修改消息正文）。
 - `DELETE /api/v1/pages/:id/messages/:messageId`：删除自己发的消息（拥有者/管理员可删除任意消息）。

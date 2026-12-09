@@ -26,6 +26,7 @@ import {
   syncUnreadIndicators,
 } from "../../platform/desktop-alerts";
 import { api, errorMessage } from "../account/api";
+import { notifyPageQuotesChanged } from "./usePageQuotes";
 
 const EMPTY_SUMMARY: ChatUnreadSummary = { totalUnread: 0, totalMentions: 0, pages: [] };
 
@@ -346,6 +347,8 @@ export interface PageChatController {
   scope: string;
   searchQuery: string;
   setSearchQuery(q: string): void;
+  filterBlockId: string | null;
+  setFilterBlockId(blockId: string | null): void;
   reload(): Promise<void>;
   loadMore(): Promise<void>;
   loadAround?(messageId: string): Promise<boolean>;
@@ -369,6 +372,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterBlockId, setFilterBlockId] = useState<string | null>(null);
   const seqRef = useRef(0);
 
   const markRead = useCallback(async (pid: string, lastMsgId?: string) => {
@@ -379,10 +383,11 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
         body: JSON.stringify(lastMsgId ? { messageId: lastMsgId } : {}),
       });
       void refreshChatUnread();
+      notifyPageQuotesChanged(pid);
     } catch { /* ignore */ }
   }, []);
 
-  const load = useCallback(async (query = searchQuery) => {
+  const load = useCallback(async (query = searchQuery, blockId = filterBlockId) => {
     if (!pageId || !open) return;
     const seq = ++seqRef.current;
     setLoading(true);
@@ -390,11 +395,12 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     try {
       const qs = new URLSearchParams();
       if (query.trim()) qs.set("q", query.trim());
+      if (blockId) qs.set("blockId", blockId);
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       const res = await api<ChatPageListResponse>(`/api/v1/pages/${encodeURIComponent(pageId)}/messages${suffix}`);
       if (seq !== seqRef.current) return;
       setData(res);
-      if (!query.trim()) {
+      if (!query.trim() && !blockId) {
         const lastId = res.messages[res.messages.length - 1]?.id;
         void markRead(pageId, lastId);
       }
@@ -404,7 +410,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [markRead, open, pageId, searchQuery]);
+  }, [filterBlockId, markRead, open, pageId, searchQuery]);
 
   useEffect(() => {
     if (!open || !pageId) {
@@ -412,13 +418,18 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
       return;
     }
     setActiveOpenChatPage(pageId);
-    void load(searchQuery);
+    void load(searchQuery, filterBlockId);
     return () => { setActiveOpenChatPage(""); };
-  }, [load, open, pageId, searchQuery]);
+  }, [filterBlockId, load, open, pageId, searchQuery]);
 
-  // Reset search when switching pages
+  const prevPageIdRef = useRef(pageId);
+  // Reset search & block filter only when switching away from a previous page (never on initial mount)
   useEffect(() => {
-    setSearchQuery("");
+    if (prevPageIdRef.current !== pageId) {
+      prevPageIdRef.current = pageId;
+      setSearchQuery("");
+      setFilterBlockId(null);
+    }
   }, [pageId]);
 
   // Real-time WebSocket updates for the open page
@@ -427,16 +438,16 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     return subscribeChatEvents((event) => {
       if (event.pageId !== pageId) return;
       if (event.action === "created" && event.message) {
-        void load(searchQuery);
+        void load(searchQuery, filterBlockId);
         void markRead(pageId, event.messageId);
       } else if (event.action === "updated" || event.action === "reaction" || event.action === "deleted") {
-        void load(searchQuery);
+        void load(searchQuery, filterBlockId);
       }
     });
-  }, [load, markRead, open, pageId, searchQuery]);
+  }, [filterBlockId, load, markRead, open, pageId, searchQuery]);
 
   const loadMore = useCallback(async () => {
-    if (!pageId || !data?.hasMore || !data.nextBefore || loadingMore || searchQuery.trim()) return;
+    if (!pageId || !data?.hasMore || !data.nextBefore || loadingMore || searchQuery.trim() || filterBlockId) return;
     setLoadingMore(true);
     try {
       const res = await api<ChatPageListResponse>(
@@ -477,16 +488,18 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
       if (created.quoteBlockId) {
         nextBlockCounts[created.quoteBlockId] = (nextBlockCounts[created.quoteBlockId] ?? 0) + 1;
       }
+      const matchesFilter = !filterBlockId || created.quoteBlockId === filterBlockId;
       return {
         ...prev,
-        messages: [...prev.messages, created],
+        messages: matchesFilter ? [...prev.messages, created] : prev.messages,
         totalCount: prev.totalCount + 1,
         blockCounts: nextBlockCounts,
       };
     });
     void refreshChatUnread();
+    if (created.quoteBlockId) notifyPageQuotesChanged(pageId);
     return created;
-  }, [pageId]);
+  }, [filterBlockId, pageId]);
 
   const loadAround = useCallback(async (messageId: string): Promise<boolean> => {
     if (!pageId || !messageId) return false;
@@ -537,6 +550,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
       totalCount: Math.max(0, prev.totalCount - 1),
     } : prev);
     void refreshChatUnread();
+    notifyPageQuotesChanged(pageId);
   }, [pageId]);
 
   const react = useCallback(async (messageId: string, emoji: string) => {
@@ -569,7 +583,9 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     scope: data?.scope ?? "personal",
     searchQuery,
     setSearchQuery,
-    reload: () => load(searchQuery),
+    filterBlockId,
+    setFilterBlockId,
+    reload: () => load(searchQuery, filterBlockId),
     loadMore,
     loadAround,
     send,
@@ -592,9 +608,10 @@ export function usePublicPageChat(
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterBlockId, setFilterBlockId] = useState<string | null>(null);
   const seqRef = useRef(0);
 
-  const load = useCallback(async (query = searchQuery) => {
+  const load = useCallback(async (query = searchQuery, blockId = filterBlockId) => {
     if (!token || !pageId || !open || !enabled) return;
     const seq = ++seqRef.current;
     setLoading(true);
@@ -602,6 +619,7 @@ export function usePublicPageChat(
     try {
       const qs = new URLSearchParams({ pageId });
       if (query.trim()) qs.set("q", query.trim());
+      if (blockId) qs.set("blockId", blockId);
       const res = await api<PublicChatListResponse>(`/api/public/${encodeURIComponent(token)}/messages?${qs.toString()}`);
       if (seq !== seqRef.current) return;
       setData(res);
@@ -611,19 +629,24 @@ export function usePublicPageChat(
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [enabled, open, pageId, searchQuery, token]);
+  }, [enabled, filterBlockId, open, pageId, searchQuery, token]);
 
   useEffect(() => {
     if (!open || !enabled || !token || !pageId) return;
-    void load(searchQuery);
-  }, [enabled, load, open, pageId, searchQuery, token, viewerVersion]);
+    void load(searchQuery, filterBlockId);
+  }, [enabled, filterBlockId, load, open, pageId, searchQuery, token, viewerVersion]);
 
+  const prevPublicPageIdRef = useRef(pageId);
   useEffect(() => {
-    setSearchQuery("");
+    if (prevPublicPageIdRef.current !== pageId) {
+      prevPublicPageIdRef.current = pageId;
+      setSearchQuery("");
+      setFilterBlockId(null);
+    }
   }, [pageId]);
 
   const loadMore = useCallback(async () => {
-    if (!token || !pageId || !data?.hasMore || !data.nextBefore || loadingMore || searchQuery.trim()) return;
+    if (!token || !pageId || !data?.hasMore || !data.nextBefore || loadingMore || searchQuery.trim() || filterBlockId) return;
     setLoadingMore(true);
     try {
       const qs = new URLSearchParams({ pageId, before: data.nextBefore });
@@ -665,14 +688,16 @@ export function usePublicPageChat(
     setData((prev) => {
       if (!prev) return prev;
       if (prev.messages.some((m) => m.id === created.id)) return prev;
+      const matchesFilter = !filterBlockId || created.quoteBlockId === filterBlockId;
       return {
         ...prev,
-        messages: [...prev.messages, created],
+        messages: matchesFilter ? [...prev.messages, created] : prev.messages,
         totalCount: prev.totalCount + 1,
       };
     });
+    if (created.quoteBlockId) notifyPageQuotesChanged(pageId);
     return created;
-  }, [pageId, token]);
+  }, [filterBlockId, pageId, token]);
 
   const togglePin = useCallback(async () => {
     throw new Error("公开页面不支持置顶操作。");
@@ -688,7 +713,8 @@ export function usePublicPageChat(
       pinnedMessages: prev.pinnedMessages.filter((m) => m.id !== messageId),
       totalCount: Math.max(0, prev.totalCount - 1),
     } : prev);
-  }, [token]);
+    notifyPageQuotesChanged(pageId);
+  }, [pageId, token]);
 
   const react = useCallback(async (messageId: string, emoji: string) => {
     const updated = await api<ChatMessageDto>(
@@ -721,7 +747,9 @@ export function usePublicPageChat(
     scope: "public",
     searchQuery,
     setSearchQuery,
-    reload: () => load(searchQuery),
+    filterBlockId,
+    setFilterBlockId,
+    reload: () => load(searchQuery, filterBlockId),
     loadMore,
     send,
     togglePin,

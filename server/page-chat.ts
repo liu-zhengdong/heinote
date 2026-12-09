@@ -10,10 +10,12 @@ import {
   stripAgentMentions,
   supportsPageChat,
   type ChatAgentCandidate,
+  type ChatBlockQuoteItem,
   type ChatMessageDto,
   type ChatMessageSource,
   type ChatMode,
   type ChatPageListResponse,
+  type ChatPageQuotesResponse,
   type ChatQuoteSnapshot,
   type ChatReactionSummary,
   type ChatRealtimeEvent,
@@ -206,6 +208,17 @@ export function chatCountsForPages(store: Store, scope: string, pageIds: readonl
   return counts;
 }
 
+function parseQuoteSnapshot(rawJson: unknown): ChatQuoteSnapshot | null {
+  if (!rawJson) return null;
+  try {
+    const raw = JSON.parse(String(rawJson)) as ChatQuoteSnapshot | null;
+    if (!raw || typeof raw.selected !== "string" || typeof raw.blockText !== "string") return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
 /** Build `blockId -> count` map for paragraphs quoted in chat messages on a page. */
 function blockQuoteCounts(store: Store, scope: string, pageId: string): Record<string, number> {
   const rows = store.all(
@@ -218,6 +231,82 @@ function blockQuoteCounts(store: Store, scope: string, pageId: string): Record<s
     if (row.quote_block_id) counts[String(row.quote_block_id)] = Number(row.n ?? 0);
   }
   return counts;
+}
+
+function hydrateQuoteItems(
+  store: Store,
+  rows: MessageRow[],
+  options: {
+    scope: string;
+    viewerUserId: string | null;
+    lastReadAt: string;
+    publicMode: boolean;
+    publicAllowedPages?: Map<string, NotePage>;
+  },
+): ChatBlockQuoteItem[] {
+  const allowedIds = options.publicAllowedPages ? new Set(options.publicAllowedPages.keys()) : null;
+  const pageTitleCache = new Map<string, string | null>();
+  const resolvePageTitle = (pid: string): string | null => {
+    if (options.publicMode) {
+      const p = options.publicAllowedPages?.get(pid);
+      return p ? (pageName(p) || "Untitled") : null;
+    }
+    if (pageTitleCache.has(pid)) return pageTitleCache.get(pid) ?? null;
+    const rec = store.record(options.scope, "pages", pid);
+    const title = rec ? extractTitleFromRecord(rec) : null;
+    pageTitleCache.set(pid, title);
+    return title;
+  };
+
+  const out: ChatBlockQuoteItem[] = [];
+  for (const row of rows) {
+    const blockId = row.quote_block_id ? String(row.quote_block_id) : "";
+    if (!blockId) continue;
+    const snapshot = parseQuoteSnapshot(row.quote_snapshot_json);
+    const quotePreview = row.quote_preview ? String(row.quote_preview) : "";
+    const selected = (snapshot?.selected || quotePreview).trim();
+    const rawBody = String(row.body ?? "");
+    const safeBody = options.publicMode && allowedIds ? redactPrivatePagesInBody(rawBody, allowedIds) : rawBody;
+    const plain = formatChatPlainText(
+      safeBody,
+      resolvePageTitle,
+      (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
+      (tid, fb) => {
+        const tok = store.one("SELECT name FROM tokens WHERE id=?", tid);
+        return tok ? String(tok.name) : (fb || "Agent");
+      },
+    );
+    const files = safeJsonParse<StoredFile[]>(row.attachments_json, []);
+    const excerpt = (plain || (files[0] ? `[附件] ${files[0].name}` : "")).slice(0, 180);
+    const createdAt = String(row.created_at);
+    const isOwnHuman = Boolean(
+      options.viewerUserId && String(row.author_user_id) === options.viewerUserId && !row.author_token_id,
+    );
+    const unread = !options.publicMode
+      && Boolean(options.viewerUserId)
+      && !isOwnHuman
+      && (!options.lastReadAt || createdAt > options.lastReadAt);
+
+    out.push({
+      messageId: String(row.id),
+      blockId,
+      selected,
+      quotePreview: quotePreview || selected,
+      quoteSnapshot: snapshot,
+      author: {
+        userId: String(row.author_user_id),
+        tokenId: row.author_token_id ? String(row.author_token_id) : null,
+        name: resolveAuthorName(store, row),
+        avatarUrl: resolveAuthorAvatar(store, row, options.publicMode),
+        isAgent: Boolean(row.author_token_id),
+      },
+      source: row.source === "public" ? "public" : "workspace",
+      excerpt,
+      createdAt,
+      unread,
+    });
+  }
+  return out;
 }
 
 function workspacePermissions(
@@ -530,16 +619,7 @@ function hydrateMessages(
       replyTo,
       quoteBlockId: row.quote_block_id ? String(row.quote_block_id) : null,
       quotePreview: row.quote_preview ? String(row.quote_preview) : null,
-      quoteSnapshot: (() => {
-        if (!row.quote_snapshot_json) return null;
-        try {
-          const raw = JSON.parse(String(row.quote_snapshot_json)) as ChatQuoteSnapshot | null;
-          if (!raw || typeof raw.selected !== "string" || typeof raw.blockText !== "string") return null;
-          return raw;
-        } catch {
-          return null;
-        }
-      })(),
+      quoteSnapshot: parseQuoteSnapshot(row.quote_snapshot_json),
       pinned: Number(row.pinned ?? 0) !== 0,
       pinnedAt: row.pinned_at ? String(row.pinned_at) : null,
       editedAt: row.edited_at ? String(row.edited_at) : null,
@@ -894,11 +974,54 @@ export function listMentionableAgentsForScope(
 }
 
 /** Core service functions usable both by HTTP routes and MCP tools. */
+/** Lightweight read-only list of all quoted block anchors in a workspace page's
+ *  chat room. Never mutates read cursors (`page_chat_reads`). */
+export function listPageQuotes(
+  store: Store,
+  who: Actor,
+  pageId: string,
+): ChatPageQuotesResponse {
+  const { scope, page } = store.page(who, pageId);
+  if (!supportsPageChat(page.kind)) fail(400, "该类型页面不支持聊天室。", "chat_unsupported");
+  const trash = store.pageTrashState(scope, pageId);
+  if (trash.purging) fail(404, "页面不存在。", "not_found");
+
+  const rows = store.all(
+    `SELECT * FROM page_messages
+     WHERE scope=? AND page_id=? AND quote_block_id IS NOT NULL
+     ORDER BY created_at ASC, id ASC`,
+    scope,
+    pageId,
+  ) as MessageRow[];
+  const totalCount = Number(
+    store.one("SELECT COUNT(*) AS n FROM page_messages WHERE scope=? AND page_id=?", scope, pageId)?.n ?? 0,
+  );
+  const readRow = store.one(
+    "SELECT last_read_at FROM page_chat_reads WHERE user_id=? AND scope=? AND page_id=?",
+    who.user.id,
+    scope,
+    pageId,
+  );
+  const lastReadAt = readRow ? String(readRow.last_read_at) : "";
+
+  return {
+    pageId,
+    scope: externalScope(scope),
+    totalCount,
+    quotes: hydrateQuoteItems(store, rows, {
+      scope,
+      viewerUserId: who.user.id,
+      lastReadAt,
+      publicMode: false,
+    }),
+  };
+}
+
 export function listPageMessages(
   store: Store,
   who: Actor,
   pageId: string,
-  options: { limit?: number; before?: string; after?: string; around?: string; q?: string; pinnedOnly?: boolean } = {},
+  options: { limit?: number; before?: string; after?: string; around?: string; q?: string; blockId?: string; pinnedOnly?: boolean } = {},
 ): ChatPageListResponse {
   const { scope, page } = store.page(who, pageId);
   if (!supportsPageChat(page.kind)) fail(400, "该类型页面不支持聊天室。", "chat_unsupported");
@@ -908,6 +1031,7 @@ export function listPageMessages(
   const perms = workspacePermissions(store, who, scope, pageId, trash.archived);
   const limit = Math.min(Math.max(Number(options.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
   const query = options.q?.trim() ? fold(options.q.trim()) : "";
+  const blockFilter = options.blockId?.trim() || "";
 
   let rows: MessageRow[];
   let hasMore = false;
@@ -920,6 +1044,31 @@ export function listPageMessages(
       pageId,
       limit,
     ) as MessageRow[];
+  } else if (blockFilter) {
+    const allBlockRows = store.all(
+      "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND quote_block_id=? ORDER BY created_at DESC, id DESC",
+      scope,
+      pageId,
+      blockFilter,
+    ) as MessageRow[];
+    const matched = query
+      ? allBlockRows.filter((row) => {
+          const plain = formatChatPlainText(
+            String(row.body ?? ""),
+            (pid) => {
+              const rec = store.record(scope, "pages", pid);
+              return rec ? extractTitleFromRecord(rec) : null;
+            },
+            (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
+          );
+          return fold(plain).includes(query)
+            || fold(String(row.quote_preview ?? "")).includes(query)
+            || fold(resolveAuthorName(store, row)).includes(query);
+        })
+      : allBlockRows;
+    hasMore = matched.length > limit;
+    rows = matched.slice(0, limit).reverse();
+    nextBefore = hasMore && rows[0] ? String(rows[0].id) : null;
   } else if (options.around) {
     const anchor = store.one(
       "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND id=?",
@@ -1459,6 +1608,12 @@ export function attachPageChat(
     res.json(getChatUnreadSummary(store, actor(req)));
   });
 
+  app.get("/api/v1/pages/:id/chat/quotes", (req, res) => {
+    const who = actor(req);
+    const pageId = String(req.params.id ?? "");
+    res.json(listPageQuotes(store, who, pageId));
+  });
+
   app.get("/api/v1/pages/:id/messages", (req, res) => {
     const who = actor(req);
     const pageId = String(req.params.id ?? "");
@@ -1467,8 +1622,9 @@ export function attachPageChat(
     const after = typeof req.query.after === "string" ? req.query.after : undefined;
     const around = typeof req.query.around === "string" ? req.query.around : undefined;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
+    const blockId = typeof req.query.blockId === "string" ? req.query.blockId : undefined;
     const pinnedOnly = req.query.pinned === "1" || req.query.pinned === "true";
-    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, pinnedOnly }));
+    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, blockId, pinnedOnly }));
   });
 
   app.post("/api/v1/pages/:id/messages", (req, res) => {
@@ -1552,6 +1708,37 @@ export function attachPageChat(
     res.json({ hits: searchPublicChatMessages(store, token, q) });
   });
 
+  app.get("/api/public/:token/chat/quotes", (req, res) => {
+    const token = String(req.params.token ?? "");
+    const requestedPageId = typeof req.query.pageId === "string" ? req.query.pageId : undefined;
+    const ctx = resolvePublicContext(token, requestedPageId);
+    if (ctx.chatMode === "hidden") fail(403, "此公开链接已隐藏聊天室。", "chat_hidden");
+
+    const rows = store.all(
+      `SELECT * FROM page_messages
+       WHERE scope=? AND page_id=? AND quote_block_id IS NOT NULL
+       ORDER BY created_at ASC, id ASC`,
+      ctx.scope,
+      ctx.pageId,
+    ) as MessageRow[];
+    const totalCount = Number(
+      store.one("SELECT COUNT(*) AS n FROM page_messages WHERE scope=? AND page_id=?", ctx.scope, ctx.pageId)?.n ?? 0,
+    );
+    const payload: ChatPageQuotesResponse = {
+      pageId: ctx.pageId,
+      scope: externalScope(ctx.scope),
+      totalCount,
+      quotes: hydrateQuoteItems(store, rows, {
+        scope: ctx.scope,
+        viewerUserId: null,
+        lastReadAt: "",
+        publicMode: true,
+        publicAllowedPages: ctx.allowedPages,
+      }),
+    };
+    res.json(payload);
+  });
+
   app.get("/api/public/:token/messages", (req, res) => {
     const token = String(req.params.token ?? "");
     const requestedPageId = typeof req.query.pageId === "string" ? req.query.pageId : undefined;
@@ -1567,12 +1754,39 @@ export function attachPageChat(
     const limit = Math.min(Math.max(Number(req.query.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const before = typeof req.query.before === "string" ? req.query.before : undefined;
     const q = typeof req.query.q === "string" && req.query.q.trim() ? fold(req.query.q.trim()) : "";
+    const blockFilter = typeof req.query.blockId === "string" ? req.query.blockId.trim() : "";
 
     let rows: MessageRow[];
     let hasMore = false;
     let nextBefore: string | null = null;
 
-    if (q) {
+    if (blockFilter) {
+      const allBlockRows = store.all(
+        "SELECT * FROM page_messages WHERE scope=? AND page_id=? AND quote_block_id=? ORDER BY created_at DESC, id DESC",
+        ctx.scope,
+        ctx.pageId,
+        blockFilter,
+      ) as MessageRow[];
+      const matched = q
+        ? allBlockRows.filter((row) => {
+            const safe = redactPrivatePagesInBody(String(row.body ?? ""), ctx.allowedIds);
+            const plain = formatChatPlainText(
+              safe,
+              (pid) => {
+                const p = ctx.allowedPages.get(pid);
+                return p ? (pageName(p) || "Untitled") : null;
+              },
+              (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
+            );
+            return fold(plain).includes(q)
+              || fold(String(row.quote_preview ?? "")).includes(q)
+              || fold(resolveAuthorName(store, row)).includes(q);
+          })
+        : allBlockRows;
+      hasMore = matched.length > limit;
+      rows = matched.slice(0, limit).reverse();
+      nextBefore = hasMore && rows[0] ? String(rows[0].id) : null;
+    } else if (q) {
       const allRows = store.all(
         "SELECT * FROM page_messages WHERE scope=? AND page_id=? ORDER BY created_at DESC, id DESC",
         ctx.scope,
