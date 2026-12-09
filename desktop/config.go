@@ -84,6 +84,10 @@ func runtimeStatePath(baseDir string) string {
 	return filepath.Join(baseDir, "runtime.json")
 }
 
+func browserProfileDirPath(baseDir string) string {
+	return filepath.Join(baseDir, "browser-profile")
+}
+
 func NormalizeConfig(cfg Config) Config {
 	cfg.Host = strings.TrimSpace(cfg.Host)
 	if cfg.Host == "" {

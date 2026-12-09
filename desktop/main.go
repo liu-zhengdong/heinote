@@ -362,7 +362,7 @@ func (a *DesktopApp) openWindow() {
 		target = FormatHTTPOrigin("127.0.0.1", port)
 	}
 	a.mu.Unlock()
-	_ = OpenAppWindow(target)
+	_ = OpenAppWindow(target, browserProfileDirPath(a.baseDir))
 }
 
 func (a *DesktopApp) copyShareURL() {

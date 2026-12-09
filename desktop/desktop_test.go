@@ -111,37 +111,40 @@ func TestRankLANAddressesAndResolveActiveURLs(t *testing.T) {
 
 func TestResolveBrowserCommandPrefersAppModeAndFallsBack(t *testing.T) {
 	url := "http://10.1.2.3:3000"
+	profile := "/tmp/heinote-profile"
 
-	// Windows with Edge installed -> --app mode
+	// Windows with Edge installed -> --app mode with isolated profile
 	winCmd := ResolveBrowserCommand(
 		"windows",
 		url,
+		profile,
 		[]string{`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`, `C:\Program Files\Google\Chrome\Application\chrome.exe`},
 		func(p string) bool { return p == `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` },
 	)
-	if !winCmd.IsAppMode || winCmd.Path != `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` || len(winCmd.Args) != 1 || winCmd.Args[0] != "--app="+url {
+	if !winCmd.IsAppMode || winCmd.Path != `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` || len(winCmd.Args) < 2 || winCmd.Args[0] != "--app="+url || winCmd.Args[1] != "--user-data-dir="+profile {
 		t.Fatalf("unexpected win app cmd: %+v", winCmd)
 	}
 
 	// Windows with no Chromium browsers -> rundll32 fallback
-	winFallback := ResolveBrowserCommand("windows", url, []string{"nope.exe"}, func(string) bool { return false })
+	winFallback := ResolveBrowserCommand("windows", url, profile, []string{"nope.exe"}, func(string) bool { return false })
 	if winFallback.IsAppMode || winFallback.Path != "rundll32" {
 		t.Fatalf("unexpected win fallback: %+v", winFallback)
 	}
 
-	// macOS with Chrome installed -> --app mode
+	// macOS with Chrome installed -> LaunchServices `open -n -a` with --app and isolated profile
 	macCmd := ResolveBrowserCommand(
 		"darwin",
 		url,
-		[]string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"},
+		profile,
+		[]string{"/Applications/Google Chrome.app"},
 		func(p string) bool { return true },
 	)
-	if !macCmd.IsAppMode || macCmd.Args[0] != "--app="+url {
+	if !macCmd.IsAppMode || macCmd.Path != "open" || len(macCmd.Args) < 6 || macCmd.Args[0] != "-n" || macCmd.Args[2] != "/Applications/Google Chrome.app" || macCmd.Args[4] != "--app="+url || macCmd.Args[5] != "--user-data-dir="+profile {
 		t.Fatalf("unexpected mac app cmd: %+v", macCmd)
 	}
 
 	// macOS with only Safari -> open fallback
-	macFallback := ResolveBrowserCommand("darwin", url, nil, func(string) bool { return false })
+	macFallback := ResolveBrowserCommand("darwin", url, profile, nil, func(string) bool { return false })
 	if macFallback.IsAppMode || macFallback.Path != "open" || macFallback.Args[0] != url {
 		t.Fatalf("unexpected mac fallback: %+v", macFallback)
 	}
