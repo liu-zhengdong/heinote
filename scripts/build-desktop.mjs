@@ -188,21 +188,24 @@ function generateMacIcns(outIcnsPath) {
   const iconset = mkdtempSync(join(tmpdir(), "heinote-iconset-"));
   const dir = join(iconset, "AppIcon.iconset");
   mkdirSync(dir, { recursive: true });
+  const sourceIcon = join(ROOT, "public", "brand", "heinote-icon.png");
   try {
-    const mapping = [
-      ["notes-16.png", "icon_16x16.png"],
-      ["notes-32.png", "icon_16x16@2x.png"],
-      ["notes-32.png", "icon_32x32.png"],
-      ["notes-64.png", "icon_32x32@2x.png"],
-      ["notes-128.png", "icon_128x128.png"],
-      ["notes-256.png", "icon_128x128@2x.png"],
-      ["notes-256.png", "icon_256x256.png"],
-      ["notes-512.png", "icon_256x256@2x.png"],
-      ["notes-512.png", "icon_512x512.png"],
-      ["notes-1024.png", "icon_512x512@2x.png"],
+    const entries = [
+      [16, "icon_16x16.png"],
+      [32, "icon_16x16@2x.png"],
+      [32, "icon_32x32.png"],
+      [64, "icon_32x32@2x.png"],
+      [128, "icon_128x128.png"],
+      [256, "icon_128x128@2x.png"],
+      [256, "icon_256x256.png"],
+      [512, "icon_256x256@2x.png"],
+      [512, "icon_512x512.png"],
+      [1024, "icon_512x512@2x.png"],
     ];
-    for (const [src, dst] of mapping) {
-      cpSync(join(ROOT, "public", "brand", src), join(dir, dst));
+    for (const [size, dst] of entries) {
+      run("sips", ["-z", String(size), String(size), sourceIcon, "--out", join(dir, dst)], {
+        stdio: "ignore",
+      });
     }
     run("iconutil", ["-c", "icns", dir, "-o", outIcnsPath]);
   } finally {
@@ -295,7 +298,7 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
     buildGoLauncher({ target, version, outBinary: join(payloadDir, "HeiNote.exe") });
     cpSync(nodeBin, join(payloadDir, "runtime", "node.exe"));
     cpSync(appBundleDir, join(payloadDir, "app"), { recursive: true });
-    cpSync(join(ROOT, "public", "brand", "favicon.ico"), join(payloadDir, "heinote.ico"));
+    cpSync(join(DESKTOP_DIR, "assets", "tray.ico"), join(payloadDir, "heinote.ico"));
 
     mkdirSync(outDir, { recursive: true });
     const outputs = [];
@@ -328,7 +331,7 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
         `/DStageDir=${payloadDir}`,
         `/DOutDir=${outDir}`,
         `/DOutBase=${setupBase}`,
-        `/DIconFile=${join(ROOT, "public", "brand", "favicon.ico")}`,
+        `/DIconFile=${join(DESKTOP_DIR, "assets", "tray.ico")}`,
         join(DESKTOP_DIR, "packaging", "heinote.iss"),
       ]);
       const exeSha = writeSha256(setupPath);
