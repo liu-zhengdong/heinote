@@ -185,10 +185,10 @@ heinote admin-overview / admin-analytics [--days 7|30|90]
 heinote admin-users / admin-user <user_id> / admin-teams / admin-team <space_id>
 heinote admin-settings / admin-audit [--limit N] [--action PREFIX]
                                               # 只读运维数据（仅管理员在设置中勾选「运维只读」的令牌可用）
-heinote listen [--events chat.mention,chat.message] [--no-shared-trigger] [--once]
-                                              # 零端口 SSE 实时监听事件流（逐行输出 NDJSON，本机/云端通用）
-heinote channel [--events chat.mention,chat.message] [--no-shared-trigger] [--name heinote]
-                                              # Claude Code MCP stdio Channel（推送实时事件 + 双向回复工具）
+heinote listen [--events LIST] [--space S] [--database ID] [--property P --value V] [--tag T] [--cursor-file F] [--exec CMD] [--forward URL] [--once]
+                                              # 零端口 SSE 实时监听（NDJSON / --exec 唤醒任意命令 / --forward 转发本地 HTTP，支持跨重启持久化游标）
+heinote channel [--events LIST] [--database ID] [--property P --value V] [--tag T] [--cursor-file F] [--name heinote]
+                                              # MCP stdio Server（同时支持标准 MCP heinote://inbox 资源订阅与 Claude Code Channel 推送）
 heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 ```
 
@@ -244,7 +244,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |
 | 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
 | 配置与测试 Webhook 主动唤醒 | `heinote webhook-set https://... --events chat.mention` / `webhook-test` / `webhook-deliveries` |
-| 零端口实时监听事件 / 接入 Claude Code Channel | `heinote listen [--events chat.mention,chat.message]` / `heinote channel`（MCP stdio） |
+| 零端口实时监听 / 命令唤醒 / 本地转发 / MCP 通道 | `heinote listen --database <id> --property 状态 --value 待处理 --cursor-file ~/.heinote.cur --exec "..."` / `--forward http://127.0.0.1:8787/hook` / `heinote channel` |
 | 拉取全站运维概览与数据透视（只读） | `heinote admin-overview` / `heinote admin-analytics --days 30` / `heinote admin-audit` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |

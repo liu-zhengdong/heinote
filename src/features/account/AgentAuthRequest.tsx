@@ -7,11 +7,23 @@ import { useSession } from "./AuthGate";
 /** UC-41 + ITEM-81: ?auth_request=<id> 打开的独立授权页。认领即绑定，批准即签发。
  *  页面上不显示令牌与 Webhook 密钥——两者只经申请方下一次轮询下发一次。 */
 
-type WebhookEventType = "chat.mention" | "chat.message";
+type WebhookEventType =
+  | "chat.mention"
+  | "chat.message"
+  | "database.row.created"
+  | "database.row.updated"
+  | "memo.created"
+  | "todo.created"
+  | "todo.completed";
 
 const WEBHOOK_EVENT_LABELS: ReadonlyArray<{ id: WebhookEventType; title: string; desc: string }> = [
   { id: "chat.mention", title: "页面聊天室 @提及与回复", desc: "有人在聊天室 @ 该 Agent 或回复它的消息时通知" },
   { id: "chat.message", title: "页面聊天室全部新消息", desc: "可见页面的聊天室有任意新消息时通知" },
+  { id: "database.row.created", title: "数据库新增记录", desc: "可见数据库新增一行记录时通知" },
+  { id: "database.row.updated", title: "数据库记录更新", desc: "可见数据库记录的属性或标题变化时通知" },
+  { id: "memo.created", title: "新增闪念", desc: "创建新闪念或闪念评论时通知" },
+  { id: "todo.created", title: "新增待办", desc: "创建新待办事项时通知" },
+  { id: "todo.completed", title: "待办完成", desc: "待办事项被勾选完成时通知" },
 ];
 
 interface PendingRequest {

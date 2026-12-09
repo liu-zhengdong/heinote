@@ -25,6 +25,7 @@ import { SHARE_JOIN_REQUESTS_DDL } from "./migrations/011-share-join-requests.ts
 import { PAGE_CHAT_DDL } from "./migrations/012-page-chat.ts";
 import { WEBHOOKS_DDL } from "./migrations/014-agent-webhooks.ts";
 import { ADMIN_GOVERNANCE_DDL } from "./migrations/015-admin-analytics-and-governance.ts";
+import { AGENT_EVENTS_DDL } from "./migrations/017-agent-events.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -40,6 +41,13 @@ export type User = Person & { siteRole: "admin" | "user"; createdAt: string | nu
 export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; displayName?: string; avatar?: string };
 export const asAuthor = (actor: Actor) => actor.displayName ?? actor.user.displayName;
 export type Row = Record<string, unknown>;
+export interface PageMutationEvent {
+  actor: Actor;
+  scope: string;
+  pageId: string;
+  previous: Row | null;
+  next: Row | null;
+}
 export type Write = { scope: string; collection: string; id: string; action: "put" | "patch" | "delete"; value?: Row; patch?: Row; base?: Row | null };
 export const writeSchema = z.object({ scope: z.string().min(1).max(256), collection: z.enum(["pages", "blocks", "versions", "workspace_settings"]), id: z.string().min(1).max(512), action: z.enum(["put", "patch", "delete"]), value: z.record(z.string(), z.unknown()).optional(), patch: z.record(z.string(), z.unknown()).optional(), base: z.record(z.string(), z.unknown()).nullable().optional() });
 
@@ -67,6 +75,7 @@ export class Store {
   readonly files: FileStore;
   readonly avatars: AvatarStore;
   readonly knowledgeBases: KnowledgeBases;
+  onPageMutation?: (change: PageMutationEvent) => void;
   readonly collaboration: CollaborationStore;
   readonly quotas!: Quotas;
   readonly purge!: PurgeManager;
@@ -123,6 +132,7 @@ export class Store {
       ${PAGE_CHAT_DDL}
       ${WEBHOOKS_DDL}
       ${ADMIN_GOVERNANCE_DDL}
+      ${AGENT_EVENTS_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);
@@ -650,7 +660,8 @@ export class Store {
     maxWrites = 10000,
   ): { writes: Array<Row | null>; pageResults: PageOpCommitResult[] } {
     if ((!requested.length && !pageOps.length) || requested.length > maxWrites || pageOps.length > 1000) fail(400, "写入数量无效。");
-    return this.transaction(() => {
+    const pageChanges = new Map<string, { scope: string; pageId: string; previous: Row | null; next: Row | null }>();
+    const committed = this.transaction(() => {
       const digest = requestId ? hash(JSON.stringify({ requested, pageOps })) : "";
       if (requestId) {
         const cached = this.one("SELECT * FROM requests WHERE user_id=? AND request_id=?", actor.user.id, requestId);
@@ -852,6 +863,18 @@ export class Store {
         this.collaboration.noteScope(scope);
         const planeTouch = touchPlane(scope);
         if (write.collection === "pages") {
+          const changeKey = `${scope}\0${write.id}`;
+          const existingChange = pageChanges.get(changeKey);
+          if (existingChange) {
+            existingChange.next = next ?? null;
+          } else {
+            pageChanges.set(changeKey, {
+              scope,
+              pageId: write.id,
+              previous: current ?? null,
+              next: next ?? null,
+            });
+          }
           if (next) {
             planeTouch.putPages.add(write.id);
             planeTouch.deletedPages.delete(write.id);
@@ -941,6 +964,16 @@ export class Store {
       if (requestId) this.saveRequest(actor.user.id, requestId, digest, batchResult);
       return batchResult;
     });
+    if (this.onPageMutation && pageChanges.size > 0) {
+      for (const change of pageChanges.values()) {
+        try {
+          this.onPageMutation({ actor, ...change });
+        } catch (err) {
+          console.error("store: onPageMutation callback error", err);
+        }
+      }
+    }
+    return committed;
   }
 
   /** The page whose timeline an edit to `recordId` belongs to: a database
@@ -1234,13 +1267,16 @@ export class Store {
     return { id: page.id, title: page.title, text, revision, scope, page, trashed, collaboration: { scope: collaboration.scope, pageId, generation: collaboration.generation, epoch: collaboration.epoch, seq: collaboration.seq, revision } };
   }
   savePage(scope: string, page: LoadedNotePage, who?: Actor, label = "修改了页面"): void {
+    let priorRow: Row | null = null;
+    let savedRow: Row | null = null;
     this.transaction(() => {
       this.assertPageLocation(scope, page.id, who);
       const library = this.knowledgeBases.get(scope);
       if (library?.archived) fail(403, "知识库已归档，仅可查看。", "archived");
-      const existed = Boolean(this.record(scope, "pages", page.id));
+      priorRow = this.record(scope, "pages", page.id) ?? null;
+      const existed = Boolean(priorRow);
       if (who && !library && !scope.startsWith("user:")) {
-        const existing = this.record(scope, "pages", page.id);
+        const existing = priorRow ?? undefined;
         if (page.share_space_id && (!existing || existing.share_space_id !== page.share_space_id) && !this.ownsScope(who, scope)) {
           fail(403, "只有所有者可设置分享位置。", "owner_required");
         }
@@ -1249,7 +1285,8 @@ export class Store {
         }
       }
       const { block_tree, title, title_content, parent_id, ...fields } = page;
-      this.put(scope, "pages", page.id, { ...fields, title_content: title_content ?? [{ text: title }], ...(parent_id ? { parent_id } : {}) });
+      savedRow = { ...fields, title_content: title_content ?? [{ text: title }], ...(parent_id ? { parent_id } : {}) };
+      this.put(scope, "pages", page.id, savedRow);
       for (const row of this.blocksOf(scope, page.id)) this.stmt("DELETE FROM records WHERE scope=? AND collection='blocks' AND id=?").run(scope, row.id);
       const putBlocks = new Map<string, Row>();
       for (const block of Object.values(block_tree.by_id)) {
@@ -1279,6 +1316,19 @@ export class Store {
         });
       }
     });
+    if (who && this.onPageMutation && savedRow) {
+      try {
+        this.onPageMutation({
+          actor: who,
+          scope,
+          pageId: page.id,
+          previous: priorRow,
+          next: savedRow,
+        });
+      } catch (err) {
+        console.error("store: onPageMutation callback error", err);
+      }
+    }
   }
   /** The share's page subtree with full page records, and the owner actor
    *  reads and writes under it — the public app bridge re-runs this walk. */

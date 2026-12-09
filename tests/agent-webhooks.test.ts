@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -95,6 +95,64 @@ async function register(browser: Browser, handle: string, displayName = handle.t
     method: "POST", body: { handle, displayName, password },
   }), 201);
   return expectStatus(await browser.request("/api/session"), 200).user;
+}
+
+async function openSseStream(
+  url: string,
+  token: string,
+  extraHeaders: Record<string, string> = {},
+) {
+  const controller = new AbortController();
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "text/event-stream",
+      ...extraHeaders,
+    },
+    signal: controller.signal,
+  });
+  assert.equal(res.status, 200, `expected SSE 200 for ${url}, got ${res.status}`);
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const next = async (timeoutMs = 3500): Promise<{ id: string; event: string; data: string }> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const sep = buffer.indexOf("\n\n");
+      if (sep !== -1) {
+        const block = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        let idVal = "";
+        let eventVal = "";
+        const dataLines: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith(":")) continue;
+          if (line.startsWith("id:")) idVal = line.slice(3).trim();
+          else if (line.startsWith("event:")) eventVal = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+        }
+        if (dataLines.length) {
+          return { id: idVal, event: eventVal, data: dataLines.join("\n") };
+        }
+        continue;
+      }
+      const remaining = Math.max(10, deadline - Date.now());
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`SSE timeout after ${timeoutMs}ms`)), remaining)),
+      ]);
+      if (chunk.done) throw new Error("SSE stream closed unexpectedly");
+      buffer += decoder.decode(chunk.value, { stream: true });
+    }
+    throw new Error(`SSE timeout after ${timeoutMs}ms`);
+  };
+
+  const close = () => {
+    try { controller.abort(); } catch { /* ignore */ }
+    void reader.cancel().catch(() => {});
+  };
+  return { next, close };
 }
 
 async function apiBearer(baseUrl: string, token: string, path: string, init: RequestInit = {}) {
@@ -889,6 +947,7 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
   t.after(() => { try { chanChild.kill(); } catch { /* ignore */ } });
 
   let chanBuf = "";
+  const queuedLines: string[] = [];
   const waiters: Array<(line: string) => void> = [];
   chanChild.stdout.on("data", (d: Buffer) => {
     chanBuf += d.toString("utf8");
@@ -896,23 +955,23 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
     while (nl !== -1) {
       const line = chanBuf.slice(0, nl).trim();
       chanBuf = chanBuf.slice(nl + 1);
-      if (line && waiters.length > 0) waiters.shift()!(line);
+      if (line) {
+        if (waiters.length > 0) waiters.shift()!(line);
+        else queuedLines.push(line);
+      }
       nl = chanBuf.indexOf("\n");
     }
   });
   const readRpc = (timeoutMs = 4000): Promise<Json> => new Promise((resolveRpc, rejectRpc) => {
+    if (queuedLines.length > 0) {
+      resolveRpc(JSON.parse(queuedLines.shift()!));
+      return;
+    }
     const timer = setTimeout(() => rejectRpc(new Error("channel stdout timeout")), timeoutMs);
-    const deliver = (line: string) => {
+    waiters.push((line: string) => {
       clearTimeout(timer);
       resolveRpc(JSON.parse(line));
-    };
-    const nl = chanBuf.indexOf("\n");
-    if (nl !== -1) {
-      const line = chanBuf.slice(0, nl).trim();
-      chanBuf = chanBuf.slice(nl + 1);
-      if (line) { deliver(line); return; }
-    }
-    waiters.push(deliver);
+    });
   });
 
   // Wait until channel's SSE connection is established (logged on stderr)
@@ -967,6 +1026,476 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
 
   const messages = expectStatus(await alice.request(`/api/v1/pages/${page.id}/messages`), 200).messages;
   assert.ok(messages.some((m: Json) => m.body === "已通过 Claude Code channel 收到并回复！" && m.replyTo?.id === mentionMsg.id));
+
+  chanChild.stdin.end();
+  const chanExit = await new Promise<number | null>((r) => chanChild.on("close", r));
+  assert.equal(chanExit, 0);
+});
+
+test("Expanded events (database rows, memos, todos), server-side filters, anti-self-loop, and Webhook delivery", async (t) => {
+  const receiver = await startReceiver(t);
+  const f = await fixture(t, {
+    webhooks: { allowPrivateNet: true, retryDelaysMs: [10], timeoutMs: 2000, sseHeartbeatMs: 5000 },
+  });
+  const alice = f.browser();
+  await register(alice, "alice", "爱丽丝");
+
+  // Token 1: SSE listener token; Token 2: Webhook listener for todo.completed
+  const minted = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "AutoAgent", access: "write" },
+  }), 201);
+  const token = String(minted.token);
+
+  expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: {
+      name: "TodoHookBot",
+      access: "write",
+      webhookUrl: receiver.url,
+      webhookEvents: ["todo.completed"],
+    },
+  }), 201);
+
+  // Create a database with 状态 (select) and 备注 (text)
+  const dbCreated = expectStatus(await alice.request("/api/v1/databases", {
+    method: "POST",
+    body: {
+      requestId: "req-db-1",
+      title: "研发任务表",
+      database: {
+        properties: [
+          { id: "prop_status", name: "状态", type: "select", options: ["草稿", "待处理", "已完成"] },
+          { id: "prop_note", name: "备注", type: "text" },
+        ],
+      },
+    },
+  }), 201);
+  const dbId = String(dbCreated.id);
+  const dbRev = async () => String(expectStatus(await alice.request(`/api/v1/databases/${dbId}`), 200).revision);
+
+  // Open SSE filtered by database + property + value (omitting `events` tests smart default)
+  const dbStream = await openSseStream(
+    `${f.server.url}/api/v1/events?database=${encodeURIComponent(dbId)}&property=${encodeURIComponent("状态")}&value=${encodeURIComponent("待处理")}`,
+    token,
+  );
+  t.after(() => dbStream.close());
+  const ready = await dbStream.next();
+  assert.equal(ready.event, "ready");
+  const readyData = JSON.parse(ready.data);
+  assert.deepEqual(readyData.events, ["database.row.created", "database.row.updated"]);
+
+  // Row 1: created with 状态=草稿 -> should NOT trigger filter
+  const row1 = expectStatus(await alice.request(`/api/v1/databases/${dbId}/rows`, {
+    method: "POST",
+    body: {
+      requestId: "req-row-1",
+      baseRevision: await dbRev(),
+      title: "任务一",
+      properties: { prop_status: "草稿", prop_note: "初始备注" },
+    },
+  }), 201);
+
+  // Update Row 1 状态 -> 待处理 -> MUST trigger database.row.updated
+  const row1Upd = expectStatus(await alice.request(`/api/v1/databases/${dbId}/rows/${row1.id}`, {
+    method: "PATCH",
+    body: {
+      requestId: "req-row-1-upd",
+      baseRevision: row1.revision,
+      databaseRevision: await dbRev(),
+      properties: { prop_status: "待处理" },
+    },
+  }), 200);
+
+  const updEvt = await dbStream.next();
+  assert.equal(updEvt.event, "database.row.updated");
+  const updPayload = JSON.parse(updEvt.data);
+  assert.equal(updPayload.data.database.id, dbId);
+  assert.equal(updPayload.data.row.id, row1.id);
+  assert.equal(updPayload.data.changedProperties.length, 1);
+  assert.equal(updPayload.data.changedProperties[0].name, "状态");
+  assert.equal(updPayload.data.changedProperties[0].before, "草稿");
+  assert.equal(updPayload.data.changedProperties[0].after, "待处理");
+
+  // Update Row 1 备注 only while 状态 remains 待处理 -> must NOT re-trigger
+  expectStatus(await alice.request(`/api/v1/databases/${dbId}/rows/${row1.id}`, {
+    method: "PATCH",
+    body: {
+      requestId: "req-row-1-note",
+      baseRevision: row1Upd.revision,
+      databaseRevision: await dbRev(),
+      properties: { prop_note: "只改备注不改状态" },
+    },
+  }), 200);
+
+  // Row 2: created directly with 状态=待处理 -> MUST trigger database.row.created
+  const row2 = expectStatus(await alice.request(`/api/v1/databases/${dbId}/rows`, {
+    method: "POST",
+    body: {
+      requestId: "req-row-2",
+      baseRevision: await dbRev(),
+      title: "任务二",
+      properties: { prop_status: "待处理" },
+    },
+  }), 201);
+
+  const createEvt = await dbStream.next();
+  assert.equal(createEvt.event, "database.row.created");
+  const createPayload = JSON.parse(createEvt.data);
+  assert.equal(createPayload.data.row.id, row2.id);
+  assert.equal(createPayload.data.row.namedProperties["状态"], "待处理");
+
+  // Anti-self-loop: creating a row with the same Agent token must NOT trigger itself
+  const agentReq = await fetch(`${f.server.url}/api/v1/databases/${dbId}/rows`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      requestId: "req-row-self",
+      baseRevision: await dbRev(),
+      title: "Agent 自建任务",
+      properties: { prop_status: "待处理" },
+    }),
+  });
+  assert.equal(agentReq.status, 201);
+  // Create one more human row so we can verify the self row was skipped before this one arrives
+  const row3 = expectStatus(await alice.request(`/api/v1/databases/${dbId}/rows`, {
+    method: "POST",
+    body: { requestId: "req-row-3", baseRevision: await dbRev(), title: "人类第三条", properties: { prop_status: "待处理" } },
+  }), 201);
+  const nextEvt = await dbStream.next();
+  assert.equal(JSON.parse(nextEvt.data).data.row.id, row3.id, "self-authored row must be skipped");
+  dbStream.close();
+
+  // Memo hierarchical tag filter (?tag=工作 matches #工作/高优, skips #生活)
+  const memoStream = await openSseStream(
+    `${f.server.url}/api/v1/events?tag=${encodeURIComponent("工作")}`,
+    token,
+  );
+  t.after(() => memoStream.close());
+  const memoReady = await memoStream.next();
+  assert.deepEqual(JSON.parse(memoReady.data).events, ["memo.created"]);
+
+  expectStatus(await alice.request("/api/v1/memos", {
+    method: "POST",
+    body: { text: "晚上买菜 #生活" },
+  }), 201);
+  const workMemo = expectStatus(await alice.request("/api/v1/memos", {
+    method: "POST",
+    body: { text: "明早评审方案 #工作/高优" },
+  }), 201);
+  const memoEvt = await memoStream.next();
+  assert.equal(memoEvt.event, "memo.created");
+  const memoPayload = JSON.parse(memoEvt.data);
+  assert.equal(memoPayload.data.memo.id, workMemo.id);
+  assert.deepEqual(memoPayload.data.memo.tags, ["工作/高优"]);
+  memoStream.close();
+
+  // Todo created + completed (SSE + Webhook HTTP delivery)
+  const todoStream = await openSseStream(
+    `${f.server.url}/api/v1/events?events=todo.created,todo.completed`,
+    token,
+  );
+  t.after(() => todoStream.close());
+  await todoStream.next(); // ready
+
+  const todo = expectStatus(await alice.request("/api/v1/todos", {
+    method: "POST",
+    body: { title: "上线前检查" },
+  }), 201);
+  const todoCreatedEvt = await todoStream.next();
+  assert.equal(todoCreatedEvt.event, "todo.created");
+  assert.equal(JSON.parse(todoCreatedEvt.data).data.todo.id, todo.id);
+
+  expectStatus(await alice.request(`/api/v1/todos/${todo.id}`, {
+    method: "PATCH",
+    body: { completed: true },
+  }), 200);
+  const todoDoneEvt = await todoStream.next();
+  assert.equal(todoDoneEvt.event, "todo.completed");
+  assert.equal(JSON.parse(todoDoneEvt.data).data.todo.completed, true);
+  todoStream.close();
+
+  await f.server.webhooks.waitForIdle();
+  assert.equal(receiver.received.length, 1);
+  assert.equal(receiver.received[0].headers["x-heinote-event"], "todo.completed");
+  assert.equal((receiver.received[0].json.data as Json).todo.id, todo.id);
+
+  // Validation: `value` without `property` returns 400
+  const badRes = await fetch(`${f.server.url}/api/v1/events?value=abc`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(badRes.status, 400);
+});
+
+test("Persistent agent_events replay survives server restart and enforces live space permissions", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "heinote-events-restart-"));
+  let server: RunningServer | undefined = await startServer({
+    dataDir: directory,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    webhooks: { allowPrivateNet: true, sseHeartbeatMs: 5000 },
+  });
+  t.after(async () => {
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const alice = new Browser(() => server!.url);
+  const bob = new Browser(() => server!.url);
+  await register(alice, "alice", "爱丽丝");
+  const bobUser = await register(bob, "bob", "鲍勃");
+
+  const space = expectStatus(await alice.request("/api/spaces", {
+    method: "POST",
+    body: { name: "共享研发空间" },
+  }), 201);
+  const spaceId = String(space.spaceId ?? space.id);
+  expectStatus(await alice.request(`/api/spaces/${spaceId}/invitations`, {
+    method: "POST",
+    body: { handle: "bob", role: "editor" },
+  }), 200);
+  const bobInvs = expectStatus(await bob.request("/api/invitations"), 200) as Json[];
+  assert.ok(bobInvs.length >= 1);
+  expectStatus(await bob.request(`/api/invitations/${bobInvs[0].id}`, { method: "POST", body: { accept: true } }), 200);
+
+  const bobToken = String(expectStatus(await bob.request("/api/tokens", {
+    method: "POST",
+    body: { name: "BobBot", access: "write" },
+  }), 201).token);
+
+  const db = expectStatus(await alice.request("/api/v1/databases", {
+    method: "POST",
+    body: {
+      requestId: "req-team-db",
+      title: "团队需求表",
+      spaceId,
+      database: { properties: [{ id: "st", name: "状态", type: "text" }] },
+    },
+  }), 201);
+
+  // Capture seq of first row while connected, then disconnect before emitting 2 more rows
+  const teamDbRev = async () => String(expectStatus(await alice.request(`/api/v1/databases/${db.id}`), 200).revision);
+  const s1 = await openSseStream(`${server.url}/api/v1/events?events=database.row.created`, bobToken);
+  await s1.next(); // ready
+  expectStatus(await alice.request(`/api/v1/databases/${db.id}/rows`, {
+    method: "POST",
+    body: { requestId: "req-r1", baseRevision: await teamDbRev(), title: "第 1 条", properties: { st: "open" } },
+  }), 201);
+  const firstEvt = await s1.next();
+  const cursorAfterFirst = firstEvt.id;
+  assert.ok(Number(cursorAfterFirst) > 0);
+  s1.close();
+
+  // Emit 2 more rows while Bob's client is offline
+  const r2 = expectStatus(await alice.request(`/api/v1/databases/${db.id}/rows`, {
+    method: "POST",
+    body: { requestId: "req-r2", baseRevision: await teamDbRev(), title: "离线第 2 条", properties: { st: "open" } },
+  }), 201);
+  const r3 = expectStatus(await alice.request(`/api/v1/databases/${db.id}/rows`, {
+    method: "POST",
+    body: { requestId: "req-r3", baseRevision: await teamDbRev(), title: "离线第 3 条", properties: { st: "open" } },
+  }), 201);
+
+  // Restart server completely on the same dataDir
+  await server.close();
+  server = await startServer({
+    dataDir: directory,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    webhooks: { allowPrivateNet: true, sseHeartbeatMs: 5000 },
+  });
+
+  // Reconnect with Last-Event-ID after reboot -> replays r2 and r3 from SQLite agent_events
+  const s2 = await openSseStream(
+    `${server.url}/api/v1/events?events=database.row.created`,
+    bobToken,
+    { "Last-Event-ID": cursorAfterFirst },
+  );
+  await s2.next(); // ready
+  const replayed2 = await s2.next();
+  const replayed3 = await s2.next();
+  assert.equal(JSON.parse(replayed2.data).data.row.id, r2.id);
+  assert.equal(JSON.parse(replayed3.data).data.row.id, r3.id);
+  s2.close();
+
+  // Remove Bob from space, then attempt replay again -> live permission check blocks space events
+  expectStatus(await alice.request(`/api/spaces/${spaceId}/members/${bobUser.id}`, {
+    method: "DELETE",
+  }), 200);
+
+  const s3 = await openSseStream(
+    `${server.url}/api/v1/events?events=database.row.created,todo.created`,
+    bobToken,
+    { "Last-Event-ID": cursorAfterFirst },
+  );
+  t.after(() => s3.close());
+  await s3.next(); // ready
+  // Create a personal todo as Bob? Wait — self-loop skips Bob's own token, so browser session creates Bob's personal todo
+  const bobTodo = expectStatus(await bob.request("/api/v1/todos", {
+    method: "POST",
+    body: { title: "鲍勃自己的待办" },
+  }), 201);
+  const onlyOwn = await s3.next();
+  assert.equal(onlyOwn.event, "todo.created", "revoked space events must NOT replay");
+  assert.equal(JSON.parse(onlyOwn.data).data.todo.id, bobTodo.id);
+});
+
+test("Compiled CLI binary: listen --exec/--forward/--cursor-file and channel standard MCP heinote://inbox", async (t) => {
+  const cliBin = await ensureCliBinary();
+  const forwardReceiver = await startReceiver(t);
+  const f = await fixture(t, { webhooks: { allowPrivateNet: true, sseHeartbeatMs: 5000 } });
+  const alice = f.browser();
+  await register(alice, "alice", "爱丽丝");
+
+  const minted = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "UniversalAgent", access: "write" },
+  }), 201);
+  const token = String(minted.token);
+
+  const db = expectStatus(await alice.request("/api/v1/databases", {
+    method: "POST",
+    body: {
+      requestId: "req-cli-db",
+      title: "CLI 事件表",
+      database: { properties: [{ id: "p_st", name: "状态", type: "select", options: ["待处理", "完成"] }] },
+    },
+  }), 201);
+
+  const cursorDir = await mkdtemp(join(tmpdir(), "heinote-cli-cursor-"));
+  t.after(() => rm(cursorDir, { recursive: true, force: true }));
+  const cursorFile = join(cursorDir, "events.cursor");
+
+  const env = {
+    ...process.env,
+    HEINOTE_URL: f.server.url,
+    HEINOTE_TOKEN: token,
+    HEINOTE_AUTO_UPDATE: "0",
+  };
+
+  // 1. Test `heinote listen --once --database ... --property 状态 --value 待处理 --cursor-file ... --forward ... --exec ...`
+  const cliDbRev = async () => String(expectStatus(await alice.request(`/api/v1/databases/${db.id}`), 200).revision);
+  const listenChild = spawn(
+    cliBin,
+    [
+      "listen",
+      "--once",
+      "--database", String(db.id),
+      "--property", "状态",
+      "--value", "待处理",
+      "--cursor-file", cursorFile,
+      "--forward", forwardReceiver.url,
+      "--exec", `printf "%s:%s:%s" "$HEINOTE_EVENT" "$HEINOTE_DATABASE_ID" "$HEINOTE_ROW_ID"`,
+    ],
+    { env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  t.after(() => { try { listenChild.kill(); } catch { /* ignore */ } });
+  let execStdout = "";
+  listenChild.stdout.on("data", (d: Buffer) => { execStdout += d.toString("utf8"); });
+  await new Promise<void>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error("listen ready timeout")), 4000);
+    listenChild.stderr.on("data", (d: Buffer) => {
+      if (d.toString("utf8").includes("已连接")) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+  });
+
+  const row = expectStatus(await alice.request(`/api/v1/databases/${db.id}/rows`, {
+    method: "POST",
+    body: { requestId: "req-cli-row-1", baseRevision: await cliDbRev(), title: "需要自动处理", properties: { p_st: "待处理" } },
+  }), 201);
+
+  const listenExit = await new Promise<number | null>((r) => listenChild.on("close", r));
+  assert.equal(listenExit, 0);
+  assert.equal(execStdout, `database.row.created:${db.id}:${row.id}`);
+  assert.equal(forwardReceiver.received.length, 1);
+  assert.equal(forwardReceiver.received[0].headers["x-heinote-event"], "database.row.created");
+  assert.equal((forwardReceiver.received[0].json.data as Json).row.id, row.id);
+  const savedCursor = (await readFile(cursorFile, "utf8")).trim();
+  assert.ok(Number(savedCursor) > 0, `expected positive cursor saved, got ${savedCursor}`);
+
+  // 2. Test `heinote channel` standard MCP resources (heinote://inbox + notifications/resources/updated + list_inbox)
+  const chanChild = spawn(cliBin, ["channel", "--events", "database.row.updated"], {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => { try { chanChild.kill(); } catch { /* ignore */ } });
+
+  let chanBuf = "";
+  const queuedLines: string[] = [];
+  const waiters: Array<(line: string) => void> = [];
+  chanChild.stdout.on("data", (d: Buffer) => {
+    chanBuf += d.toString("utf8");
+    let nl = chanBuf.indexOf("\n");
+    while (nl !== -1) {
+      const line = chanBuf.slice(0, nl).trim();
+      chanBuf = chanBuf.slice(nl + 1);
+      if (line) {
+        if (waiters.length > 0) waiters.shift()!(line);
+        else queuedLines.push(line);
+      }
+      nl = chanBuf.indexOf("\n");
+    }
+  });
+  const readRpc = (timeoutMs = 4000): Promise<Json> => new Promise((resolveRpc, rejectRpc) => {
+    if (queuedLines.length > 0) {
+      resolveRpc(JSON.parse(queuedLines.shift()!));
+      return;
+    }
+    const timer = setTimeout(() => rejectRpc(new Error("channel stdout timeout")), timeoutMs);
+    waiters.push((line: string) => {
+      clearTimeout(timer);
+      resolveRpc(JSON.parse(line));
+    });
+  });
+
+  await new Promise<void>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error("channel sse connect timeout")), 4000);
+    chanChild.stderr.on("data", (d: Buffer) => {
+      if (d.toString("utf8").includes("connected to")) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+  });
+
+  // Initialize & subscribe to heinote://inbox
+  chanChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }) + "\n");
+  const initRes = await readRpc();
+  assert.equal(initRes.result?.capabilities?.resources?.subscribe, true);
+
+  chanChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "resources/list" }) + "\n");
+  const resList = await readRpc();
+  assert.equal(resList.result?.resources?.[0]?.uri, "heinote://inbox");
+
+  chanChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/subscribe", params: { uri: "heinote://inbox" } }) + "\n");
+  const subRes = await readRpc();
+  assert.equal(subRes.id, 3);
+
+  // Trigger database.row.updated -> receive BOTH notifications/claude/channel and notifications/resources/updated
+  expectStatus(await alice.request(`/api/v1/databases/${db.id}/rows/${row.id}`, {
+    method: "PATCH",
+    body: { requestId: "req-cli-row-upd", baseRevision: row.revision, databaseRevision: await cliDbRev(), properties: { p_st: "完成" } },
+  }), 200);
+
+  const claudeNotif = await readRpc();
+  assert.equal(claudeNotif.method, "notifications/claude/channel");
+  assert.match(claudeNotif.params.content, /状态: 待处理 → 完成/);
+
+  const resNotif = await readRpc();
+  assert.equal(resNotif.method, "notifications/resources/updated");
+  assert.equal(resNotif.params.uri, "heinote://inbox");
+
+  // Read heinote://inbox via resources/read
+  chanChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "resources/read", params: { uri: "heinote://inbox" } }) + "\n");
+  const readInbox = await readRpc();
+  const inboxData = JSON.parse(readInbox.result.contents[0].text);
+  assert.equal(inboxData.count, 1);
+  assert.equal(inboxData.events[0].event, "database.row.updated");
 
   chanChild.stdin.end();
   const chanExit = await new Promise<number | null>((r) => chanChild.on("close", r));

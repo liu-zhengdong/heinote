@@ -8,7 +8,14 @@ import { useSession } from "./AuthGate";
 import { ListStatus } from "./ListStatus";
 import { formatDate, useAccountList } from "./useAccountList";
 
-type WebhookEventType = "chat.mention" | "chat.message";
+type WebhookEventType =
+  | "chat.mention"
+  | "chat.message"
+  | "database.row.created"
+  | "database.row.updated"
+  | "memo.created"
+  | "todo.created"
+  | "todo.completed";
 
 interface WebhookConfig {
   url: string;

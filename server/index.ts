@@ -160,7 +160,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     siteUrl: publicUrl,
     ...options.webhooks,
     getAllowPrivateNet: isWebhookPrivateNetAllowed,
+    isImportActive: importActive,
   });
+  store.onPageMutation = (change) => webhooks.enqueuePageMutationEvent(change);
   initializeImports(store);
   store.purge.setPaused(importActive);
   store.purge.start();

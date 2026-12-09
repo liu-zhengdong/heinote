@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,11 +11,21 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+)
+
+const (
+	defaultExecTimeoutSec = 120
+	maxInboxEntries       = 50
+	inboxResourceURI      = "heinote://inbox"
 )
 
 type sseFrame struct {
@@ -32,6 +43,20 @@ func (e *sseFatalError) Error() string {
 	return fmt.Sprintf("HTTP %d: %s", e.Status, strings.TrimSpace(e.Body))
 }
 
+type eventStreamOptions struct {
+	Events        string
+	SharedTrigger bool
+	Once          bool
+	After         string
+	Space         string
+	Database      string
+	Property      string
+	Value         string
+	HasValue      bool
+	Tag           string
+	CursorFile    string
+}
+
 func normalizeEventList(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return ""
@@ -45,25 +70,113 @@ func normalizeEventList(raw string) string {
 	return strings.Join(out, ",")
 }
 
-func buildEventsURL(baseURL, events string, sharedTrigger, once bool, after string) string {
+func buildEventsURL(baseURL string, opts eventStreamOptions) string {
 	q := url.Values{}
-	if ev := normalizeEventList(events); ev != "" {
+	if ev := normalizeEventList(opts.Events); ev != "" {
 		q.Set("events", ev)
 	}
-	if !sharedTrigger {
+	if !opts.SharedTrigger {
 		q.Set("sharedTrigger", "0")
 	}
-	if once {
+	if opts.Once {
 		q.Set("once", "1")
 	}
-	if strings.TrimSpace(after) != "" {
-		q.Set("after", strings.TrimSpace(after))
+	if strings.TrimSpace(opts.After) != "" {
+		q.Set("after", strings.TrimSpace(opts.After))
+	}
+	if strings.TrimSpace(opts.Space) != "" {
+		q.Set("space", strings.TrimSpace(opts.Space))
+	}
+	if strings.TrimSpace(opts.Database) != "" {
+		q.Set("database", strings.TrimSpace(opts.Database))
+	}
+	if strings.TrimSpace(opts.Property) != "" {
+		q.Set("property", strings.TrimSpace(opts.Property))
+	}
+	if opts.HasValue {
+		q.Set("value", opts.Value)
+	}
+	if strings.TrimSpace(opts.Tag) != "" {
+		q.Set("tag", strings.TrimSpace(opts.Tag))
 	}
 	target := strings.TrimRight(baseURL, "/") + "/api/v1/events"
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
 	return target
+}
+
+func readCursorFile(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func writeCursorFileAtomic(path, cursor string) error {
+	path = strings.TrimSpace(path)
+	cursor = strings.TrimSpace(cursor)
+	if path == "" || cursor == "" {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".heinote-cursor-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(cursor + "\n"); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+type cursorTracker struct {
+	path string
+	mu   sync.Mutex
+	max  int64
+}
+
+func newCursorTracker(path, initial string) *cursorTracker {
+	t := &cursorTracker{path: strings.TrimSpace(path)}
+	if n, err := strconv.ParseInt(strings.TrimSpace(initial), 10, 64); err == nil && n > 0 {
+		t.max = n
+	}
+	return t
+}
+
+func (t *cursorTracker) Advance(idStr string) {
+	if t == nil || t.path == "" {
+		return
+	}
+	idStr = strings.TrimSpace(idStr)
+	if idStr == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n, err := strconv.ParseInt(idStr, 10, 64); err == nil {
+		if n <= t.max {
+			return
+		}
+		t.max = n
+	}
+	if err := writeCursorFileAtomic(t.path, idStr); err != nil {
+		logStatus("# 写入游标文件失败（%s）：%v", t.path, err)
+	}
 }
 
 func readSSEStream(r io.Reader, onFrame func(sseFrame) bool) error {
@@ -122,10 +235,7 @@ func subscribeEventsLoop(
 	ctx context.Context,
 	baseURL string,
 	token string,
-	events string,
-	sharedTrigger bool,
-	once bool,
-	initialAfter string,
+	opts eventStreamOptions,
 	onReady func(data string),
 	onEvent func(frame sseFrame) bool,
 ) error {
@@ -138,13 +248,19 @@ func subscribeEventsLoop(
 		30 * time.Second,
 	}
 	attempt := 0
-	lastID := strings.TrimSpace(initialAfter)
+	lastID := strings.TrimSpace(opts.After)
+	if lastID == "" && strings.TrimSpace(opts.CursorFile) != "" {
+		lastID = readCursorFile(opts.CursorFile)
+	}
+
+	reqOpts := opts
+	reqOpts.After = ""
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		reqURL := buildEventsURL(baseURL, events, sharedTrigger, once, "")
+		reqURL := buildEventsURL(baseURL, reqOpts)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 		if err != nil {
 			return err
@@ -198,11 +314,15 @@ func subscribeEventsLoop(
 				}
 				return true
 			}
+			if frame.Event == "truncated" {
+				logStatus("# 离线积压事件超过重放上限，服务端已截断早期事件：%s", frame.Data)
+				return true
+			}
 			if frame.ID != "" {
 				lastID = frame.ID
 			}
 			keepGoing := onEvent(frame)
-			if !keepGoing || once {
+			if !keepGoing || opts.Once {
 				stopNow = true
 				return false
 			}
@@ -242,60 +362,334 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func cmdListen(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{
+func compactEventJSON(frame sseFrame) ([]byte, map[string]any) {
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(frame.Data), &parsed); err != nil || parsed == nil {
+		return []byte(frame.Data), nil
+	}
+	if frame.ID != "" {
+		if _, exists := parsed["eventId"]; !exists {
+			parsed["eventId"] = frame.ID
+		}
+	}
+	encoded, err := json.Marshal(parsed)
+	if err != nil {
+		return []byte(frame.Data), parsed
+	}
+	return encoded, parsed
+}
+
+func nestedString(m map[string]any, keys ...string) string {
+	cur := any(m)
+	for _, k := range keys {
+		obj, ok := cur.(map[string]any)
+		if !ok || obj == nil {
+			return ""
+		}
+		cur = obj[k]
+	}
+	if s, ok := cur.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func buildEventEnv(frame sseFrame, compactJSON []byte, parsed map[string]any) []string {
+	eventType := frame.Event
+	if s := nestedString(parsed, "event"); s != "" {
+		eventType = s
+	}
+	deliveryID := nestedString(parsed, "deliveryId")
+	scope := nestedString(parsed, "data", "scope")
+	pageID := nestedString(parsed, "data", "page", "id")
+	messageID := nestedString(parsed, "data", "message", "id")
+	databaseID := nestedString(parsed, "data", "database", "id")
+	rowID := nestedString(parsed, "data", "row", "id")
+	memoID := nestedString(parsed, "data", "memo", "id")
+	todoID := nestedString(parsed, "data", "todo", "id")
+	if pageID == "" {
+		if rowID != "" {
+			pageID = rowID
+		} else if memoID != "" {
+			pageID = memoID
+		} else if todoID != "" {
+			pageID = todoID
+		}
+	}
+
+	env := append([]string{}, os.Environ()...)
+	set := func(k, v string) {
+		if v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	set("HEINOTE_EVENT", eventType)
+	set("HEINOTE_EVENT_ID", frame.ID)
+	set("HEINOTE_DELIVERY_ID", deliveryID)
+	set("HEINOTE_SCOPE", scope)
+	set("HEINOTE_PAGE_ID", pageID)
+	set("HEINOTE_MESSAGE_ID", messageID)
+	set("HEINOTE_DATABASE_ID", databaseID)
+	set("HEINOTE_ROW_ID", rowID)
+	set("HEINOTE_MEMO_ID", memoID)
+	set("HEINOTE_TODO_ID", todoID)
+	if len(compactJSON) <= 32*1024 {
+		env = append(env, "HEINOTE_EVENT_JSON="+string(compactJSON))
+	}
+	return env
+}
+
+func runExecCommand(
+	ctx context.Context,
+	cmdLine string,
+	timeout time.Duration,
+	frame sseFrame,
+	compactJSON []byte,
+	parsed map[string]any,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(execCtx, "cmd", "/C", cmdLine)
+	} else {
+		cmd = exec.CommandContext(execCtx, "sh", "-c", cmdLine)
+	}
+	cmd.Stdin = bytes.NewReader(append(append([]byte{}, compactJSON...), '\n'))
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Env = buildEventEnv(frame, compactJSON, parsed)
+	return cmd.Run()
+}
+
+func forwardEventHTTP(
+	ctx context.Context,
+	httpClient *http.Client,
+	targetURL string,
+	frame sseFrame,
+	compactJSON []byte,
+	parsed map[string]any,
+) error {
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(compactJSON))
+	if err != nil {
+		return err
+	}
+	eventType := frame.Event
+	if s := nestedString(parsed, "event"); s != "" {
+		eventType = s
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("User-Agent", "heinote-cli/"+Version)
+	if eventType != "" {
+		req.Header.Set("X-HeiNote-Event", eventType)
+	}
+	if frame.ID != "" {
+		req.Header.Set("X-HeiNote-Event-Id", frame.ID)
+	}
+	if dlv := nestedString(parsed, "deliveryId"); dlv != "" {
+		req.Header.Set("X-HeiNote-Delivery", dlv)
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(excerpt)))
+	}
+	return nil
+}
+
+type listenConfig struct {
+	Stream      eventStreamOptions
+	ExecCmd     string
+	ForwardURL  string
+	Concurrency int
+	ExecTimeout time.Duration
+}
+
+func runListenLoop(ctx context.Context, c *Client, cfg listenConfig, stdout, stderr io.Writer) error {
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 1
+	}
+	if cfg.ExecTimeout <= 0 {
+		cfg.ExecTimeout = defaultExecTimeoutSec * time.Second
+	}
+	initialCursor := strings.TrimSpace(cfg.Stream.After)
+	if initialCursor == "" {
+		initialCursor = readCursorFile(cfg.Stream.CursorFile)
+	}
+	tracker := newCursorTracker(cfg.Stream.CursorFile, initialCursor)
+	forwardClient := &http.Client{Timeout: 10 * time.Second}
+	outBuf := bufio.NewWriter(stdout)
+	var outMu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, cfg.Concurrency)
+
+	processEvent := func(frame sseFrame) {
+		compactJSON, parsed := compactEventJSON(frame)
+		ok := true
+
+		if cfg.ExecCmd == "" && cfg.ForwardURL == "" {
+			outMu.Lock()
+			_, werr := outBuf.Write(compactJSON)
+			if werr == nil {
+				werr = outBuf.WriteByte('\n')
+			}
+			if werr == nil {
+				werr = outBuf.Flush()
+			}
+			outMu.Unlock()
+			if werr != nil {
+				ok = false
+				fmt.Fprintf(stderr, "# 写入标准输出失败：%v\n", werr)
+			}
+		} else {
+			if cfg.ForwardURL != "" {
+				if err := forwardEventHTTP(ctx, forwardClient, cfg.ForwardURL, frame, compactJSON, parsed); err != nil {
+					ok = false
+					fmt.Fprintf(stderr, "# 转发事件 %s 到 %s 失败：%v\n", frame.ID, cfg.ForwardURL, err)
+				}
+			}
+			if cfg.ExecCmd != "" {
+				if err := runExecCommand(ctx, cfg.ExecCmd, cfg.ExecTimeout, frame, compactJSON, parsed, stdout, stderr); err != nil {
+					ok = false
+					fmt.Fprintf(stderr, "# 执行 --exec 处理事件 %s 失败：%v\n", frame.ID, err)
+				}
+			}
+		}
+
+		if ok {
+			tracker.Advance(frame.ID)
+		}
+	}
+
+	err := subscribeEventsLoop(
+		ctx,
+		c.URL,
+		c.Token,
+		cfg.Stream,
+		func(_ string) {
+			logStatus("# 已连接小黑实时事件流（%s/api/v1/events）", c.URL)
+		},
+		func(frame sseFrame) bool {
+			if cfg.Concurrency <= 1 {
+				processEvent(frame)
+			} else {
+				sem <- struct{}{}
+				wg.Add(1)
+				go func(f sseFrame) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					processEvent(f)
+				}(frame)
+			}
+			return !cfg.Stream.Once
+		},
+	)
+	wg.Wait()
+	return err
+}
+
+func commonEventFlagSpecs() []flagSpec {
+	return []flagSpec{
 		{name: "events"},
 		{name: "no-shared-trigger", isBool: true},
-		{name: "once", isBool: true},
 		{name: "after"},
-	})
+		{name: "space"},
+		{name: "database"},
+		{name: "property"},
+		{name: "value"},
+		{name: "tag"},
+		{name: "cursor-file"},
+	}
+}
+
+func parseStreamOptions(a *parsedArgs, once bool) eventStreamOptions {
+	opts := eventStreamOptions{
+		Events:        a.str("events"),
+		SharedTrigger: !a.flag("no-shared-trigger"),
+		Once:          once,
+		After:         a.str("after"),
+		Space:         a.str("space"),
+		Database:      a.str("database"),
+		Property:      a.str("property"),
+		Value:         a.str("value"),
+		HasValue:      a.has("value"),
+		Tag:           a.str("tag"),
+		CursorFile:    a.str("cursor-file"),
+	}
+	if opts.HasValue && strings.TrimSpace(opts.Property) == "" {
+		die("参数 --value 必须与 --property 一起使用", 2)
+	}
+	return opts
+}
+
+func cmdListen(c *Client, rawArgs []string) {
+	specs := append(commonEventFlagSpecs(),
+		flagSpec{name: "once", isBool: true},
+		flagSpec{name: "exec"},
+		flagSpec{name: "forward"},
+		flagSpec{name: "concurrency"},
+		flagSpec{name: "exec-timeout"},
+	)
+	a, err := parseFlags(rawArgs, specs)
 	if err != nil {
 		die(err.Error(), 2)
 	}
-	events := a.str("events")
-	sharedTrigger := !a.flag("no-shared-trigger")
-	once := a.flag("once")
-	after := a.str("after")
+
+	streamOpts := parseStreamOptions(a, a.flag("once"))
+	execCmd := strings.TrimSpace(a.str("exec"))
+	forwardURL := strings.TrimSpace(a.str("forward"))
+	if forwardURL != "" {
+		u, parseErr := url.Parse(forwardURL)
+		if parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			die("--forward 必须是完整的 http:// 或 https:// 地址", 2)
+		}
+	}
+
+	concurrency := 1
+	if raw := strings.TrimSpace(a.str("concurrency")); raw != "" {
+		n, convErr := strconv.Atoi(raw)
+		if convErr != nil || n < 1 || n > 64 {
+			die("--concurrency 必须是 1 到 64 之间的整数", 2)
+		}
+		concurrency = n
+	}
+
+	execTimeout := defaultExecTimeoutSec * time.Second
+	if raw := strings.TrimSpace(a.str("exec-timeout")); raw != "" {
+		n, convErr := strconv.Atoi(raw)
+		if convErr != nil || n < 1 || n > 3600 {
+			die("--exec-timeout 必须是 1 到 3600 之间的整数（秒）", 2)
+		}
+		execTimeout = time.Duration(n) * time.Second
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	out := bufio.NewWriter(os.Stdout)
-	err = subscribeEventsLoop(
-		ctx,
-		c.URL,
-		c.Token,
-		events,
-		sharedTrigger,
-		once,
-		after,
-		func(data string) {
-			logStatus("# 已连接小黑实时事件流（%s/api/v1/events）", c.URL)
-		},
-		func(frame sseFrame) bool {
-			// Emit one compact JSON line per event to stdout for shell / daemon pipelines.
-			var parsed any
-			if jsonErr := json.Unmarshal([]byte(frame.Data), &parsed); jsonErr == nil {
-				if m, ok := parsed.(map[string]any); ok && frame.ID != "" {
-					m["eventId"] = frame.ID
-				}
-				encoded, _ := json.Marshal(parsed)
-				out.Write(encoded)
-				out.WriteByte('\n')
-			} else {
-				out.WriteString(frame.Data)
-				out.WriteByte('\n')
-			}
-			_ = out.Flush()
-			return !once
-		},
-	)
+	err = runListenLoop(ctx, c, listenConfig{
+		Stream:      streamOpts,
+		ExecCmd:     execCmd,
+		ForwardURL:  forwardURL,
+		Concurrency: concurrency,
+		ExecTimeout: execTimeout,
+	}, os.Stdout, os.Stderr)
 	if err != nil {
 		die(err.Error(), 1)
 	}
 }
 
-// ── Claude Code MCP stdio Channel (`heinote channel`) ──────────────────────
+// ── Standard MCP + Claude Code stdio Channel (`heinote channel`) ───────────
 
 type rpcEnvelope struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -304,13 +698,23 @@ type rpcEnvelope struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
+type inboxEntry struct {
+	EventID    string          `json:"eventId,omitempty"`
+	Event      string          `json:"event"`
+	ReceivedAt string          `json:"receivedAt"`
+	Summary    string          `json:"summary"`
+	Payload    json.RawMessage `json:"payload"`
+}
+
 type channelServer struct {
-	client     *Client
-	serverName string
-	out        *bufio.Writer
-	mu         sync.Mutex
-	ready      bool
-	pending    []map[string]any
+	client          *Client
+	serverName      string
+	out             *bufio.Writer
+	mu              sync.Mutex
+	ready           bool
+	pending         []map[string]any
+	inbox           []inboxEntry
+	subscribedInbox bool
 }
 
 func (s *channelServer) writeJSON(msg map[string]any) {
@@ -344,20 +748,68 @@ func (s *channelServer) writeError(id json.RawMessage, code int, message string)
 	})
 }
 
-func (s *channelServer) pushChannelNotification(notif map[string]any) {
-	s.mu.Lock()
+func (s *channelServer) pushNotificationLocked(notif map[string]any) {
 	if !s.ready {
 		s.pending = append(s.pending, notif)
-		s.mu.Unlock()
 		return
 	}
-	raw, err := json.Marshal(notif)
-	if err == nil {
+	if raw, err := json.Marshal(notif); err == nil {
 		s.out.Write(raw)
 		s.out.WriteByte('\n')
 		_ = s.out.Flush()
 	}
+}
+
+func (s *channelServer) handleIncomingEvent(frame sseFrame) {
+	compactJSON, _ := compactEventJSON(frame)
+	notif, summary := formatChannelNotificationWithSummary(frame)
+
+	eventType := frame.Event
+	if eventType == "" {
+		var tmp struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal(compactJSON, &tmp) == nil && tmp.Event != "" {
+			eventType = tmp.Event
+		}
+	}
+
+	entry := inboxEntry{
+		EventID:    frame.ID,
+		Event:      eventType,
+		ReceivedAt: time.Now().UTC().Format(time.RFC3339),
+		Summary:    summary,
+		Payload:    append(json.RawMessage(nil), compactJSON...),
+	}
+
+	s.mu.Lock()
+	s.inbox = append(s.inbox, entry)
+	if len(s.inbox) > maxInboxEntries {
+		s.inbox = s.inbox[len(s.inbox)-maxInboxEntries:]
+	}
+	s.pushNotificationLocked(notif)
+	if s.subscribedInbox {
+		s.pushNotificationLocked(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "notifications/resources/updated",
+			"params": map[string]any{
+				"uri": inboxResourceURI,
+			},
+		})
+	}
 	s.mu.Unlock()
+}
+
+func (s *channelServer) snapshotInbox(limit int) []inboxEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > len(s.inbox) {
+		limit = len(s.inbox)
+	}
+	start := len(s.inbox) - limit
+	out := make([]inboxEntry, limit)
+	copy(out, s.inbox[start:])
+	return out
 }
 
 func (s *channelServer) markReadyAndFlush() {
@@ -376,6 +828,11 @@ func (s *channelServer) markReadyAndFlush() {
 }
 
 func formatChannelNotification(frame sseFrame) map[string]any {
+	notif, _ := formatChannelNotificationWithSummary(frame)
+	return notif
+}
+
+func formatChannelNotificationWithSummary(frame sseFrame) (map[string]any, string) {
 	var payload struct {
 		Event      string `json:"event"`
 		DeliveryID string `json:"deliveryId"`
@@ -405,6 +862,43 @@ func formatChannelNotification(frame sseFrame) map[string]any {
 					Preview string `json:"preview"`
 				} `json:"quote"`
 			} `json:"message"`
+			Database struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+				URL   string `json:"url"`
+			} `json:"database"`
+			Row struct {
+				ID              string            `json:"id"`
+				Title           string            `json:"title"`
+				URL             string            `json:"url"`
+				NamedProperties map[string]string `json:"namedProperties"`
+			} `json:"row"`
+			ChangedProperties []struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				Before      string `json:"before"`
+				After       string `json:"after"`
+				BeforeLabel string `json:"beforeLabel"`
+				AfterLabel  string `json:"afterLabel"`
+			} `json:"changedProperties"`
+			Memo struct {
+				ID       string   `json:"id"`
+				ParentID string   `json:"parentId"`
+				Text     string   `json:"text"`
+				Tags     []string `json:"tags"`
+				URL      string   `json:"url"`
+			} `json:"memo"`
+			Todo struct {
+				ID          string `json:"id"`
+				Title       string `json:"title"`
+				Completed   bool   `json:"completed"`
+				CompletedAt string `json:"completedAt"`
+				URL         string `json:"url"`
+			} `json:"todo"`
+			Actor struct {
+				Name    string `json:"name"`
+				IsAgent bool   `json:"isAgent"`
+			} `json:"actor"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(frame.Data), &payload); err != nil {
@@ -417,52 +911,147 @@ func formatChannelNotification(frame sseFrame) map[string]any {
 					"event": frame.Event,
 				},
 			},
-		}
+		}, frame.Event
 	}
 
-	verb := "发送了新消息"
-	switch payload.Data.Trigger {
-	case "mention":
-		verb = "@了你"
-	case "reply":
-		verb = "回复了你"
+	eventType := payload.Event
+	if eventType == "" {
+		eventType = frame.Event
 	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "[小黑笔记 · %s / %s] %s %s：\n",
-		payload.Data.SpaceName,
-		payload.Data.Page.Title,
-		payload.Data.Message.Author.Name,
-		verb,
-	)
-	if payload.Data.Message.Quote != nil && payload.Data.Message.Quote.Preview != "" {
-		fmt.Fprintf(&b, "> 引用：%s\n", payload.Data.Message.Quote.Preview)
-	}
-	bodyText := payload.Data.Message.PlainText
-	if bodyText == "" {
-		bodyText = payload.Data.Message.Body
-	}
-	b.WriteString(bodyText)
-	fmt.Fprintf(&b, "\n\n(page_id=%s, message_id=%s", payload.Data.Page.ID, payload.Data.Message.ID)
-	if payload.Data.Page.URL != "" {
-		fmt.Fprintf(&b, ", url=%s", payload.Data.Page.URL)
-	}
-	b.WriteString(")")
 
 	meta := map[string]string{
-		"event":       payload.Event,
-		"trigger":     payload.Data.Trigger,
+		"event":       eventType,
 		"delivery_id": payload.DeliveryID,
 		"scope":       payload.Data.Scope,
 		"space_name":  payload.Data.SpaceName,
-		"page_id":     payload.Data.Page.ID,
-		"page_title":  payload.Data.Page.Title,
-		"message_id":  payload.Data.Message.ID,
-		"author":      payload.Data.Message.Author.Name,
-		"url":         payload.Data.Page.URL,
 	}
 	if frame.ID != "" {
 		meta["event_id"] = frame.ID
+	}
+
+	var b strings.Builder
+	var summary string
+
+	switch eventType {
+	case "database.row.created", "database.row.updated":
+		action := "新增了记录"
+		if eventType == "database.row.updated" {
+			action = "更新了记录"
+		}
+		actorName := payload.Data.Actor.Name
+		if actorName == "" {
+			actorName = "成员"
+		}
+		summary = fmt.Sprintf("[%s / %s] %s%s「%s」", payload.Data.SpaceName, payload.Data.Database.Title, actorName, action, payload.Data.Row.Title)
+		fmt.Fprintf(&b, "[小黑笔记 · %s / 数据库「%s」] %s%s「%s」",
+			payload.Data.SpaceName, payload.Data.Database.Title, actorName, action, payload.Data.Row.Title)
+		if len(payload.Data.ChangedProperties) > 0 {
+			b.WriteString("\n属性变更：")
+			for _, p := range payload.Data.ChangedProperties {
+				before := p.BeforeLabel
+				if before == "" {
+					before = p.Before
+				}
+				after := p.AfterLabel
+				if after == "" {
+					after = p.After
+				}
+				if eventType == "database.row.created" {
+					fmt.Fprintf(&b, "\n- %s: %s", p.Name, after)
+				} else {
+					fmt.Fprintf(&b, "\n- %s: %s → %s", p.Name, before, after)
+				}
+			}
+		}
+		fmt.Fprintf(&b, "\n\n(database_id=%s, row_id=%s", payload.Data.Database.ID, payload.Data.Row.ID)
+		if payload.Data.Row.URL != "" {
+			fmt.Fprintf(&b, ", url=%s", payload.Data.Row.URL)
+		}
+		b.WriteString(")")
+		meta["database_id"] = payload.Data.Database.ID
+		meta["database_title"] = payload.Data.Database.Title
+		meta["row_id"] = payload.Data.Row.ID
+		meta["page_id"] = payload.Data.Row.ID
+		meta["page_title"] = payload.Data.Row.Title
+		meta["author"] = actorName
+		meta["url"] = payload.Data.Row.URL
+
+	case "memo.created":
+		actorName := payload.Data.Actor.Name
+		if actorName == "" {
+			actorName = "成员"
+		}
+		summary = fmt.Sprintf("[闪念] %s 记录了新闪念", actorName)
+		fmt.Fprintf(&b, "[小黑笔记 · 闪念] %s 记录了新闪念：\n%s", actorName, payload.Data.Memo.Text)
+		if len(payload.Data.Memo.Tags) > 0 {
+			fmt.Fprintf(&b, "\n标签：#%s", strings.Join(payload.Data.Memo.Tags, " #"))
+			meta["tags"] = strings.Join(payload.Data.Memo.Tags, ",")
+		}
+		fmt.Fprintf(&b, "\n\n(memo_id=%s", payload.Data.Memo.ID)
+		if payload.Data.Memo.URL != "" {
+			fmt.Fprintf(&b, ", url=%s", payload.Data.Memo.URL)
+		}
+		b.WriteString(")")
+		meta["memo_id"] = payload.Data.Memo.ID
+		meta["page_id"] = payload.Data.Memo.ID
+		meta["author"] = actorName
+		meta["url"] = payload.Data.Memo.URL
+
+	case "todo.created", "todo.completed":
+		actorName := payload.Data.Actor.Name
+		if actorName == "" {
+			actorName = "成员"
+		}
+		verb := "新建了待办"
+		if eventType == "todo.completed" {
+			verb = "完成了待办"
+		}
+		summary = fmt.Sprintf("[待办] %s%s「%s」", actorName, verb, payload.Data.Todo.Title)
+		fmt.Fprintf(&b, "[小黑笔记 · 待办] %s%s：%s\n\n(todo_id=%s", actorName, verb, payload.Data.Todo.Title, payload.Data.Todo.ID)
+		if payload.Data.Todo.URL != "" {
+			fmt.Fprintf(&b, ", url=%s", payload.Data.Todo.URL)
+		}
+		b.WriteString(")")
+		meta["todo_id"] = payload.Data.Todo.ID
+		meta["page_id"] = payload.Data.Todo.ID
+		meta["author"] = actorName
+		meta["url"] = payload.Data.Todo.URL
+
+	default:
+		verb := "发送了新消息"
+		switch payload.Data.Trigger {
+		case "mention":
+			verb = "@了你"
+		case "reply":
+			verb = "回复了你"
+		}
+		summary = fmt.Sprintf("[%s / %s] %s %s", payload.Data.SpaceName, payload.Data.Page.Title, payload.Data.Message.Author.Name, verb)
+		fmt.Fprintf(&b, "[小黑笔记 · %s / %s] %s %s：\n",
+			payload.Data.SpaceName,
+			payload.Data.Page.Title,
+			payload.Data.Message.Author.Name,
+			verb,
+		)
+		if payload.Data.Message.Quote != nil && payload.Data.Message.Quote.Preview != "" {
+			fmt.Fprintf(&b, "> 引用：%s\n", payload.Data.Message.Quote.Preview)
+		}
+		bodyText := payload.Data.Message.PlainText
+		if bodyText == "" {
+			bodyText = payload.Data.Message.Body
+		}
+		b.WriteString(bodyText)
+		fmt.Fprintf(&b, "\n\n(page_id=%s, message_id=%s", payload.Data.Page.ID, payload.Data.Message.ID)
+		if payload.Data.Page.URL != "" {
+			fmt.Fprintf(&b, ", url=%s", payload.Data.Page.URL)
+		}
+		b.WriteString(")")
+
+		meta["trigger"] = payload.Data.Trigger
+		meta["page_id"] = payload.Data.Page.ID
+		meta["page_title"] = payload.Data.Page.Title
+		meta["message_id"] = payload.Data.Message.ID
+		meta["author"] = payload.Data.Message.Author.Name
+		meta["url"] = payload.Data.Page.URL
 	}
 
 	return map[string]any{
@@ -472,7 +1061,7 @@ func formatChannelNotification(frame sseFrame) map[string]any {
 			"content": b.String(),
 			"meta":    meta,
 		},
-	}
+	}, summary
 }
 
 func (s *channelServer) toolList() []map[string]any {
@@ -519,6 +1108,19 @@ func (s *channelServer) toolList() []map[string]any {
 					},
 				},
 				"required": []string{"page_id"},
+			},
+		},
+		{
+			"name":        "list_inbox",
+			"description": "List recent incoming HeiNote events buffered in heinote://inbox (mentions, database rows, memos, todos).",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "Maximum number of recent events to return (default 20, max 50).",
+					},
+				},
 			},
 		},
 	}
@@ -581,6 +1183,22 @@ func (s *channelServer) callTool(name string, args map[string]any) map[string]an
 		raw, _ := json.Marshal(out)
 		return toolText(string(raw), msgSt < 200 || msgSt >= 300)
 
+	case "list_inbox":
+		limit := 20
+		if f, ok := args["limit"].(float64); ok && int(f) > 0 {
+			limit = int(f)
+			if limit > maxInboxEntries {
+				limit = maxInboxEntries
+			}
+		}
+		items := s.snapshotInbox(limit)
+		raw, _ := json.Marshal(map[string]any{
+			"uri":    inboxResourceURI,
+			"count":  len(items),
+			"events": items,
+		})
+		return toolText(string(raw), false)
+
 	default:
 		return toolText("unknown tool: "+name, true)
 	}
@@ -614,12 +1232,15 @@ func (s *channelServer) handleRPC(line string) {
 					"claude/channel": map[string]any{},
 				},
 				"tools": map[string]any{},
+				"resources": map[string]any{
+					"subscribe": true,
+				},
 			},
 			"serverInfo": map[string]any{
 				"name":    s.serverName,
 				"version": Version,
 			},
-			"instructions": "Incoming HeiNote page chat mentions/messages arrive as <channel source=\"" + s.serverName + "\" ...>. Use reply_page_chat to respond in the same page chat (pass meta.page_id and optionally meta.message_id as reply_to_id), and get_page_context to inspect surrounding messages or page markdown.",
+			"instructions": "Incoming HeiNote events arrive as <channel source=\"" + s.serverName + "\" ...> notifications and are also buffered in the MCP resource heinote://inbox (subscribe via resources/subscribe or read via resources/read / list_inbox). Use reply_page_chat to reply in a page chat room and get_page_context to inspect page markdown and messages.",
 		})
 		s.markReadyAndFlush()
 
@@ -653,6 +1274,81 @@ func (s *channelServer) handleRPC(line string) {
 		}
 		s.writeResult(env.ID, s.callTool(callParams.Name, callParams.Arguments))
 
+	case "resources/list":
+		if hasID {
+			s.writeResult(env.ID, map[string]any{
+				"resources": []map[string]any{
+					{
+						"uri":         inboxResourceURI,
+						"name":        "HeiNote Event Inbox",
+						"description": "Recent incoming HeiNote events (chat mentions/messages, database row changes, memos, todos).",
+						"mimeType":    "application/json",
+					},
+				},
+			})
+		}
+
+	case "resources/read":
+		if !hasID {
+			return
+		}
+		var readParams struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(env.Params, &readParams); err != nil {
+			s.writeError(env.ID, -32602, "Invalid params: "+err.Error())
+			return
+		}
+		if readParams.URI != inboxResourceURI {
+			s.writeError(env.ID, -32602, "Unknown resource URI: "+readParams.URI)
+			return
+		}
+		items := s.snapshotInbox(maxInboxEntries)
+		raw, _ := json.Marshal(map[string]any{
+			"uri":    inboxResourceURI,
+			"count":  len(items),
+			"events": items,
+		})
+		s.writeResult(env.ID, map[string]any{
+			"contents": []map[string]any{
+				{
+					"uri":      inboxResourceURI,
+					"mimeType": "application/json",
+					"text":     string(raw),
+				},
+			},
+		})
+
+	case "resources/subscribe":
+		var subParams struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(env.Params, &subParams); err != nil || subParams.URI != inboxResourceURI {
+			if hasID {
+				s.writeError(env.ID, -32602, "Unknown resource URI: "+subParams.URI)
+			}
+			return
+		}
+		s.mu.Lock()
+		s.subscribedInbox = true
+		s.mu.Unlock()
+		if hasID {
+			s.writeResult(env.ID, map[string]any{})
+		}
+
+	case "resources/unsubscribe":
+		var subParams struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(env.Params, &subParams); err == nil && (subParams.URI == "" || subParams.URI == inboxResourceURI) {
+			s.mu.Lock()
+			s.subscribedInbox = false
+			s.mu.Unlock()
+		}
+		if hasID {
+			s.writeResult(env.ID, map[string]any{})
+		}
+
 	default:
 		if hasID {
 			s.writeError(env.ID, -32601, "Method not found: "+env.Method)
@@ -660,12 +1356,18 @@ func (s *channelServer) handleRPC(line string) {
 	}
 }
 
-func runChannelLoop(ctx context.Context, c *Client, serverName, events string, sharedTrigger bool, in io.Reader, out io.Writer) error {
+func runChannelLoop(ctx context.Context, c *Client, serverName string, opts eventStreamOptions, in io.Reader, out io.Writer) error {
 	srv := &channelServer{
 		client:     c,
 		serverName: serverName,
 		out:        bufio.NewWriter(out),
 	}
+
+	initialCursor := strings.TrimSpace(opts.After)
+	if initialCursor == "" {
+		initialCursor = readCursorFile(opts.CursorFile)
+	}
+	tracker := newCursorTracker(opts.CursorFile, initialCursor)
 
 	sseCtx, cancelSSE := context.WithCancel(ctx)
 	defer cancelSSE()
@@ -676,15 +1378,13 @@ func runChannelLoop(ctx context.Context, c *Client, serverName, events string, s
 			sseCtx,
 			c.URL,
 			c.Token,
-			events,
-			sharedTrigger,
-			false,
-			"",
+			opts,
 			func(_ string) {
 				fmt.Fprintf(os.Stderr, "# heinote channel (%s) connected to %s/api/v1/events\n", serverName, c.URL)
 			},
 			func(frame sseFrame) bool {
-				srv.pushChannelNotification(formatChannelNotification(frame))
+				srv.handleIncomingEvent(frame)
+				tracker.Advance(frame.ID)
 				return true
 			},
 		)
@@ -714,22 +1414,20 @@ func runChannelLoop(ctx context.Context, c *Client, serverName, events string, s
 }
 
 func cmdChannel(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{
-		{name: "events"},
-		{name: "no-shared-trigger", isBool: true},
-		{name: "name"},
-	})
+	specs := append(commonEventFlagSpecs(),
+		flagSpec{name: "name"},
+	)
+	a, err := parseFlags(rawArgs, specs)
 	if err != nil {
 		die(err.Error(), 2)
 	}
-	events := a.str("events")
-	sharedTrigger := !a.flag("no-shared-trigger")
+	opts := parseStreamOptions(a, false)
 	serverName := a.strDefault("name", "heinote")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := runChannelLoop(ctx, c, serverName, events, sharedTrigger, os.Stdin, os.Stdout); err != nil {
+	if err := runChannelLoop(ctx, c, serverName, opts, os.Stdin, os.Stdout); err != nil {
 		die(err.Error(), 1)
 	}
 }
