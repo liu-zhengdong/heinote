@@ -48,6 +48,8 @@ jobs:
 
       - run: npm ci
 
+      - run: node scripts/gen-agent-onboarding.mjs --check
+      - run: node scripts/gen-changelog.mjs --check
       - run: npm run typecheck
       - run: cd cli && go test ./...
       - run: cd desktop && go test ./...
@@ -79,12 +81,21 @@ jobs:
             "release/heinote-desktop-app-$TAG.tar.gz.sha256"
             release/heinote-cli-"$TAG"-*
           )
+          NOTES_FILE="$(mktemp)"
+          node scripts/gen-changelog.mjs --release-notes "$TAG" > "$NOTES_FILE" || true
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            if [ -s "$NOTES_FILE" ]; then
+              gh release edit "$TAG" --notes-file "$NOTES_FILE"
+            fi
+          elif [ -s "$NOTES_FILE" ]; then
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "$TAG" --notes-file "$NOTES_FILE" --latest
           else
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "$TAG" --generate-notes --latest
           fi
+          rm -f "$NOTES_FILE"
 
   desktop:
     needs: release

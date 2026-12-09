@@ -24,6 +24,24 @@
 .settings-nav__item.is-selected { background: var(--fill-active); color: var(--ink); font-weight: 550; }
 .settings-nav__logout { display: flex; min-height: 32px; flex: none; align-items: center; gap: 9px; margin-top: 16px; padding: 6px 10px; border-radius: var(--r-sm); color: var(--ink-2); font-size: 14px; text-align: left; }
 .settings-nav__logout:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); }
+.settings-nav__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.settings-nav__version { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.settings-nav__changelog {
+  padding: 2px 4px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 12px;
+  transition: color var(--t-tap) var(--e-out), background var(--t-tap) var(--e-out);
+}
+.settings-nav__changelog:hover:not(:disabled) { color: var(--ink); background: var(--fill-hover); }
 .settings-search__empty { padding: 12px 8px; color: var(--ink-2); font-size: 13px; }
 .settings-search__empty .btn { padding: 0; color: var(--blue); }
 .settings-main { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

@@ -90,10 +90,14 @@ test("WS 升级推送、同版本重启不误报、关闭后新版本再提醒�
     const pill = page.locator(".pwa-pill--update");
     await expect(pill).toBeVisible();
     await expect(pill).toContainText("发现新版本 v9.9.9");
-    await expect(pill.getByRole("button", { name: "刷新更新" })).toBeVisible();
+    await expect(pill.getByRole("button", { name: "查看更新" })).toBeVisible();
 
-    // 3. Dismiss stays suppressed across visibilitychange for the same version/build.
-    await pill.getByRole("button", { name: "暂不更新" }).click();
+    // 3. Clicking "查看更新" opens the changelog dialog; clicking "稍后" dismisses the prompt.
+    await pill.getByRole("button", { name: "查看更新" }).click();
+    const updateModal = page.getByRole("dialog", { name: "更新到 v9.9.9", exact: true });
+    await expect(updateModal).toBeVisible();
+    await updateModal.getByRole("button", { name: "稍后", exact: true }).click();
+    await expect(updateModal).toHaveCount(0);
     await expect(pill).toHaveCount(0);
     await page.evaluate(() => {
       document.dispatchEvent(new Event("visibilitychange"));
@@ -115,7 +119,7 @@ test("WS 升级推送、同版本重启不误报、关闭后新版本再提醒�
     await expect(pill).toBeVisible();
     await expect(pill).toContainText("发现新版本 v9.9.10");
 
-    // 5. Clicking "刷新更新" flushes pending un-debounced edits before reloading.
+    // 5. Clicking "查看更新" -> "刷新以更新" flushes pending un-debounced edits before reloading.
     await page.evaluate(() => {
       (window as Window & { __beforeReload?: boolean }).__beforeReload = true;
     });
@@ -123,7 +127,10 @@ test("WS 升级推送、同版本重启不误报、关闭后新版本再提醒�
     await page.keyboard.press("End");
     await page.keyboard.type("，刷新前未防抖文字");
 
-    await pill.getByRole("button", { name: "刷新更新" }).click();
+    await pill.getByRole("button", { name: "查看更新" }).click();
+    const confirmModal = page.getByRole("dialog", { name: "更新到 v9.9.10", exact: true });
+    await expect(confirmModal).toBeVisible();
+    await confirmModal.getByRole("button", { name: "刷新以更新", exact: true }).click();
     await expect.poll(() =>
       page.evaluate(() => (window as Window & { __beforeReload?: boolean }).__beforeReload),
     ).toBeUndefined();
@@ -182,7 +189,7 @@ test("HTTP 版本检查、320px 窄屏不溢出与 vite:preloadError 兜底唤�
     expect(box!.x + box!.width).toBeLessThanOrEqual(320);
     expect(box!.y).toBeGreaterThanOrEqual(0);
     expect(box!.y + box!.height).toBeLessThanOrEqual(568);
-    await expect(pill.getByRole("button", { name: "刷新更新" })).toBeVisible();
+    await expect(pill.getByRole("button", { name: "查看更新" })).toBeVisible();
     await expect(pill.getByRole("button", { name: "暂不更新" })).toBeVisible();
 
     // Dismiss then trigger vite:preloadError -> re-surfaces immediately
@@ -193,6 +200,20 @@ test("HTTP 版本检查、320px 窄屏不溢出与 vite:preloadError 兜底唤�
     });
     await expect(pill).toBeVisible();
     await expect(pill).toContainText("发现新版本 v9.9.11");
+
+    // 6. Settings footer shows version alongside "更新日志" history modal.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "账号设置", exact: true });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole("button", { name: "更新日志", exact: true }).click();
+    const historyModal = page.getByRole("dialog", { name: "更新日志", exact: true });
+    await expect(historyModal).toBeVisible();
+    await expect(historyModal.getByText("v0.1.90").first()).toBeVisible();
+    await historyModal.getByRole("radio", { name: "按类别", exact: true }).click();
+    await expect(historyModal.getByRole("region", { name: "新功能", exact: true })).toBeVisible();
+    await historyModal.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(historyModal).toHaveCount(0);
   } finally {
     await server.close();
     await cleanupTempDir(directory);
