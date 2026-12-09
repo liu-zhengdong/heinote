@@ -6,6 +6,7 @@ import { githubMessages, type GithubResult } from "../../core/github-auth";
 import type { ChatMode } from "../../core/page-chat";
 import { api, errorMessage } from "../account/api";
 import { GithubMark, GithubSignupChoice } from "../account/Github";
+import { PeerLoginBox } from "../account/PeerIdentityHandoff";
 import "../account/account.css";
 
 export interface PublicShareMeta {
@@ -391,6 +392,12 @@ export function PublicJoinModal({
                 使用 GitHub 登录并申请
               </a>
             ) : null}
+            <PeerLoginBox
+              shareJoin={token}
+              disabled={busy}
+              label={chatOnly ? "使用我的小黑笔记实例登录并参与讨论" : "使用我的小黑笔记实例登录并申请"}
+              onBeforeRedirect={() => stashJoinNote(token, note)}
+            />
             <div className="public-join-modal__switch">
               {share.registrationOpen ? (
                 <>

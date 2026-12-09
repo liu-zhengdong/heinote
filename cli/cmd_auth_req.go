@@ -28,28 +28,61 @@ func cmdConfig(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "url"},
 		{name: "token"},
+		{name: "instance"},
+		{name: "agent"},
 		{name: "show", isBool: true},
 	})
 	if err != nil {
 		die(err.Error(), 2)
 	}
 	if a.flag("show") {
-		cfg := loadConfig()
 		tokState := "未设置"
-		if cfg["HEINOTE_TOKEN"] != "" {
+		if c.Token != "" {
 			tokState = "已设置"
 		}
 		emit(200, map[string]any{
 			"HEINOTE_URL":         c.URL,
 			"urlSource":           c.URLSource,
+			"instance":            c.InstanceName,
+			"agent":               c.AgentName,
+			"agentSource":         c.AgentSource,
 			"HEINOTE_TOKEN":       tokState,
+			"tokenSource":         c.TokenSource,
 			"HEINOTE_AUTO_UPDATE": c.AutoUpdate,
+			"configFile":          profilesConfigPath(),
 			"envFile":             envFilePath(),
 		})
 		return
 	}
-	if !a.has("url") && !a.has("token") {
-		die("config 需要 --url / --token，或 --show 查看当前生效值。", 2)
+	if !a.has("url") && !a.has("token") && !a.has("instance") && !a.has("agent") {
+		die("config 需要 --url / --token / --instance / --agent，或 --show 查看当前生效值。", 2)
+	}
+	if a.has("instance") || a.has("agent") {
+		instKey := strings.TrimSpace(a.str("instance"))
+		if instKey != "" {
+			instKey = validateProfileKey("实例", instKey)
+		}
+		agentKey := strings.TrimSpace(a.str("agent"))
+		if agentKey != "" {
+			agentKey = validateProfileKey("Agent", agentKey)
+		}
+		targetURL := strings.TrimSpace(a.str("url"))
+		if targetURL == "" {
+			targetURL = c.URL
+		}
+		tok := strings.TrimSpace(a.str("token"))
+		savedInst, savedAgent, saveErr := saveProfileCredential(instKey, targetURL, agentKey, nil, tok, "")
+		if saveErr != nil {
+			die(saveErr.Error(), 2)
+		}
+		fmt.Fprintf(os.Stderr, "# 已写入 %s (instance=%s, agent=%s)\n", profilesConfigPath(), savedInst, savedAgent)
+		emit(200, map[string]any{
+			"savedTo":  profilesConfigPath(),
+			"instance": savedInst,
+			"agent":    savedAgent,
+			"url":      normalizeOrigin(targetURL),
+		})
+		return
 	}
 	var urlPtr, tokenPtr *string
 	var saved []string
@@ -74,6 +107,12 @@ func cmdConfig(c *Client, rawArgs []string) {
 func cmdAuthRequest(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "name"},
+		{name: "display-name"},
+		{name: "avatar"},
+		{name: "avatar-file"},
+		{name: "scopes"},
+		{name: "instance"},
+		{name: "agent"},
 		{name: "access"},
 		{name: "webhook-url"},
 		{name: "webhook-events"},
@@ -85,9 +124,80 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	if err != nil {
 		die(err.Error(), 2)
 	}
-	name := a.requireFlag("name")
-	access := a.strDefault("access", "write")
-	a.checkChoice("access", "read", "write")
+
+	pc, err := loadProfilesConfig()
+	if err != nil {
+		die(err.Error(), 2)
+	}
+
+	instanceKey := strings.TrimSpace(a.str("instance"))
+	if instanceKey != "" {
+		instanceKey = validateProfileKey("实例", instanceKey)
+	} else {
+		instanceKey = c.InstanceName
+	}
+	targetURL := c.URL
+	if instanceKey != "" {
+		if entry, ok := pc.Instances[instanceKey]; ok && strings.TrimSpace(entry.URL) != "" && globalURL == "" {
+			targetURL = normalizeOrigin(entry.URL)
+		}
+	}
+
+	agentKey := strings.TrimSpace(a.str("agent"))
+	if agentKey != "" {
+		agentKey = validateProfileKey("Agent", agentKey)
+	} else if globalAgent != "" {
+		agentKey = validateProfileKey("Agent", globalAgent)
+	} else if c.AgentName != "" && c.AgentName != "default" {
+		agentKey = c.AgentName
+	}
+
+	var savedProfile AgentProfile
+	hasSavedProfile := false
+	if agentKey != "" {
+		if p, ok := pc.Agents[agentKey]; ok {
+			savedProfile = p
+			hasSavedProfile = true
+		}
+	}
+
+	name := strings.TrimSpace(a.str("name"))
+	if name == "" && hasSavedProfile {
+		name = strings.TrimSpace(savedProfile.Name)
+	}
+	if name == "" && agentKey != "" {
+		name = agentKey
+	}
+	if name == "" {
+		die("auth-request 需要 --name <NAME>（或 --agent <已保存档案>）", 2)
+	}
+
+	displayName := strings.TrimSpace(a.str("display-name"))
+	if displayName == "" && hasSavedProfile {
+		displayName = strings.TrimSpace(savedProfile.DisplayName)
+	}
+
+	avatar := strings.TrimSpace(a.str("avatar"))
+	if avatar == "" && hasSavedProfile {
+		avatar = strings.TrimSpace(savedProfile.Avatar)
+	}
+
+	avatarFile := strings.TrimSpace(a.str("avatar-file"))
+	if avatarFile == "" && hasSavedProfile {
+		avatarFile = strings.TrimSpace(savedProfile.AvatarFile)
+	}
+
+	access := strings.TrimSpace(a.str("access"))
+	if access == "" && hasSavedProfile && savedProfile.Access != "" {
+		access = savedProfile.Access
+	}
+	if access == "" {
+		access = "write"
+	}
+	if access != "read" && access != "write" {
+		die("参数 --access 仅支持 read 或 write", 2)
+	}
+
 	timeoutSec := 540
 	if tv, ok := a.intOpt("timeout"); ok {
 		timeoutSec = tv
@@ -104,6 +214,30 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	}
 
 	reqBody := map[string]any{"name": name, "access": access}
+	if displayName != "" {
+		reqBody["displayName"] = displayName
+	}
+	if avatar != "" {
+		reqBody["avatar"] = avatar
+	}
+	if avatarFile != "" {
+		dataURL, encErr := encodeAvatarDataURL(avatarFile)
+		if encErr != nil {
+			die(encErr.Error(), 2)
+		}
+		reqBody["avatarData"] = dataURL
+	}
+	if scopesRaw := strings.TrimSpace(a.str("scopes")); scopesRaw != "" {
+		var scopes []string
+		for _, part := range strings.Split(scopesRaw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				scopes = append(scopes, p)
+			}
+		}
+		if len(scopes) > 0 {
+			reqBody["requestedScopes"] = scopes
+		}
+	}
 	if a.str("webhook-url") != "" {
 		reqBody["webhookUrl"] = a.str("webhook-url")
 	}
@@ -119,7 +253,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		}
 	}
 
-	st, createdPayload, hdr := anonRequest(c.URL, "POST", "/api/v1/auth/requests", reqBody)
+	st, createdPayload, hdr := anonRequest(targetURL, "POST", "/api/v1/auth/requests", reqBody)
 	c.observeServerVersion(hdr)
 	created, ok := createdPayload.(map[string]any)
 	if st != 201 || !ok {
@@ -144,7 +278,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	sleepDur := time.Duration(intervalSec * float64(time.Second))
 	for time.Now().Before(deadline) {
 		time.Sleep(sleepDur)
-		pollSt, polledPayload, _ := anonRequest(c.URL, "GET", "/api/v1/auth/requests/"+requestID, nil)
+		pollSt, polledPayload, _ := anonRequest(targetURL, "GET", "/api/v1/auth/requests/"+requestID, nil)
 		polled, ok := polledPayload.(map[string]any)
 		state := ""
 		if ok {
@@ -158,11 +292,27 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 			if token == "" {
 				die("请求已批准但令牌未下发（token 只在首次轮询返回一次）。若你之前已拿过，直接用它；否则请用户在设置里重建。", 2)
 			}
-			u := c.URL
-			saveConfig(&u, &token)
-			fmt.Fprintf(os.Stderr, "# 令牌已保存到 %s\n", envFilePath())
-			out := map[string]any{"status": "approved", "savedTo": envFilePath()}
-			if ws, _ := polled["webhookSecret"].(string); ws != "" {
+			ws, _ := polled["webhookSecret"].(string)
+			profile := &AgentProfile{
+				Name:        name,
+				DisplayName: displayName,
+				Avatar:      avatar,
+				AvatarFile:  avatarFile,
+				Access:      access,
+			}
+			savedInst, savedAgent, saveErr := saveProfileCredential(instanceKey, targetURL, agentKey, profile, token, ws)
+			if saveErr != nil {
+				die(saveErr.Error(), 2)
+			}
+			fmt.Fprintf(os.Stderr, "# 令牌已保存到 %s (instance=%s, agent=%s)\n", profilesConfigPath(), savedInst, savedAgent)
+			out := map[string]any{
+				"status":   "approved",
+				"savedTo":  profilesConfigPath(),
+				"instance": savedInst,
+				"agent":    savedAgent,
+				"url":      normalizeOrigin(targetURL),
+			}
+			if ws != "" {
 				out["webhookSecret"] = ws
 			}
 			if wu, _ := polled["webhookUrl"].(string); wu != "" {
@@ -227,9 +377,13 @@ func cmdDoctor(c *Client, rawArgs []string) {
 		"cliVersion":      Version,
 		"platform":        runtime.GOOS + "/" + runtime.GOARCH,
 		"binaryPath":      exePath,
+		"configFile":      profilesConfigPath(),
 		"envFile":         envFilePath(),
 		"url":             c.URL,
 		"urlSource":       c.URLSource,
+		"instance":        c.InstanceName,
+		"agent":           c.AgentName,
+		"tokenSource":     c.TokenSource,
 		"autoUpdate":      c.AutoUpdate,
 		"tokenConfigured": c.Token != "",
 		"serverReachable": false,

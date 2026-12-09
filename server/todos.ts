@@ -124,10 +124,13 @@ function pageTitleResolver(store: Store, who: Actor): (pageId: string) => string
 
 function findAccessiblePage(store: Store, who: Actor, pageId: string): { scope: string; record: Row } | undefined {
   const personalScope = `user:${who.user.id}`;
-  const own = store.record(personalScope, "pages", pageId);
-  if (own) return { scope: personalScope, record: own };
+  if (store.scopeAllowed(who, "personal")) {
+    const own = store.record(personalScope, "pages", pageId);
+    if (own) return { scope: personalScope, record: own };
+  }
   for (const member of store.all("SELECT space_id FROM members WHERE user_id=?", who.user.id)) {
     const scope = String(member.space_id);
+    if (!store.scopeAllowed(who, scope)) continue;
     const found = store.record(scope, "pages", pageId);
     if (found) return { scope, record: found };
   }

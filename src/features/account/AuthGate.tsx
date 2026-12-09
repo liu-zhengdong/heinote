@@ -18,6 +18,7 @@ import { setFileUploadLimits, type FileUploadLimits } from "../../core/files";
 import { setShareOriginInfo, type ShareOriginInfo } from "../../core/share-origin";
 import { OAuthAuthorize } from "./OAuthAuthorize";
 import { GithubMark, GithubSignupChoice } from "./Github";
+import { PeerIdentityHandoff, PeerLoginBox, type PeerHandoffParams } from "./PeerIdentityHandoff";
 
 export type SessionUser = Person & { siteRole: "admin" | "user" };
 interface SessionResponse extends Partial<ShareOriginInfo> {
@@ -84,6 +85,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [signupTicket, setSignupTicket] = useState<string | null>(null);
   const [authRequest, setAuthRequest] = useState<string | null>(null);
   const [oauthRequest, setOauthRequest] = useState<string | null>(null);
+  const [peerHandoff, setPeerHandoff] = useState<PeerHandoffParams | null>(null);
+  const [peerNotice, setPeerNotice] = useState<string>("");
+  const [peerBusy, setPeerBusy] = useState(false);
   const parsedQuery = useRef(false);
   const prefetchedShell = useRef(false);
 
@@ -103,6 +107,53 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (/^[\w-]{8,40}$/.test(request ?? "")) setAuthRequest(request);
     const oauthReq = params.get("oauth_request");
     if (/^[\w-]{8,64}$/.test(oauthReq ?? "")) setOauthRequest(oauthReq);
+    if (params.get("peer_handoff") === "1") {
+      const aud = params.get("aud") ?? "";
+      const nonce = params.get("nonce") ?? "";
+      const returnTo = params.get("return_to") ?? "";
+      if (aud && nonce && returnTo) {
+        setPeerHandoff({ aud, nonce, returnTo });
+      }
+    }
+    if (params.get("peer_callback") === "1") {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const assertion = hashParams.get("assertion") ?? "";
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("peer_callback");
+      cleanUrl.hash = "";
+      window.history.replaceState(null, "", cleanUrl);
+      if (assertion) {
+        setPeerBusy(true);
+        void api<{ user?: SessionUser; redirectTo?: string }>("/api/auth/peer/complete", {
+          method: "POST",
+          body: JSON.stringify({ assertion }),
+        })
+          .then((reply) => {
+            if (reply?.redirectTo && reply.redirectTo !== "/") {
+              window.location.replace(reply.redirectTo);
+              return;
+            }
+            if (reply?.user) {
+              ++requestId.current;
+              identity.current = reply.user.id;
+              writeOfflineSession(reply.user);
+              setOfflineSession(false);
+              prefetchSpaces(reply.user.id);
+              setSession((previous) => ({
+                user: reply.user!,
+                registrationOpen: previous?.registrationOpen ?? false,
+                githubEnabled: previous?.githubEnabled,
+              }));
+            }
+          })
+          .catch((reason) => {
+            setPeerNotice(errorMessage(reason));
+          })
+          .finally(() => setPeerBusy(false));
+      } else {
+        setPeerNotice("未收到跨实例身份凭证，请重试。");
+      }
+    }
     const code = params.get("github");
     if (code && Object.hasOwn(githubMessages, code)) setGithubOutcome(code as GithubResult);
     const ticket = params.get("github_signup");
@@ -304,9 +355,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setOauthRequest(null);
   }, []);
 
+  const leavePeerHandoff = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("peer_handoff");
+    url.searchParams.delete("aud");
+    url.searchParams.delete("nonce");
+    url.searchParams.delete("return_to");
+    window.history.replaceState(null, "", url);
+    setPeerHandoff(null);
+  }, []);
+
   if (session?.user) return (
     <SessionContext.Provider value={value}>
-      {authRequest ? <AgentAuthRequest requestId={authRequest} leave={leaveAuthRequest} />
+      {peerHandoff ? <PeerIdentityHandoff params={peerHandoff} leave={leavePeerHandoff} />
+        : authRequest ? <AgentAuthRequest requestId={authRequest} leave={leaveAuthRequest} />
         : oauthRequest ? <OAuthAuthorize requestId={oauthRequest} leave={leaveOAuthRequest} />
         : children}
     </SessionContext.Provider>
@@ -346,8 +408,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <main className="account-gate">
         <section className="account-gate__card" aria-label={signupMode ? "GitHub 登录选择" : desktopSetupMode ? "首次使用小黑笔记" : registering ? "创建小黑笔记账号" : "登录小黑笔记"} aria-busy={loading || busy}>
           <div className="account-gate__brand"><span className="account-gate__mark"><img src="/brand/heinote-icon-64.png" width="34" height="34" alt="" /></span>小黑笔记</div>
-          <h1>{loading ? "正在连接" : signupMode ? "GitHub 登录" : desktopSetupMode ? "欢迎使用小黑笔记" : registering ? "创建账号" : "登录"}</h1>
-          {loading ? <p className="account-muted" role="status">正在读取登录状态…</p> : !session ? (
+          <h1>{loading || peerBusy ? "正在连接" : signupMode ? "GitHub 登录" : desktopSetupMode ? "欢迎使用小黑笔记" : registering ? "创建账号" : "登录"}</h1>
+          {loading || peerBusy ? <p className="account-muted" role="status">{peerBusy ? "正在验证跨实例小黑身份…" : "正在读取登录状态…"}</p> : !session ? (
             <>
               <p className="account-error" role="alert">{error || "无法连接服务器"}</p>
               <button type="button" className="btn btn--primary account-gate__submit" onClick={() => void load()}>重试</button>
@@ -373,6 +435,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           ) : (
             <>
             {githubOutcome ? <p className="account-notice" role={githubOutcome === "linked" ? "status" : "alert"}>{githubMessages[githubOutcome]}</p> : null}
+            {peerNotice ? <p className="account-error" role="alert">{peerNotice}</p> : null}
             <form className="account-form" onSubmit={(event) => void submit(event)}>
               <label className="account-field">账号
                 <input name="handle" autoComplete="username" autoCapitalize="none" spellCheck={false} value={handle}
@@ -405,6 +468,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               <a className="btn account-gate__github" href={authRequest ? `/api/auth/github?auth_request=${encodeURIComponent(authRequest)}` : oauthRequest ? `/api/auth/github?oauth_request=${encodeURIComponent(oauthRequest)}` : "/api/auth/github"} aria-disabled={busy} tabIndex={busy ? -1 : undefined}
                 onClick={(event) => { if (busy) event.preventDefault(); }}><GithubMark />使用 GitHub 登录</a>
             ) : null}
+            <PeerLoginBox authRequest={authRequest} oauthRequest={oauthRequest} disabled={busy} />
             </>
           )}
         </section>

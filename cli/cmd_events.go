@@ -613,7 +613,19 @@ func commonEventFlagSpecs() []flagSpec {
 	}
 }
 
-func parseStreamOptions(a *parsedArgs, once bool) eventStreamOptions {
+func parseStreamOptions(c *Client, a *parsedArgs, once bool) eventStreamOptions {
+	cursorFile := strings.TrimSpace(a.str("cursor-file"))
+	if a.has("cursor-file") {
+		if strings.EqualFold(cursorFile, "none") {
+			cursorFile = ""
+		} else if strings.EqualFold(cursorFile, "auto") {
+			cursorFile = defaultCursorFilePath(c)
+		} else if cursorFile != "" {
+			cursorFile = expandHome(cursorFile)
+		}
+	} else if !once && (c.InstanceName != "" || (c.AgentName != "" && c.AgentName != "default")) {
+		cursorFile = defaultCursorFilePath(c)
+	}
 	opts := eventStreamOptions{
 		Events:        a.str("events"),
 		SharedTrigger: !a.flag("no-shared-trigger"),
@@ -625,7 +637,7 @@ func parseStreamOptions(a *parsedArgs, once bool) eventStreamOptions {
 		Value:         a.str("value"),
 		HasValue:      a.has("value"),
 		Tag:           a.str("tag"),
-		CursorFile:    a.str("cursor-file"),
+		CursorFile:    cursorFile,
 	}
 	if opts.HasValue && strings.TrimSpace(opts.Property) == "" {
 		die("参数 --value 必须与 --property 一起使用", 2)
@@ -646,7 +658,7 @@ func cmdListen(c *Client, rawArgs []string) {
 		die(err.Error(), 2)
 	}
 
-	streamOpts := parseStreamOptions(a, a.flag("once"))
+	streamOpts := parseStreamOptions(c, a, a.flag("once"))
 	execCmd := strings.TrimSpace(a.str("exec"))
 	forwardURL := strings.TrimSpace(a.str("forward"))
 	if forwardURL != "" {
@@ -1421,7 +1433,7 @@ func cmdChannel(c *Client, rawArgs []string) {
 	if err != nil {
 		die(err.Error(), 2)
 	}
-	opts := parseStreamOptions(a, false)
+	opts := parseStreamOptions(c, a, false)
 	serverName := a.strDefault("name", "heinote")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

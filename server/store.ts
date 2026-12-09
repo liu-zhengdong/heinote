@@ -26,6 +26,7 @@ import { PAGE_CHAT_DDL } from "./migrations/012-page-chat.ts";
 import { WEBHOOKS_DDL } from "./migrations/014-agent-webhooks.ts";
 import { ADMIN_GOVERNANCE_DDL } from "./migrations/015-admin-analytics-and-governance.ts";
 import { AGENT_EVENTS_DDL } from "./migrations/017-agent-events.ts";
+import { PEER_IDENTITY_DDL } from "./migrations/018-multi-instance-agent.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -38,7 +39,7 @@ export const id = () => randomUUID();
 export const secret = () => randomBytes(32).toString("base64url");
 export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 export type User = Person & { siteRole: "admin" | "user"; createdAt: string | null };
-export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; displayName?: string; avatar?: string };
+export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; tokenAllowedScopes?: string[] | null; displayName?: string; avatar?: string };
 export const asAuthor = (actor: Actor) => actor.displayName ?? actor.user.displayName;
 export type Row = Record<string, unknown>;
 export interface PageMutationEvent {
@@ -106,12 +107,12 @@ export class Store {
       CREATE INDEX IF NOT EXISTS records_parent ON records(scope,collection,json_extract(value,'$.parent_id'));
       CREATE INDEX IF NOT EXISTS records_memo_kind ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.created_at'));
       CREATE INDEX IF NOT EXISTS records_todo_completed ON records(scope,collection,json_extract(value,'$.kind'),json_extract(value,'$.completed_at'));
-      CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0, admin_read INTEGER NOT NULL DEFAULT 0, webhook_url TEXT, webhook_secret TEXT, webhook_events TEXT NOT NULL DEFAULT '["chat.mention"]', webhook_enabled INTEGER NOT NULL DEFAULT 0, webhook_shared_trigger INTEGER NOT NULL DEFAULT 1, webhook_fail_count INTEGER NOT NULL DEFAULT 0, webhook_paused_reason TEXT, webhook_last_status INTEGER, webhook_last_at TEXT);
+      CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0, admin_read INTEGER NOT NULL DEFAULT 0, allowed_scopes TEXT, webhook_url TEXT, webhook_secret TEXT, webhook_events TEXT NOT NULL DEFAULT '["chat.mention"]', webhook_enabled INTEGER NOT NULL DEFAULT 0, webhook_shared_trigger INTEGER NOT NULL DEFAULT 1, webhook_fail_count INTEGER NOT NULL DEFAULT 0, webhook_paused_reason TEXT, webhook_last_status INTEGER, webhook_last_at TEXT);
       CREATE TABLE IF NOT EXISTS token_events(id TEXT PRIMARY KEY, token_id TEXT NOT NULL REFERENCES tokens(id), action TEXT NOT NULL, page_id TEXT NOT NULL, page_title TEXT NOT NULL, version_id TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS token_events_token ON token_events(token_id,created_at);
       CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL, page_id TEXT NOT NULL, created_at TEXT NOT NULL, allow_join INTEGER NOT NULL DEFAULT 1, chat_mode TEXT NOT NULL DEFAULT 'open');
       CREATE TABLE IF NOT EXISTS requests(user_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT, PRIMARY KEY(user_id,request_id));
-      CREATE TABLE IF NOT EXISTS agent_auth_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL, access TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', user_id TEXT REFERENCES users(id), token_id TEXT REFERENCES tokens(id), granted_token TEXT, webhook_url TEXT, webhook_events TEXT, granted_webhook_secret TEXT, created_at TEXT NOT NULL, expires INTEGER NOT NULL, resolved_at TEXT);
+      CREATE TABLE IF NOT EXISTS agent_auth_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL, display_name TEXT, avatar TEXT, avatar_data TEXT, requested_scopes TEXT, access TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', user_id TEXT REFERENCES users(id), token_id TEXT REFERENCES tokens(id), granted_token TEXT, webhook_url TEXT, webhook_events TEXT, granted_webhook_secret TEXT, created_at TEXT NOT NULL, expires INTEGER NOT NULL, resolved_at TEXT);
       CREATE INDEX IF NOT EXISTS idx_agent_auth_requests_status ON agent_auth_requests(status);
       ${PURGE_QUEUE_DDL}
       ${DELTA_DDL}
@@ -133,6 +134,7 @@ export class Store {
       ${WEBHOOKS_DDL}
       ${ADMIN_GOVERNANCE_DDL}
       ${AGENT_EVENTS_DDL}
+      ${PEER_IDENTITY_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);
@@ -219,8 +221,15 @@ export class Store {
     const row = this.one("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>? AND s.token_id IS NULL AND COALESCE(u.disabled,0)=0", sessionHash, Date.now());
     return row ? { user: this.user(row) } : null;
   }
+  scopeAllowed(actor: Actor, requestedOrCanonical: string): boolean {
+    const allowed = actor.tokenAllowedScopes;
+    if (allowed == null) return true;
+    const external = requestedOrCanonical === `user:${actor.user.id}` ? "personal" : requestedOrCanonical;
+    return allowed.includes(external);
+  }
   scope(actor: Actor, requested: string, write = false): string {
     if (write && actor.tokenAccess === "read") fail(403, "此令牌仅有读取权限。", "read_only");
+    if (!this.scopeAllowed(actor, requested)) fail(403, "此令牌未被授权访问该空间。", "scope_forbidden");
     if (requested === "personal") return `user:${actor.user.id}`;
     const role = this.role(actor, requested);
     if (write && role === "viewer") fail(403, "此空间仅可查看。", "read_only");
@@ -271,6 +280,7 @@ export class Store {
     }
   }
   role(actor: Actor, spaceId: string): SpaceRole {
+    if (!this.scopeAllowed(actor, spaceId)) fail(403, "此令牌未被授权访问该空间。", "scope_forbidden");
     const member = this.one("SELECT role FROM members WHERE space_id=? AND user_id=?", spaceId, actor.user.id);
     if (!member) fail(403, "没有此空间的访问权限。", "forbidden");
     return member.role as SpaceRole;
@@ -478,9 +488,12 @@ export class Store {
     const wanted = new Set(collections);
     const personal = `user:${actor.user.id}`;
     const planes = new Map<string, PlaneRecords>();
-    if (!onlyScope || onlyScope === personal) planes.set("personal", this.partialPlane(personal, wanted));
+    if ((!onlyScope || onlyScope === personal) && this.scopeAllowed(actor, "personal")) {
+      planes.set("personal", this.partialPlane(personal, wanted));
+    }
     for (const member of this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)) {
       const spaceId = String(member.space_id);
+      if (!this.scopeAllowed(actor, spaceId)) continue;
       if (onlyScope && onlyScope !== spaceId) continue;
       planes.set(spaceId, this.partialPlane(spaceId, wanted));
     }
@@ -526,18 +539,27 @@ export class Store {
   /* The server's window is everything: no lazy bodies server-side, so the
      projected pages are all LoadedNotePage (UC-48). */
   state(actor: Actor): LoadedWorkspaceState {
-    const planes = new Map<string, PlaneRecords>([["personal", this.plane(`user:${actor.user.id}`)]]);
-    for (const member of this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)) planes.set(String(member.space_id), this.plane(String(member.space_id)));
+    const planes = new Map<string, PlaneRecords>();
+    if (this.scopeAllowed(actor, "personal")) planes.set("personal", this.plane(`user:${actor.user.id}`));
+    for (const member of this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)) {
+      const spaceId = String(member.space_id);
+      if (!this.scopeAllowed(actor, spaceId)) continue;
+      planes.set(spaceId, this.plane(spaceId));
+    }
     return new Projector().project(planes) as LoadedWorkspaceState;
   }
   /** The raw pages record wherever the member holds it: their own plane
    *  first, then each space they belong to — the same visibility window
    *  `state()` merged. A handful of primary-key reads, not a vault scan. */
   pageRecord(actor: Actor, pageId: string): Row | undefined {
-    const own = this.record(`user:${actor.user.id}`, "pages", pageId);
-    if (own) return own;
+    if (this.scopeAllowed(actor, "personal")) {
+      const own = this.record(`user:${actor.user.id}`, "pages", pageId);
+      if (own) return own;
+    }
     for (const member of this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)) {
-      const found = this.record(String(member.space_id), "pages", pageId);
+      const spaceId = String(member.space_id);
+      if (!this.scopeAllowed(actor, spaceId)) continue;
+      const found = this.record(spaceId, "pages", pageId);
       if (found) return found;
     }
     return undefined;
@@ -563,11 +585,12 @@ export class Store {
    *  via O(M) primary-key lookups, so a deep link can activate just that space. */
   locatePage(actor: Actor, pageId: string): { scope: string; spaceId: string } | null {
     const personal = `user:${actor.user.id}`;
-    if (this.record(personal, "pages", pageId) && !this.pageTrashState(personal, pageId).purging) {
+    if (this.scopeAllowed(actor, "personal") && this.record(personal, "pages", pageId) && !this.pageTrashState(personal, pageId).purging) {
       return { scope: "personal", spaceId: "personal" };
     }
     for (const member of this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)) {
       const spaceId = String(member.space_id);
+      if (!this.scopeAllowed(actor, spaceId)) continue;
       if (!this.record(spaceId, "pages", pageId) || this.pageTrashState(spaceId, pageId).purging) continue;
       return { scope: spaceId, spaceId: this.knowledgeBases.get(spaceId) ? spaceId : "personal" };
     }
@@ -581,7 +604,10 @@ export class Store {
    *  did that per request and melted the CPU (ISS-13). */
   private pagePlanes(actor: Actor, pageId: string): Map<string, PlaneRecords> {
     const personal = `user:${actor.user.id}`;
-    const spaces = this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id).map((row) => String(row.space_id));
+    const spaces = this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)
+      .map((row) => String(row.space_id))
+      .filter((spaceId) => this.scopeAllowed(actor, spaceId));
+    const visibleScopes = this.scopeAllowed(actor, "personal") ? [personal, ...spaces] : spaces;
     // Keep both the owner's placement pointer and the shared page record.
     // Projector selects the shared metadata/body while retaining the private
     // parent. Follow both ancestor chains, using only current member scopes.
@@ -593,7 +619,7 @@ export class Store {
       if (seen.has(current)) continue;
       seen.add(current);
       const found: Array<{ scope: string; value: Row }> = [];
-      for (const scope of [personal, ...spaces]) {
+      for (const scope of visibleScopes) {
         const value = this.record(scope, "pages", current);
         if (!value) continue;
         found.push({ scope, value });
@@ -609,7 +635,7 @@ export class Store {
       return plane;
     };
     // Match state()'s plane order so duplicate IDs keep the same precedence.
-    for (const scope of [personal, ...spaces]) planeOf(scope);
+    for (const scope of visibleScopes) planeOf(scope);
     for (const [id, records] of byId) for (const { scope, value } of records) {
       const plane = planeOf(scope);
       (plane.pages as Map<string, RecordValue>).set(id, value);

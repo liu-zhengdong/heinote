@@ -40,9 +40,15 @@ interface AgentToken {
   access: "read" | "write";
   embed: boolean;
   adminRead?: boolean;
+  allowedScopes?: string[] | null;
   createdAt: string;
   lastUsedAt: string | null;
   webhook: WebhookConfig | null;
+}
+
+interface SpaceOption {
+  id: string;
+  name: string;
 }
 
 interface WebhookDelivery {
@@ -166,6 +172,13 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [access, setAccess] = useState<AgentToken["access"]>("write");
   const [embed, setEmbed] = useState(false);
   const [adminRead, setAdminRead] = useState(false);
+  const [spaceOptions, setSpaceOptions] = useState<SpaceOption[]>([]);
+  useEffect(() => {
+    if (!active) return;
+    api<SpaceOption[]>("/api/spaces")
+      .then((list) => setSpaceOptions(Array.isArray(list) ? list : []))
+      .catch(() => undefined);
+  }, [active]);
   const [createWebhookUrl, setCreateWebhookUrl] = useState("");
   const [createWebhookEvents, setCreateWebhookEvents] = useState<WebhookEventType[]>(["chat.mention"]);
   const [createWebhookShared, setCreateWebhookShared] = useState(true);
@@ -404,6 +417,23 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       });
       setItems((current) => current.map((token) => token.id === item.id ? next : token));
       setNotice(enabled ? `「${item.name}」已开启只读运维数据权限` : `「${item.name}」已关闭只读运维数据权限`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+    finally { setPending(""); onBusyChange(false); }
+  };
+
+  const saveAllowedScopes = async (item: AgentToken, allowedScopes: string[] | null) => {
+    if (pending) return;
+    setPending(item.id);
+    onBusyChange(true);
+    setError("");
+    try {
+      const next = await api<AgentToken>(`/api/tokens/${encodeURIComponent(item.id)}`, {
+        method: "PATCH", body: JSON.stringify({ allowedScopes }),
+      });
+      setItems((current) => current.map((token) => token.id === item.id ? next : token));
+      setNotice(allowedScopes == null ? `「${item.name}」已恢复全部空间访问权限` : `已更新「${item.name}」的空间白名单（${allowedScopes.length} 个空间）`);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -666,6 +696,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
             <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={26} />
             <span className="token-row__main">
               <span className="token-row__name">{item.displayName || item.name}</span>
+              {item.allowedScopes != null ? <span className="tag">限 {item.allowedScopes.length} 空间</span> : null}
               {item.adminRead ? <span className="tag">运维只读</span> : null}
               {wh ? (
                 <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
@@ -690,6 +721,45 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
                 <span>允许只读访问站点运维数据<span className="account-muted">（供 Agent/CLI 读取概览、数据透视、用户与团队画像及审计日志，不含写入权限与私人正文）</span></span>
               </label>
             ) : null}
+
+            <div className="token-embed" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input
+                  type="checkbox"
+                  aria-label={`限制可访问空间「${item.name}」`}
+                  checked={item.allowedScopes != null}
+                  disabled={Boolean(pending)}
+                  onChange={(event) => void saveAllowedScopes(item, event.target.checked ? ["personal"] : null)}
+                />
+                <span>限制可访问空间（空间白名单）<span className="account-muted">（未勾选时可访问账号全部空间）</span></span>
+              </label>
+              {item.allowedScopes != null ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", paddingLeft: 24 }}>
+                  {[
+                    { id: "personal", name: "个人空间" },
+                    ...spaceOptions,
+                  ].map((sp) => {
+                    const checked = item.allowedScopes!.includes(sp.id);
+                    return (
+                      <label key={sp.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={Boolean(pending)}
+                          onChange={() => {
+                            const next = checked
+                              ? item.allowedScopes!.filter((id) => id !== sp.id)
+                              : [...item.allowedScopes!, sp.id];
+                            void saveAllowedScopes(item, next);
+                          }}
+                        />
+                        <span>{sp.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
 
             <section className="token-webhook" aria-label={`Webhook 配置「${item.name}」`}>
               <div className="token-webhook__head">

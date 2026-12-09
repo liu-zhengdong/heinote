@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import express, { type Express, type Request, type Response } from "express";
 import { z } from "zod";
 import { fail, hash, id, secret, type Actor, type Row, type Store, type User } from "./store.ts";
-import { presetForName, tokenAvatarUrl } from "./token-identity.ts";
+import { parseAllowedScopes, presetForName, tokenAvatarUrl } from "./token-identity.ts";
 
 const ACCESS_TTL_MS = 24 * 60 * 60_000;
 const REFRESH_TTL_MS = 90 * 86_400_000;
@@ -719,6 +719,7 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
       user,
       tokenId,
       tokenAccess: row.access as "read" | "write",
+      tokenAllowedScopes: parseAllowedScopes(row.allowed_scopes),
       displayName: row.display_name == null ? String(row.name) : String(row.display_name),
       avatar: tokenAvatarUrl(tokenId, avatar) ?? avatar,
     };

@@ -145,6 +145,8 @@ export const LOGIN_METHOD_LABEL: Record<string, string> = {
   password: "密码登录",
   github: "GitHub",
   register: "注册登录",
+  desktop: "桌面端",
+  peer: "跨实例身份",
 };
 
 export const ROLE_LABEL: Record<string, string> = {

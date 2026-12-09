@@ -30,6 +30,7 @@ import {
 import { pageName } from "../src/core/block-tree.ts";
 import type { NotePage, StoredFile } from "../src/core/types.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store, type User } from "./store.ts";
+import { parseAllowedScopes } from "./token-identity.ts";
 import type { ChatWebhookEventInput } from "./webhooks.ts";
 
 const MAX_WORKSPACE_BODY = 8000;
@@ -111,6 +112,7 @@ interface MessageRow extends Row {
   pinned_at: string | null;
   pinned_by: string | null;
   edited_at: string | null;
+  agent_hop?: number;
   created_at: string;
 }
 
@@ -687,11 +689,12 @@ export function searchWorkspaceChatMessages(
   if (!q) return [];
   const scopes: string[] = [];
   if (wantedScope) {
-    scopes.push(wantedScope);
+    if (store.scopeAllowed(who, wantedScope)) scopes.push(wantedScope);
   } else {
-    scopes.push(`user:${who.user.id}`);
+    if (store.scopeAllowed(who, "personal")) scopes.push(`user:${who.user.id}`);
     for (const row of store.all("SELECT space_id FROM members WHERE user_id=?", who.user.id)) {
-      scopes.push(String(row.space_id));
+      const sid = String(row.space_id);
+      if (store.scopeAllowed(who, sid)) scopes.push(sid);
     }
   }
   if (!scopes.length) return [];
@@ -805,16 +808,22 @@ export function searchPublicChatMessages(
 /** Compute unread chat summary for `who` across personal and all joined spaces. */
 export function getChatUnreadSummary(store: Store, who: Actor): ChatUnreadSummary {
   const userId = who.user.id;
-  const scopes = [`user:${userId}`];
-  const spaceNames = new Map<string, string>([[`user:${userId}`, "个人空间"]]);
+  const scopes: string[] = [];
+  const spaceNames = new Map<string, string>();
+  if (store.scopeAllowed(who, "personal")) {
+    scopes.push(`user:${userId}`);
+    spaceNames.set(`user:${userId}`, "个人空间");
+  }
   for (const row of store.all(
     "SELECT s.id, s.name FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=?",
     userId,
   )) {
     const sid = String(row.id);
+    if (!store.scopeAllowed(who, sid)) continue;
     scopes.push(sid);
     spaceNames.set(sid, String(row.name));
   }
+  if (!scopes.length) return { totalUnread: 0, totalMentions: 0, pages: [] };
 
   const marks = scopes.map(() => "?").join(",");
   const rows = store.all(
@@ -924,6 +933,115 @@ export function getChatUnreadSummary(store: Store, who: Actor): ChatUnreadSummar
 }
 
 /** Active webhook-enabled Agents that `who` is permitted to `@mention` in `scope`. */
+function tokenMatchesScope(ownerUserId: string, canonicalScope: string, rawAllowedScopes: unknown): boolean {
+  const allowed = parseAllowedScopes(rawAllowedScopes);
+  if (allowed == null) return true;
+  const external = canonicalScope === `user:${ownerUserId}` ? "personal" : canonicalScope;
+  return allowed.includes(external);
+}
+
+export interface DiscoverableAgentDto {
+  tokenId: string;
+  name: string;
+  displayName: string;
+  avatar: string;
+  ownerUserId: string;
+  ownerName: string;
+  isOwn: boolean;
+  isSelf: boolean;
+  sharedTrigger: boolean;
+  webhookEnabled: boolean;
+  canMention: boolean;
+  scopes: string[];
+}
+
+export function listDiscoverableAgents(store: Store, who: Actor, requestedSpace?: string): { scope: string; agents: DiscoverableAgentDto[] } {
+  const targetScopes: string[] = [];
+  if (requestedSpace !== undefined && requestedSpace.trim() !== "") {
+    const reqScope = requestedSpace.trim();
+    const canonical = store.scope(who, reqScope === "personal" ? "personal" : reqScope);
+    targetScopes.push(canonical);
+  } else {
+    if (store.scopeAllowed(who, "personal")) targetScopes.push(`user:${who.user.id}`);
+    for (const row of store.all("SELECT space_id FROM members WHERE user_id=?", who.user.id)) {
+      const sid = String(row.space_id);
+      if (store.scopeAllowed(who, sid)) targetScopes.push(sid);
+    }
+  }
+
+  const byToken = new Map<string, DiscoverableAgentDto>();
+  for (const canonicalScope of targetScopes) {
+    const extScope = externalScope(canonicalScope);
+    let rows: Row[];
+    if (canonicalScope.startsWith("user:")) {
+      const ownerId = canonicalScope.slice("user:".length);
+      if (ownerId !== who.user.id) continue;
+      rows = store.all(
+        `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes,
+                t.webhook_enabled, t.webhook_url, t.webhook_secret, t.webhook_shared_trigger,
+                u.display_name AS owner_name
+         FROM tokens t
+         JOIN users u ON u.id = t.user_id
+         WHERE t.user_id = ?
+         ORDER BY t.created_at ASC`,
+        ownerId,
+      );
+    } else {
+      rows = store.all(
+        `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes,
+                t.webhook_enabled, t.webhook_url, t.webhook_secret, t.webhook_shared_trigger,
+                u.display_name AS owner_name
+         FROM tokens t
+         JOIN members m ON m.user_id = t.user_id AND m.space_id = ?
+         JOIN users u ON u.id = t.user_id
+         WHERE (t.user_id = ? OR t.webhook_shared_trigger = 1)
+         ORDER BY CASE WHEN t.user_id = ? THEN 0 ELSE 1 END, t.created_at ASC`,
+        canonicalScope,
+        who.user.id,
+        who.user.id,
+      );
+    }
+
+    for (const row of rows) {
+      const ownerUserId = String(row.user_id);
+      if (!tokenMatchesScope(ownerUserId, canonicalScope, row.allowed_scopes)) continue;
+      const tokenId = String(row.id);
+      const isOwn = ownerUserId === who.user.id;
+      const isSelf = Boolean(who.tokenId && who.tokenId === tokenId);
+      const sharedTrigger = Number(row.webhook_shared_trigger ?? 1) === 1;
+      const webhookEnabled = Number(row.webhook_enabled ?? 0) === 1
+        && Boolean(row.webhook_url)
+        && Boolean(row.webhook_secret);
+      const canMention = !isSelf && (isOwn || sharedTrigger);
+
+      const existing = byToken.get(tokenId);
+      if (existing) {
+        if (!existing.scopes.includes(extScope)) existing.scopes.push(extScope);
+      } else {
+        byToken.set(tokenId, {
+          tokenId,
+          name: String(row.name),
+          displayName: String(row.display_name || row.name),
+          avatar: row.avatar == null ? "initial" : String(row.avatar),
+          ownerUserId,
+          ownerName: String(row.owner_name || ""),
+          isOwn,
+          isSelf,
+          sharedTrigger,
+          webhookEnabled,
+          canMention,
+          scopes: [extScope],
+        });
+      }
+    }
+  }
+
+  return {
+    scope: requestedSpace?.trim() ? (requestedSpace.trim() === "personal" ? "personal" : requestedSpace.trim()) : "all",
+    agents: [...byToken.values()],
+  };
+}
+
 export function listMentionableAgentsForScope(
   store: Store,
   who: Actor,
@@ -936,7 +1054,7 @@ export function listMentionableAgentsForScope(
     const ownerId = scope.slice("user:".length);
     if (ownerId !== who.user.id) return [];
     rows = store.all(
-      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.webhook_shared_trigger, u.display_name AS owner_name
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes, t.webhook_shared_trigger, u.display_name AS owner_name
        FROM tokens t
        JOIN users u ON u.id = t.user_id
        WHERE t.user_id = ?
@@ -948,7 +1066,7 @@ export function listMentionableAgentsForScope(
     );
   } else {
     rows = store.all(
-      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.webhook_shared_trigger, u.display_name AS owner_name
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes, t.webhook_shared_trigger, u.display_name AS owner_name
        FROM tokens t
        JOIN members m ON m.user_id = t.user_id AND m.space_id = ?
        JOIN users u ON u.id = t.user_id
@@ -962,7 +1080,9 @@ export function listMentionableAgentsForScope(
       who.user.id,
     );
   }
-  return rows.map((row) => ({
+  return rows
+    .filter((row) => tokenMatchesScope(String(row.user_id), scope, row.allowed_scopes))
+    .map((row) => ({
     tokenId: String(row.id),
     name: String(row.display_name || row.name),
     avatar: row.avatar == null ? "initial" : String(row.avatar),
@@ -1245,11 +1365,27 @@ export function postWorkspaceMessage(
 
   let replyToAuthorId: string | null = null;
   let replyToTokenId: string | null = null;
+  let replyToAgentHop: number | null = null;
   if (input.replyToId) {
-    const target = store.one("SELECT id, author_user_id, author_token_id FROM page_messages WHERE scope=? AND page_id=? AND id=?", scope, pageId, input.replyToId);
+    const target = store.one("SELECT id, author_user_id, author_token_id, agent_hop FROM page_messages WHERE scope=? AND page_id=? AND id=?", scope, pageId, input.replyToId);
     if (!target) fail(404, "被回复的消息不存在。", "reply_not_found");
     replyToAuthorId = String(target.author_user_id);
     replyToTokenId = target.author_token_id ? String(target.author_token_id) : null;
+    replyToAgentHop = target.author_token_id ? Number(target.agent_hop ?? 1) : 0;
+  }
+
+  let agentHop = 0;
+  if (who.tokenId) {
+    if (replyToAgentHop !== null) {
+      agentHop = replyToAgentHop + 1;
+    } else {
+      const latest = store.one(
+        "SELECT author_token_id, agent_hop FROM page_messages WHERE scope=? AND page_id=? ORDER BY created_at DESC, id DESC LIMIT 1",
+        scope,
+        pageId,
+      );
+      agentHop = latest?.author_token_id ? Math.max(1, Number(latest.agent_hop ?? 1)) + 1 : 1;
+    }
   }
 
   const attachments = validateAndNormalizeAttachments(store, who, scope, input.attachments);
@@ -1277,8 +1413,8 @@ export function postWorkspaceMessage(
       `INSERT INTO page_messages(
         id, scope, page_id, author_user_id, author_token_id, author_name, author_avatar,
         source, body, mentions_json, attachments_json, reply_to_id, quote_block_id, quote_preview,
-        quote_snapshot_json, pinned, created_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`,
+        quote_snapshot_json, pinned, agent_hop, created_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)`,
     ).run(
       messageId,
       scope,
@@ -1295,6 +1431,7 @@ export function postWorkspaceMessage(
       input.quoteBlockId ?? null,
       input.quotePreview?.trim() || null,
       serializedQuoteSnapshot,
+      agentHop,
       createdAt,
     );
     // Mark read for the human sender immediately.
@@ -1345,6 +1482,7 @@ export function postWorkspaceMessage(
     senderTokenId: who.tokenId ?? null,
     mentionedAgentTokenIds: mentionedAgents,
     replyToTokenId,
+    agentHop,
   });
 
   return dto;
@@ -1578,6 +1716,12 @@ export function attachPageChat(
   };
 
   // ── Unified Workspace & Agent Routes (/api/v1/...) ────────────────────
+  app.get("/api/v1/agents", (req, res) => {
+    const who = actor(req);
+    const space = typeof req.query.space === "string" ? req.query.space : undefined;
+    res.json(listDiscoverableAgents(store, who, space));
+  });
+
   app.get("/api/v1/chat/unread", (req, res) => {
     res.json(getChatUnreadSummary(store, actor(req)));
   });

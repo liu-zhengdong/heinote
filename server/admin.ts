@@ -136,7 +136,7 @@ export class ActivityTracker {
     this.throttleMs = Math.max(0, options.throttleMs ?? 5 * 60_000);
   }
 
-  recordLogin(userId: string, method: "password" | "github" | "register" | "desktop", req: Request): void {
+  recordLogin(userId: string, method: "password" | "github" | "register" | "desktop" | "peer", req: Request): void {
     if (!this.store.db.isOpen) return;
     try {
       const nowIso = currentTime();
