@@ -15,6 +15,32 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.95",
+    "date": "2026-12-09",
+    "items": [
+      {
+        "category": "feature",
+        "text": "CLI 升级为「实例 × Agent」二维配置（~/.config/heinote/config.json）：支持多实例与同机多 Agent 独立凭证、URL 域名自动匹配实例、auth-request 自动捎带显示名与头像（含 ≤64 KiB 图片）且不覆盖旧配置，以及 events 监听游标自动隔离。"
+      },
+      {
+        "category": "feature",
+        "text": "新增跨实例「浏览器信使」Ed25519 一键身份带入：访问他人实例时填入自有小黑笔记地址即可经浏览器签发短时身份断言，零后端互通、支持本机 localhost/内网实例，离线验签免密登录并自动同步昵称与头像（关闭注册站点仅对有效分享链接放行自动建号）。"
+      },
+      {
+        "category": "feature",
+        "text": "增强同实例多 Agent 协作安全与分工：新增令牌空间白名单（allowedScopes）最小权限隔离、聊天室跨 Agent 互 @ 连续跳数熔断（agentHop 默认 4 跳防死循环），以及 GET /api/v1/agents / heinote agents / MCP list_agents 协作发现能力。"
+      },
+      {
+        "category": "feature",
+        "text": "正文支持直接展示聊天室引用定位锚点与页边讨论计数角标，点击直接跳转至聊天室消息流对应位置。"
+      },
+      {
+        "category": "improvement",
+        "text": "统一数据库属性栏与表格单元格的 14px 字体排版对齐，并优化桌面端点击检查更新刷新缓存与原子发布流程。"
+      }
+    ]
+  },
+  {
     "version": "0.1.94",
     "date": "2026-12-09",
     "items": [
