@@ -10,6 +10,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../server/index.ts";
 import { sweepUploadSessions } from "../server/file-uploads.ts";
+import { fsyncFile } from "../server/files.ts";
 import { blockRecordId, historyId } from "../src/platform/record-ids.ts";
 
 // Acceptance for content-addressed attachments: PUT/GET /api/files/:scope keeps
@@ -749,4 +750,18 @@ test("startup reclaims attachment bytes no index row names", async (t) => {
   const read = await getFile(browser, "personal", "files/kept.png");
   assert.equal(read.status, 200);
   assert.ok(read.bytes.equals(bytes));
+});
+
+test("fsyncFile flushes a regular file on all platforms and server modules route file fsync through it", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "heinote-fsync-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const sample = join(dir, "sample.bin");
+  writeFileSync(sample, Buffer.from("hello"));
+  fsyncFile(sample);
+
+  const serverDir = fileURLToPath(new URL("../server", import.meta.url));
+  const offenders = readdirSync(serverDir)
+    .filter((name) => name.endsWith(".ts") && name !== "files.ts")
+    .filter((name) => /\bfsyncSync\s*\(/.test(readFileSync(join(serverDir, name), "utf8")));
+  assert.deepEqual(offenders, [], `use fsyncFile() from server/files.ts instead of raw fsyncSync in ${offenders.join(", ")}`);
 });
