@@ -56,6 +56,14 @@ export interface PreparedBlob {
   hash: string;
 }
 
+/** Flushes a written file to disk. Opens with `"r+"` because Windows'
+ *  `FlushFileBuffers` requires write access and rejects read-only `"r"`
+ *  descriptors with `EPERM`. */
+export function fsyncFile(filePath: string): void {
+  const fd = openSync(filePath, "r+");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
 // This module owns both the attachment index and its immutable files.
 export class FileStore {
   readonly directory: string;
@@ -259,8 +267,7 @@ export class FileStore {
         out.once("error", rejectEnd);
         out.end(() => resolveEnd());
       });
-      const fd = openSync(tempPath, "r");
-      try { fsyncSync(fd); } finally { closeSync(fd); }
+      fsyncFile(tempPath);
       return { tempPath, size, hash: hash.digest("hex") };
     } catch (error) {
       out.destroy();

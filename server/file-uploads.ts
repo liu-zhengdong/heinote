@@ -1,13 +1,10 @@
 import type { Request, Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync,
   createReadStream,
   createWriteStream,
   existsSync,
-  fsyncSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -24,6 +21,7 @@ import {
   FileTooLargeError,
   fileUploadLimits,
   formatLimitLabel,
+  fsyncFile,
   MAX_UPLOAD_PART_SIZE_BYTES,
   maxAttachmentBytes,
   MIN_UPLOAD_PART_SIZE_BYTES,
@@ -409,8 +407,7 @@ export async function uploadFilePart(
     if (size !== expectedSize) {
       fail(400, `分片 ${partIndex} 大小不符：期望 ${expectedSize} 字节，实际 ${size} 字节。`, "bad_request");
     }
-    const fd = openSync(tempPath, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    fsyncFile(tempPath);
     renameSync(tempPath, finalPath);
     return { id: meta.id, index: partIndex, size, receivedParts: receivedPartsOf(dir, meta.totalParts) };
   } catch (error) {
@@ -469,8 +466,7 @@ export async function completeFileUploadSession(
     if (total !== meta.size) {
       fail(400, "合并后文件大小与声明不符。", "bad_request");
     }
-    const fd = openSync(assembledPath, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    fsyncFile(assembledPath);
   } catch (error) {
     out.destroy();
     rmSync(assembledPath, { force: true });
