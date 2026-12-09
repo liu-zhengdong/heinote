@@ -144,7 +144,6 @@ const listPageChatArgsSchema = z.object({
   pageId: z.string().min(1).max(256).optional(),
   unreadOnly: z.boolean().optional(),
   quotesOnly: z.boolean().optional(),
-  blockId: z.string().min(1).max(128).optional(),
   query: z.string().max(500).optional(),
   pinnedOnly: z.boolean().optional(),
   before: z.string().min(1).max(128).optional(),
@@ -768,7 +767,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "list_page_chat",
-    description: "读取指定页面的聊天室历史消息（支持分页、around 定位上下文、blockId 按引用段落筛选、quotesOnly 获取正文引用锚点清单、搜索与置顶筛选），或在 unreadOnly=true / 不传 pageId 时返回全局未读讨论汇总。",
+    description: "读取指定页面的聊天室历史消息（支持分页、around 定位上下文、quotesOnly 获取正文引用锚点清单、搜索与置顶筛选），或在 unreadOnly=true / 不传 pageId 时返回全局未读讨论汇总。",
     readOnly: true,
     annotations: readOnlyAnnotations,
     inputSchema: {
@@ -777,7 +776,6 @@ const TOOLS: ToolDefinition[] = [
         pageId: { type: "string", description: "目标页面 ID；省略或传 unreadOnly=true 时返回未读讨论汇总" },
         unreadOnly: { type: "boolean", description: "true 时返回当前账号的未读聊天室汇总" },
         quotesOnly: { type: "boolean", description: "可选：true 时仅返回本页被讨论引用的段落锚点摘要列表（不标记已读）" },
-        blockId: { type: "string", description: "可选：仅返回引用了指定正文段落 ID 的消息" },
         query: { type: "string", description: "可选：在本页聊天记录中搜索关键词" },
         pinnedOnly: { type: "boolean", description: "可选：仅返回置顶消息" },
         before: { type: "string", description: "可选：向前翻页的消息 ID 游标" },
@@ -798,7 +796,6 @@ const TOOLS: ToolDefinition[] = [
         before: input.before,
         around: input.around,
         q: input.query,
-        blockId: input.blockId,
         pinnedOnly: input.pinnedOnly,
       });
     },

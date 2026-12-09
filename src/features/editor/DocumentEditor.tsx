@@ -353,8 +353,8 @@ export function DocumentEditor({
   chatOpen?: boolean;
   /** Optional hook for read-only/public surfaces to quote a selected paragraph into chat. */
   onQuoteInChat?(quote: { blockId: string; preview: string }): void;
-  /** Optional hook for public share surfaces to jump to or filter chat from a quote anchor. */
-  onOpenChatFromQuote?(options: { messageId?: string; filterBlockId?: string }): void;
+  /** Optional hook for public share surfaces to jump directly to a message in the chat stream. */
+  onOpenChatFromQuote?(messageId: string): void;
 }) {
   const {
     annotateHistory,
@@ -2320,9 +2320,9 @@ export function DocumentEditor({
   } | null>(null);
   const quotePhraseHitsRef = useRef<Array<{ blockId: string; messageId: string; selected: string; range: Range }>>([]);
 
-  const openChatFromQuote = useCallback((options: { messageId?: string; filterBlockId?: string }) => {
-    if (onOpenChatFromQuote) onOpenChatFromQuote(options);
-    else openChat({ pageId: page.id, ...options });
+  const openChatFromQuote = useCallback((messageId: string) => {
+    if (onOpenChatFromQuote) onOpenChatFromQuote(messageId);
+    else openChat({ pageId: page.id, messageId });
   }, [onOpenChatFromQuote, openChat, page.id]);
 
   // Close quick-peek popover if quotes are turned off or page changes.
@@ -2826,14 +2826,10 @@ export function DocumentEditor({
       openQuoteBadge: (block, anchor) => {
         const list = quotesByBlock.get(block.id);
         if (!list?.length) return;
-        if (effectiveChatOpen) {
+        if (effectiveChatOpen && list.length === 1) {
           setQuotePopover(null);
           setHoveredQuoteAnchor(null);
-          openChatFromQuote(
-            list.length === 1
-              ? { messageId: list[0].messageId, filterBlockId: block.id }
-              : { filterBlockId: block.id },
-          );
+          openChatFromQuote(list[0].messageId);
           return;
         }
         setQuotePopover((prev) => (prev?.blockId === block.id ? null : { blockId: block.id, anchor }));
@@ -3450,7 +3446,7 @@ export function DocumentEditor({
         const rect = hit.range.getClientRects()[0] ?? hit.range.getBoundingClientRect();
         if (effectiveChatOpen) {
           setQuotePopover(null);
-          openChatFromQuote({ messageId: hit.messageId, filterBlockId: hit.blockId });
+          openChatFromQuote(hit.messageId);
           return;
         }
         setQuotePopover({
@@ -3896,12 +3892,10 @@ export function DocumentEditor({
           <QuoteAnchorPopover
             anchor={quotePopover.anchor}
             page={activePage}
-            blockId={quotePopover.blockId}
             blockText={blockText}
             quotes={items}
             focusedMessageId={quotePopover.focusedMessageId}
-            onOpenMessage={(messageId) => openChatFromQuote({ messageId })}
-            onOpenFilter={(blockId) => openChatFromQuote({ filterBlockId: blockId })}
+            onOpenMessage={(messageId) => openChatFromQuote(messageId)}
             onQuoteBlock={canQuoteChat ? () => {
               if (onQuoteInChat) onQuoteInChat({ blockId: block.id, preview });
               else openChat({ pageId: page.id, quoteBlockId: block.id, quotePreview: preview });

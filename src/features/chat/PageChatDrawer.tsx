@@ -217,7 +217,6 @@ export function PageChatDrawer({
   members = [],
   pageBlocks = [],
   targetMessageId,
-  targetFilterBlockId,
   targetNonce,
   initialQuote,
   onClearTarget,
@@ -248,7 +247,6 @@ export function PageChatDrawer({
   members?: ChatMemberCandidate[];
   pageBlocks?: ChatBlockCandidate[];
   targetMessageId?: string | null;
-  targetFilterBlockId?: string | null;
   targetNonce?: number;
   initialQuote?: ChatQuoteDraft | null;
   onClearTarget?: () => void;
@@ -379,21 +377,12 @@ export function PageChatDrawer({
     }, 2200);
   }, []);
 
-  // Apply external block-quote filter (e.g., clicking a block's right-margin quote badge)
-  useEffect(() => {
-    if (!open) return;
-    if (targetFilterBlockId) {
-      controller.setFilterBlockId(targetFilterBlockId);
-      if (!targetMessageId) onClearTarget?.();
-    } else if (targetMessageId && controller.filterBlockId) {
-      controller.setFilterBlockId(null);
-    }
-  }, [controller.filterBlockId, controller.setFilterBlockId, onClearTarget, open, targetFilterBlockId, targetMessageId, targetNonce]);
-
   useEffect(() => {
     if (!open || !targetMessageId || controller.loading) return;
-    if (targetFilterBlockId && controller.filterBlockId !== targetFilterBlockId) return;
-    if (!targetFilterBlockId && controller.filterBlockId) return;
+    if (controller.searchQuery) {
+      controller.setSearchQuery("");
+      return;
+    }
     const exists = controller.messages.some((m) => m.id === targetMessageId);
     if (exists) {
       attemptedAroundRef.current = null;
@@ -407,7 +396,7 @@ export function PageChatDrawer({
         if (!found) onClearTarget?.();
       });
     }
-  }, [controller, onClearTarget, open, scrollToMessage, targetFilterBlockId, targetMessageId]);
+  }, [controller, onClearTarget, open, scrollToMessage, targetMessageId, targetNonce]);
 
   // Auto-scroll to bottom when opening or receiving new message
   useEffect(() => {
@@ -847,33 +836,7 @@ export function PageChatDrawer({
           </div>
         ) : null}
 
-        {controller.filterBlockId ? (
-          <div className="page-chat__block-filter" role="status">
-            <Quote size={12} aria-hidden="true" />
-            <span className="page-chat__block-filter-label">
-              仅看此段相关讨论 ({controller.messages.length})
-            </span>
-            {onLocateBlock ? (
-              <button
-                type="button"
-                className="page-chat__block-filter-btn"
-                title="在正文中定位此段"
-                onClick={() => onLocateBlock(controller.filterBlockId!)}
-              >
-                <LocateFixed size={12} aria-hidden="true" />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="page-chat__block-filter-btn"
-              onClick={() => controller.setFilterBlockId(null)}
-            >
-              显示全部
-            </button>
-          </div>
-        ) : null}
-
-        {controller.pinnedMessages.length > 0 && !controller.searchQuery && !controller.filterBlockId ? (
+        {controller.pinnedMessages.length > 0 && !controller.searchQuery ? (
           <div className="page-chat__pinned">
             <div className="page-chat__pinned-head">
               <Pin size={12} aria-hidden="true" />
@@ -899,7 +862,7 @@ export function PageChatDrawer({
         ) : null}
 
         <div ref={listRef} className="panel__body page-chat__list scroller">
-          {controller.hasMore && !controller.searchQuery && !controller.filterBlockId ? (
+          {controller.hasMore && !controller.searchQuery ? (
             <div className="page-chat__more">
               <button type="button" className="btn page-chat__more-btn" disabled={controller.loadingMore} onClick={() => void controller.loadMore()}>
                 {controller.loadingMore ? "加载中…" : "加载更早的讨论"}
@@ -917,13 +880,7 @@ export function PageChatDrawer({
           ) : controller.messages.length === 0 ? (
             <div className="page-chat__empty">
               <MessageSquare size={26} strokeWidth={1.5} aria-hidden="true" />
-              <p>
-                {controller.searchQuery
-                  ? `没有找到包含「${controller.searchQuery}」的讨论`
-                  : controller.filterBlockId
-                    ? "该段落暂无引用讨论"
-                    : "还没有讨论记录"}
-              </p>
+              <p>{controller.searchQuery ? `没有找到包含「${controller.searchQuery}」的讨论` : "还没有讨论记录"}</p>
               <small>
                 {controller.searchQuery
                   ? "换个关键词试试"

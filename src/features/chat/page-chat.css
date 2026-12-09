@@ -132,51 +132,6 @@
   outline: none;
 }
 
-.page-chat__block-filter {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--blue) 22%, var(--hairline));
-  background: var(--blue-tint);
-  color: var(--blue);
-  font-size: 12px;
-}
-
-.page-chat__block-filter > svg {
-  flex: none;
-}
-
-.page-chat__block-filter-label {
-  flex: 1;
-  min-width: 0;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.page-chat__block-filter-btn {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--blue);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--t-fast) var(--e-out);
-}
-
-.page-chat__block-filter-btn:hover {
-  background: color-mix(in srgb, var(--blue) 16%, transparent);
-}
-
 .page-chat__pinned {
   flex: none;
   padding: 8px 12px;

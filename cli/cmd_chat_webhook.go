@@ -31,7 +31,6 @@ func cmdChatList(c *Client, rawArgs []string) {
 		{name: "after"},
 		{name: "around"},
 		{name: "q"},
-		{name: "block"},
 		{name: "pinned", isBool: true},
 	})
 	if err != nil {
@@ -53,9 +52,6 @@ func cmdChatList(c *Client, rawArgs []string) {
 	}
 	if a.str("q") != "" {
 		q.Set("q", a.str("q"))
-	}
-	if a.str("block") != "" {
-		q.Set("blockId", a.str("block"))
 	}
 	if a.flag("pinned") {
 		q.Set("pinned", "1")

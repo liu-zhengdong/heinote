@@ -414,15 +414,14 @@ func init() {
 	})
 	register("chat-list", commandSpec{
 		group: "页面聊天室",
-		usage: "heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--around M] [--q Q] [--block B] [--pinned]",
-		help:  "读取指定页面聊天室历史消息（支持 --around 拉上下文、--block 按引用段落筛选）",
+		usage: "heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--around M] [--q Q] [--pinned]",
+		help:  "读取指定页面聊天室历史消息（支持 --around 拉上下文窗口）",
 		flags: []flagSpec{
 			{name: "limit", valueName: "N", help: "最多返回条数（1-100，默认 50）"},
 			{name: "before", valueName: "MSG_ID", help: "向前翻页游标"},
 			{name: "after", valueName: "MSG_ID", help: "向后翻页游标"},
 			{name: "around", valueName: "MSG_ID", help: "锚点消息 ID，返回该消息前后上下文"},
 			{name: "q", valueName: "QUERY", help: "搜索本页聊天关键词"},
-			{name: "block", valueName: "BLK_ID", help: "仅返回引用了指定正文段落 ID 的消息"},
 			{name: "pinned", isBool: true, help: "仅返回置顶消息"},
 		},
 		requireToken: true,
