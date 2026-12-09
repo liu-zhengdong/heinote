@@ -1,9 +1,10 @@
 import { Archive, ChevronLeft, Inbox, KeyRound, LogOut, Search, Settings2, ShieldCheck, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
 import { useWorkspace } from "../../app/workspace-context";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
+import { applyAppUpdate, getAppUpdateState, subscribeAppUpdateState } from "../../platform/app-update";
 import { useSession } from "./AuthGate";
 import { useUi } from "../../app/ui-context";
 import { errorMessage } from "./api";
@@ -16,6 +17,7 @@ import { DataExport } from "./DataExport";
 import { SpaceAttachmentsPanel } from "./SpaceAttachmentsPanel";
 import { GithubLoginMethods } from "./GithubLoginMethods";
 import { PasswordLoginMethod } from "./PasswordLoginMethod";
+import { ChangelogModal } from "./ChangelogModal";
 import "./settings.css";
 
 type SectionId = "profile" | "preferences" | "invitations" | "tokens" | "data" | "users";
@@ -48,7 +50,10 @@ const exitsSettings = (action: Action) => action.type === "close" || action.type
 export function AccountSettings({ onClose, notice, initialSection }: { onClose(): void; notice: GithubResult | null; initialSection?: SectionId | null }) {
   const { user, logout, refresh } = useSession();
   const { openAdmin } = useUi();
-  const { document: workspaceDocument, spaces, selectPage } = useWorkspace();
+  const { document: workspaceDocument, spaces, selectPage, saveNow } = useWorkspace();
+  const appUpdate = useSyncExternalStore(subscribeAppUpdateState, getAppUpdateState, getAppUpdateState);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [updatingApp, setUpdatingApp] = useState(false);
   const attachmentSpaces = [
     { id: "personal", label: "个人空间" },
     ...Object.values(spaces).map((space) => ({ id: space.spaceId, label: space.name || "共享空间" })),
@@ -186,7 +191,8 @@ export function AccountSettings({ onClose, notice, initialSection }: { onClose()
   };
 
   if (!user) return null;
-  return <Modal open label="账号设置" className="account-settings" mobilePresentation="fullscreen" onClose={close}>
+  return <>
+  <Modal open label="账号设置" className="account-settings" mobilePresentation="fullscreen" onClose={close}>
     <div className="settings-scope" ref={scope} onKeyDown={trapFocus}>
       <div className="settings-layout" data-detail={mobileDetail} inert={confirmation ? true : undefined}>
         <aside className="settings-nav">
@@ -220,6 +226,10 @@ export function AccountSettings({ onClose, notice, initialSection }: { onClose()
             {!matches.length ? <div className="settings-search__empty"><p>未找到设置</p><button type="button" className="btn" onClick={() => setQuery("")}>清空搜索</button></div> : null}
           </div>
           <button type="button" className="settings-nav__logout" disabled={busy} onClick={() => request({ type: "logout" })}><LogOut size={16} />退出登录</button>
+          <div className="settings-nav__meta">
+            {appUpdate.currentVersion ? <span className="settings-nav__version">v{appUpdate.currentVersion.replace(/^v/i, "")}</span> : null}
+            <button type="button" className="settings-nav__changelog" disabled={busy} onClick={() => setChangelogOpen(true)}>更新日志</button>
+          </div>
         </aside>
         <div className="settings-main" ref={content}>
           <div className="settings-main__content">
@@ -273,5 +283,19 @@ export function AccountSettings({ onClose, notice, initialSection }: { onClose()
         </div>
       </div></div> : null}
     </div>
-  </Modal>;
+  </Modal>
+  <ChangelogModal
+    open={changelogOpen}
+    mode="history"
+    currentVersion={appUpdate.currentVersion}
+    targetVersion={appUpdate.latestVersion}
+    updating={updatingApp}
+    onClose={() => setChangelogOpen(false)}
+    onConfirmUpdate={appUpdate.available ? () => {
+      if (updatingApp) return;
+      setUpdatingApp(true);
+      void applyAppUpdate(saveNow).catch(() => setUpdatingApp(false));
+    } : undefined}
+  />
+  </>;
 }

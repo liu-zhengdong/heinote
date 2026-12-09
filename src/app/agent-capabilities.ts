@@ -380,6 +380,7 @@ export const BROWSER_CONTENT_ROUTES: Record<string, BrowserRouteSpec> = {
 export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
   "/api/health",
   "/api/version",
+  "/api/changelog",
   "/api/session",
   "/api/auth/",
   "/api/oauth/",

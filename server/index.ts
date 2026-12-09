@@ -76,6 +76,7 @@ import { migrateDatabase } from "./migrations/index.ts";
 import { applyUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, type UpdateConfig } from "./update.ts";
 import { attachAdminBackupRoutes, Backups } from "./backups.ts";
 import { resolveShareOrigin, type LanAddress } from "./network.ts";
+import { attachChangelogRoute } from "./changelog.ts";
 
 const derive = promisify(scrypt);
 const passwordHash = async (password: string) => {
@@ -385,6 +386,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.set("Cache-Control", "no-store");
     res.json({ name: packageMeta.name, version: appVersion, buildId: resolveBuildId(), startedAt: startedAt.toISOString() });
   });
+  attachChangelogRoute(app, { getCurrentVersion: () => appVersion });
   let listenPort = options.port ?? Number(process.env.PORT ?? 3000);
   const shareOriginForRequest = (req: Request) => {
     const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",", 1)[0]?.trim().toLowerCase();

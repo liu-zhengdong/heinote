@@ -3,11 +3,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useUi } from "../../app/ui-context";
 import { checkForAppUpdate } from "../../platform/app-update";
 import { api, errorMessage } from "../account/api";
+import { ChangelogModal } from "../account/ChangelogModal";
 import { formatDateTime, type About, type UpdateCheck, type UpdateStatus, type UpdateStep } from "./types";
 
 export function AboutPanel() {
   const [data, setData] = useState<About | null>(null);
   const [error, setError] = useState("");
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const load = useCallback(async () => {
     setError("");
     try { setData(await api<About>("/api/admin/about")); }
@@ -30,7 +32,12 @@ export function AboutPanel() {
       <dl className="ac-fields">
         <div className="ac-field">
           <dt>版本</dt>
-          <dd><strong className="ac-about__value">{data.version ? `v${data.version}` : "未知"}</strong></dd>
+          <dd style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <strong className="ac-about__value">{data.version ? `v${data.version}` : "未知"}</strong>
+            <button type="button" className="btn btn--outline" style={{ minHeight: 26, padding: "0 9px", fontSize: 12 }} onClick={() => setChangelogOpen(true)}>
+              更新日志
+            </button>
+          </dd>
         </div>
         <div className="ac-field">
           <dt>代码仓库</dt>
@@ -49,6 +56,12 @@ export function AboutPanel() {
         <UpdateCard data={data} />
       </dl>
       <p className="ac-muted ac-about__foot">包标识 {data.name} · 反馈问题请前往仓库提交 Issue。</p>
+      <ChangelogModal
+        open={changelogOpen}
+        mode="history"
+        currentVersion={data.version}
+        onClose={() => setChangelogOpen(false)}
+      />
     </div>
   );
 }
