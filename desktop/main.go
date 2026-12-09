@@ -26,6 +26,7 @@ type DesktopApp struct {
 	urls           ActiveURLs
 	server         *ServerManager
 	instance       *SingleInstance
+	iconGuardian   *AppWindowIconGuardian
 	stopCh         chan struct{}
 	stopOnce       sync.Once
 	pendingUpdate  *UpdateCheckResult
@@ -139,6 +140,7 @@ func (a *DesktopApp) onReady() {
 	mQuit := systray.AddMenuItem("退出小黑笔记", "优雅关闭服务并退出托盘程序")
 
 	// Start server in background so tray icon appears immediately.
+	a.iconGuardian = StartAppWindowIconGuardian(browserProfileDirPath(a.baseDir))
 	go func() {
 		a.startAndSync(!a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup)
 	}()
@@ -252,6 +254,9 @@ func (a *DesktopApp) onReady() {
 
 func (a *DesktopApp) onExit() {
 	a.stopOnce.Do(func() { close(a.stopCh) })
+	if a.iconGuardian != nil {
+		a.iconGuardian.Stop()
+	}
 	if a.server != nil {
 		a.server.Stop()
 	}
@@ -342,15 +347,9 @@ func (a *DesktopApp) handleUpdateClick() {
 		a.refreshMenu()
 	}()
 
-	// If a known update requires a full installer, open the download directly.
+	// If a known update requires a full installer, download & launch it directly in-app.
 	if pending != nil && pending.HasUpdate && pending.NeedsInstallerOnly {
-		target := pending.InstallerURL
-		if target == "" {
-			target = pending.ReleasePageURL
-		}
-		if target != "" {
-			_ = OpenExternalURL(target)
-		}
+		a.runLauncherInstallerUpdate(cfg, *pending)
 		return
 	}
 
@@ -378,14 +377,7 @@ func (a *DesktopApp) handleUpdateClick() {
 			a.mu.Lock()
 			a.pendingUpdate = &res
 			a.mu.Unlock()
-			target := res.InstallerURL
-			if target == "" {
-				target = res.ReleasePageURL
-			}
-			if target != "" {
-				_ = OpenExternalURL(target)
-			}
-			a.setTemporaryUpdateNote(fmt.Sprintf("v%s 需下载新版安装器，已打开下载页", res.LatestVersion), 5*time.Second)
+			a.runLauncherInstallerUpdate(cfg, res)
 			return
 		}
 		check = res
@@ -402,15 +394,8 @@ func (a *DesktopApp) handleUpdateClick() {
 			a.mu.Lock()
 			a.pendingUpdate = &check
 			a.mu.Unlock()
-			target := check.InstallerURL
-			if target == "" {
-				target = check.ReleasePageURL
-			}
-			if target != "" {
-				_ = OpenExternalURL(target)
-			}
-			a.appendUpdateLog("v%s requires newer launcher; opened %s", check.LatestVersion, target)
-			a.setTemporaryUpdateNote(fmt.Sprintf("v%s 需更新安装器，已打开下载页", check.LatestVersion), 5*time.Second)
+			a.appendUpdateLog("v%s requires newer launcher; switching to in-app installer update", check.LatestVersion)
+			a.runLauncherInstallerUpdate(cfg, check)
 			return
 		}
 		a.appendUpdateLog("stage v%s failed: %v", check.LatestVersion, err)
@@ -446,6 +431,58 @@ func (a *DesktopApp) handleUpdateClick() {
 	a.setTemporaryUpdateNote(fmt.Sprintf("已更新到 v%s", check.LatestVersion), 4*time.Second)
 }
 
+func (a *DesktopApp) runLauncherInstallerUpdate(cfg Config, check UpdateCheckResult) {
+	openFallback := func(note string) {
+		target := check.InstallerURL
+		if target == "" {
+			target = check.ReleasePageURL
+		}
+		if target != "" {
+			_ = OpenExternalURL(target)
+		}
+		a.setTemporaryUpdateNote(note, 5*time.Second)
+	}
+
+	if check.InstallerURL == "" || (check.InstallerSHA256 == "" && check.InstallerSHA256URL == "") {
+		a.appendUpdateLog("v%s installer asset or checksum unavailable; falling back to browser download", check.LatestVersion)
+		openFallback(fmt.Sprintf("v%s 需安装新版客户端，已打开下载页", check.LatestVersion))
+		return
+	}
+
+	a.mUpdate.SetTitle(fmt.Sprintf("正在下载新版客户端 v%s…", check.LatestVersion))
+	a.mUpdate.Disable()
+	downloadClient := NewUpdateHTTPClient(10*time.Minute, cfg.ProxyURL)
+	installerPath, err := DownloadInstallerUpdate(downloadClient, a.baseDir, check)
+	if err != nil {
+		a.appendUpdateLog("download installer v%s failed: %v", check.LatestVersion, err)
+		openFallback(fmt.Sprintf("下载新版客户端 v%s 失败，已打开下载页", check.LatestVersion))
+		return
+	}
+
+	if err := BackupSQLiteBeforeUpdate(a.baseDir, check.LatestVersion); err != nil {
+		a.appendUpdateLog("pre-installer sqlite backup warning: %v", err)
+	}
+
+	a.mUpdate.SetTitle(fmt.Sprintf("正在启动安装程序 v%s…", check.LatestVersion))
+	if err := LaunchSilentInstaller(installerPath); err != nil {
+		if errors.Is(err, ErrInstallerCancelled) {
+			a.appendUpdateLog("user cancelled launcher installer v%s", check.LatestVersion)
+			a.setTemporaryUpdateNote("已取消客户端更新", 4*time.Second)
+			return
+		}
+		a.appendUpdateLog("launch silent installer v%s failed: %v", check.LatestVersion, err)
+		if openErr := openPathInOS(installerPath); openErr == nil {
+			a.setTemporaryUpdateNote(fmt.Sprintf("已下载 v%s 安装包，请按提示完成安装", check.LatestVersion), 5*time.Second)
+			return
+		}
+		openFallback(fmt.Sprintf("启动 v%s 安装程序失败，已打开下载页", check.LatestVersion))
+		return
+	}
+
+	a.appendUpdateLog("launched silent installer %s for v%s; exiting for upgrade", installerPath, check.LatestVersion)
+	systray.Quit()
+}
+
 func (a *DesktopApp) refreshUpdateMenuItem() {
 	if a.mUpdate == nil {
 		return
@@ -467,7 +504,7 @@ func (a *DesktopApp) refreshUpdateMenuItem() {
 	}
 	if pending != nil && pending.HasUpdate {
 		if pending.NeedsInstallerOnly {
-			a.mUpdate.SetTitle(fmt.Sprintf("发现新版本 v%s（点击下载安装器）", pending.LatestVersion))
+			a.mUpdate.SetTitle(fmt.Sprintf("更新到 v%s（点击安装新版）", pending.LatestVersion))
 		} else {
 			a.mUpdate.SetTitle(fmt.Sprintf("更新到 v%s（点击立即热更）", pending.LatestVersion))
 		}
@@ -627,7 +664,9 @@ func (a *DesktopApp) openWindow() {
 	if ticket, err := a.server.MintLaunchTicket(); err == nil && ticket != "" {
 		target = BuildDesktopEnterURL(target, ticket)
 	}
-	_ = OpenAppWindow(target, browserProfileDirPath(a.baseDir))
+	if err := OpenAppWindow(target, browserProfileDirPath(a.baseDir)); err == nil && a.iconGuardian != nil {
+		a.iconGuardian.Nudge()
+	}
 }
 
 func (a *DesktopApp) copyAgentURL() {

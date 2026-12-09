@@ -47,6 +47,7 @@ Name: "{autodesktop}\小黑笔记"; Filename: "{app}\HeiNote.exe"; IconFilename:
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""HeiNote Server"""; Flags: runhidden; StatusMsg: "正在配置内网防火墙放行规则..."
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""HeiNote Server"" dir=in action=allow program=""{app}\runtime\node.exe"" enable=yes profile=private,public"; Flags: runhidden; StatusMsg: "正在配置内网防火墙放行规则..."
 Filename: "{app}\HeiNote.exe"; Description: "Launch HeiNote now (立即启动小黑笔记)"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\HeiNote.exe"; Flags: nowait postinstall skipifnotsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""HeiNote Server"""; Flags: runhidden; RunOnceId: "RemoveHeiNoteFirewall"
