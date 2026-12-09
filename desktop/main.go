@@ -611,6 +611,9 @@ func (a *DesktopApp) openWindow() {
 		target = FormatHTTPOrigin("127.0.0.1", port)
 	}
 	a.mu.Unlock()
+	if ticket, err := a.server.MintLaunchTicket(); err == nil && ticket != "" {
+		target = BuildDesktopEnterURL(target, ticket)
+	}
 	_ = OpenAppWindow(target, browserProfileDirPath(a.baseDir))
 }
 

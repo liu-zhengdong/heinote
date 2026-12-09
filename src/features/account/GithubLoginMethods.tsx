@@ -8,7 +8,8 @@ import { ListStatus } from "./ListStatus";
 import type { AccountPanelProps } from "./account-panel";
 
 /** Show the bound GitHub identity. Check settings drafts before leaving HeiNote. */
-export function GithubLoginMethods({ onBusyChange, active = true, notice, noticeError, requestExternal }: AccountPanelProps & {
+export function GithubLoginMethods({ onBusyChange, active = true, refreshKey = 0, notice, noticeError, requestExternal }: AccountPanelProps & {
+  refreshKey?: number;
   notice?: string;
   noticeError?: boolean;
   requestExternal(action: () => void): void;
@@ -32,7 +33,7 @@ export function GithubLoginMethods({ onBusyChange, active = true, notice, notice
       .catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [revision, active]);
+  }, [revision, active, refreshKey]);
 
   const link = async () => {
     if (pending || !status?.enabled) return;

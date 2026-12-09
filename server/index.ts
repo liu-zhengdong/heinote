@@ -68,6 +68,7 @@ import { ActivityTracker, attachAdminRoutes, clientUserAgent } from "./admin.ts"
 import { MAX_AVATAR_BYTES, prepareAvatarAsset } from "./avatars.ts";
 import { AVATAR_PRESETS, eventDto, parseTokenAvatar, recordTokenEvent, tokenAvatarRef, tokenAvatarScope, tokenAvatarUrl, tokenDto } from "./token-identity.ts";
 import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from "./github-auth.ts";
+import { attachDesktopAuth, type LoginMethod } from "./desktop-auth.ts";
 import { clearEmbedCookie, createEmbed } from "./embed.ts";
 import { writeExport } from "./export.ts";
 import { cancelImport, importActive, importCommitting, importJob, initializeImports, setImportUpdateListener, shutdownImports, startImport, toImportDto } from "./import.ts";
@@ -117,7 +118,7 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[] } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[]; desktopSecret?: string } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
   const publicUrl = options.publicUrl !== undefined ? (options.publicUrl ?? undefined) : (githubConfig?.publicUrl ?? process.env.PUBLIC_URL);
   const startedAt = new Date();
@@ -337,7 +338,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     tracker.audit(admin(req), action, "backup", "webdav", "WebDAV 备份", detail);
   });
   backups.startScheduler();
-  const establish = (req: Request, res: Response, userId: string, method: "password" | "github" | "register" = "password") => {
+  const establish = (req: Request, res: Response, userId: string, method: LoginMethod = "password") => {
     const previous = cookie(req);
     if (previous) {
       const prevHash = hash(previous);
@@ -351,6 +352,17 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     ).run(hash(token), userId, Date.now() + 30 * 86400000, nowIso, nowIso, clientUserAgent(req));
     tracker.recordLogin(userId, method, req);
     res.cookie("notes_session", token, { httpOnly: true, sameSite: "lax", secure, maxAge: 30 * 86400000, path: "/" });
+  };
+  const desktopAuth = attachDesktopAuth(app, {
+    store,
+    desktopSecret: options.desktopSecret ?? process.env.HEINOTE_DESKTOP_SECRET,
+    secure,
+    establish,
+  });
+  const canRegister = (req?: Request) => {
+    if (isRegistrationOpen()) return true;
+    if (store.one("SELECT id FROM users LIMIT 1")) return false;
+    return req ? desktopAuth.isFirstUserAllowed(req) : !desktopAuth.enabled;
   };
   const throttle = (req: Request) => {
     const key = `${req.socket.remoteAddress}:${text(req.body?.handle).toLowerCase()}`;
@@ -392,26 +404,78 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const limits = fileUploadLimits();
     const shareNetwork = shareOriginForRequest(req);
     const embedded = embed.resolve(req);
-    if (embedded) return res.json({ user: embedded.user, embed: true, registrationOpen: registrationAllowed(), githubEnabled: false, limits, ...shareNetwork });
-    res.json({ user: sessionUser(req) ?? null, registrationOpen: registrationAllowed(), githubEnabled: github.enabled, limits, ...shareNetwork });
+    if (embedded) return res.json({ user: embedded.user, embed: true, registrationOpen: canRegister(req), githubEnabled: false, limits, ...shareNetwork });
+    const user = sessionUser(req) ?? null;
+    const hasPassword = user ? Boolean(store.one("SELECT password FROM users WHERE id=?", user.id)?.password) : undefined;
+    const desktopSetup = !user && desktopAuth.hasSetupGrant(req);
+    res.json({
+      user,
+      ...(hasPassword !== undefined ? { hasPassword } : {}),
+      ...(desktopSetup ? { desktopSetup: true } : {}),
+      ...(desktopAuth.enabled ? { desktopMode: true } : {}),
+      registrationOpen: canRegister(req),
+      githubEnabled: github.enabled,
+      limits,
+      ...shareNetwork,
+    });
   });
   app.patch("/api/account/profile", (req, res) => {
     const who = actor(req); const { displayName } = parse(z.object({ displayName: z.string().trim().min(1).max(100) }).strict(), req.body);
     store.db.prepare("UPDATE users SET display_name=? WHERE id=?").run(displayName, who.user.id);
     res.json({ user: store.userById(who.user.id) });
   });
+  app.put("/api/account/password", async (req, res) => {
+    const who = actor(req);
+    const input = parse(z.object({
+      currentPassword: z.string().max(256).optional(),
+      newPassword: z.string().min(10, "新密码至少需要 10 位。").max(256),
+    }).strict(), req.body);
+    const row = store.one("SELECT password FROM users WHERE id=?", who.user.id);
+    if (!row) fail(404, "账号不存在。");
+    const existing = String(row.password ?? "");
+    if (existing) {
+      if (!input.currentPassword || !await passwordMatches(input.currentPassword, existing)) {
+        fail(401, "当前密码不正确。");
+      }
+    }
+    const encoded = await passwordHash(input.newPassword);
+    const currentToken = cookie(req);
+    const currentHash = currentToken ? hash(currentToken) : "";
+    let revokedHashes: string[] = [];
+    store.transaction(() => {
+      store.db.prepare("UPDATE users SET password=? WHERE id=?").run(encoded, who.user.id);
+      if (existing) {
+        revokedHashes = store.all(
+          "SELECT hash FROM sessions WHERE user_id=? AND hash<>? AND token_id IS NULL",
+          who.user.id,
+          currentHash,
+        ).map((entry) => String(entry.hash));
+        store.db.prepare("DELETE FROM sessions WHERE user_id=? AND hash<>? AND token_id IS NULL").run(who.user.id, currentHash);
+      }
+    });
+    for (const revoked of revokedHashes) {
+      store.collaboration.notifyPermissionChange({ sessionHash: revoked });
+    }
+    res.json({ ok: true, hasPassword: true });
+  });
   app.post("/api/auth/register", async (req, res) => {
     throttle(req);
     const input = parse(z.object({ handle, displayName: z.string().trim().min(1).max(100), password: z.string().min(10).max(256) }), req.body);
-    if (!registrationAllowed()) fail(403, "注册已关闭。");
+    if (!canRegister(req)) fail(403, "注册已关闭。");
     if (store.one("SELECT id FROM users WHERE handle=?", input.handle)) fail(409, "此用户名已注册。");
     const password = await passwordHash(input.password);
     const userId = id();
+    let becameFirstAdmin = false;
     store.transaction(() => {
       if (store.one("SELECT id FROM users WHERE handle=?", input.handle)) fail(409, "此用户名已注册。");
       const siteRole = store.one("SELECT id FROM users LIMIT 1") ? "user" : "admin";
+      if (siteRole === "admin") becameFirstAdmin = true;
       store.db.prepare("INSERT INTO users(id,handle,display_name,password,site_role,created_at) VALUES(?,?,?,?,?,?)").run(userId, input.handle, input.displayName, password, siteRole, currentTime());
+      if (becameFirstAdmin && desktopAuth.enabled) {
+        store.db.prepare("INSERT OR REPLACE INTO site_settings(key,value) VALUES('desktopOwnerUserId',?)").run(userId);
+      }
     });
+    if (becameFirstAdmin && desktopAuth.enabled) desktopAuth.clearSetupCookie(res);
     establish(req, res, userId, "register"); res.status(201).json({ user: store.userById(userId) });
   });
   app.post("/api/auth/login", async (req, res) => {
