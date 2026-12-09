@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.94",
+    "date": "2026-12-09",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "优化数据库表格长文本与长标题展示：默认收敛为最多 2 行并显示省略号（关闭文本换行时收敛为 1 行），不再把表格行拉得过高。"
+      },
+      {
+        "category": "feature",
+        "text": "数据库表格文本单元格新增原地浮层编辑与阅读：点击或按 Enter/Space 直接在单元格上方展开完整多行编辑框（只读分享表可展开复制全文），不抖动表格行高，移动端自动适配底部抽屉。"
+      }
+    ]
+  },
+  {
     "version": "0.1.93",
     "date": "2026-12-09",
     "items": [
