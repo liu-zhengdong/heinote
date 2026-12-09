@@ -1,5 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
+import { decodeZipEntryName } from "../src/core/zip.ts";
 
 export interface ZipEntryRead {
   name: string;
@@ -20,7 +21,6 @@ interface ZipSource {
   readAt(offset: number, length: number): Buffer;
 }
 
-const decoder = new TextDecoder();
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const UINT32_MAX = 0xffffffff;
 const UINT16_MAX = 0xffff;
@@ -134,7 +134,11 @@ function parseFromSource(source: ZipSource): ZipEntryRead[] {
     const extraStart = nameStart + nameLength;
     const extraEnd = extraStart + extraLength;
     if (extraEnd + commentLength > cd.length) throw new Error("zip 中央目录条目截断。");
-    const name = decoder.decode(cd.subarray(nameStart, extraStart));
+    const name = decodeZipEntryName(
+      cd.subarray(nameStart, extraStart),
+      flags,
+      cd.subarray(extraStart, extraEnd),
+    );
 
     if (size === UINT32_MAX || compressedSize === UINT32_MAX || offset === UINT32_MAX) {
       const z64 = parseZip64Extra(
