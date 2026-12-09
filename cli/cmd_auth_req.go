@@ -35,16 +35,13 @@ func cmdConfig(c *Client, rawArgs []string) {
 	}
 	if a.flag("show") {
 		cfg := loadConfig()
-		u := cfg["HEINOTE_URL"]
-		if u == "" {
-			u = defaultURL
-		}
 		tokState := "未设置"
 		if cfg["HEINOTE_TOKEN"] != "" {
 			tokState = "已设置"
 		}
 		emit(200, map[string]any{
-			"HEINOTE_URL":         u,
+			"HEINOTE_URL":         c.URL,
+			"urlSource":           c.URLSource,
 			"HEINOTE_TOKEN":       tokState,
 			"HEINOTE_AUTO_UPDATE": c.AutoUpdate,
 			"envFile":             envFilePath(),
@@ -99,7 +96,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	if iv, ok := a.floatOpt("interval"); ok && iv > 0 {
 		intervalSec = iv
 	}
-	shouldOpen := true
+	shouldOpen := c.URLSource != "desktop_runtime"
 	if a.flag("no-open") {
 		shouldOpen = false
 	} else if a.has("open") {
@@ -137,6 +134,8 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		} else {
 			fmt.Fprintln(os.Stderr, "# 已在浏览器打开授权页，等待用户批准…")
 		}
+	} else if c.URLSource == "desktop_runtime" {
+		fmt.Fprintln(os.Stderr, "# 已发现本机小黑笔记桌面端：请在桌面窗口弹窗或「设置 → Agent 令牌」中点「批准」，等待批准中…")
 	} else {
 		fmt.Fprintln(os.Stderr, "# 请把上面的链接发给已登录用户打开并批准。")
 	}
@@ -230,6 +229,7 @@ func cmdDoctor(c *Client, rawArgs []string) {
 		"binaryPath":      exePath,
 		"envFile":         envFilePath(),
 		"url":             c.URL,
+		"urlSource":       c.URLSource,
 		"autoUpdate":      c.AutoUpdate,
 		"tokenConfigured": c.Token != "",
 		"serverReachable": false,

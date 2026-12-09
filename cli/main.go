@@ -975,7 +975,7 @@ func printGroupedUsage() {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "\n全局选项:\n  --compact            输出单行紧凑 JSON（省 token，也可用 HEINOTE_COMPACT=1）\n  --quiet, -q          静默 stderr 的 HTTP 状态日志行\n  --url <URL>          临时覆盖 HEINOTE_URL\n  --token <TOKEN>      临时覆盖 HEINOTE_TOKEN\n  --timeout <秒>       自定义 HTTP 超时秒数（默认 60）")
-	fmt.Fprintln(os.Stderr, "\n环境变量:\n  HEINOTE_URL          小黑笔记服务地址（默认 http://localhost:3000）\n  HEINOTE_TOKEN        Agent Bearer 令牌\n  HEINOTE_AUTO_UPDATE  默认开启（设为 0/false 可禁用后台自动静默更新）\n  HEINOTE_COMPACT      设为 1/true 默认输出单行紧凑 JSON")
+	fmt.Fprintln(os.Stderr, "\n环境变量:\n  HEINOTE_URL          小黑笔记服务地址（未设置时自动发现本机桌面端，否则默认 http://localhost:3000）\n  HEINOTE_TOKEN        Agent Bearer 令牌\n  HEINOTE_AUTO_UPDATE  默认开启（设为 0/false 可禁用后台自动静默更新）\n  HEINOTE_COMPACT      设为 1/true 默认输出单行紧凑 JSON")
 }
 
 func cmdHelp(args []string) {

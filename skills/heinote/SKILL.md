@@ -47,8 +47,9 @@ irm "$SITE/api/v1/cli/install.ps1" | iex
    - `export HEINOTE_URL=... HEINOTE_TOKEN=...`
    - `heinote config --url http://...`（可加 `--token notes_...`）写入
      `~/.config/heinote/env`（600）；`heinote config --show` 看当前生效值。
-   - 服务不在本机时必须先给 `HEINOTE_URL`——不配置时只默认
-     `http://localhost:3000`，不做任何探测。
+   - 未显式配置 `HEINOTE_URL` 时，CLI 会自动探测本机运行中的小黑笔记桌面端
+     （读取本机桌面配置目录的 `runtime.json` 并校验 `/api/version`），未检测到时回落至
+     `http://localhost:3000`；服务不在本机时须先配置 `HEINOTE_URL`。
 4. 只读令牌只能 GET、`POST /databases/:id/query` 及管理自身 `/api/v1/webhook*`；归档知识库只读。
 
 连通性检查：`heinote pages` 能列出页面即正常。401 为令牌无效，403 为无权。
@@ -63,9 +64,9 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 ```
 
 命令一次完成三步：发 `POST /api/v1/auth/requests` → 默认自动 `open` 授权页
-（`--no-open` 只打印链接给用户）→ 轮询到 `approved` 并把一次性 `token`
+（自动发现本机桌面端时改由桌面窗口弹窗或「设置 → Agent 令牌」直接批准，不额外弹出未登录浏览器；`--open` / `--no-open` 可显式控制）→ 轮询到 `approved` 并把一次性 `token`
 写入 `~/.config/heinote/env`（600）。`denied`/`expired` 直接退出。
-服务地址取自 `HEINOTE_URL`/env 文件；不在本机先 `heinote config --url`。
+服务地址取自 `HEINOTE_URL`/env 文件或自动发现的本机桌面端；不在本机先 `heinote config --url`。
 
 令牌只完整返回一次；命令里还没保存就被打断的，让用户在设置里重建或再来
 一次申请。`verificationUrl` 本身即批准凭据——发给别人等于让渡批准权。
