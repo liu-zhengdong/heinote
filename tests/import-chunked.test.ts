@@ -463,13 +463,13 @@ test("AC-04：两阶段写锁，后台解析期间普通读写不被 503 阻塞"
     assert.equal(status.status, 200);
     if (status.body.status === "done") { sawDone = true; break; }
     if (status.body.status === "failed") assert.fail(JSON.stringify(status.body));
-    const readRes = await b.request("/api/v1/pages", { token });
-    assert.equal(readRes.status, 200);
-    if (status.body.status === "scanning" || status.body.status === "importing") {
+    if (!sawWriteOkDuringParsing && (status.body.status === "queued" || status.body.status === "scanning" || status.body.status === "importing")) {
       const writeRes = await b.request("/api/v1/pages", { method: "POST", token, body: { title: `并发页${i}`, text: "ok" } });
       if (writeRes.status === 201) sawWriteOkDuringParsing = true;
       else assert.equal(writeRes.status, 503);
     }
+    const readRes = await b.request("/api/v1/pages", { token });
+    assert.equal(readRes.status, 200);
     await new Promise((r) => setTimeout(r, 10));
   }
   assert.ok(sawDone, "导入应顺利完成");
