@@ -124,7 +124,7 @@ export function RelationPicker({
     <span className="db__multi-empty">Empty</span>
   );
 
-  if (readOnly || !target) return <span className="db-rel-cell">{chips}</span>;
+  if (readOnly || !target) return <span className="db-rel-cell"><span className="db__multi-cell">{chips}</span></span>;
 
   const make = () => {
     const id = createPage(target.id, "document", { select: false, title: query.trim() || undefined });

@@ -159,6 +159,7 @@
   padding: 2px 0 10px;
   border-bottom: 1px solid var(--hairline);
   margin-bottom: 10px;
+  font-size: 14px;
 }
 
 .page-props__row {
@@ -190,6 +191,13 @@
 
 .page-props__value:hover {
   background: var(--fill-hover);
+}
+
+/* Numbers right-align in table columns so digits line up vertically, but in a
+   page's frontmatter they sit flush left under the same baseline as every
+   other property value. */
+.page-props__value .db__cell--number {
+  text-align: left;
 }
 
 /* Pictures and words wrap onto more lines than one, and their name stays by

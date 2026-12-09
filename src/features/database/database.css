@@ -998,6 +998,14 @@ button.db__th:hover,
 .db__line {
   display: block;
   min-width: 0;
+  font-size: 14px;
+}
+
+.db__line.is-empty {
+  display: flex;
+  height: var(--db-row, 33px);
+  align-items: center;
+  padding: 0 8px;
 }
 
 .db__cell--line {
@@ -1032,15 +1040,17 @@ button.db__th:hover,
   padding: 0 8px;
   overflow: hidden;
   cursor: pointer;
+  font-size: 14px;
   line-height: var(--db-row, 33px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.db__line > .db__link {
+.db-chip > .db__link {
   height: auto;
   max-width: 160px;
   padding: 0;
+  font-size: inherit;
   line-height: inherit;
 }
 
@@ -1062,6 +1072,7 @@ button.db__th:hover,
   gap: 6px;
   padding: 0 8px;
   color: var(--ink-2);
+  font-size: 14px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -1127,6 +1138,7 @@ button.db__th:hover,
 
 .db__multi-empty {
   color: var(--ink-4);
+  font-size: 14px;
 }
 
 /* The multi-select's own menu: a filter at the top, the offered options —
@@ -1214,6 +1226,7 @@ button.db__th:hover,
 .db__date-arrow {
   padding: 0 2px;
   color: var(--ink-4);
+  font-size: 14px;
 }
 
 .db__person {
@@ -1222,6 +1235,7 @@ button.db__th:hover,
   align-items: center;
   gap: 6px;
   padding-left: 8px;
+  font-size: 14px;
 }
 
 .db__person input {
@@ -1232,6 +1246,7 @@ button.db__th:hover,
   border: 0;
   background: none;
   color: inherit;
+  font-size: 14px;
   outline: 0;
 }
 
