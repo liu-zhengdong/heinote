@@ -210,6 +210,7 @@ func makeRequestID(parts ...any) string {
 
 type Client struct {
 	URL        string
+	URLSource  string
 	Token      string
 	AutoUpdate bool
 	HTTP       *http.Client
@@ -221,13 +222,7 @@ func newClient(requireToken bool) *Client {
 	if raw := strings.ToLower(strings.TrimSpace(cfg["HEINOTE_COMPACT"])); raw == "1" || raw == "true" || raw == "yes" {
 		globalCompact = true
 	}
-	baseURL := strings.TrimRight(cfg["HEINOTE_URL"], "/")
-	if globalURL != "" {
-		baseURL = strings.TrimRight(globalURL, "/")
-	}
-	if baseURL == "" {
-		baseURL = defaultURL
-	}
+	baseURL, urlSource := resolveBaseURL(cfg, globalURL)
 	token := cfg["HEINOTE_TOKEN"]
 	if globalToken != "" {
 		token = globalToken
@@ -245,6 +240,7 @@ func newClient(requireToken bool) *Client {
 	}
 	return &Client{
 		URL:        baseURL,
+		URLSource:  urlSource,
 		Token:      token,
 		AutoUpdate: auto,
 		HTTP:       &http.Client{Timeout: timeout},

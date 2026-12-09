@@ -590,3 +590,65 @@ func TestListenExecForwardAndCursorFile(t *testing.T) {
 		t.Fatalf("unexpected todo channel notification: %#v", todoNotif)
 	}
 }
+
+func TestDesktopRuntimeAutoDiscoveryAndPrecedence(t *testing.T) {
+	// Live stub imitating HeiNote's /api/version over loopback.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"heinote","version":"0.1.90"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer ts.Close()
+
+	desktopHome := t.TempDir()
+	t.Setenv("HEINOTE_DESKTOP_HOME", desktopHome)
+	t.Setenv("HEINOTE_URL", "")
+
+	runtimeFile := filepath.Join(desktopHome, "runtime.json")
+	if err := os.WriteFile(runtimeFile, []byte(fmt.Sprintf(`{"localUrl":%q,"port":3000}`, ts.URL)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Discovers running desktop server when no explicit URL is configured.
+	gotURL, source := resolveBaseURL(map[string]string{}, "")
+	if gotURL != ts.URL || source != "desktop_runtime" {
+		t.Fatalf("expected desktop_runtime %q, got url=%q source=%q", ts.URL, gotURL, source)
+	}
+
+	// Explicit config / env / --url flag always win over runtime.json.
+	if u, src := resolveBaseURL(map[string]string{"HEINOTE_URL": "https://notes.example.com/"}, ""); u != "https://notes.example.com" || src != "config" {
+		t.Fatalf("expected config override, got url=%q source=%q", u, src)
+	}
+	if u, src := resolveBaseURL(map[string]string{"HEINOTE_URL": "https://notes.example.com"}, "https://flag.example.com/"); u != "https://flag.example.com" || src != "flag" {
+		t.Fatalf("expected flag override, got url=%q source=%q", u, src)
+	}
+	t.Setenv("HEINOTE_URL", "https://env.example.com/")
+	if u, src := resolveBaseURL(map[string]string{"HEINOTE_URL": "https://notes.example.com"}, ""); u != "https://env.example.com" || src != "env" {
+		t.Fatalf("expected env override, got url=%q source=%q", u, src)
+	}
+	t.Setenv("HEINOTE_URL", "")
+
+	// Reject non-loopback runtime URLs.
+	if err := os.WriteFile(runtimeFile, []byte(`{"localUrl":"http://evil.example.com:3000"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if u, src := resolveBaseURL(map[string]string{}, ""); u != defaultURL || src != "default" {
+		t.Fatalf("expected non-loopback runtime URL to be rejected, got url=%q source=%q", u, src)
+	}
+
+	// Reject non-HeiNote loopback servers (e.g. stale runtime.json whose port was reused).
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"something-else"}`))
+	}))
+	defer other.Close()
+	if err := os.WriteFile(runtimeFile, []byte(fmt.Sprintf(`{"localUrl":%q}`, other.URL)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if u, src := resolveBaseURL(map[string]string{}, ""); u != defaultURL || src != "default" {
+		t.Fatalf("expected non-heinote server to be rejected, got url=%q source=%q", u, src)
+	}
+}
