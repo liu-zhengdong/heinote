@@ -694,3 +694,154 @@ test("ITEM-80 quote snapshots: edited diff card, deleted snapshot card, and oppo
 
   expect(errors).toEqual([]);
 });
+
+test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-interception, popover, docked filter, toggle & public share", async ({ page, browser, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "anchor_owner", "AnchorOwner");
+
+  const docRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: {
+      title: "正文引用反向定位测试",
+      markdown: [
+        "这是一段包含关键机制词组和架构说明的长正文段落，用来验证划词高亮和边注徽标。",
+        "",
+        "这是第二段，会被整段引用，用来确认不涂满整段底色但保留右侧轻量徽标。",
+      ].join("\n"),
+      requestId: "req-anchor-e2e-doc",
+    },
+  });
+  expect(docRes.status()).toBe(201);
+  const doc = await docRes.json();
+
+  const detailRes = await page.request.get(`${app.url}/api/v1/pages/${encodeURIComponent(doc.id)}`);
+  expect(detailRes.status()).toBe(200);
+  const detail = await detailRes.json();
+  const orderedBlocks = (Object.values(detail.page.block_tree.by_id) as Array<{ id: string; order: number }>)
+    .sort((a, b) => a.order - b.order);
+  const [blk1, blk2] = orderedBlocks.map((b) => b.id);
+
+  // Seed one phrase quote on blk1 and one whole-paragraph quote on blk2 via API (chat drawer never opened yet)
+  const m1Res = await page.request.post(`${app.url}/api/v1/pages/${encodeURIComponent(doc.id)}/messages`, {
+    headers: { Origin: app.url },
+    data: {
+      body: "关键机制词组这里很值得展开说明",
+      quoteBlockId: blk1,
+      quotePreview: "关键机制词组",
+      quoteSnapshot: {
+        selected: "关键机制词组",
+        blockText: "这是一段包含关键机制词组和架构说明的长正文段落，用来验证划词高亮和边注徽标。",
+      },
+    },
+  });
+  expect(m1Res.status()).toBe(201);
+
+  const m2Res = await page.request.post(`${app.url}/api/v1/pages/${encodeURIComponent(doc.id)}/messages`, {
+    headers: { Origin: app.url },
+    data: {
+      body: "整段同意，方向很稳",
+      quoteBlockId: blk2,
+      quotePreview: "这是第二段，会被整段引用，用来确认不涂满整段底色但保留右侧轻量徽标。",
+      quoteSnapshot: {
+        selected: "这是第二段，会被整段引用，用来确认不涂满整段底色但保留右侧轻量徽标。",
+        blockText: "这是第二段，会被整段引用，用来确认不涂满整段底色但保留右侧轻量徽标。",
+      },
+    },
+  });
+  expect(m2Res.status()).toBe(201);
+
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(`${app.url}/?page=${encodeURIComponent(doc.id)}`);
+  await expect(page.getByRole("textbox", { name: "Page title", exact: true })).toContainText("正文引用反向定位测试");
+
+  // 1. Default ON: right-margin quote badges appear immediately without opening chat drawer
+  const blk1Row = page.locator(`.block[data-block-id="${blk1}"]`);
+  const blk2Row = page.locator(`.block[data-block-id="${blk2}"]`);
+  const badge1 = blk1Row.locator(".block__quote-badge");
+  const badge2 = blk2Row.locator(".block__quote-badge");
+  await expect(badge1).toBeVisible();
+  await expect(badge1).toContainText("1");
+  await expect(badge2).toBeVisible();
+  await expect(badge2).toContainText("1");
+
+  // CSS Custom Highlight "chat-quote" is registered for the phrase quote
+  await expect.poll(async () => page.evaluate(() => {
+    const h = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get("chat-quote");
+    return h ? h.size : 0;
+  })).toBeGreaterThan(0);
+
+  // 2. Clicking editable paragraph text MUST NOT intercept or open the quote popover
+  await blk1Row.locator(".block__editable").click();
+  await expect(page.locator(".quote-pop")).toHaveCount(0);
+
+  // 3. Clicking the right-margin badge while chat is closed opens the quick-peek popover
+  await badge1.click();
+  const popover = page.locator(".quote-pop");
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText("1 条讨论引用了此段");
+  await expect(popover).toContainText("关键机制词组这里很值得展开说明");
+
+  // Clicking "在讨论中展开" opens docked chat drawer filtered to blk1
+  await popover.getByRole("button", { name: "在讨论中展开" }).click();
+  const drawer = page.getByRole("complementary", { name: /页面讨论：正文引用反向定位测试/ });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator(".page-chat__block-filter")).toContainText("仅看此段相关讨论 (1)");
+  await expect(drawer).toContainText("关键机制词组这里很值得展开说明");
+  await expect(drawer).not.toContainText("整段同意，方向很稳");
+
+  // Clicking blk2's badge while drawer is docked directly switches the filter to blk2 (no popover)
+  await badge2.click();
+  await expect(page.locator(".quote-pop")).toHaveCount(0);
+  await expect(drawer.locator(".page-chat__block-filter")).toContainText("仅看此段相关讨论 (1)");
+  await expect(drawer).toContainText("整段同意，方向很稳");
+
+  // Clicking "显示全部" clears the block filter and reveals both messages
+  await drawer.getByRole("button", { name: "显示全部", exact: true }).click();
+  await expect(drawer.locator(".page-chat__block-filter")).toHaveCount(0);
+  await expect(drawer).toContainText("关键机制词组这里很值得展开说明");
+  await expect(drawer).toContainText("整段同意，方向很稳");
+
+  // 4. Toggle off "隐藏正文引用标记" hides badges and clears CSS highlight; toggle back restores them
+  await drawer.getByRole("button", { name: "隐藏正文引用标记", exact: true }).click();
+  await expect(badge1).toHaveCount(0);
+  await expect(badge2).toHaveCount(0);
+  await expect.poll(async () => page.evaluate(() => {
+    const h = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get("chat-quote");
+    return h ? h.size : 0;
+  })).toBe(0);
+
+  await drawer.getByRole("button", { name: "显示正文引用标记", exact: true }).click();
+  await expect(badge1).toBeVisible();
+  await expect(badge2).toBeVisible();
+
+  // 5. Public share reader also displays quote badges and quick-peek popover
+  const shareRes = await page.request.post(`${app.url}/api/shares`, {
+    headers: { Origin: app.url },
+    data: { pageId: doc.id },
+  });
+  expect(shareRes.status()).toBe(201);
+  const share = await shareRes.json();
+
+  const guestCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const guestPage = await guestCtx.newPage();
+  guestPage.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await guestPage.goto(`${app.url}${share.url}`);
+    const pubBadge1 = guestPage.locator(`.block[data-block-id="${blk1}"] .block__quote-badge`);
+    await expect(pubBadge1).toBeVisible();
+    await pubBadge1.click();
+    const pubPop = guestPage.locator(".quote-pop");
+    await expect(pubPop).toBeVisible();
+    await expect(pubPop).toContainText("关键机制词组这里很值得展开说明");
+    await pubPop.getByRole("button", { name: "在讨论中展开" }).click();
+    const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：正文引用反向定位测试/ });
+    await expect(pubDrawer).toBeVisible();
+    await expect(pubDrawer.locator(".page-chat__block-filter")).toContainText("仅看此段相关讨论 (1)");
+  } finally {
+    await guestCtx.close();
+  }
+
+  expect(errors).toEqual([]);
+});

@@ -38,7 +38,7 @@ import { useUi } from "../../app/ui-context";
 import { useFold } from "../../hooks/useFold";
 import { createId } from "../../core/ids";
 import { copyText } from "../../core/clipboard";
-import { supportsPageChat } from "../../core/page-chat";
+import { evaluateQuoteStatus, isPhraseQuote, supportsPageChat } from "../../core/page-chat";
 import { pageTitleContent, titleFields } from "../../core/title";
 import { stopTextHistory } from "../../collaboration/client";
 import { transformSelection } from "../../collaboration/ot/page";
@@ -151,14 +151,25 @@ import { MoveToMenu } from "./MoveToMenu";
 import type { TypingResume } from "../../core/inline-markdown";
 import { MentionMenu } from "./MentionMenu";
 import {
+  clearChatQuoteHighlights,
   clearSearchHighlight,
   findMatchRanges,
   flashSearchHighlight,
   LAND_EVENT,
+  rangeContainsPoint,
   requestLanding,
   scrollToLandingTarget,
+  setChatQuoteHighlights,
   takeLanding,
 } from "./landing";
+import { QuoteAnchorPopover } from "../chat/QuoteAnchorPopover";
+import {
+  getHoveredQuoteAnchor,
+  setHoveredQuoteAnchor,
+  subscribeHoveredQuoteAnchor,
+  usePageQuotes,
+  useShowQuoteAnchors,
+} from "../chat/usePageQuotes";
 import {
   backlinksTo,
   homeOf,
@@ -268,7 +279,7 @@ type PageMenuProps = ComponentProps<typeof PageMenu>;
 const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showFile" | "writeTable">, true> = {
   add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
-  openLinkedPage: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
+  openLinkedPage: true, openQuoteBadge: true, hoverQuoteBadge: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
   pickFile: true, downloadFile: true, previewFile: true, fileStreamUrl: true, deleteFileBlock: true, resizeCard: true,
   retryUpload: true, cancelUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
 };
@@ -312,7 +323,10 @@ export function DocumentEditor({
   embed,
   standalone,
   surfaceContainer = "main",
+  chatVisible,
+  chatOpen: chatOpenProp,
   onQuoteInChat,
+  onOpenChatFromQuote,
 }: {
   page: NotePage;
   readOnly?: boolean;
@@ -333,8 +347,14 @@ export function DocumentEditor({
    *  without chrome, title fields, or workspace OT side effects. */
   standalone?: StandaloneEditorOptions;
   surfaceContainer?: "main" | "peek";
+  /** Whether page chat is visible for this surface (defaults true in workspace). */
+  chatVisible?: boolean;
+  /** Whether the chat drawer is currently open for this page. */
+  chatOpen?: boolean;
   /** Optional hook for read-only/public surfaces to quote a selected paragraph into chat. */
   onQuoteInChat?(quote: { blockId: string; preview: string }): void;
+  /** Optional hook for public share surfaces to jump to or filter chat from a quote anchor. */
+  onOpenChatFromQuote?(options: { messageId?: string; filterBlockId?: string }): void;
 }) {
   const {
     annotateHistory,
@@ -367,7 +387,7 @@ export function DocumentEditor({
     canRedo,
     shareToken,
   } = useWorkspace();
-  const { sharePageId, toast, openPeek, closePeek, requestShare, openTodo, todoRefreshNonce, openChat } = useUi();
+  const { sharePageId, toast, openPeek, closePeek, requestShare, openTodo, todoRefreshNonce, openChat, chatOpen: uiChatOpen } = useUi();
   const mobile = useFold();
   const surfaceId = useId();
   /* Mentions read the workspace as it is at the moment they are drawn: a
@@ -2279,6 +2299,128 @@ export function DocumentEditor({
   const canQuoteChat = Boolean(!standalone && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
   const [readOnlyQuote, setReadOnlyQuote] = useState<{ blockId: string; preview: string; anchor: AnchorRect } | null>(null);
 
+  const showQuotesFeature = Boolean(
+    !standalone
+    && !historical
+    && !embed
+    && supportsPageChat(page.kind)
+    && (chatVisible ?? !shareToken),
+  );
+  const effectiveChatOpen = chatOpenProp ?? (uiChatOpen && !shareToken);
+  const [showQuoteAnchors] = useShowQuoteAnchors();
+  const { quotesByBlock } = usePageQuotes({
+    pageId: page.id,
+    enabled: showQuotesFeature,
+    shareToken,
+  });
+  const [quotePopover, setQuotePopover] = useState<{
+    blockId: string;
+    anchor: AnchorRect;
+    focusedMessageId?: string | null;
+  } | null>(null);
+  const quotePhraseHitsRef = useRef<Array<{ blockId: string; messageId: string; selected: string; range: Range }>>([]);
+
+  const openChatFromQuote = useCallback((options: { messageId?: string; filterBlockId?: string }) => {
+    if (onOpenChatFromQuote) onOpenChatFromQuote(options);
+    else openChat({ pageId: page.id, ...options });
+  }, [onOpenChatFromQuote, openChat, page.id]);
+
+  // Close quick-peek popover if quotes are turned off or page changes.
+  useEffect(() => {
+    if (!showQuoteAnchors || !showQuotesFeature) setQuotePopover(null);
+  }, [page.id, showQuoteAnchors, showQuotesFeature]);
+
+  // Paint passive & active CSS Custom Highlights for phrase-level quotes without
+  // mutating contentEditable DOM, and reflect whole-block hover state.
+  useEffect(() => {
+    const syncQuoteVisuals = () => {
+      const root = blocksRef.current;
+      if (!root) {
+        clearChatQuoteHighlights(surfaceId);
+        quotePhraseHitsRef.current = [];
+        return;
+      }
+      for (const prev of root.querySelectorAll<HTMLElement>(".block.is-quote-hover")) {
+        prev.classList.remove("is-quote-hover");
+      }
+      if (!showQuotesFeature || !showQuoteAnchors || quotesByBlock.size === 0) {
+        clearChatQuoteHighlights(surfaceId);
+        quotePhraseHitsRef.current = [];
+        return;
+      }
+      const hovered = getHoveredQuoteAnchor();
+      const activeHover = hovered && hovered.pageId === page.id ? hovered : null;
+      const passiveRanges: Range[] = [];
+      const activeRanges: Range[] = [];
+      const hits: Array<{ blockId: string; messageId: string; selected: string; range: Range }> = [];
+      const activeMatchedBlocks = new Set<string>();
+
+      for (const [blockId, items] of quotesByBlock) {
+        const block = tree.by_id[blockId];
+        if (!block) continue;
+        const blockEl: HTMLElement | null = root.querySelector<HTMLElement>(`.block[data-block-id="${CSS.escape(blockId)}"]`);
+        if (!blockEl || blockEl.closest(".blocks") !== root) continue;
+        let blockText = inlinePlainText(block.content).replace(/\s+/g, " ").trim();
+        if (!blockText && block.kind === "table" && block.table?.rows) {
+          blockText = Object.values(block.table.rows)
+            .sort((a, b) => a.order - b.order)
+            .flatMap((r) => Object.values(r.cells).map((cell) => inlinePlainText(cell).trim()))
+            .filter(Boolean)
+            .join(" · ");
+        }
+        for (const item of items) {
+          if (!isPhraseQuote(blockText, item.selected)) continue;
+          const ranges = findMatchRanges(blockEl, item.selected);
+          if (!ranges.length) continue;
+          const isHoveredItem = Boolean(
+            activeHover
+            && activeHover.blockId === blockId
+            && (!activeHover.messageId || activeHover.messageId === item.messageId),
+          );
+          const isPopoverFocused = Boolean(
+            quotePopover
+            && quotePopover.blockId === blockId
+            && (!quotePopover.focusedMessageId || quotePopover.focusedMessageId === item.messageId),
+          );
+          if (isHoveredItem || isPopoverFocused) {
+            activeMatchedBlocks.add(blockId);
+            for (const r of ranges) activeRanges.push(r);
+          } else {
+            for (const r of ranges) passiveRanges.push(r);
+          }
+          for (const r of ranges) {
+            hits.push({ blockId, messageId: item.messageId, selected: item.selected, range: r });
+          }
+        }
+      }
+
+      if (activeHover && !activeMatchedBlocks.has(activeHover.blockId)) {
+        const targetEl = root.querySelector<HTMLElement>(`.block[data-block-id="${CSS.escape(activeHover.blockId)}"]`);
+        if (targetEl && targetEl.closest(".blocks") === root) {
+          targetEl.classList.add("is-quote-hover");
+        }
+      }
+
+      quotePhraseHitsRef.current = hits;
+      setChatQuoteHighlights(surfaceId, passiveRanges, activeRanges);
+    };
+
+    const rafId = window.requestAnimationFrame(syncQuoteVisuals);
+    const stopHover = subscribeHoveredQuoteAnchor(syncQuoteVisuals);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      stopHover();
+      clearChatQuoteHighlights(surfaceId);
+      quotePhraseHitsRef.current = [];
+      const root = blocksRef.current;
+      if (root) {
+        for (const prev of root.querySelectorAll<HTMLElement>(".block.is-quote-hover")) {
+          prev.classList.remove("is-quote-hover");
+        }
+      }
+    };
+  }, [page.id, quotePopover, quotesByBlock, showQuoteAnchors, showQuotesFeature, surfaceId, tree]);
+
   useEffect(() => {
     if (!readOnly || !canQuoteChat) {
       setReadOnlyQuote(null);
@@ -2681,6 +2823,25 @@ export function DocumentEditor({
         setBlockMenu({ ids: [block.id], anchor });
       },
       openLinkedPage: (pageId, full) => followLink(pageId, full),
+      openQuoteBadge: (block, anchor) => {
+        const list = quotesByBlock.get(block.id);
+        if (!list?.length) return;
+        if (effectiveChatOpen) {
+          setQuotePopover(null);
+          setHoveredQuoteAnchor(null);
+          openChatFromQuote(
+            list.length === 1
+              ? { messageId: list[0].messageId, filterBlockId: block.id }
+              : { filterBlockId: block.id },
+          );
+          return;
+        }
+        setQuotePopover((prev) => (prev?.blockId === block.id ? null : { blockId: block.id, anchor }));
+      },
+      hoverQuoteBadge: (block) => {
+        if (!block) setHoveredQuoteAnchor(null);
+        else setHoveredQuoteAnchor({ pageId: page.id, blockId: block.id });
+      },
       setLanguage: (block, language) => {
         rememberCodeLanguage(language);
         execute(updateBlockFields(tree, block.id, { language }));
@@ -3091,7 +3252,20 @@ export function DocumentEditor({
     };
   };
 
-  const renderRow = (row: Rendered, lineMarks: number, frames: number) => (
+  const renderRow = (row: Rendered, lineMarks: number, frames: number) => {
+    const blockQuotes = showQuotesFeature && showQuoteAnchors && ownerOf(row.block.id) === page.id
+      ? quotesByBlock.get(row.block.id)
+      : undefined;
+    const quoteCount = blockQuotes?.length ?? 0;
+    const quoteUnread = quoteCount > 0 ? Boolean(blockQuotes?.some((q) => q.unread)) : false;
+    const quoteEdited = quoteCount > 0
+      ? Boolean(blockQuotes?.every((q) => evaluateQuoteStatus(activePage, {
+          quoteBlockId: q.blockId,
+          quotePreview: q.quotePreview,
+          quoteSnapshot: q.quoteSnapshot ?? null,
+        }).status === "edited"))
+      : false;
+    return (
     <BlockRow
       key={row.block.id}
       {...renderMounts(row.block)}
@@ -3112,6 +3286,10 @@ export function DocumentEditor({
       dropEdge={drop?.id === row.block.id ? drop.edge : null}
       upload={uploads[row.block.id]}
       uploadProgress={uploadProgress[row.block.id]}
+      quoteCount={quoteCount || undefined}
+      quoteUnread={quoteUnread || undefined}
+      quoteEdited={quoteEdited || undefined}
+      quoteActive={quotePopover?.blockId === row.block.id || undefined}
       surfaceContainer={surfaceContainer}
       slot={slash?.blockId === row.block.id ? (
         <Popover
@@ -3145,7 +3323,8 @@ export function DocumentEditor({
       ) : undefined}
       actions={actions}
     />
-  );
+    );
+  };
 
   /* What a block's first line is — a heading sits lower, a title higher —
      so its mark sits level with it. A block that is named opens on a line of
@@ -3256,7 +3435,37 @@ export function DocumentEditor({
       onContextMenu={onBlocksContextMenu}
       onCopy={onCopySelection}
       onCut={onCutSelection}
-      onClick={openMentionedPage}
+      onClick={(event) => {
+        openMentionedPage(event);
+        // Never intercept clicks on text in editable mode; in read-only / public
+        // mode, clicking an underlined quote phrase opens its discussion peek.
+        if (!readOnly || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (!showQuotesFeature || !showQuoteAnchors || quotePhraseHitsRef.current.length === 0) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed) return;
+        const target = event.target as HTMLElement | null;
+        if (!target || target.closest("a, button, .mention, .quote-pop, .block__quote-badge")) return;
+        const hit = quotePhraseHitsRef.current.find((entry) => rangeContainsPoint(entry.range, event.clientX, event.clientY));
+        if (!hit) return;
+        const rect = hit.range.getClientRects()[0] ?? hit.range.getBoundingClientRect();
+        if (effectiveChatOpen) {
+          setQuotePopover(null);
+          openChatFromQuote({ messageId: hit.messageId, filterBlockId: hit.blockId });
+          return;
+        }
+        setQuotePopover({
+          blockId: hit.blockId,
+          focusedMessageId: hit.messageId,
+          anchor: {
+            top: rect.top,
+            left: rect.left,
+            bottom: rect.bottom,
+            right: rect.right,
+            width: rect.width,
+            height: rect.height,
+          },
+        });
+      }}
       onPointerOver={linkHover.onPointerOver}
       onPointerOut={linkHover.onPointerOut}
       onDragLeave={(event) => {
@@ -3669,6 +3878,38 @@ export function DocumentEditor({
           onReturn={() => selectRanges(blocksRef.current, format.ranges)}
         />
       ) : null}
+
+      {quotePopover && showQuotesFeature && showQuoteAnchors ? (() => {
+        const items = quotesByBlock.get(quotePopover.blockId);
+        const block = tree.by_id[quotePopover.blockId];
+        if (!items?.length || !block) return null;
+        let blockText = inlinePlainText(block.content).replace(/\s+/g, " ").trim();
+        if (!blockText && block.kind === "table" && block.table?.rows) {
+          blockText = Object.values(block.table.rows)
+            .sort((a, b) => a.order - b.order)
+            .flatMap((r) => Object.values(r.cells).map((cell) => inlinePlainText(cell).trim()))
+            .filter(Boolean)
+            .join(" · ");
+        }
+        const preview = (blockText || "正文段落").slice(0, 140);
+        return (
+          <QuoteAnchorPopover
+            anchor={quotePopover.anchor}
+            page={activePage}
+            blockId={quotePopover.blockId}
+            blockText={blockText}
+            quotes={items}
+            focusedMessageId={quotePopover.focusedMessageId}
+            onOpenMessage={(messageId) => openChatFromQuote({ messageId })}
+            onOpenFilter={(blockId) => openChatFromQuote({ filterBlockId: blockId })}
+            onQuoteBlock={canQuoteChat ? () => {
+              if (onQuoteInChat) onQuoteInChat({ blockId: block.id, preview });
+              else openChat({ pageId: page.id, quoteBlockId: block.id, quotePreview: preview });
+            } : undefined}
+            onClose={() => setQuotePopover(null)}
+          />
+        );
+      })() : null}
 
       {readOnlyQuote && readOnly && canQuoteChat ? (
         <Popover

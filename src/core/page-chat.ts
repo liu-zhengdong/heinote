@@ -101,6 +101,26 @@ export interface ChatMessageDto {
   canPin: boolean;
 }
 
+export interface ChatBlockQuoteItem {
+  messageId: string;
+  blockId: string;
+  selected: string;
+  quotePreview: string;
+  quoteSnapshot?: ChatQuoteSnapshot | null;
+  author: ChatAuthorDto;
+  source: ChatMessageSource;
+  excerpt: string;
+  createdAt: string;
+  unread: boolean;
+}
+
+export interface ChatPageQuotesResponse {
+  pageId: string;
+  scope: string;
+  totalCount: number;
+  quotes: ChatBlockQuoteItem[];
+}
+
 export interface ChatPageListResponse {
   pageId: string;
   scope: string;
@@ -429,6 +449,31 @@ export function evaluateQuoteStatus(
     return { status: "matched", currentText, originalText };
   }
   return { status: "edited", currentText, originalText };
+}
+
+/** Returns true when `selected` is a strict sub-phrase of `blockText` (not a
+ *  whole-paragraph quote), so the editor draws a quiet inline phrase underline
+ *  instead of shading the entire paragraph. */
+export function isPhraseQuote(blockText: string, selected: string | null | undefined): boolean {
+  const needle = normalizeForMatch(selected ?? "");
+  const haystack = normalizeForMatch(blockText);
+  if (!needle || !haystack) return false;
+  if (!haystack.includes(needle)) return false;
+  return needle.length < haystack.length * 0.88 && haystack.length - needle.length >= 2;
+}
+
+/** Groups quote anchors by `blockId` while preserving chronological order. */
+export function groupQuotesByBlock(
+  quotes: readonly ChatBlockQuoteItem[],
+): Map<string, ChatBlockQuoteItem[]> {
+  const map = new Map<string, ChatBlockQuoteItem[]>();
+  for (const item of quotes) {
+    if (!item.blockId) continue;
+    const list = map.get(item.blockId);
+    if (list) list.push(item);
+    else map.set(item.blockId, [item]);
+  }
+  return map;
 }
 
 /** Opportunistically finds the best existing page history version that still

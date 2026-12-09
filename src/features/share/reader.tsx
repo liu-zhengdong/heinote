@@ -313,7 +313,7 @@ export function ReaderBlocks({ tree, parentId = null, context, ancestors = new S
       const list: ReactNode[] = [];
       do {
         const item = blocks[index];
-        list.push(<li key={item.id} style={contentStyle(item.color)}><ReaderInline content={item.content} context={context} />
+        list.push(<li key={item.id} data-block-id={item.id} style={contentStyle(item.color)}><ReaderInline content={item.content} context={context} />
           <ReaderBlocks tree={tree} parentId={item.id} context={context} ancestors={new Set([...ancestors, item.id])} /></li>);
         index++;
       } while (index < blocks.length && blocks[index].kind === kind);

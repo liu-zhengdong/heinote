@@ -290,6 +290,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
 
   // ── Page Chat Room (ITEM-80) ──
   "GET /api/v1/chat/unread": { cli: "chat-unread", mcp: "list_page_chat", docPath: "/chat/unread" },
+  "GET /api/v1/pages/:id/chat/quotes": { cli: "chat-quotes", mcp: "list_page_chat", docPath: "/pages/:id/chat/quotes" },
   "GET /api/v1/pages/:id/messages": { cli: "chat-list", mcp: "list_page_chat", docPath: "/pages/:id/messages" },
   "POST /api/v1/pages/:id/messages": { cli: "chat-send", mcp: "post_page_chat", docPath: "/pages/:id/messages" },
   "PATCH /api/v1/pages/:id/messages/:messageId": { cli: "chat-pin", mcp: "post_page_chat", docPath: "/pages/:id/messages/:messageId" },

@@ -14,6 +14,7 @@ import {
   LocateFixed,
   Lock,
   MessageSquare,
+  MessageSquareQuote,
   Paperclip,
   Pin,
   PinOff,
@@ -65,6 +66,7 @@ import {
 import type { NotePage, PageVersion, StoredFile } from "../../core/types";
 import { errorMessage } from "../account/api";
 import type { PageChatController } from "./usePageChat";
+import { setHoveredQuoteAnchor, useShowQuoteAnchors } from "./usePageQuotes";
 
 export interface ChatPageCandidate {
   id: string;
@@ -215,6 +217,8 @@ export function PageChatDrawer({
   members = [],
   pageBlocks = [],
   targetMessageId,
+  targetFilterBlockId,
+  targetNonce,
   initialQuote,
   onClearTarget,
   onClose,
@@ -244,6 +248,8 @@ export function PageChatDrawer({
   members?: ChatMemberCandidate[];
   pageBlocks?: ChatBlockCandidate[];
   targetMessageId?: string | null;
+  targetFilterBlockId?: string | null;
+  targetNonce?: number;
   initialQuote?: ChatQuoteDraft | null;
   onClearTarget?: () => void;
   onClose(): void;
@@ -282,6 +288,7 @@ export function PageChatDrawer({
   const [expandedQuoteId, setExpandedQuoteId] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyCheckedPageId, setHistoryCheckedPageId] = useState<string | null>(null);
+  const [showQuoteAnchors, setShowQuoteAnchors] = useShowQuoteAnchors();
 
   const ensureHistoryLoaded = useCallback(async () => {
     if (mode !== "workspace" || !onEnsureHistory || historyLoading || historyCheckedPageId === pageId) return;
@@ -372,8 +379,21 @@ export function PageChatDrawer({
     }, 2200);
   }, []);
 
+  // Apply external block-quote filter (e.g., clicking a block's right-margin quote badge)
+  useEffect(() => {
+    if (!open) return;
+    if (targetFilterBlockId) {
+      controller.setFilterBlockId(targetFilterBlockId);
+      if (!targetMessageId) onClearTarget?.();
+    } else if (targetMessageId && controller.filterBlockId) {
+      controller.setFilterBlockId(null);
+    }
+  }, [controller.filterBlockId, controller.setFilterBlockId, onClearTarget, open, targetFilterBlockId, targetMessageId, targetNonce]);
+
   useEffect(() => {
     if (!open || !targetMessageId || controller.loading) return;
+    if (targetFilterBlockId && controller.filterBlockId !== targetFilterBlockId) return;
+    if (!targetFilterBlockId && controller.filterBlockId) return;
     const exists = controller.messages.some((m) => m.id === targetMessageId);
     if (exists) {
       attemptedAroundRef.current = null;
@@ -387,7 +407,7 @@ export function PageChatDrawer({
         if (!found) onClearTarget?.();
       });
     }
-  }, [controller, onClearTarget, open, scrollToMessage, targetMessageId]);
+  }, [controller, onClearTarget, open, scrollToMessage, targetFilterBlockId, targetMessageId]);
 
   // Auto-scroll to bottom when opening or receiving new message
   useEffect(() => {
@@ -417,7 +437,9 @@ export function PageChatDrawer({
       setContextMenu(null);
       setExpandedQuoteId(null);
       setLocalError("");
+      setHoveredQuoteAnchor(null);
     }
+    return () => { setHoveredQuoteAnchor(null); };
   }, [open]);
 
   useEffect(() => {
@@ -775,6 +797,18 @@ export function PageChatDrawer({
             讨论
             {controller.totalCount > 0 ? <span className="page-chat__count">{controller.totalCount}</span> : null}
           </h2>
+          {page?.kind === "document" ? (
+            <button
+              type="button"
+              className={`icon-btn ${showQuoteAnchors ? "is-active" : ""}`}
+              aria-label={showQuoteAnchors ? "隐藏正文引用标记" : "显示正文引用标记"}
+              aria-pressed={showQuoteAnchors}
+              title={showQuoteAnchors ? "隐藏正文引用标记" : "显示正文引用标记"}
+              onClick={() => setShowQuoteAnchors(!showQuoteAnchors)}
+            >
+              <MessageSquareQuote size={15} />
+            </button>
+          ) : null}
           <button
             type="button"
             className={`icon-btn ${searchOpen ? "is-active" : ""}`}
@@ -813,7 +847,33 @@ export function PageChatDrawer({
           </div>
         ) : null}
 
-        {controller.pinnedMessages.length > 0 && !controller.searchQuery ? (
+        {controller.filterBlockId ? (
+          <div className="page-chat__block-filter" role="status">
+            <Quote size={12} aria-hidden="true" />
+            <span className="page-chat__block-filter-label">
+              仅看此段相关讨论 ({controller.messages.length})
+            </span>
+            {onLocateBlock ? (
+              <button
+                type="button"
+                className="page-chat__block-filter-btn"
+                title="在正文中定位此段"
+                onClick={() => onLocateBlock(controller.filterBlockId!)}
+              >
+                <LocateFixed size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="page-chat__block-filter-btn"
+              onClick={() => controller.setFilterBlockId(null)}
+            >
+              显示全部
+            </button>
+          </div>
+        ) : null}
+
+        {controller.pinnedMessages.length > 0 && !controller.searchQuery && !controller.filterBlockId ? (
           <div className="page-chat__pinned">
             <div className="page-chat__pinned-head">
               <Pin size={12} aria-hidden="true" />
@@ -839,7 +899,7 @@ export function PageChatDrawer({
         ) : null}
 
         <div ref={listRef} className="panel__body page-chat__list scroller">
-          {controller.hasMore && !controller.searchQuery ? (
+          {controller.hasMore && !controller.searchQuery && !controller.filterBlockId ? (
             <div className="page-chat__more">
               <button type="button" className="btn page-chat__more-btn" disabled={controller.loadingMore} onClick={() => void controller.loadMore()}>
                 {controller.loadingMore ? "加载中…" : "加载更早的讨论"}
@@ -857,7 +917,13 @@ export function PageChatDrawer({
           ) : controller.messages.length === 0 ? (
             <div className="page-chat__empty">
               <MessageSquare size={26} strokeWidth={1.5} aria-hidden="true" />
-              <p>{controller.searchQuery ? `没有找到包含「${controller.searchQuery}」的讨论` : "还没有讨论记录"}</p>
+              <p>
+                {controller.searchQuery
+                  ? `没有找到包含「${controller.searchQuery}」的讨论`
+                  : controller.filterBlockId
+                    ? "该段落暂无引用讨论"
+                    : "还没有讨论记录"}
+              </p>
               <small>
                 {controller.searchQuery
                   ? "换个关键词试试"
@@ -886,6 +952,15 @@ export function PageChatDrawer({
                   key={msg.id}
                   data-chat-msg={msg.id}
                   className={`chat-msg ${isHighlighted ? "is-highlighted" : ""} ${isContextOpen ? "is-context-open" : ""} ${msg.pinned ? "is-pinned" : ""}`}
+                  onMouseEnter={docked && msg.quoteBlockId ? () => {
+                    setHoveredQuoteAnchor({
+                      pageId,
+                      blockId: msg.quoteBlockId!,
+                      messageId: msg.id,
+                      selected: msg.quoteSnapshot?.selected || msg.quotePreview || undefined,
+                    });
+                  } : undefined}
+                  onMouseLeave={docked && msg.quoteBlockId ? () => setHoveredQuoteAnchor(null) : undefined}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setReactPickerMsgId(null);

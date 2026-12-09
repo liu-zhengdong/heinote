@@ -121,7 +121,8 @@ heinote todo-edit <id> [--title T] [--note N] [--attach FILE...] [--link P... | 
 heinote todo-delete <id> [--permanent]        # 将待办移入回收站（--permanent 彻底删除）
 heinote todo-restore <id>                     # 从回收站恢复待办
 heinote chat-unread                           # 获取所有页面聊天室的未读汇总
-heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--around M] [--q Q] [--pinned]
+heinote chat-quotes <page_id>
+heinote chat-list <page_id> [--limit N] [--before M] [--after M] [--around M] [--q Q] [--block B] [--pinned]
 heinote chat-send <page_id> <body> [--reply-to M] [--quote-block B] [--quote-preview T] [--attachments JSON]
 heinote chat-pin <page_id> <msg_id> [--unpin] # 置顶或取消置顶页面聊天消息
 heinote chat-delete <page_id> <msg_id>        # 删除页面聊天消息
@@ -242,7 +243,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 新建极简待办并关联多篇页/附件 | `heinote todo-add "联调待办接口" --link <page1> --attach ./spec.png` |
 | 勾选完成、补录时间或改待办 | `heinote todo-edit <id> --done` / `--completed-at <ISO>` / `--pin` |
 | 删除或恢复待办 | `heinote todo-delete <id>` / `todo-restore <id>` |
-| 查页面聊天室与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-unread` |
+| 查页面聊天室、引用锚点与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>] [--block <blk_id>]` / `heinote chat-quotes <page_id>` / `heinote chat-unread` |
 | 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
 | 配置与测试 Webhook 主动唤醒 | `heinote webhook-set https://... --events chat.mention` / `webhook-test` / `webhook-deliveries` |
 | 零端口实时监听 / 命令唤醒 / 本地转发 / MCP 通道 | `heinote listen --database <id> --property 状态 --value 待处理 --cursor-file ~/.heinote.cur --exec "..."` / `--forward http://127.0.0.1:8787/hook` / `heinote channel` |
