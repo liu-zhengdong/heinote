@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.92",
+    "date": "2026-12-09",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复 Windows 桌面端在 Edge 应用模式下任务栏与标题栏图标分辨率偏低的问题，自动写入 128px/32px 高清图标并在页面切换后保持清晰。"
+      },
+      {
+        "category": "feature",
+        "text": "桌面端托盘更新支持自动升级 Go 启动器：业务包继续走 8 MB 秒级热更，遇到启动器版本变更时应用内自动下载校验安装包并静默覆装重启。"
+      }
+    ]
+  },
+  {
     "version": "0.1.91",
     "date": "2026-12-09",
     "items": [
