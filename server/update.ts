@@ -60,10 +60,67 @@ const repoSlug = (repository: string): string => {
   return match[1];
 };
 
+const parseTagFromReleaseLocation = (location: string | null): string | null => {
+  if (!location) return null;
+  const match = /\/releases\/tag\/([^/?#]+)/.exec(location);
+  return match?.[1] ?? null;
+};
+
+const checkUpdateViaWebRedirect = async (slug: string, currentVersion: string): Promise<ReleaseInfo | null> => {
+  try {
+    const response = await fetch(`https://github.com/${slug}/releases/latest`, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "heinote-updater" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status < 300 || response.status >= 400) return null;
+    const tag = parseTagFromReleaseLocation(response.headers.get("location"));
+    if (!tag) return null;
+    const assetName = `heinote-runtime-${tag}.tar.gz`;
+    const assetUrl = `https://github.com/${slug}/releases/download/${tag}/${assetName}`;
+    let assetSha256: string | null = null;
+    let hasRuntimeAsset = false;
+    try {
+      const shaResp = await fetch(`${assetUrl}.sha256`, {
+        headers: { "User-Agent": "heinote-updater" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (shaResp.ok) {
+        const text = (await shaResp.text()).trim();
+        const digest = text.split(/\s+/)[0] ?? "";
+        if (/^[a-f0-9]{64}$/i.test(digest)) {
+          assetSha256 = digest.toLowerCase();
+          hasRuntimeAsset = true;
+        }
+      }
+    } catch {
+      // Fall through: if SHA sidecar cannot be fetched, let API fallback try.
+    }
+    if (!hasRuntimeAsset) return null;
+    return {
+      tag,
+      name: tag,
+      notes: "",
+      asset: assetUrl,
+      assetSha256,
+      newer: newerVersion(tag, currentVersion),
+    };
+  } catch {
+    return null;
+  }
+};
+
 /** Queries the latest GitHub release and locates the runtime archive asset. */
 export const checkUpdate = async (config: UpdateConfig): Promise<ReleaseInfo> => {
   const slug = repoSlug(config.repository);
   const apiBase = config.apiBase ?? "https://api.github.com";
+  if (!config.apiBase) {
+    // Prefer github.com /releases/latest redirect so shared corporate NAT IPs do
+    // not trip api.github.com's 60 req/hr unauthenticated rate limit (HTTP 403).
+    const viaWeb = await checkUpdateViaWebRedirect(slug, config.version);
+    if (viaWeb) return viaWeb;
+  }
   let release: GithubRelease;
   try {
     const response = await githubFetch(`${apiBase}/repos/${slug}/releases/latest`);

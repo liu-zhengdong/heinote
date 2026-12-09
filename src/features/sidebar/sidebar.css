@@ -80,6 +80,7 @@
 }
 
 .rail__btn {
+  position: relative;
   width: 32px;
   height: 30px;
   border-radius: var(--r-md);

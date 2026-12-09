@@ -405,3 +405,35 @@ func TestDownloadInstallerUpdateVerifiesCachesAndRejectsBadSha(t *testing.T) {
 		t.Fatal("expected error when checksum is missing")
 	}
 }
+
+func TestCheckUpdateViaWebRedirectBuildsCanonicalAssets(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/liu-zhengdong/heinote/releases/latest" {
+			w.Header().Set("Location", srv.URL+"/liu-zhengdong/heinote/releases/tag/v0.1.93")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	client := NewUpdateHTTPClient(10*time.Second, "")
+	res, err := checkUpdateViaWebRedirect(client, srv.URL, DefaultUpdateRepo, "0.1.91")
+	if err != nil {
+		t.Fatalf("checkUpdateViaWebRedirect: %v", err)
+	}
+	if !res.HasUpdate || res.Tag != "v0.1.93" || res.LatestVersion != "0.1.93" {
+		t.Fatalf("unexpected version result: %+v", res)
+	}
+	wantApp := srv.URL + "/liu-zhengdong/heinote/releases/download/v0.1.93/heinote-desktop-app-v0.1.93.tar.gz"
+	if res.AppAssetURL != wantApp || res.AppAssetSHA256URL != wantApp+".sha256" {
+		t.Fatalf("unexpected app asset urls: %+v", res)
+	}
+	if expectedName := expectedInstallerAssetName("v0.1.93", runtime.GOOS, runtime.GOARCH); expectedName != "" {
+		wantInstaller := srv.URL + "/liu-zhengdong/heinote/releases/download/v0.1.93/" + expectedName
+		if res.InstallerAssetName != expectedName || res.InstallerURL != wantInstaller || res.InstallerSHA256URL != wantInstaller+".sha256" {
+			t.Fatalf("unexpected installer urls: %+v", res)
+		}
+	}
+}
