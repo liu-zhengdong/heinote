@@ -765,7 +765,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/events` | 建立令牌级 SSE 实时事件流（`?events=chat.mention,chat.message&sharedTrigger=1&once=0&after=0`，支持 `Last-Event-ID` 断点续接，无需回调地址与公网端口） |
+| GET | `/events` | 建立令牌级 SSE 实时事件流（支持 `events`、`space`、`database`、`property`、`value`、`tag`、`sharedTrigger`、`once`、`after` 与 `Last-Event-ID` 跨重启持久化重放，无需回调地址与公网端口） |
 | GET | `/webhook` | 读取当前令牌的 Webhook 配置摘要（不回显密钥明文） |
 | PUT | `/webhook` | 注册或更新当前令牌的 Webhook（`{ url, events?, enabled?, sharedTrigger?, rotateSecret? }`；首次配置或轮换时一次性返回 `webhookSecret`） |
 | DELETE | `/webhook` | 清空当前令牌的 Webhook 配置、密钥并取消待投递任务 |
@@ -774,15 +774,21 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 ### 订阅事件、签名与投递规范
 
-- **订阅事件**：
+- **订阅事件（SSE 与 Webhook 统一支持）**：
   - `chat.mention`（默认）：工作区成员在页面聊天室 `@[agent:<tokenId>:<name>]` 提及该令牌，或回复该令牌发出的消息。
-  - `chat.message`（可选）：令牌所属账号可见的页面聊天室收到任意新工作区消息。同一条消息同时命中两者时仅投递一条 `chat.mention`。
-- **请求头与验签**：每次 POST 携带 `Content-Type: application/json; charset=utf-8`、`X-HeiNote-Event`、`X-HeiNote-Delivery`（幂等去重 ID）、`X-HeiNote-Timestamp`（Unix 秒级时间戳）、`X-HeiNote-Token-Id` 与 `X-HeiNote-Signature: sha256=<hex(HMAC_SHA256(webhookSecret, "${timestamp}.${rawBody}"))>`。
-- **标准 Payload**：包含顶层字段 `event`、`deliveryId`、`occurredAt`、`siteUrl`、`agent`（`tokenId`/`name`/`ownerUserId`）与 `data`（聊天事件含 `trigger`、`scope`、`spaceName`、`page`、`message` 及可直接回查上下文的 `contextHints`；`ping` 事件为 `{ "message": "ok" }`）。
-- **可靠性与安全边界**：异步投递不阻塞聊天发言；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身发言绝不回推给自己；单令牌每分钟最多投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管/本机部署可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」（对应站点设置 `webhookAllowPrivateNet`），或通过环境变量 `WEBHOOK_ALLOW_PRIVATE_NET=true` / `WEBHOOK_ALLOWED_HOSTS` 放行。
-- **零端口实时事件流与本机 stdio 通道（SSE / Claude Code Channels）**：
-  - 本机或公网部署均可通过 `GET /api/v1/events`（`text/event-stream`，任意有效 Bearer 令牌可用，无需配置 Webhook 回调 URL）实时接收与 Webhook 完全同构的事件信封；连接建立后先发送 `event: ready`，后续按 `id: <seq>` + `event: chat.mention|chat.message` 推送并定时发送 `: ping` 心跳，支持 `Last-Event-ID`（或 `?after=<seq>`）重连补发；单令牌最多 8 条并发流，令牌撤销时立即断连。
-  - CLI 提供两个开箱即用的零端口消费命令：`heinote listen`（逐行输出 NDJSON 到 `stdout`，支持 `--events`、`--no-shared-trigger`、`--once`、自动重连）与 `heinote channel`（作为 Claude Code 的 MCP `stdio` Channel 子进程运行，声明 `experimental["claude/channel"]`，收到事件发送 `notifications/claude/channel` 并暴露 `reply_page_chat` 与 `get_page_context` 两个双向工具）。
+  - `chat.message`：令牌所属账号可见的页面聊天室收到任意新工作区消息。同一条消息同时命中两者时仅投递一条 `chat.mention`。
+  - `database.row.created` / `database.row.updated`：可见数据库新增条目，或已有条目的标题/属性发生变化（附带 `changedProperties: [{ id, name, type, before, after, beforeLabel?, afterLabel? }]`、`row.namedProperties` 与 `titleChanged`；批量导入期间自动静默不刷屏）。
+  - `memo.created`：个人空间创建新闪念或闪念批注（含 `memo.text`、`memo.tags`、`memo.parentId`）。
+  - `todo.created` / `todo.completed`：个人空间新建待办或待办被勾选完成（含 `todo.title`、`todo.completedAt`、`todo.linkedPageIds`）。
+- **请求头与验签**：每次 Webhook POST 携带 `Content-Type: application/json; charset=utf-8`、`X-HeiNote-Event`、`X-HeiNote-Delivery`（幂等去重 ID）、`X-HeiNote-Timestamp`（Unix 秒级时间戳）、`X-HeiNote-Token-Id` 与 `X-HeiNote-Signature: sha256=<hex(HMAC_SHA256(webhookSecret, "${timestamp}.${rawBody}"))>`。
+- **标准 Payload**：包含顶层字段 `event`、`eventId`（SSE 持久化单调序号）、`deliveryId`、`occurredAt`、`siteUrl`、`agent`（`tokenId`/`name`/`ownerUserId`）与 `data`（聊天、数据库行、闪念、待办均附带可直接回查上下文的 `contextHints`；`ping` 事件为 `{ "message": "ok" }`）。
+- **可靠性与安全边界**：异步投递不阻塞业务写入；禁止跟随 HTTP 重定向；10 秒超时；非 `410` 失败按 `5s → 30s → 120s` 重试最多 3 次；连续最终失败 10 次自动熔断暂停；令牌自身操作绝不回推给自己；单令牌每分钟最多 Webhook 投递 20 次；公开分享页外部访客发言永不触发内部 Agent Webhook；默认拦截云元数据与私有网段，自托管/本机部署可在管理后台「治理 → 站点访问控制」开启「允许本机与内网 Webhook」（对应站点设置 `webhookAllowPrivateNet`），或通过环境变量 `WEBHOOK_ALLOW_PRIVATE_NET=true` / `WEBHOOK_ALLOWED_HOSTS` 放行。
+- **零端口实时事件流、持久化离线重放与多端 CLI 接入（SSE / `--exec` / `--forward` / MCP `heinote://inbox`）**：
+  - 本机或公网部署均可通过 `GET /api/v1/events`（`text/event-stream`，任意有效 Bearer 令牌可用，无需配置 Webhook 回调 URL）实时接收事件。所有事件均持久化写入有界表 `agent_events`（维护任务自动按 7 天 / 5000 条裁剪），连接时携带 `Last-Event-ID` 或 `?after=<seq>` 可跨服务重启与机器休眠续接（单次最多重放最近 200 条命中事件，超出时先发 `event: truncated` 提示，并实时复核空间权限与防自循环）。
+  - 服务端过滤查询参数：`events`、`space`（`personal` 或空间 ID）、`database`（数据库 ID）、`property`（属性 ID 或名称）、`value`（须与 `property` 同用，匹配变化后的新值或状态显示名）、`tag`（闪念层级标签前缀）、`sharedTrigger`、`once`、`after`。未显式传 `events` 时，传了 `database`/`property` 自动默认订阅数据库行事件，传了 `tag` 自动默认订阅 `memo.created`。
+  - CLI 提供两个开箱即用的零端口消费命令：
+    - `heinote listen`：支持上述全部服务端过滤参数与 `--cursor-file <path>` 原子持久化游标；默认逐行输出 NDJSON；加 `--exec "<cmd>"`（支持 `--concurrency N`、`--exec-timeout SEC`）每条事件通过 `stdin` 传 JSON 并注入 `HEINOTE_EVENT`/`HEINOTE_EVENT_ID`/`HEINOTE_PAGE_ID`/`HEINOTE_MESSAGE_ID`/`HEINOTE_DATABASE_ID`/`HEINOTE_ROW_ID`/`HEINOTE_SCOPE`/`HEINOTE_EVENT_JSON` 环境变量唤醒任意 Agent CLI 或本地脚本；加 `--forward <url>` 无内网穿透将事件 POST 转发至本机 HTTP 服务。
+    - `heinote channel`：作为标准 MCP `stdio` Server 运行，既兼容 Claude Code Channels（`capabilities.experimental["claude/channel"]` 与 `notifications/claude/channel`），又提供标准 MCP 资源 `heinote://inbox`（`resources/list`、`resources/read`、`resources/subscribe` + `notifications/resources/updated`）及 `list_inbox`、`reply_page_chat`、`get_page_context` 三个工具，Cursor / Windsurf / Codex / 通用 MCP 客户端均可直接接入。
 
 ## 命令行二进制分发与自动更新（ITEM-82）
 

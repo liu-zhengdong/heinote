@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -375,7 +376,7 @@ func TestReadSSEStreamAndChannelServer(t *testing.T) {
 	client := &Client{URL: srv.URL, Token: "notes_channel_test", AutoUpdate: false, HTTP: srv.Client()}
 	done := make(chan error, 1)
 	go func() {
-		done <- runChannelLoop(ctx, client, "heinote", "chat.mention", true, inR, outW)
+		done <- runChannelLoop(ctx, client, "heinote", eventStreamOptions{Events: "chat.mention", SharedTrigger: true}, inR, outW)
 		_ = outW.Close()
 	}()
 
@@ -393,7 +394,7 @@ func TestReadSSEStreamAndChannelServer(t *testing.T) {
 		return m
 	}
 
-	// 1. Initialize handshake declares experimental claude/channel capability.
+	// 1. Initialize handshake declares experimental claude/channel AND standard MCP resources.subscribe.
 	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`+"\n")
 	initResp := readMsg()
 	resObj, _ := initResp["result"].(map[string]any)
@@ -402,8 +403,26 @@ func TestReadSSEStreamAndChannelServer(t *testing.T) {
 	if _, ok := exp["claude/channel"]; !ok {
 		t.Fatalf("expected experimental claude/channel capability, got %#v", initResp)
 	}
+	resCap, _ := caps["resources"].(map[string]any)
+	if subOK, _ := resCap["subscribe"].(bool); !subOK {
+		t.Fatalf("expected resources.subscribe=true capability, got %#v", initResp)
+	}
 
-	// 2. Release an SSE event and verify notifications/claude/channel arrives on stdout.
+	// 1b. Standard MCP resources/list and resources/subscribe on heinote://inbox.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":10,"method":"resources/list"}`+"\n")
+	resListResp := readMsg()
+	resListObj, _ := resListResp["result"].(map[string]any)
+	resItems, _ := resListObj["resources"].([]any)
+	if len(resItems) != 1 {
+		t.Fatalf("expected 1 MCP resource, got %#v", resListResp)
+	}
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":11,"method":"resources/subscribe","params":{"uri":"heinote://inbox"}}`+"\n")
+	subResp := readMsg()
+	if _, hasErr := subResp["error"]; hasErr {
+		t.Fatalf("unexpected resources/subscribe error: %#v", subResp)
+	}
+
+	// 2. Release an SSE event and verify BOTH notifications/claude/channel AND notifications/resources/updated arrive.
 	close(eventRelease)
 	notif := readMsg()
 	if notif["method"] != "notifications/claude/channel" {
@@ -415,14 +434,33 @@ func TestReadSSEStreamAndChannelServer(t *testing.T) {
 	if !strings.Contains(content, "@助手 帮我看下") || meta["page_id"] != "p1" || meta["event_id"] != "11" {
 		t.Fatalf("unexpected channel notification params: %#v", params)
 	}
+	resUpdated := readMsg()
+	if resUpdated["method"] != "notifications/resources/updated" {
+		t.Fatalf("expected notifications/resources/updated, got %#v", resUpdated)
+	}
 
-	// 3. tools/list and tools/call reply_page_chat + get_page_context.
+	// 2b. Standard MCP resources/read returns the buffered event.
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"heinote://inbox"}}`+"\n")
+	readInboxResp := readMsg()
+	readInboxRes, _ := readInboxResp["result"].(map[string]any)
+	contents, _ := readInboxRes["contents"].([]any)
+	if len(contents) != 1 || !strings.Contains(fmt.Sprint(contents[0]), "@助手 帮我看下") {
+		t.Fatalf("expected inbox resource to contain event, got %#v", readInboxResp)
+	}
+
+	// 3. tools/list (3 tools including list_inbox) and tools/call.
 	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
 	listResp := readMsg()
 	listRes, _ := listResp["result"].(map[string]any)
 	toolsList, _ := listRes["tools"].([]any)
-	if len(toolsList) != 2 {
-		t.Fatalf("expected 2 tools, got %#v", listResp)
+	if len(toolsList) != 3 {
+		t.Fatalf("expected 3 tools (reply_page_chat, get_page_context, list_inbox), got %#v", listResp)
+	}
+
+	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"list_inbox","arguments":{"limit":5}}}`+"\n")
+	inboxToolResp := readMsg()
+	if !strings.Contains(fmt.Sprint(inboxToolResp), "@助手 帮我看下") {
+		t.Fatalf("expected list_inbox tool to include buffered event, got %#v", inboxToolResp)
 	}
 
 	_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reply_page_chat","arguments":{"page_id":"p1","body":"马上处理","reply_to_id":"m1"}}}`+"\n")
@@ -445,5 +483,110 @@ func TestReadSSEStreamAndChannelServer(t *testing.T) {
 	_ = inW.Close()
 	if err := <-done; err != nil {
 		t.Fatalf("runChannelLoop returned error: %v", err)
+	}
+}
+
+func TestListenExecForwardAndCursorFile(t *testing.T) {
+	u := buildEventsURL("http://127.0.0.1:4173", eventStreamOptions{
+		Events:        "database.row.created, database.row.updated",
+		SharedTrigger: false,
+		Once:          true,
+		Space:         "personal",
+		Database:      "db_1",
+		Property:      "状态",
+		Value:         "待处理",
+		HasValue:      true,
+	})
+	for _, want := range []string{"events=database.row.created%2Cdatabase.row.updated", "sharedTrigger=0", "once=1", "space=personal", "database=db_1"} {
+		if !strings.Contains(u, want) {
+			t.Fatalf("expected %q in URL %q", want, u)
+		}
+	}
+
+	var forwardedHeaderEvent, forwardedHeaderID, forwardedBody string
+	forwardSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwardedHeaderEvent = r.Header.Get("X-HeiNote-Event")
+		forwardedHeaderID = r.Header.Get("X-HeiNote-Event-Id")
+		b, _ := io.ReadAll(r.Body)
+		forwardedBody = string(b)
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer forwardSrv.Close()
+
+	var seenLastEventID string
+	sseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenLastEventID = r.Header.Get("Last-Event-ID")
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "event: ready\ndata: {\"event\":\"ready\"}\n\n")
+		_, _ = io.WriteString(w, "id: 42\nevent: database.row.updated\ndata: {\"event\":\"database.row.updated\",\"deliveryId\":\"evt_42\",\"data\":{\"scope\":\"personal\",\"spaceName\":\"个人空间\",\"database\":{\"id\":\"db_9\",\"title\":\"需求池\"},\"row\":{\"id\":\"row_7\",\"title\":\"支持离线重放\"},\"changedProperties\":[{\"id\":\"p_st\",\"name\":\"状态\",\"before\":\"草稿\",\"after\":\"待处理\"}],\"actor\":{\"name\":\"张三\"}}}\n\n")
+	}))
+	defer sseSrv.Close()
+
+	dir := t.TempDir()
+	cursorPath := filepath.Join(dir, "state", "cursor")
+	if err := writeCursorFileAtomic(cursorPath, "40"); err != nil {
+		t.Fatalf("writeCursorFileAtomic: %v", err)
+	}
+
+	var outBuf, errBuf bytes.Buffer
+	client := &Client{URL: sseSrv.URL, Token: "notes_listen_test", AutoUpdate: false, HTTP: sseSrv.Client()}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err := runListenLoop(ctx, client, listenConfig{
+		Stream: eventStreamOptions{
+			Events:        "database.row.updated",
+			SharedTrigger: true,
+			Once:          true,
+			Database:      "db_9",
+			CursorFile:    cursorPath,
+		},
+		ExecCmd:     `printf "%s|%s|%s" "$HEINOTE_EVENT" "$HEINOTE_DATABASE_ID" "$HEINOTE_ROW_ID"`,
+		ForwardURL:  forwardSrv.URL + "/hook",
+		Concurrency: 1,
+		ExecTimeout: 10 * time.Second,
+	}, &outBuf, &errBuf)
+	if err != nil {
+		t.Fatalf("runListenLoop failed: %v (stderr=%s)", err, errBuf.String())
+	}
+	if seenLastEventID != "40" {
+		t.Fatalf("expected Last-Event-ID=40 loaded from cursor file, got %q", seenLastEventID)
+	}
+	if outBuf.String() != "database.row.updated|db_9|row_7" {
+		t.Fatalf("unexpected --exec output: %q (stderr=%s)", outBuf.String(), errBuf.String())
+	}
+	if forwardedHeaderEvent != "database.row.updated" || forwardedHeaderID != "42" || !strings.Contains(forwardedBody, "支持离线重放") {
+		t.Fatalf("unexpected --forward capture: event=%q id=%q body=%q", forwardedHeaderEvent, forwardedHeaderID, forwardedBody)
+	}
+	if gotCursor := readCursorFile(cursorPath); gotCursor != "42" {
+		t.Fatalf("expected cursor file updated to 42, got %q", gotCursor)
+	}
+
+	// Verify channel formatting for database, memo, and todo events.
+	dbNotif := formatChannelNotification(sseFrame{
+		ID:    "42",
+		Event: "database.row.updated",
+		Data:  `{"event":"database.row.updated","data":{"scope":"personal","spaceName":"个人空间","database":{"id":"db_9","title":"需求池"},"row":{"id":"row_7","title":"支持离线重放"},"changedProperties":[{"name":"状态","before":"草稿","after":"待处理"}],"actor":{"name":"张三"}}}`,
+	})
+	if !strings.Contains(fmt.Sprint(dbNotif), "状态: 草稿 → 待处理") {
+		t.Fatalf("unexpected db channel notification: %#v", dbNotif)
+	}
+	memoNotif := formatChannelNotification(sseFrame{
+		ID:    "43",
+		Event: "memo.created",
+		Data:  `{"event":"memo.created","data":{"scope":"personal","spaceName":"个人空间","memo":{"id":"m_1","text":"买牛奶 #生活","tags":["生活"]},"actor":{"name":"张三"}}}`,
+	})
+	if !strings.Contains(fmt.Sprint(memoNotif), "#生活") {
+		t.Fatalf("unexpected memo channel notification: %#v", memoNotif)
+	}
+	todoNotif := formatChannelNotification(sseFrame{
+		ID:    "44",
+		Event: "todo.completed",
+		Data:  `{"event":"todo.completed","data":{"scope":"personal","spaceName":"个人空间","todo":{"id":"t_1","title":"发版检查","completed":true},"actor":{"name":"张三"}}}`,
+	})
+	if !strings.Contains(fmt.Sprint(todoNotif), "完成了待办") {
+		t.Fatalf("unexpected todo channel notification: %#v", todoNotif)
 	}
 }

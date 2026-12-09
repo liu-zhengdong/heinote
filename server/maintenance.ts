@@ -388,6 +388,7 @@ export class MaintenanceManager {
     this.pruneOAuthExpired();
     this.pruneShareJoinRequests();
     this.pruneWebhookDeliveries();
+    this.pruneAgentEvents();
     this.pruneAdminTelemetry();
     if (this.currentAppVersion) pruneOldCliCache(this.store.dataDir, this.currentAppVersion);
     const files = this.sweepFiles({ graceMs: options.fileGraceMs });
@@ -434,6 +435,19 @@ export class MaintenanceManager {
            )`,
       ).run(tokenId, tokenId);
     }
+  }
+
+  private pruneAgentEvents(): void {
+    if (this.stopped || !this.store.db.isOpen || this.store.inTransaction) return;
+    if (!this.store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_events'")) return;
+    const cutoff = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    this.store.db.prepare("DELETE FROM agent_events WHERE created_at < ?").run(cutoff);
+    this.store.db.prepare(
+      `DELETE FROM agent_events
+       WHERE seq NOT IN (
+         SELECT seq FROM agent_events ORDER BY seq DESC LIMIT 5000
+       )`,
+    ).run();
   }
 
   private pruneAdminTelemetry(): void {
