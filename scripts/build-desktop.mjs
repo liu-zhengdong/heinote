@@ -352,7 +352,7 @@ async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "heinote-desktop-build-"));
   try {
     const appBundleDir = join(workDir, "app");
-    await buildServerBundle({ outDir: appBundleDir, skipClientBuild: args.skipClientBuild });
+    await buildServerBundle({ outDir: appBundleDir, tag: args.tag, skipClientBuild: args.skipClientBuild });
     const nodeBin = await resolveNodeBinary(args);
 
     if (args.target.startsWith("darwin-")) {

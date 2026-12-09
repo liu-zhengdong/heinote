@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { NetworkInterfaceInfo } from "node:os";
 import { detectLanAddresses, isLoopbackHost, resolveShareOrigin } from "../server/network.ts";
 import { prepareAvatarAsset } from "../server/avatars.ts";
+import { applyUpdate } from "../server/update.ts";
 import { startServer } from "../server/index.ts";
 
 function fakeIpv4(address: string, internal = false): NetworkInterfaceInfo {
@@ -137,5 +138,19 @@ test("prepareAvatarAsset validates magic bytes and preserves format when sharp i
   } finally {
     if (prev === undefined) delete process.env.HEINOTE_DISABLE_SHARP;
     else process.env.HEINOTE_DISABLE_SHARP = prev;
+  }
+});
+
+test("applyUpdate directs desktop instances to tray hot-update instead of container runner", async () => {
+  const prev = process.env.HEINOTE_DESKTOP_MODE;
+  process.env.HEINOTE_DESKTOP_MODE = "1";
+  try {
+    await assert.rejects(
+      () => applyUpdate({ repository: "https://github.com/liu-zhengdong/heinote", version: "0.1.86", dataDir: tmpdir() }, 3000),
+      /系统托盘或菜单栏/,
+    );
+  } finally {
+    if (prev === undefined) delete process.env.HEINOTE_DESKTOP_MODE;
+    else process.env.HEINOTE_DESKTOP_MODE = prev;
   }
 });

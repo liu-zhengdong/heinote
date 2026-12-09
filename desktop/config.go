@@ -24,6 +24,8 @@ type Config struct {
 	PreferredIP      string `json:"preferredIp"`
 	PublicURL        string `json:"publicUrl"`
 	OpenOnStartup    bool   `json:"openOnStartup"`
+	UpdateAPIBase    string `json:"updateApiBase,omitempty"`
+	ProxyURL         string `json:"proxyUrl,omitempty"`
 }
 
 type RuntimeState struct {
@@ -98,6 +100,8 @@ func NormalizeConfig(cfg Config) Config {
 	}
 	cfg.PreferredIP = strings.TrimSpace(cfg.PreferredIP)
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
+	cfg.UpdateAPIBase = strings.TrimRight(strings.TrimSpace(cfg.UpdateAPIBase), "/")
+	cfg.ProxyURL = strings.TrimSpace(cfg.ProxyURL)
 	return cfg
 }
 

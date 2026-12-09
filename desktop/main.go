@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -18,14 +19,19 @@ type DesktopApp struct {
 	autoStart  bool
 	noOpenFlag bool
 
-	mu        sync.Mutex
-	cfg       Config
-	addrs     []LANAddress
-	urls      ActiveURLs
-	server    *ServerManager
-	instance  *SingleInstance
-	stopCh    chan struct{}
-	stopOnce  sync.Once
+	mu             sync.Mutex
+	cfg            Config
+	activeApp      ActiveApp
+	addrs          []LANAddress
+	urls           ActiveURLs
+	server         *ServerManager
+	instance       *SingleInstance
+	stopCh         chan struct{}
+	stopOnce       sync.Once
+	pendingUpdate  *UpdateCheckResult
+	updating       bool
+	updateNote     string
+	updateNoteTime time.Time
 
 	// Menu items
 	mOpen      *systray.MenuItem
@@ -35,6 +41,7 @@ type DesktopApp struct {
 	mNICSlots  []*systray.MenuItem
 	mNICValues []string
 	mAutoStart *systray.MenuItem
+	mUpdate    *systray.MenuItem
 	mRestart   *systray.MenuItem
 }
 
@@ -86,6 +93,10 @@ func main() {
 		instance.Close()
 		os.Exit(1)
 	}
+	active := ResolveActiveApp(baseDir, layout.AppDir, Version)
+	layout.AppDir = active.AppDir
+	layout.Entrypoint = active.AppDir + string(os.PathSeparator) + "server" + string(os.PathSeparator) + "index.mjs"
+	app.activeApp = active
 	app.layout = layout
 	app.server = NewServerManager(baseDir, layout, func(_ error) {
 		app.refreshMenu()
@@ -118,6 +129,7 @@ func (a *DesktopApp) onReady() {
 	mOpenData := systray.AddMenuItem("打开数据目录", "打开本地数据库与附件所在目录")
 	mOpenLogs := systray.AddMenuItem("查看运行日志", "打开服务日志文件排查问题")
 	a.mAutoStart = systray.AddMenuItemCheckbox("开机自启", "登录后自动在后台启动小黑笔记服务", isAutoStartEnabled())
+	a.mUpdate = systray.AddMenuItem(fmt.Sprintf("检查更新 (v%s)", a.currentAppVersion()), "检查并热更新小黑笔记业务包（自动使用系统代理）")
 
 	systray.AddSeparator()
 	a.mRestart = systray.AddMenuItem("重启服务", "重新启动内置小黑笔记服务")
@@ -126,6 +138,26 @@ func (a *DesktopApp) onReady() {
 	// Start server in background so tray icon appears immediately.
 	go func() {
 		a.startAndSync(!a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup)
+	}()
+
+	// Silent background update check: 10s after boot, then every 6 hours.
+	go func() {
+		select {
+		case <-a.stopCh:
+			return
+		case <-time.After(10 * time.Second):
+			a.checkUpdateSilent()
+		}
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-a.stopCh:
+				return
+			case <-ticker.C:
+				a.checkUpdateSilent()
+			}
+		}
 	}()
 
 	// Periodic LAN address refresh so DHCP/Wi-Fi changes are reflected automatically.
@@ -201,6 +233,8 @@ func (a *DesktopApp) onReady() {
 						a.mAutoStart.Uncheck()
 					}
 				}
+			case <-a.mUpdate.ClickedCh:
+				go a.handleUpdateClick()
 			case <-a.mRestart.ClickedCh:
 				go a.restartServer()
 			case <-mQuit.ClickedCh:
@@ -222,18 +256,230 @@ func (a *DesktopApp) onExit() {
 	}
 }
 
+func (a *DesktopApp) currentAppVersion() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.activeApp.Version != "" {
+		return a.activeApp.Version
+	}
+	return normalizeVersion(Version)
+}
+
+func (a *DesktopApp) appendUpdateLog(format string, args ...any) {
+	f, err := openRotatingLog(logFilePath(a.baseDir))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "[updater %s] %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+}
+
+func (a *DesktopApp) setTemporaryUpdateNote(msg string, duration time.Duration) {
+	a.mu.Lock()
+	a.updateNote = msg
+	a.updateNoteTime = time.Now().Add(duration)
+	a.mu.Unlock()
+	a.refreshUpdateMenuItem()
+	go func() {
+		time.Sleep(duration)
+		a.mu.Lock()
+		if time.Now().After(a.updateNoteTime) {
+			a.updateNote = ""
+		}
+		a.mu.Unlock()
+		a.refreshUpdateMenuItem()
+	}()
+}
+
+func (a *DesktopApp) checkUpdateSilent() {
+	a.mu.Lock()
+	if a.updating {
+		a.mu.Unlock()
+		return
+	}
+	cfg := a.cfg
+	curVer := a.activeApp.Version
+	a.mu.Unlock()
+
+	client := NewUpdateHTTPClient(20*time.Second, cfg.ProxyURL)
+	res, err := CheckForUpdate(client, cfg.UpdateAPIBase, DefaultUpdateRepo, curVer)
+	if err != nil {
+		a.appendUpdateLog("background check failed: %v", err)
+		return
+	}
+	a.mu.Lock()
+	if res.HasUpdate {
+		a.pendingUpdate = &res
+	} else {
+		a.pendingUpdate = nil
+	}
+	a.mu.Unlock()
+	a.refreshUpdateMenuItem()
+}
+
+func (a *DesktopApp) handleUpdateClick() {
+	a.mu.Lock()
+	if a.updating {
+		a.mu.Unlock()
+		return
+	}
+	pending := a.pendingUpdate
+	cfg := a.cfg
+	curVer := a.activeApp.Version
+	a.updating = true
+	a.updateNote = ""
+	a.mu.Unlock()
+
+	defer func() {
+		a.mu.Lock()
+		a.updating = false
+		a.mu.Unlock()
+		a.refreshMenu()
+	}()
+
+	// If a known update requires a full installer, open the download directly.
+	if pending != nil && pending.HasUpdate && pending.NeedsInstallerOnly {
+		target := pending.InstallerURL
+		if target == "" {
+			target = pending.ReleasePageURL
+		}
+		if target != "" {
+			_ = OpenExternalURL(target)
+		}
+		return
+	}
+
+	client := NewUpdateHTTPClient(30*time.Second, cfg.ProxyURL)
+	var check UpdateCheckResult
+	if pending != nil && pending.HasUpdate {
+		check = *pending
+	} else {
+		a.mUpdate.SetTitle("正在检查更新…")
+		a.mUpdate.Disable()
+		res, err := CheckForUpdate(client, cfg.UpdateAPIBase, DefaultUpdateRepo, curVer)
+		if err != nil {
+			a.appendUpdateLog("check failed: %v", err)
+			a.setTemporaryUpdateNote("检查更新失败（请查看运行日志）", 4*time.Second)
+			return
+		}
+		if !res.HasUpdate {
+			a.mu.Lock()
+			a.pendingUpdate = nil
+			a.mu.Unlock()
+			a.setTemporaryUpdateNote(fmt.Sprintf("已是最新版本 (v%s)", curVer), 3*time.Second)
+			return
+		}
+		if res.NeedsInstallerOnly {
+			a.mu.Lock()
+			a.pendingUpdate = &res
+			a.mu.Unlock()
+			target := res.InstallerURL
+			if target == "" {
+				target = res.ReleasePageURL
+			}
+			if target != "" {
+				_ = OpenExternalURL(target)
+			}
+			a.setTemporaryUpdateNote(fmt.Sprintf("v%s 需下载新版安装器，已打开下载页", res.LatestVersion), 5*time.Second)
+			return
+		}
+		check = res
+	}
+
+	// Download & verify hot-update app archive (~8 MB) using system proxy.
+	a.mUpdate.SetTitle(fmt.Sprintf("正在下载更新 v%s…", check.LatestVersion))
+	a.mUpdate.Disable()
+	downloadClient := NewUpdateHTTPClient(3*time.Minute, cfg.ProxyURL)
+	nextAppDir, _, err := DownloadAndStageAppUpdate(downloadClient, a.baseDir, check, Version)
+	if err != nil {
+		if errors.Is(err, ErrLauncherUpdateRequired) {
+			check.NeedsInstallerOnly = true
+			a.mu.Lock()
+			a.pendingUpdate = &check
+			a.mu.Unlock()
+			target := check.InstallerURL
+			if target == "" {
+				target = check.ReleasePageURL
+			}
+			if target != "" {
+				_ = OpenExternalURL(target)
+			}
+			a.appendUpdateLog("v%s requires newer launcher; opened %s", check.LatestVersion, target)
+			a.setTemporaryUpdateNote(fmt.Sprintf("v%s 需更新安装器，已打开下载页", check.LatestVersion), 5*time.Second)
+			return
+		}
+		a.appendUpdateLog("stage v%s failed: %v", check.LatestVersion, err)
+		a.setTemporaryUpdateNote("更新下载或校验失败（请查看日志）", 5*time.Second)
+		return
+	}
+
+	// Switch runtime with automatic rollback on health failure.
+	a.mUpdate.SetTitle(fmt.Sprintf("正在切换到 v%s…", check.LatestVersion))
+	prevDir := a.server.AppDir()
+	prevVer := curVer
+	if _, err := a.server.SwitchAppAndRestart(cfg, nextAppDir, check.LatestVersion); err != nil {
+		a.appendUpdateLog("switch to v%s failed (rolled back): %v", check.LatestVersion, err)
+		a.setTemporaryUpdateNote("新版本启动失败，已自动回滚", 5*time.Second)
+		return
+	}
+
+	rec := ActiveAppRecord{
+		Version:         check.LatestVersion,
+		AppDir:          nextAppDir,
+		PreviousVersion: prevVer,
+		PreviousAppDir:  prevDir,
+		UpdatedAt:       time.Now().UTC(),
+	}
+	_ = SaveActiveAppRecord(a.baseDir, rec)
+	PruneOldUpdateVersions(a.baseDir, nextAppDir, prevDir)
+
+	a.mu.Lock()
+	a.activeApp = ActiveApp{Version: check.LatestVersion, AppDir: nextAppDir, Source: "hot_update"}
+	a.pendingUpdate = nil
+	a.mu.Unlock()
+	a.appendUpdateLog("updated hot app from v%s to v%s", prevVer, check.LatestVersion)
+	a.setTemporaryUpdateNote(fmt.Sprintf("已更新到 v%s", check.LatestVersion), 4*time.Second)
+}
+
+func (a *DesktopApp) refreshUpdateMenuItem() {
+	if a.mUpdate == nil {
+		return
+	}
+	a.mu.Lock()
+	updating := a.updating
+	note := a.updateNote
+	pending := a.pendingUpdate
+	curVer := a.activeApp.Version
+	a.mu.Unlock()
+
+	if updating {
+		return
+	}
+	a.mUpdate.Enable()
+	if note != "" {
+		a.mUpdate.SetTitle(note)
+		return
+	}
+	if pending != nil && pending.HasUpdate {
+		if pending.NeedsInstallerOnly {
+			a.mUpdate.SetTitle(fmt.Sprintf("发现新版本 v%s（点击下载安装器）", pending.LatestVersion))
+		} else {
+			a.mUpdate.SetTitle(fmt.Sprintf("更新到 v%s（点击立即热更）", pending.LatestVersion))
+		}
+		return
+	}
+	a.mUpdate.SetTitle(fmt.Sprintf("检查更新 (v%s)", curVer))
+}
+
 func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	a.mu.Lock()
 	cfg := a.cfg
 	a.mu.Unlock()
 
-	port, err := a.server.Start(cfg)
+	_, err := a.server.Start(cfg)
 	a.refreshMenu()
 	if err != nil {
 		return
-	}
-	if port != cfg.Port && cfg.Port == DefaultPort {
-		// Keep configured port preference intact; actual active port is written to runtime.json.
 	}
 	if openAfterStart {
 		a.openWindow()
@@ -276,6 +522,7 @@ func (a *DesktopApp) refreshMenu() {
 	a.mu.Lock()
 	a.addrs = addrs
 	cfg := a.cfg
+	curVer := a.activeApp.Version
 	var urls ActiveURLs
 	if running && port > 0 {
 		urls = ResolveActiveURLs(cfg, port, addrs)
@@ -291,19 +538,19 @@ func (a *DesktopApp) refreshMenu() {
 			ShareURL:  urls.ShareURL,
 			OpenURL:   urls.OpenURL,
 			DataDir:   dataDirPath(a.baseDir),
-			Version:   Version,
+			Version:   curVer,
 			StartedAt: time.Now().UTC(),
 		})
-		a.mStatus.SetTitle(fmt.Sprintf("状态：运行中 (端口 %d)", port))
+		a.mStatus.SetTitle(fmt.Sprintf("状态：运行中 (v%s · 端口 %d)", curVer, port))
 		a.mOpen.Enable()
 		if urls.ShareURL != "" {
 			a.mCopyShare.SetTitle(fmt.Sprintf("复制内网地址 (%s)", urls.ShareURL))
 			a.mCopyShare.Enable()
-			systray.SetTooltip(fmt.Sprintf("小黑笔记 · %s", urls.ShareURL))
+			systray.SetTooltip(fmt.Sprintf("小黑笔记 v%s · %s", curVer, urls.ShareURL))
 		} else {
 			a.mCopyShare.SetTitle("未检测到局域网 IP（仅本机可达）")
 			a.mCopyShare.Disable()
-			systray.SetTooltip(fmt.Sprintf("小黑笔记 · %s", urls.LocalURL))
+			systray.SetTooltip(fmt.Sprintf("小黑笔记 v%s · %s", curVer, urls.LocalURL))
 		}
 	} else if lastErr != "" {
 		a.mStatus.SetTitle("状态：启动失败（请查看运行日志）")
@@ -314,6 +561,8 @@ func (a *DesktopApp) refreshMenu() {
 		a.mCopyShare.Disable()
 		systray.SetTooltip("小黑笔记")
 	}
+
+	a.refreshUpdateMenuItem()
 
 	// Update NIC selection sub-menu
 	if cfg.PreferredIP == "" && cfg.PublicURL == "" {

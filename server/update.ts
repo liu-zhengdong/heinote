@@ -132,6 +132,9 @@ const spawnRunner = (config: UpdateConfig, state: UpdateState): number => {
  * The runner performs the heavy work so an admin request never blocks.
  */
 export const applyUpdate = async (config: UpdateConfig, port: number): Promise<UpdateState> => {
+  if (process.env.HEINOTE_DESKTOP_MODE === "1") {
+    fail(409, "桌面版请点击系统托盘或菜单栏中的「检查更新」完成升级。", "desktop_managed_update");
+  }
   const state = updateStatus(config);
   if (state.status === "running") fail(409, "已有更新任务进行中。", "conflict");
   const release = await checkUpdate(config);

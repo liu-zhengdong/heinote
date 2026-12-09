@@ -1,0 +1,316 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestParseWindowsProxyString(t *testing.T) {
+	githubURL, _ := url.Parse("https://api.github.com/repos/liu-zhengdong/heinote/releases/latest")
+	corpURL, _ := url.Parse("http://notes.corp.internal:3000/")
+	intranetURL, _ := url.Parse("http://intranet:3000/")
+
+	// Simple host:port (Clash / V2Ray style)
+	p, err := ParseWindowsProxyString("127.0.0.1:7890", "", githubURL)
+	if err != nil || p == nil || p.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("simple proxy: got %v, err=%v", p, err)
+	}
+
+	// Per-scheme map
+	p, err = ParseWindowsProxyString("http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:10808", "", githubURL)
+	if err != nil || p == nil || p.String() != "http://127.0.0.1:7891" {
+		t.Fatalf("per-scheme https proxy: got %v, err=%v", p, err)
+	}
+
+	// SOCKS fallback
+	p, err = ParseWindowsProxyString("socks=127.0.0.1:10808", "", githubURL)
+	if err != nil || p == nil || p.String() != "socks5://127.0.0.1:10808" {
+		t.Fatalf("socks proxy: got %v, err=%v", p, err)
+	}
+
+	// PAC / WinHTTP style
+	p, err = ParseWindowsProxyString("PROXY 127.0.0.1:7897; DIRECT", "", githubURL)
+	if err != nil || p == nil || p.String() != "http://127.0.0.1:7897" {
+		t.Fatalf("PAC proxy: got %v, err=%v", p, err)
+	}
+	p, err = ParseWindowsProxyString("DIRECT", "", githubURL)
+	if err != nil || p != nil {
+		t.Fatalf("DIRECT should return nil proxy, got %v, err=%v", p, err)
+	}
+
+	// Bypass rules: *.corp.internal and <local>
+	p, err = ParseWindowsProxyString("127.0.0.1:7890", "*.corp.internal;<local>", corpURL)
+	if err != nil || p != nil {
+		t.Fatalf("bypass wildcard should return nil, got %v, err=%v", p, err)
+	}
+	p, err = ParseWindowsProxyString("127.0.0.1:7890", "*.corp.internal;<local>", intranetURL)
+	if err != nil || p != nil {
+		t.Fatalf("bypass <local> should return nil, got %v, err=%v", p, err)
+	}
+	p, err = ParseWindowsProxyString("127.0.0.1:7890", "*.corp.internal;<local>", githubURL)
+	if err != nil || p == nil || p.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("non-bypassed github should use proxy, got %v, err=%v", p, err)
+	}
+}
+
+func TestParseMacScutilProxy(t *testing.T) {
+	sample := `<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.local
+    1 : 169.254/16
+    2 : *.corp.internal
+  }
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7891
+  HTTPSProxy : 127.0.0.1
+  SOCKSEnable : 1
+  SOCKSPort : 7892
+  SOCKSProxy : 127.0.0.1
+}`
+	gh, _ := url.Parse("https://api.github.com/releases")
+	corp, _ := url.Parse("https://git.corp.internal/repo")
+
+	if got := ParseMacScutilProxy(sample, gh); got == nil || got.String() != "http://127.0.0.1:7891" {
+		t.Fatalf("expected https proxy 7891, got %v", got)
+	}
+	if got := ParseMacScutilProxy(sample, corp); got != nil {
+		t.Fatalf("expected bypassed corp host to return nil, got %v", got)
+	}
+}
+
+func TestCompareSemver(t *testing.T) {
+	if !IsNewerVersion("v0.1.87", "0.1.86") {
+		t.Fatal("0.1.87 should be newer than 0.1.86")
+	}
+	if !IsNewerVersion("0.1.87", "0.1.87-dev") {
+		t.Fatal("stable should beat prerelease")
+	}
+	if IsNewerVersion("0.1.86", "0.1.86") {
+		t.Fatal("equal versions should not be newer")
+	}
+	if IsNewerVersion("0.1.85", "0.1.86") {
+		t.Fatal("older version should not be newer")
+	}
+	if !IsNewerVersion("0.2.0", "0.1.99") {
+		t.Fatal("0.2.0 should beat 0.1.99")
+	}
+}
+
+func makeTarGz(t *testing.T, files map[string]string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, content := range files {
+		data := []byte(content)
+		hdr := &tar.Header{
+			Name:     name,
+			Mode:     0o644,
+			Size:     int64(len(data)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	sum := sha256.Sum256(raw)
+	return raw, hex.EncodeToString(sum[:])
+}
+
+func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
+	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
+		"server/index.mjs":         "// new server\n",
+		"dist/index.html":          "<html>v0.1.88</html>",
+		"package.json":             `{"name":"heinote","version":"0.1.88"}`,
+		"desktop-app-manifest.json": `{"name":"heinote-desktop-app","version":"0.1.88","minLauncherVersion":"0.1.87","minNodeMajor":24}`,
+	})
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/liu-zhengdong/heinote/releases/latest":
+			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+				TagName: "v0.1.88",
+				HTMLURL: srv.URL + "/releases/v0.1.88",
+				Assets: []githubReleaseAsset{
+					{
+						Name:               "heinote-desktop-app-v0.1.88.tar.gz",
+						BrowserDownloadURL: srv.URL + "/download/app.tar.gz",
+					},
+					{
+						Name:               "heinote-desktop-app-v0.1.88.tar.gz.sha256",
+						BrowserDownloadURL: srv.URL + "/download/app.tar.gz.sha256",
+					},
+					{
+						Name:               "HeiNote-Setup-v0.1.88-win-x64.exe",
+						BrowserDownloadURL: srv.URL + "/download/setup.exe",
+					},
+				},
+			})
+		case "/download/app.tar.gz":
+			_, _ = w.Write(archiveBytes)
+		case "/download/app.tar.gz.sha256":
+			_, _ = fmt.Fprintf(w, "%s  heinote-desktop-app-v0.1.88.tar.gz\n", archiveSHA)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewUpdateHTTPClient(10*time.Second, "")
+	check, err := CheckForUpdate(client, srv.URL, DefaultUpdateRepo, "0.1.87")
+	if err != nil {
+		t.Fatalf("CheckForUpdate: %v", err)
+	}
+	if !check.HasUpdate || check.LatestVersion != "0.1.88" || check.NeedsInstallerOnly {
+		t.Fatalf("unexpected check result: %+v", check)
+	}
+
+	// Incompatible older launcher must be rejected with ErrLauncherUpdateRequired.
+	baseDir := t.TempDir()
+	if _, _, err := DownloadAndStageAppUpdate(client, baseDir, check, "0.1.86"); !errors.Is(err, ErrLauncherUpdateRequired) {
+		t.Fatalf("expected ErrLauncherUpdateRequired for old launcher, got %v", err)
+	}
+
+	// Compatible launcher stages update cleanly.
+	stagedDir, manifest, err := DownloadAndStageAppUpdate(client, baseDir, check, "0.1.87")
+	if err != nil {
+		t.Fatalf("DownloadAndStageAppUpdate: %v", err)
+	}
+	if manifest.Version != "0.1.88" || !fileExists(filepath.Join(stagedDir, "server", "index.mjs")) {
+		t.Fatalf("unexpected staged output: dir=%s manifest=%+v", stagedDir, manifest)
+	}
+
+	// Save active pointer and verify ResolveActiveApp picks hot update over older bundled app.
+	bundledDir := filepath.Join(t.TempDir(), "bundled")
+	_ = os.MkdirAll(filepath.Join(bundledDir, "server"), 0o755)
+	_ = os.WriteFile(filepath.Join(bundledDir, "package.json"), []byte(`{"version":"0.1.87"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(bundledDir, "server", "index.mjs"), []byte("// bundled"), 0o644)
+
+	_ = SaveActiveAppRecord(baseDir, ActiveAppRecord{Version: "0.1.88", AppDir: stagedDir})
+	active := ResolveActiveApp(baseDir, bundledDir, "0.1.87")
+	if active.Source != "hot_update" || active.Version != "0.1.88" || active.AppDir != stagedDir {
+		t.Fatalf("expected hot_update active app, got %+v", active)
+	}
+
+	// When user later installs a newer full installer (0.1.89), bundled app supersedes stale hot update.
+	_ = os.WriteFile(filepath.Join(bundledDir, "package.json"), []byte(`{"version":"0.1.89"}`), 0o644)
+	activeAfterInstaller := ResolveActiveApp(baseDir, bundledDir, "0.1.89")
+	if activeAfterInstaller.Source != "bundled" || activeAfterInstaller.Version != "0.1.89" {
+		t.Fatalf("expected newer bundled installer to win, got %+v", activeAfterInstaller)
+	}
+}
+
+func TestDownloadRejectsBadShaAndZipSlip(t *testing.T) {
+	// 1. Corrupt SHA-256 rejected
+	badBytes, _ := makeTarGz(t, map[string]string{"package.json": `{"version":"0.1.88"}`})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(badBytes)
+	}))
+	defer srv.Close()
+
+	check := UpdateCheckResult{
+		LatestVersion:  "0.1.88",
+		AppAssetURL:    srv.URL + "/bad.tar.gz",
+		AppAssetSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+	}
+	if _, _, err := DownloadAndStageAppUpdate(srv.Client(), t.TempDir(), check, "0.1.87"); err == nil {
+		t.Fatal("expected SHA-256 mismatch error")
+	}
+
+	// 2. Path traversal entry rejected during extraction
+	evilBytes, _ := makeTarGz(t, map[string]string{"../escaped.txt": "pwned"})
+	evilArchive := filepath.Join(t.TempDir(), "evil.tar.gz")
+	_ = os.WriteFile(evilArchive, evilBytes, 0o644)
+	if err := extractTarGzSafely(evilArchive, filepath.Join(t.TempDir(), "dest")); err == nil {
+		t.Fatal("expected path traversal extraction error")
+	}
+}
+
+func TestSwitchAppAndRestartAutoRollsBackOnBrokenUpdate(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node binary not on PATH")
+	}
+
+	baseDir := t.TempDir()
+	_ = os.MkdirAll(dataDirPath(baseDir), 0o755)
+	_ = os.WriteFile(filepath.Join(dataDirPath(baseDir), "notes.sqlite"), []byte("sqlite-backup-check"), 0o644)
+
+	goodApp := filepath.Join(t.TempDir(), "good")
+	_ = os.MkdirAll(filepath.Join(goodApp, "server"), 0o755)
+	goodScript := `
+import http from "node:http";
+const server = http.createServer((req, res) => {
+  res.writeHead(200);
+  res.end('{"status":"ok"}');
+});
+server.listen(Number(process.env.PORT), process.env.HOST || "127.0.0.1");
+const stop = () => server.close(() => process.exit(0));
+process.stdin.resume();
+process.stdin.once("end", stop);
+process.stdin.once("close", stop);
+`
+	_ = os.WriteFile(filepath.Join(goodApp, "server", "index.mjs"), []byte(goodScript), 0o644)
+
+	brokenApp := filepath.Join(t.TempDir(), "broken")
+	_ = os.MkdirAll(filepath.Join(brokenApp, "server"), 0o755)
+	_ = os.WriteFile(filepath.Join(brokenApp, "server", "index.mjs"), []byte(`process.exit(1);`), 0o644)
+
+	mgr := NewServerManager(baseDir, ServerLayout{
+		NodeBin:    nodeBin,
+		AppDir:     goodApp,
+		Entrypoint: filepath.Join(goodApp, "server", "index.mjs"),
+	}, nil)
+	defer mgr.Stop()
+
+	cfg := DefaultConfig()
+	cfg.Host = "127.0.0.1"
+	cfg.Port = 39240
+	if _, err := mgr.Start(cfg); err != nil {
+		t.Fatalf("initial start: %v", err)
+	}
+
+	if _, err := mgr.SwitchAppAndRestart(cfg, brokenApp, "0.1.88"); err == nil {
+		t.Fatal("expected SwitchAppAndRestart to fail on broken app")
+	}
+
+	// Must have rolled back automatically to goodApp and kept running!
+	running, port, _ := mgr.Status()
+	if !running || port <= 0 || mgr.AppDir() != goodApp {
+		t.Fatalf("expected automatic rollback to goodApp running, got running=%v port=%d appDir=%s", running, port, mgr.AppDir())
+	}
+
+	// Pre-update backup must have been created.
+	backups, err := os.ReadDir(updateBackupsDir(baseDir))
+	if err != nil || len(backups) == 0 {
+		t.Fatalf("expected pre-update sqlite backup, err=%v count=%d", err, len(backups))
+	}
+}

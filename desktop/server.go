@@ -120,6 +120,19 @@ func (m *ServerManager) Status() (running bool, port int, lastErr string) {
 	return m.running, m.port, m.lastErr
 }
 
+func (m *ServerManager) AppDir() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.layout.AppDir
+}
+
+func (m *ServerManager) SetAppDir(appDir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.layout.AppDir = appDir
+	m.layout.Entrypoint = filepath.Join(appDir, "server", "index.mjs")
+}
+
 func openRotatingLog(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
@@ -171,6 +184,7 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 	env = setEnv(env, "DATA_DIR", dataDir)
 	env = setEnv(env, "REGISTRATION_OPEN", strconv.FormatBool(cfg.RegistrationOpen))
 	env = setEnv(env, "HEINOTE_EXIT_ON_STDIN_EOF", "1")
+	env = setEnv(env, "HEINOTE_DESKTOP_MODE", "1")
 	if cfg.PublicURL != "" {
 		env = setEnv(env, "PUBLIC_URL", cfg.PublicURL)
 	} else if cfg.PreferredIP != "" {
@@ -288,6 +302,29 @@ func (m *ServerManager) Stop() {
 func (m *ServerManager) Restart(cfg Config) (int, error) {
 	m.Stop()
 	return m.Start(cfg)
+}
+
+// SwitchAppAndRestart stops the running server, backs up SQLite, activates nextAppDir,
+// and starts it. If the new version fails health checks, it automatically rolls back
+// to prevAppDir and restores service.
+func (m *ServerManager) SwitchAppAndRestart(cfg Config, nextAppDir, targetVersion string) (int, error) {
+	prevAppDir := m.AppDir()
+	m.Stop()
+	_ = BackupSQLiteBeforeUpdate(m.baseDir, targetVersion)
+
+	m.SetAppDir(nextAppDir)
+	port, err := m.Start(cfg)
+	if err == nil {
+		return port, nil
+	}
+
+	// Automatic rollback to the previous working version.
+	m.SetAppDir(prevAppDir)
+	_, rollbackErr := m.Start(cfg)
+	if rollbackErr != nil {
+		return 0, fmt.Errorf("新版本启动失败 (%v)，回滚也失败 (%v)", err, rollbackErr)
+	}
+	return 0, fmt.Errorf("新版本健康检查失败，已自动回滚到上一版本: %w", err)
 }
 
 func (m *ServerManager) setError(err error) {

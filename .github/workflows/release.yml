@@ -59,6 +59,10 @@ jobs:
       - name: Package runtime archive
         run: node scripts/package-runtime.mjs "${{ steps.meta.outputs.tag }}"
 
+      # Builds the cross-platform hot-update desktop app bundle (~8 MB).
+      - name: Package desktop app hot-update archive
+        run: node scripts/build-server-bundle.mjs --skip-client-build --tag "${{ steps.meta.outputs.tag }}" --archive "release/heinote-desktop-app-${{ steps.meta.outputs.tag }}.tar.gz"
+
       # Cross-compiles the standalone Go heinote CLI binaries + SHA-256 files.
       - name: Build cross-platform CLI binaries
         run: node scripts/build-cli.mjs "${{ steps.meta.outputs.tag }}"
@@ -71,6 +75,8 @@ jobs:
           ASSETS=(
             "release/heinote-runtime-$TAG.tar.gz"
             "release/heinote-runtime-$TAG.tar.gz.sha256"
+            "release/heinote-desktop-app-$TAG.tar.gz"
+            "release/heinote-desktop-app-$TAG.tar.gz.sha256"
             release/heinote-cli-"$TAG"-*
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
