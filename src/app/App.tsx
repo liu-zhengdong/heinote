@@ -19,6 +19,8 @@ import { imeComposing } from "../core/keyboard";
 import { useLayer } from "../components/layer-stack";
 import { useUi } from "./ui-context";
 import { pageName } from "../core/block-tree";
+import { createId } from "../core/ids";
+import { isMarkdownFileName, prepareMarkdownPage } from "../core/markdown-import";
 import { descendantCount, inTrash, isPurging, pageAncestry } from "../core/page-tree";
 import { useWorkspace } from "./workspace-context";
 import { linkedPageId } from "../features/editor/mentions";
@@ -428,8 +430,63 @@ export function App() {
         setPendingMemoShare(payload);
         focusMemoComposer();
       });
+      return;
+    }
+
+    if (action === "open-file") {
+      cleanActionUrl();
     }
   }, [activeSpace, closeGraph, createPage, focusMemoComposer, loading, setAdminOpen, setPendingMemoShare, setPreference, switchSpace]);
+
+  /* PWA File Handling API: when launched by opening `.md` / `.markdown` files
+     with the installed PWA, import them directly as new pages and open the last one. */
+  useEffect(() => {
+    if (loading || !user || typeof window === "undefined") return;
+    type LaunchFileHandle = { getFile(): Promise<File> };
+    type LaunchQueue = { setConsumer(consumer: (params: { files?: LaunchFileHandle[] }) => void): void };
+    const queue = (window as unknown as { launchQueue?: LaunchQueue }).launchQueue;
+    if (!queue?.setConsumer) return;
+    queue.setConsumer((params) => {
+      const handles = params?.files ?? [];
+      if (!handles.length) return;
+      void (async () => {
+        const loaded: File[] = [];
+        for (const handle of handles) {
+          try {
+            const file = await handle.getFile();
+            if (isMarkdownFileName(file.name)) loaded.push(file);
+          } catch {
+            // Skip unreadable handles.
+          }
+        }
+        if (!loaded.length) {
+          toast("仅支持打开 .md 或 .markdown 文件", "info");
+          return;
+        }
+        setAdminOpen(false);
+        closeGraph();
+        setPreference("sidebar_view", "files");
+        let lastTitle = "";
+        let count = 0;
+        for (let i = 0; i < loaded.length; i += 1) {
+          const file = loaded[i];
+          const text = await file.text();
+          const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
+          const id = createPage(null, "document", {
+            title,
+            blockTree,
+            select: i === loaded.length - 1,
+          });
+          if (id) {
+            count += 1;
+            lastTitle = title;
+          }
+        }
+        if (count === 1) toast(`已导入《${lastTitle}》`, "success");
+        else if (count > 1) toast(`已导入 ${count} 篇 Markdown 笔记`, "success");
+      })();
+    });
+  }, [closeGraph, createPage, loading, setAdminOpen, setPreference, toast, user]);
 
   /* A peeked row's history belongs to the row as a page: opening it selects
      the row, and the page-change cleanup below then opens it — doing it in

@@ -1,14 +1,17 @@
-import { Check, ChevronRight, FileText, Loader2, Upload, X } from "lucide-react";
+import { Check, ChevronRight, FileText, FileUp, Loader2, Upload, X } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useUi } from "../../app/ui-context";
+import { useWorkspace } from "../../app/workspace-context";
+import { createId } from "../../core/ids";
+import { isMarkdownFileName, prepareMarkdownPage } from "../../core/markdown-import";
 import { ZipStream, zipEntries } from "../../core/zip";
 import { api } from "./api";
 import type { ImportJobDto, ImportReportDto } from "./useImports";
 
-/* 导入向导：Obsidian 库文件夹（浏览器打包 zip）或现成 zip；Notion 收它自己的
-   导出 zip。走统一 /api/v1/imports 分片并发上传、轮询任务到完成。 */
+/* 导入向导：单个或多个 Markdown 文件（前端直接解析建页）、Obsidian 库文件夹（浏览器打包 zip）或现成 zip；
+   Notion 收它自己的导出 zip。整库导入走统一 /api/v1/imports 分片并发上传、轮询任务到完成。 */
 
-type Source = "obsidian" | "notion";
+type Source = "markdown" | "obsidian" | "notion";
 type ImportReport = ImportReportDto;
 type Job = ImportJobDto;
 const CHUNK_BYTES = 8 * 1024 * 1024;
@@ -18,9 +21,11 @@ const OBSIDIAN_PATH = "M19.355 18.538a68.967 68.959 0 0 0 1.858-2.954.81.81 0 0 
 const NOTION_PATH = "M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z";
 
 const Brand = ({ source }: { source: Source }) => (
-  <span className={`settings-row__icon ico-brand ico-brand--${source}`} aria-hidden="true">
-    <svg viewBox="0 0 24 24" fill="currentColor"><path d={source === "obsidian" ? OBSIDIAN_PATH : NOTION_PATH} /></svg>
-  </span>
+  source === "markdown"
+    ? <span className="settings-row__icon" aria-hidden="true"><FileUp size={18} /></span>
+    : <span className={`settings-row__icon ico-brand ico-brand--${source}`} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d={source === "obsidian" ? OBSIDIAN_PATH : NOTION_PATH} /></svg>
+      </span>
 );
 
 type Stage =
@@ -32,10 +37,112 @@ type Stage =
   | { kind: "done"; report: ImportReport }
   | { kind: "failed"; message: string };
 
-const SOURCE_LABEL: Record<Source, string> = { obsidian: "Obsidian", notion: "Notion" };
+const SOURCE_LABEL: Record<Source, string> = { markdown: "Markdown 文件", obsidian: "Obsidian", notion: "Notion" };
+
+function MarkdownFileWizard({ onClose, onOpenPage }: {
+  onClose(): void;
+  onOpenPage?(pageId: string): void;
+}) {
+  const { createPage } = useWorkspace();
+  const [drag, setDrag] = useState(false);
+  const [status, setStatus] = useState<
+    | { kind: "pick" }
+    | { kind: "reading" }
+    | { kind: "done"; pages: Array<{ id: string; title: string }>; skipped: number }
+    | { kind: "failed"; message: string }
+  >({ kind: "pick" });
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const importFiles = useCallback(async (fileList: FileList | null) => {
+    const files = fileList ? [...fileList] : [];
+    if (!files.length) return;
+    const mdFiles = files.filter((file) => isMarkdownFileName(file.name));
+    if (!mdFiles.length) {
+      setStatus({ kind: "failed", message: "请选择 .md 或 .markdown 文件。" });
+      return;
+    }
+    setStatus({ kind: "reading" });
+    try {
+      const created: Array<{ id: string; title: string }> = [];
+      for (const file of mdFiles) {
+        const text = await file.text();
+        const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
+        const id = createPage(null, "document", { title, blockTree, select: false });
+        if (id) created.push({ id, title });
+      }
+      if (!created.length) {
+        setStatus({ kind: "failed", message: "当前空间无法创建页面，请检查编辑权限。" });
+        return;
+      }
+      setStatus({ kind: "done", pages: created, skipped: files.length - mdFiles.length });
+    } catch (error) {
+      setStatus({ kind: "failed", message: error instanceof Error ? error.message : "读取 Markdown 文件失败。" });
+    }
+  }, [createPage]);
+
+  return <div className="import-wizard" role="group" aria-label="导入 Markdown 文件">
+    <div className="import-wizard__head">
+      <Brand source="markdown" />
+      <div>
+        <b>导入 Markdown 文件</b>
+        <p>选单个或多个 .md 文件，直接创建为当前空间的新笔记</p>
+      </div>
+      <button type="button" className="icon-btn import-wizard__close" aria-label="关闭导入" onClick={onClose}><X size={16} /></button>
+    </div>
+
+    {status.kind === "pick" && <>
+      <div
+        className={`import-drop${drag ? " import-drop--over" : ""}`}
+        role="button" tabIndex={0}
+        onDragOver={(event) => { event.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(event) => { event.preventDefault(); setDrag(false); void importFiles(event.dataTransfer.files); }}
+        onClick={() => inputRef.current?.click()}
+        onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") inputRef.current?.click(); }}
+      >
+        <Upload size={20} aria-hidden="true" />
+        <b>选择或拖入 .md 文件</b>
+        <p>支持一次选择多个文件；平时也可以直接把 .md 拖到左侧页面列表导入</p>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        hidden
+        multiple
+        accept=".md,.markdown,text/markdown"
+        onChange={(event) => { void importFiles(event.target.files); event.target.value = ""; }}
+      />
+    </>}
+
+    {status.kind === "reading" && <p className="import-status"><Loader2 size={16} className="spin" aria-hidden="true" /> 正在导入 Markdown…</p>}
+
+    {status.kind === "done" && <div className="import-done">
+      <p className="import-status import-status--ok">
+        <Check size={16} aria-hidden="true" />
+        {status.pages.length === 1
+          ? `已导入《${status.pages[0].title}》。`
+          : `已导入 ${status.pages.length} 篇 Markdown 笔记。`}
+      </p>
+      {status.skipped > 0 ? <p className="account-muted">已忽略 {status.skipped} 个非 .md 文件。</p> : null}
+      <div className="import-actions">
+        {onOpenPage ? <button type="button" className="btn btn-primary" onClick={() => { const id = status.pages[status.pages.length - 1].id; onClose(); onOpenPage(id); }}>打开「{status.pages[status.pages.length - 1].title}」</button> : null}
+        <button type="button" className="btn btn-secondary" onClick={() => setStatus({ kind: "pick" })}>继续导入</button>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>关闭</button>
+      </div>
+    </div>}
+
+    {status.kind === "failed" && <div className="import-done">
+      <p className="account-error" role="alert">{status.message}</p>
+      <div className="import-actions">
+        <button type="button" className="btn btn-secondary" onClick={() => setStatus({ kind: "pick" })}>重试</button>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>关闭</button>
+      </div>
+    </div>}
+  </div>;
+}
 
 function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
-  source: Source;
+  source: Exclude<Source, "markdown">;
   onClose(): void;
   onOpenPage?(pageId: string): void;
   onBusyChange(busy: boolean): void;
@@ -267,12 +374,15 @@ export function DataImport({ onBusyChange, onOpenPage }: {
 }) {
   const [open, setOpen] = useState<Source | null>(null);
   const sources = useMemo(() => ([
+    { id: "markdown" as Source, label: "导入 Markdown 文件", desc: "选单个或多个 .md 文件，直接转为当前空间的新笔记。" },
     { id: "obsidian" as Source, label: "从 Obsidian 导入", desc: "选一个库文件夹或它的 zip：双链、附件、frontmatter 一并迁移。" },
     { id: "notion" as Source, label: "从 Notion 导入", desc: "上传 Notion 的「Markdown & CSV」导出 zip：页面树、表格、块样式一并迁移。" },
   ]), []);
   return <section className="settings-group" aria-label="导入笔记">
     <h2>导入</h2>
-    {open
+    {open === "markdown"
+      ? <MarkdownFileWizard onClose={() => setOpen(null)} onOpenPage={onOpenPage} />
+      : open
       ? <Wizard source={open} onClose={() => setOpen(null)} onOpenPage={onOpenPage} onBusyChange={onBusyChange} />
       : <>
         {sources.map((source) => (

@@ -1,16 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 )
+
+type activatePayload struct {
+	Files []string `json:"files,omitempty"`
+}
 
 type instanceInfo struct {
 	Port  int    `json:"port"`
@@ -36,6 +42,17 @@ func instanceInfoPath(baseDir string) string {
 // endpoint. If another instance already holds the lock, it asks that instance
 // to open the app window and returns (nil, true, nil).
 func AcquireSingleInstance(baseDir string, onActivate func()) (*SingleInstance, bool, error) {
+	return AcquireSingleInstanceWithFiles(baseDir, nil, func(_ []string) {
+		if onActivate != nil {
+			onActivate()
+		}
+	})
+}
+
+// AcquireSingleInstanceWithFiles behaves like AcquireSingleInstance and also
+// forwards any file paths passed on the command line to the already-running
+// instance so opening a `.md` file imports and focuses it in the active app.
+func AcquireSingleInstanceWithFiles(baseDir string, openFiles []string, onActivate func(files []string)) (*SingleInstance, bool, error) {
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
 		return nil, false, err
 	}
@@ -45,7 +62,7 @@ func AcquireSingleInstance(baseDir string, onActivate func()) (*SingleInstance, 
 	}
 	if err := tryLockFile(f); err != nil {
 		_ = f.Close()
-		_ = activateRunningInstance(baseDir)
+		_ = activateRunningInstanceWithFiles(baseDir, openFiles)
 		return nil, true, nil
 	}
 
@@ -66,8 +83,12 @@ func AcquireSingleInstance(baseDir string, onActivate func()) (*SingleInstance, 
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		var payload activatePayload
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&payload)
+		}
 		if onActivate != nil {
-			go onActivate()
+			go onActivate(payload.Files)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -98,6 +119,10 @@ func (s *SingleInstance) Close() {
 }
 
 func activateRunningInstance(baseDir string) error {
+	return activateRunningInstanceWithFiles(baseDir, nil)
+}
+
+func activateRunningInstanceWithFiles(baseDir string, files []string) error {
 	raw, err := os.ReadFile(instanceInfoPath(baseDir))
 	if err != nil {
 		return err
@@ -106,12 +131,23 @@ func activateRunningInstance(baseDir string) error {
 	if err := json.Unmarshal(raw, &info); err != nil || info.Port <= 0 || info.Token == "" {
 		return fmt.Errorf("invalid instance info")
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/activate", info.Port), nil)
+	var body io.Reader
+	if len(files) > 0 {
+		encoded, _ := json.Marshal(activatePayload{Files: files})
+		body = bytes.NewReader(encoded)
+	}
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/activate", info.Port), body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("X-HeiNote-Token", info.Token)
+	if len(files) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

@@ -284,6 +284,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     || path.startsWith("/api/v1/memos")
     || path.startsWith("/api/v1/todos")
     || path.startsWith("/api/v1/operations")
+    || path === "/api/auth/desktop/import-markdown"
     || path === "/mcp";
   app.use((req, res, next) => {
     if (isRawBodyPath(req.path)) return next();

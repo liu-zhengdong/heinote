@@ -1,10 +1,11 @@
 import { linkifyContent } from "./autolink";
 import { decodeHtmlEntities } from "./html-entities";
 import {
+  applyMarkToRange,
   inlinePlainText,
-  isKeptLink,
   MENTION_CHAR,
   normalizeInlineContent,
+  normalizeMarkdownLinkHref,
   replaceRange,
   sameInlineContent,
   setRangeMarks,
@@ -122,9 +123,17 @@ function equationReader(patternSource: string): Reader {
   };
 }
 
+/** Markdown link syntax `[label](href)` supporting balanced single-level
+ *  parentheses inside the destination (e.g. Wikipedia URLs like `Foo_(bar)`). */
+const MD_LINK_SOURCE = String.raw`\[([^\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)`;
+
+/** Live typing rule for `[label](href)` (including Chinese/fullwidth brackets
+ *  and parentheses): refuses `![alt](...)` image syntax and `[[page]]` openers. */
+const LIVE_LINK_CLOSED = /(?<![!\[【［])[\[【［]([^\[\]【】［］\n]+)[\]】］][(\uff08]((?:[^\s()\uff08\uff09]|[(](?:[^\s()]*)[)])+)[)\uff09]$/;
+
 /** What a line of Markdown holds: its marks, each read again inside but
- *  code; inline equations (`$$...$$`, `\(...\)`, `$...$`); a [link](…) to the web or a page; and the `<br>` a table's cell
- *  writes for a line break. Code and math sit before emphasis so underscores
+ *  code; inline equations (`$$...$$`, `\(...\)`, `$...$`); a [link](…) to the web, email or a page; and the `<br>` a table's cell
+ *  writes for a line break. Code, math, and links sit before emphasis so underscores
  *  or asterisks inside them do not turn into italics/bold. */
 const READERS: readonly Reader[] = [
   {
@@ -134,17 +143,17 @@ const READERS: readonly Reader[] = [
   equationReader(INLINE_DOUBLE_MATH_SOURCE),
   equationReader(INLINE_PAREN_MATH_SOURCE),
   equationReader(INLINE_MATH_SOURCE),
+  {
+    pattern: new RegExp(MD_LINK_SOURCE, "g"),
+    read: (match, marks) => {
+      const href = normalizeMarkdownLinkHref(decodeHtmlEntities(match[2]));
+      return href ? markdownRuns(match[1], { ...marks, link: href }) : [{ text: decodeHtmlEntities(match[0]), marks }];
+    },
+  },
   ...RULES.slice(1).map((rule): Reader => ({
     pattern: new RegExp(rule.pattern.source, "g"),
     read: (match, marks) => markdownRuns(match[1], { ...marks, ...rule.marks }),
   })),
-  {
-    pattern: /\[([^\]\n]+)\]\(([^\s)]+)\)/g,
-    read: (match, marks) => {
-      const href = decodeHtmlEntities(match[2]);
-      return isKeptLink(href) ? markdownRuns(match[1], { ...marks, link: href }) : [{ text: decodeHtmlEntities(match[0]), marks }];
-    },
-  },
   { pattern: /<br\s*\/?>/gi, read: (_match, marks) => [{ text: "\n", marks }] },
 ];
 
@@ -177,22 +186,23 @@ function markdownRuns(text: string, marks: InlineMarks, options?: MarkdownInline
     : null;
   const linkReader: Reader | null = options?.resolveLink
     ? {
-        pattern: /\[([^\]\n]+)\]\(([^\s)]+)\)/g,
+        pattern: new RegExp(MD_LINK_SOURCE, "g"),
         read: (match, currentMarks) => {
           const label = decodeHtmlEntities(match[1]);
-          const href = decodeHtmlEntities(match[2]);
-          const resolved = options.resolveLink!(label, href, match[0]);
+          const rawHref = decodeHtmlEntities(match[2]);
+          const resolved = options.resolveLink!(label, rawHref, match[0]);
           if (resolved) {
             return Object.keys(currentMarks).length
               ? resolved.map((run) => ({ ...run, marks: { ...currentMarks, ...run.marks } }))
               : resolved;
           }
-          return isKeptLink(href) ? markdownRuns(match[1], { ...currentMarks, link: href }, options) : [{ text: decodeHtmlEntities(match[0]), marks: currentMarks }];
+          const href = normalizeMarkdownLinkHref(rawHref);
+          return href ? markdownRuns(match[1], { ...currentMarks, link: href }, options) : [{ text: decodeHtmlEntities(match[0]), marks: currentMarks }];
         },
       }
     : null;
   const baseReaders = linkReader
-    ? READERS.map((reader) => (reader.pattern.source === String.raw`\[([^\]\n]+)\]\(([^\s)]+)\)` ? linkReader : reader))
+    ? READERS.map((reader) => (reader.pattern.source === MD_LINK_SOURCE ? linkReader : reader))
     : READERS;
   const activeReaders: readonly Reader[] = imageReader
     ? [...baseReaders.slice(0, 4), imageReader, ...baseReaders.slice(4)]
@@ -278,6 +288,50 @@ export function collapseInlineMarkdown(
       caret: at,
       resume: { at, content: collapsed, marks: sliceInlineContent(content, start, start + 1)[0]?.marks },
     };
+  }
+  const linkMatch = LIVE_LINK_CLOSED.exec(head);
+  if (linkMatch) {
+    const label = linkMatch[1];
+    const href = normalizeMarkdownLinkHref(linkMatch[2]);
+    if (href) {
+      const start = caret - linkMatch[0].length;
+      const spanned = sliceInlineContent(content, start, caret);
+      if (!spanned.some((run) => run.marks?.code || run.mention)) {
+        let end = caret;
+        // Eat an orphan auto-paired closing parenthesis right after the caret
+        // (e.g. IME/editor paired `(` → `()`), while preserving balanced ones.
+        if (caret < plain.length && (plain[caret] === ")" || plain[caret] === "\uff09")) {
+          const nextSpanned = sliceInlineContent(content, caret, caret + 1);
+          if (!nextSpanned.some((run) => run.marks?.code || run.mention)) {
+            const lineTail = plain.slice(caret).split("\n", 1)[0];
+            let opens = 0;
+            let closes = 0;
+            for (const ch of lineTail) {
+              if (ch === "(" || ch === "\uff08") opens += 1;
+              else if (ch === ")" || ch === "\uff09") closes += 1;
+            }
+            if (closes > opens) end = caret + 1;
+          }
+        }
+        const inherited = sliceInlineContent(content, start, start + 1)[0]?.marks;
+        const labelRuns = applyMarkToRange(
+          sliceInlineContent(content, start + 1, start + 1 + label.length),
+          0,
+          label.length,
+          "link",
+          href,
+        );
+        const [before, rest] = splitInlineContent(content, start);
+        const [, after] = splitInlineContent(rest, end - start);
+        const collapsed = normalizeInlineContent([...before, ...labelRuns, ...after]);
+        const at = start + label.length;
+        return {
+          content: collapsed,
+          caret: at,
+          resume: { at, content: collapsed, marks: inherited },
+        };
+      }
+    }
   }
   if (options.equation !== false) {
     const mathMatch = !/^\d/.test(plain.slice(caret)) ? INLINE_MATH_CLOSED.exec(head) : null;

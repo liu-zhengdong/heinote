@@ -9,6 +9,7 @@ import {
   Copy,
   CornerDownRight,
   FileText,
+  FileUp,
   Files,
   Link,
   FolderInput,
@@ -54,6 +55,8 @@ import { pagesInSpace } from "../../core/space-navigation";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { pageName } from "../../core/block-tree";
+import { createId } from "../../core/ids";
+import { isMarkdownFileName, prepareMarkdownPage } from "../../core/markdown-import";
 import { imeComposing } from "../../core/keyboard";
 import {
   canConvertDatabaseToDocument,
@@ -223,6 +226,8 @@ export function Sidebar() {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(readExpanded);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [rootDrop, setRootDrop] = useState(false);
+  const [externalFileDrop, setExternalFileDrop] = useState(false);
+  const mdInputRef = useRef<HTMLInputElement | null>(null);
   const [multiSelectedIds, setMultiSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectionRegion, setSelectionRegion] = useState<"active" | "shelved">("active");
   const [mobileSelectMode, setMobileSelectMode] = useState(false);
@@ -960,7 +965,54 @@ export function Sidebar() {
     setDraggingIds(new Set());
     setDropIndicator(null);
     setRootDrop(false);
+    setExternalFileDrop(false);
   };
+
+  const isExternalFileDrag = (transfer: DataTransfer): boolean =>
+    !transfer.types.includes(PAGE_DRAG) && transfer.types.includes("Files");
+
+  const importMarkdownFiles = useCallback(async (files: File[], parentId: string | null) => {
+    if (!writable || !files.length) return;
+    const mdFiles = files.filter((file) => isMarkdownFileName(file.name));
+    if (!mdFiles.length) {
+      toast("侧边栏仅支持拖入 .md 文件导入（其他文件可拖入正文作为附件）", "info");
+      return;
+    }
+    const createdIds: string[] = [];
+    let lastTitle = "";
+    try {
+      for (let i = 0; i < mdFiles.length; i += 1) {
+        const file = mdFiles[i];
+        const raw = await file.text();
+        const { title, blockTree } = prepareMarkdownPage(file.name, raw, () => createId("block"));
+        const id = createPage(parentId, "document", {
+          title,
+          blockTree,
+          block: Boolean(parentId),
+          select: i === mdFiles.length - 1,
+        });
+        if (id) {
+          createdIds.push(id);
+          lastTitle = title;
+        }
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "读取 Markdown 文件失败", "error");
+      return;
+    }
+    if (!createdIds.length) {
+      toast("当前空间无法创建页面", "info");
+      return;
+    }
+    if (parentId) updateExpanded((current) => new Set([...current, parentId]));
+    afterNavigate();
+    const skipped = files.length - mdFiles.length;
+    if (createdIds.length === 1) {
+      toast(skipped > 0 ? `已导入《${lastTitle}》（已忽略 ${skipped} 个非 .md 文件）` : `已导入《${lastTitle}》`, "success");
+    } else {
+      toast(skipped > 0 ? `已导入 ${createdIds.length} 篇 Markdown 笔记（已忽略 ${skipped} 个非 .md 文件）` : `已导入 ${createdIds.length} 篇 Markdown 笔记`, "success");
+    }
+  }, [afterNavigate, createPage, toast, updateExpanded, writable]);
 
   const focusTreeRow = useCallback((pageId: string) => {
     const focusNow = () => {
@@ -1109,7 +1161,29 @@ export function Sidebar() {
       },
       dragEnd: () => clearDrag(),
       dragOver: (target, depth, event) => {
-        if (!writable || view !== "files" || !event.dataTransfer.types.includes(PAGE_DRAG)) {
+        if (!writable || view !== "files") {
+          setDropIndicator(null);
+          return;
+        }
+        if (isExternalFileDrag(event.dataTransfer)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setExternalFileDrop(true);
+          const targetPage = target ? pages[target.pageId] : null;
+          if (target && targetPage && targetPage.kind !== "app" && canEdit(targetPage.id)) {
+            setRootDrop(false);
+            setDropIndicator((current) => (
+              current && current.pageId === target.pageId && current.position === "inside" && current.depth === depth
+                ? current
+                : { pageId: target.pageId, position: "inside", depth }
+            ));
+          } else {
+            setDropIndicator(null);
+            setRootDrop(true);
+          }
+          return;
+        }
+        if (!event.dataTransfer.types.includes(PAGE_DRAG)) {
           setDropIndicator(null);
           return;
         }
@@ -1172,6 +1246,15 @@ export function Sidebar() {
       },
       drop: (target, event) => {
         event.preventDefault();
+        if (isExternalFileDrag(event.dataTransfer)) {
+          const droppedFiles = [...event.dataTransfer.files];
+          clearDrag();
+          if (!writable || view !== "files" || !droppedFiles.length) return;
+          const targetPage = target ? pages[target.pageId] : null;
+          const parentId = targetPage && targetPage.kind !== "app" && canEdit(targetPage.id) ? targetPage.id : null;
+          void importMarkdownFiles(droppedFiles, parentId);
+          return;
+        }
         let rawIds: string[] = [];
         const multiRaw = event.dataTransfer.getData(PAGE_DRAG_MULTI);
         if (multiRaw) {
@@ -1660,19 +1743,39 @@ export function Sidebar() {
             }
           }}
           onDragOver={(event) => {
-            if (!writable || view !== "files" || !event.dataTransfer.types.includes(PAGE_DRAG)) return;
+            if (!writable || view !== "files") return;
+            if (isExternalFileDrag(event.dataTransfer)) {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "copy";
+              setDropIndicator(null);
+              setRootDrop(true);
+              setExternalFileDrop(true);
+              return;
+            }
+            if (!event.dataTransfer.types.includes(PAGE_DRAG)) return;
             event.preventDefault();
             setDropIndicator(null);
             setRootDrop(true);
           }}
           onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRootDrop(false);
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setRootDrop(false);
+              setExternalFileDrop(false);
+              setDropIndicator(null);
+            }
           }}
           onDrop={(event) => {
             setRootDrop(false);
+            setExternalFileDrop(false);
             if (view === "files") actions.drop(null, event);
           }}
         >
+          {externalFileDrop && view === "files" ? (
+            <div className="sidebar__md-drop-hint" aria-live="polite">
+              <FileUp size={13} aria-hidden="true" />
+              <span>松开导入 Markdown 为新笔记</span>
+            </div>
+          ) : null}
           {marquee ? (
             <div
               className="sidebar__marquee"
@@ -2054,8 +2157,30 @@ export function Sidebar() {
           <MenuItem icon={<FileText size={16} />} label="页面" disabled={!writable} onSelect={() => createIn(null, "document")} />
           <MenuItem icon={<Table2 size={16} />} label="数据库" disabled={!writable} onSelect={() => createIn(null, "database")} />
           <MenuItem icon={<AppWindow size={16} />} label="小应用" disabled={!writable} onSelect={() => createIn(null, "app")} />
+          <MenuDivider />
+          <MenuItem
+            icon={<FileUp size={16} />}
+            label="导入 Markdown (.md)"
+            disabled={!writable}
+            onSelect={() => {
+              setNewMenu(null);
+              mdInputRef.current?.click();
+            }}
+          />
         </MenuList>
       </Popover>
+      <input
+        ref={mdInputRef}
+        type="file"
+        hidden
+        multiple
+        accept=".md,.markdown,text/markdown"
+        onChange={(event) => {
+          const picked = event.target.files ? [...event.target.files] : [];
+          event.target.value = "";
+          if (picked.length) void importMarkdownFiles(picked, null);
+        }}
+      />
 
       <Popover open={Boolean(sortMenu)} anchor={sortMenu} placement="bottom-start" label="排序" mobileSheet={{ title: "排序" }} onDismiss={() => setSortMenu(null)}>
         <MenuList label="排序" autoFocus>

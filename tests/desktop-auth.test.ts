@@ -348,3 +348,79 @@ test("desktop owner sees unclaimed agent auth requests in-app and can approve wi
   });
   assert.equal(page.status, 201);
 });
+
+test("desktop launcher imports a local markdown file with images and redirects directly to the new page", async (t) => {
+  const desktopSecret = "desktop-import-md-secret-0123456789";
+  const { server } = await bootServer(t, { desktopSecret });
+  const launcher = new CookieClient(() => server.url);
+  const owner = new CookieClient(() => server.url);
+
+  // Before first-run setup, import returns 409 desktop_setup_required.
+  const beforeSetup = await launcher.request("/api/auth/desktop/import-markdown", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+    body: JSON.stringify({ fileName: "demo.md", markdown: "hello" }),
+  });
+  assert.equal(beforeSetup.status, 409);
+  assert.equal(beforeSetup.body.code, "desktop_setup_required");
+
+  // Complete first-run setup.
+  const initTicket = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+  });
+  await owner.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(initTicket.body.ticket)}`);
+  const setup = await owner.request("/api/auth/desktop/setup", {
+    method: "POST",
+    body: JSON.stringify({ displayName: "导入测试者" }),
+  });
+  assert.equal(setup.status, 201);
+
+  // Import a local markdown file with relative image and links.
+  const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  const imported = await launcher.request("/api/auth/desktop/import-markdown", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+    body: JSON.stringify({
+      fileName: "本地文档.md",
+      markdown: "---\ntags: [test]\n---\n# 本地文档\n\n访问 [官网](www.example.com) 或 [发邮件](mailto:dev@example.com)。\n\n![示意图](assets/pic.png)\n",
+      attachments: [
+        { ref: "assets/pic.png", name: "pic.png", type: "image/png", dataBase64: pngBase64 },
+      ],
+    }),
+  });
+  assert.equal(imported.status, 201);
+  assert.equal(imported.body.title, "本地文档");
+  assert.equal(imported.body.path, `/?page=${encodeURIComponent(imported.body.pageId)}`);
+
+  // Ticket with safe next path redirects directly to the imported page.
+  const navTicket = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+    body: JSON.stringify({ next: imported.body.path }),
+  });
+  assert.equal(navTicket.status, 201);
+  const enterImported = await owner.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(navTicket.body.ticket)}`);
+  assert.equal(enterImported.status, 302);
+  assert.equal(enterImported.location, imported.body.path);
+
+  // Ticket with unsafe external next URL falls back to "/".
+  const badNextTicket = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+    body: JSON.stringify({ next: "//evil.example/phish" }),
+  });
+  const enterFallback = await owner.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(badNextTicket.body.ticket)}`);
+  assert.equal(enterFallback.status, 302);
+  assert.equal(enterFallback.location, "/");
+
+  // Verify stored page content has links and uploaded image attachment.
+  const pageRes = await owner.request(`/api/v1/pages/${encodeURIComponent(imported.body.pageId)}`);
+  assert.equal(pageRes.status, 200);
+  assert.equal(pageRes.body.title, "本地文档");
+  const blocks = Object.values(pageRes.body.page.block_tree.by_id) as Array<{ content: Array<{ text?: string; marks?: { link?: string }; mention?: { kind?: string; file?: { path?: string } } }> }>;
+  const allRuns = blocks.flatMap((b) => b.content ?? []);
+  assert.ok(allRuns.some((r) => r.text === "官网" && r.marks?.link === "https://www.example.com"));
+  assert.ok(allRuns.some((r) => r.text === "发邮件" && r.marks?.link === "mailto:dev@example.com"));
+  assert.ok(allRuns.some((r) => r.mention?.kind === "image" && r.mention.file?.path?.startsWith("files/")));
+});

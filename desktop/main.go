@@ -16,11 +16,12 @@ import (
 const maxNICMenuSlots = 8
 
 type DesktopApp struct {
-	baseDir       string
-	bundledAppDir string
-	layout        ServerLayout
-	autoStart     bool
-	noOpenFlag    bool
+	baseDir          string
+	bundledAppDir    string
+	layout           ServerLayout
+	autoStart        bool
+	noOpenFlag       bool
+	pendingOpenFiles []string
 
 	mu             sync.Mutex
 	stageMu        sync.Mutex
@@ -78,16 +79,19 @@ func main() {
 	}
 	_ = SaveConfig(baseDir, cfg)
 
+	initialFiles := collectMarkdownArgs(flag.Args())
+
 	app := &DesktopApp{
-		baseDir:    baseDir,
-		autoStart:  *autostartLaunch,
-		noOpenFlag: *noOpen,
-		cfg:        cfg,
-		stopCh:     make(chan struct{}),
+		baseDir:          baseDir,
+		autoStart:        *autostartLaunch,
+		noOpenFlag:       *noOpen,
+		pendingOpenFiles: initialFiles,
+		cfg:              cfg,
+		stopCh:           make(chan struct{}),
 	}
 
-	instance, alreadyRunning, err := AcquireSingleInstance(baseDir, func() {
-		app.openWindow()
+	instance, alreadyRunning, err := AcquireSingleInstanceWithFiles(baseDir, initialFiles, func(files []string) {
+		app.openWithFiles(files)
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "HeiNote single-instance lock error: %v\n", err)
@@ -822,6 +826,14 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	if err != nil {
 		return
 	}
+	a.mu.Lock()
+	initialFiles := a.pendingOpenFiles
+	a.pendingOpenFiles = nil
+	a.mu.Unlock()
+	if len(initialFiles) > 0 {
+		a.openWithFiles(initialFiles)
+		return
+	}
 	if openAfterStart {
 		a.openWindow()
 	}
@@ -948,7 +960,37 @@ func (a *DesktopApp) refreshMenu() {
 	}
 }
 
+func (a *DesktopApp) openWithFiles(files []string) {
+	mdFiles := collectMarkdownArgs(files)
+	if len(mdFiles) == 0 {
+		a.openWindow()
+		return
+	}
+	running, port, _ := a.server.Status()
+	if !running || port == 0 {
+		a.mu.Lock()
+		a.pendingOpenFiles = append(a.pendingOpenFiles, mdFiles...)
+		a.mu.Unlock()
+		a.startAndSync(false)
+		return
+	}
+	var lastPath string
+	for _, p := range mdFiles {
+		importedPath, err := a.server.ImportLocalMarkdownFile(p)
+		if err != nil {
+			a.appendUpdateLog("import local markdown %s failed: %v", p, err)
+			continue
+		}
+		lastPath = importedPath
+	}
+	a.openWindowPath(lastPath)
+}
+
 func (a *DesktopApp) openWindow() {
+	a.openWindowPath("")
+}
+
+func (a *DesktopApp) openWindowPath(nextPath string) {
 	running, port, _ := a.server.Status()
 	if !running || port == 0 {
 		a.startAndSync(true)
@@ -960,7 +1002,7 @@ func (a *DesktopApp) openWindow() {
 		target = FormatHTTPOrigin("127.0.0.1", port)
 	}
 	a.mu.Unlock()
-	if ticket, err := a.server.MintLaunchTicket(); err == nil && ticket != "" {
+	if ticket, err := a.server.MintLaunchTicketFor(nextPath); err == nil && ticket != "" {
 		target = BuildDesktopEnterURL(target, ticket)
 	}
 	if err := OpenAppWindow(target, browserProfileDirPath(a.baseDir)); err == nil && a.iconGuardian != nil {

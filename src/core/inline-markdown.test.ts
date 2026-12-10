@@ -199,3 +199,80 @@ describe("linkTypedAddress (Chinese punctuation)", () => {
     expect(second?.some((run) => run.text === "https://b.test" && run.marks?.link === "https://b.test")).toBe(true);
   });
 });
+
+describe("markdown links ([label](href)) and mailto:", () => {
+  it("parses http(s), www., mailto:, balanced-paren URLs, and underscores inside URLs", () => {
+    expect(markdownInlineToContent("[百度](www.baidu.com)")).toEqual([
+      { text: "百度", marks: { link: "https://www.baidu.com" } },
+    ]);
+    expect(markdownInlineToContent("[联系我](mailto:alice@example.com)")).toEqual([
+      { text: "联系我", marks: { link: "mailto:alice@example.com" } },
+    ]);
+    expect(markdownInlineToContent("[Wiki](https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual([
+      { text: "Wiki", marks: { link: "https://en.wikipedia.org/wiki/Foo_(bar)" } },
+    ]);
+    expect(markdownInlineToContent("[Docs](https://example.com/_api_/v1)")).toEqual([
+      { text: "Docs", marks: { link: "https://example.com/_api_/v1" } },
+    ]);
+    expect(markdownInlineToContent("[**粗体链接**](https://example.com)")).toEqual([
+      { text: "粗体链接", marks: { bold: true, link: "https://example.com" } },
+    ]);
+    // Unsafe schemes remain literal text.
+    expect(markdownInlineToContent("[xss](javascript:alert(1))")).toEqual([
+      { text: "[xss](javascript:alert(1))" },
+    ]);
+  });
+
+  it("collapses [label](href) while typing, including www., mailto:, fullwidth brackets, and pasted URLs", () => {
+    const typed = "查看 [Google](https://google.com)";
+    const collapsed = collapseInlineMarkdown([{ text: typed }], typed.length);
+    expect(collapsed).not.toBeNull();
+    expect(collapsed!.content).toEqual([
+      { text: "查看 " },
+      { text: "Google", marks: { link: "https://google.com" } },
+    ]);
+    expect(collapsed!.caret).toBe("查看 Google".length);
+    expect(collapsed!.resume.marks).toBeUndefined();
+
+    const wwwTyped = "[百度](www.baidu.com)";
+    expect(collapseInlineMarkdown([{ text: wwwTyped }], wwwTyped.length)?.content).toEqual([
+      { text: "百度", marks: { link: "https://www.baidu.com" } },
+    ]);
+
+    const mailTyped = "[发邮件](mailto:bob@example.com)";
+    expect(collapseInlineMarkdown([{ text: mailTyped }], mailTyped.length)?.content).toEqual([
+      { text: "发邮件", marks: { link: "mailto:bob@example.com" } },
+    ]);
+
+    const imeTyped = "【维基】（https://en.wikipedia.org/wiki/Foo_(bar)）";
+    expect(collapseInlineMarkdown([{ text: imeTyped }], imeTyped.length)?.content).toEqual([
+      { text: "维基", marks: { link: "https://en.wikipedia.org/wiki/Foo_(bar)" } },
+    ]);
+
+    // Pasting a URL inside `[label](` already linkifies the URL run; typing `)` still collapses.
+    const pastedUrl = collapseInlineMarkdown(
+      [
+        { text: "[官网](" },
+        { text: "https://example.com", marks: { link: "https://example.com" } },
+        { text: ")" },
+      ],
+      "[官网](https://example.com)".length,
+    );
+    expect(pastedUrl?.content).toEqual([
+      { text: "官网", marks: { link: "https://example.com" } },
+    ]);
+
+    // Eats an orphan auto-paired closing parenthesis right after the caret.
+    const autoPaired = collapseInlineMarkdown([{ text: "[官网](https://example.com))" }], "[官网](https://example.com)".length);
+    expect(autoPaired?.content).toEqual([
+      { text: "官网", marks: { link: "https://example.com" } },
+    ]);
+  });
+
+  it("never collapses plain notes, image syntax, double-bracket mentions, or unsafe schemes while typing", () => {
+    expect(collapseInlineMarkdown([{ text: "[注](见下文)" }], "[注](见下文)".length)).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "![图](https://example.com/a.png)" }], "![图](https://example.com/a.png)".length)).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "[[页](https://example.com)" }], "[[页](https://example.com)".length)).toBeNull();
+    expect(collapseInlineMarkdown([{ text: "[bad](javascript:alert(1))" }], "[bad](javascript:alert(1))".length)).toBeNull();
+  });
+});

@@ -19,6 +19,7 @@ import {
   applyMarkToRange,
   inlinePlainText,
   inlineToHtml,
+  isMailtoLink,
   isWebAddress,
   isWebLink,
   rangeHasMark,
@@ -123,7 +124,11 @@ interface FieldSelection {
  *  workspace (`#page`) by the place's own `onOpenPage`. */
 export function followHref(href: string, full: boolean, onOpenPage?: (href: string, full: boolean) => void): void {
   if (isWebLink(href)) window.open(href, "_blank", "noopener,noreferrer");
-  else if (href.startsWith("#")) onOpenPage?.(href, full);
+  else if (isMailtoLink(href)) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.click();
+  } else if (href.startsWith("#")) onOpenPage?.(href, full);
 }
 
 export interface RichFieldProps {

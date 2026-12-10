@@ -42,6 +42,15 @@ Name: "{group}\小黑笔记 (HeiNote)"; Filename: "{app}\HeiNote.exe"; IconFilen
 Name: "{group}\卸载小黑笔记"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\小黑笔记"; Filename: "{app}\HeiNote.exe"; IconFilename: "{app}\heinote.ico"; Tasks: desktopicon
 
+[Registry]
+; Register HeiNote in Windows "Open with" for Markdown files without hijacking the user's current default editor.
+Root: HKCR; Subkey: "HeiNote.Markdown"; ValueType: string; ValueName: ""; ValueData: "Markdown 文档 (小黑笔记)"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "HeiNote.Markdown\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\heinote.ico,0"
+Root: HKCR; Subkey: "HeiNote.Markdown\shell\open"; ValueType: string; ValueName: ""; ValueData: "用小黑笔记导入并打开"
+Root: HKCR; Subkey: "HeiNote.Markdown\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\HeiNote.exe"" ""%1"""
+Root: HKCR; Subkey: ".md\OpenWithProgids"; ValueType: string; ValueName: "HeiNote.Markdown"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCR; Subkey: ".markdown\OpenWithProgids"; ValueType: string; ValueName: "HeiNote.Markdown"; ValueData: ""; Flags: uninsdeletevalue
+
 [Run]
 ; Remove stale rule before adding the current path so upgrades stay clean.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""HeiNote Server"""; Flags: runhidden; StatusMsg: "正在配置内网防火墙放行规则..."

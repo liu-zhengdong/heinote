@@ -36,6 +36,8 @@ export interface CreatePageOptions {
   /** Its name from the start — a page made from a mention is named by what
    *  was typed after the `@`. */
   title?: string;
+  /** Pre-parsed body blocks (e.g. from importing a single Markdown file). */
+  blockTree?: BlockTree;
   pane?: PaneId;
   openMode?: OpenPageMode;
 }
@@ -128,7 +130,8 @@ export function useWorkspacePageOps({
     const siblings = siblingsUnder(document.state.pages, parentId);
     const ordered: NotePage = { ...blank, sidebar_order: nextSidebarOrder(siblings, Date.now()) };
     const named = options.title ? { ...ordered, title: options.title } : ordered;
-    const page = kind === "database" && options.database ? { ...named, database: options.database } : named;
+    const withBody = kind === "document" && options.blockTree ? { ...named, block_tree: options.blockTree } : named;
+    const page = kind === "database" && options.database ? { ...withBody, database: options.database } : withBody;
     const mutations: WorkspaceMutation[] = [{ type: "set", path: ["pages", id], value: page }];
     const parent = parentId ? document.state.pages[parentId] : null;
     if (!parentId) mutations.push({ type: "set", path: ["roots"], value: [...document.state.roots, id] });

@@ -5,7 +5,7 @@ import { Tooltip } from "../../components/Tooltip";
 import { embedFromUrl, embedVerb } from "../../core/embeds";
 import type { Embed } from "../../core/types";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
-import { isWebLink } from "../../core/inline-content";
+import { isExternalLink, isMailtoLink } from "../../core/inline-content";
 
 /* Notion's link card: a web link in a page rested on shows where it goes —
    and lets it be copied, edited, or, for a YouTube video or a post on X,
@@ -60,7 +60,7 @@ export function useLinkHover() {
     // A page shown in this one has an editor of its own, and its own card.
     if (!element || element.closest(".blocks") !== event.currentTarget) return;
     const href = element.getAttribute("href") ?? "";
-    if (!isWebLink(href)) return;
+    if (!isExternalLink(href)) return;
     window.clearTimeout(hideTimer.current);
     if (shown.current === element || pending.current === element) return;
     stopShowing();
@@ -117,7 +117,13 @@ export function LinkHoverCard({
   return (
     <Popover open anchor={link.anchor} placement="bottom-start" gap={4} role="dialog" label="Link" onDismiss={onClose}>
       <div className="link-card" onPointerEnter={onKeep} onPointerLeave={onRelease}>
-        <a className="link-card__address" href={link.href} target="_blank" rel="noopener noreferrer" title={link.href} onClick={onClose}>
+        <a
+          className="link-card__address"
+          href={link.href}
+          {...(isMailtoLink(link.href) ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+          title={link.href}
+          onClick={onClose}
+        >
           <Globe size={14} aria-hidden="true" />
           <span className="link-card__url">{link.href}</span>
         </a>

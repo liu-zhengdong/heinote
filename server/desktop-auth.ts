@@ -1,7 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { fail, hash, id, secret, type Store, type User } from "./store.ts";
+import { newPage } from "../src/core/block-tree.ts";
+import { isImageType } from "../src/core/files.ts";
+import { MENTION_CHAR } from "../src/core/inline-content.ts";
+import { markdownInlineToContent } from "../src/core/inline-markdown.ts";
+import { prepareMarkdownPage } from "../src/core/markdown-import.ts";
+import type { InlineContent, StoredFile } from "../src/core/types.ts";
+import { fail, hash, id, secret, type Actor, type Store, type User } from "./store.ts";
 
 const TICKET_TTL_MS = 60_000;
 const SETUP_GRANT_TTL_MS = 15 * 60_000;
@@ -28,6 +34,34 @@ export interface DesktopAuthController {
 
 interface PendingEntry {
   expires: number;
+  next?: string;
+}
+
+const MAX_DESKTOP_MARKDOWN_CHARS = 2_000_000;
+const MAX_DESKTOP_ATTACHMENTS = 32;
+const MAX_DESKTOP_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const WIKI_IMAGE_EMBED = /!\[\[([^\]|\n]+?)(?:\|[^\]\n]*)?\]\]/g;
+
+function safeDesktopNextPath(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return undefined;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\r\n]/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+function sanitizeAttachmentFileName(name: string): string {
+  const cleaned = name.replace(/^.*[\\/]/, "").replace(/[^\w.\-\u4e00-\u9fff]+/g, "_").replace(/^_+/, "").slice(0, 120);
+  return cleaned || "image.png";
+}
+
+function normalizeAttachmentRef(raw: string): string {
+  const cleaned = raw.trim().replace(/^<|>$/g, "").replace(/\\/g, "/");
+  try {
+    return decodeURIComponent(cleaned).replace(/^\.\//, "");
+  } catch {
+    return cleaned.replace(/^\.\//, "");
+  }
 }
 
 export function isLoopbackAddress(remoteAddress: string | undefined): boolean {
@@ -156,16 +190,106 @@ export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopA
     if (!secretsEqual(provided, expectedSecret)) {
       fail(403, "桌面启动凭证无效。", "forbidden");
     }
+    const next = safeDesktopNextPath((req.body as Record<string, unknown> | undefined)?.next);
     const now = Date.now();
     pruneExpired(launchTickets, now);
     const ticket = secret();
-    launchTickets.set(hash(ticket), { expires: now + TICKET_TTL_MS });
+    launchTickets.set(hash(ticket), { expires: now + TICKET_TTL_MS, ...(next ? { next } : {}) });
     res.status(201).json({ ticket, expiresInMs: TICKET_TTL_MS });
+  });
+
+  // Called exclusively by the local Go desktop launcher when the user opens a
+  // local `.md` file with HeiNote: imports it directly as a new personal note
+  // (along with any referenced relative local images) and returns its route.
+  app.post("/api/auth/desktop/import-markdown", (req, res) => {
+    if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      fail(403, "仅限本机桌面启动器调用。", "forbidden");
+    }
+    const provided = typeof req.headers["x-desktop-secret"] === "string"
+      ? req.headers["x-desktop-secret"].trim()
+      : "";
+    if (!secretsEqual(provided, expectedSecret)) {
+      fail(403, "桌面启动凭证无效。", "forbidden");
+    }
+    const owner = resolveDesktopOwner();
+    if (!owner) {
+      fail(409, "请先完成小黑笔记首次初始化。", "desktop_setup_required");
+    }
+    const input = z.object({
+      fileName: z.string().trim().min(1).max(255),
+      markdown: z.string().max(MAX_DESKTOP_MARKDOWN_CHARS),
+      attachments: z.array(z.object({
+        ref: z.string().trim().min(1).max(512),
+        name: z.string().trim().min(1).max(255),
+        type: z.string().trim().min(1).max(120),
+        dataBase64: z.string().min(1),
+      })).max(MAX_DESKTOP_ATTACHMENTS).optional(),
+    }).strict().parse(req.body);
+
+    const who: Actor = { user: owner };
+    const scope = `user:${owner.id}`;
+    const storedByRef = new Map<string, StoredFile>();
+    for (const item of input.attachments ?? []) {
+      if (!isImageType(item.type)) continue;
+      const bytes = Buffer.from(item.dataBase64, "base64");
+      if (!bytes.length || bytes.length > MAX_DESKTOP_ATTACHMENT_BYTES) continue;
+      const safeName = sanitizeAttachmentFileName(item.name);
+      const storedPath = `files/${id()}-${safeName}`;
+      if (!deps.store.files.write(scope, storedPath, item.type, bytes)) continue;
+      const stored: StoredFile = {
+        path: storedPath,
+        owner: owner.id,
+        name: item.name.slice(0, 255),
+        size: bytes.length,
+        type: item.type,
+      };
+      storedByRef.set(item.ref.trim(), stored);
+      storedByRef.set(normalizeAttachmentRef(item.ref), stored);
+    }
+
+    // Rewrite Obsidian-style `![[img.png]]` into standard Markdown images when
+    // the referenced local image was supplied alongside the file.
+    const normalizedMarkdown = storedByRef.size
+      ? input.markdown.replace(WIKI_IMAGE_EMBED, (whole, target: string) => {
+          const hit = storedByRef.get(target.trim()) ?? storedByRef.get(normalizeAttachmentRef(target));
+          return hit ? `![${hit.name}](${target.trim()})` : whole;
+        })
+      : input.markdown;
+
+    const lookupAttachment = (href: string): StoredFile | undefined =>
+      storedByRef.get(href.trim()) ?? storedByRef.get(normalizeAttachmentRef(href));
+
+    const inline = (text: string): InlineContent =>
+      markdownInlineToContent(text, {
+        resolveImage(_alt, href) {
+          const file = lookupAttachment(href);
+          if (!file) return null;
+          return [{ text: MENTION_CHAR, mention: { kind: "image", file } }];
+        },
+      });
+
+    const prepared = prepareMarkdownPage(input.fileName, normalizedMarkdown, id, {
+      inline,
+    });
+
+    const created = deps.store.transaction(() => {
+      const page = newPage(id(), "document", null, { author: owner.id, now: new Date().toISOString() }, id());
+      page.title = prepared.title;
+      page.block_tree = prepared.blockTree;
+      deps.store.savePage(scope, page, who, "从本地 Markdown 文件导入");
+      return { pageId: page.id, title: page.title };
+    });
+
+    res.status(201).json({
+      pageId: created.pageId,
+      title: created.title,
+      path: `/?page=${encodeURIComponent(created.pageId)}`,
+    });
   });
 
   // Top-level browser navigation target opened by the desktop launcher.
   // Consumes the one-time ticket, signs in the existing admin or grants
-  // first-run name-only onboarding, and redirects to "/" stripping the query.
+  // first-run name-only onboarding, and redirects to the requested page or "/".
   app.get("/api/auth/desktop/enter", (req, res) => {
     const rawTicket = typeof req.query.ticket === "string" ? req.query.ticket.trim() : "";
     const ticketKey = rawTicket ? hash(rawTicket) : "";
@@ -180,7 +304,7 @@ export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopA
     if (owner) {
       clearSetupCookie(res);
       deps.establish(req, res, owner.id, "desktop");
-      res.redirect(302, "/");
+      res.redirect(302, entry.next || "/");
       return;
     }
 

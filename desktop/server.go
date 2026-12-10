@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -382,8 +383,14 @@ func BuildDesktopEnterURL(baseURL, ticket string) string {
 }
 
 // MintLaunchTicket exchanges the in-memory desktop secret over loopback for a
-// short-lived single-use browser entry ticket.
+// short-lived single-use browser entry ticket landing on "/".
 func (m *ServerManager) MintLaunchTicket() (string, error) {
+	return m.MintLaunchTicketFor("")
+}
+
+// MintLaunchTicketFor exchanges the in-memory desktop secret over loopback for
+// a short-lived single-use browser entry ticket redirecting to nextPath.
+func (m *ServerManager) MintLaunchTicketFor(nextPath string) (string, error) {
 	m.mu.Lock()
 	running := m.running
 	port := m.port
@@ -394,11 +401,19 @@ func (m *ServerManager) MintLaunchTicket() (string, error) {
 	}
 
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/auth/desktop/ticket", port)
-	req, err := http.NewRequest(http.MethodPost, endpoint, nil)
+	var body io.Reader
+	if trimmedNext := strings.TrimSpace(nextPath); trimmedNext != "" {
+		raw, _ := json.Marshal(map[string]string{"next": trimmedNext})
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, body)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("X-Desktop-Secret", secret)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	// Explicitly bypass any system HTTP proxy when talking to loopback.
 	client := &http.Client{

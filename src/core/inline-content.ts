@@ -2,15 +2,48 @@ import { isContentColor } from "./colors";
 import { fileCategory, formatFileSize, isImageType, normalizeStoredFile } from "./files";
 import type { InlineContent, InlineMarks, InlineRun, Mention, StoredFile } from "./types";
 
-/** A link a run may carry: an http(s) address, or a page of this workspace
- *  (`#<page id>`). "javascript:", "data:" and the rest are never kept. */
+/** A link a run may carry: an http(s) address, a `mailto:` address, or a page
+ *  of this workspace (`#<page id>`). "javascript:", "data:" and the rest are
+ *  never kept. */
 export function isKeptLink(href: string): boolean {
-  return /^(?:https?:\/\/|#)/i.test(href);
+  return /^(?:https?:\/\/|mailto:[^\s]+|#)/i.test(href);
 }
 
-/** An address on the web, as against a page of this workspace. */
+/** An address on the web, as against a page of this workspace or an email. */
 export function isWebLink(href: string): boolean {
   return /^https?:\/\//i.test(href);
+}
+
+/** An email link (`mailto:user@example.com`). */
+export function isMailtoLink(href: string): boolean {
+  return /^mailto:[^\s]+$/i.test(href);
+}
+
+/** An external link (`http(s)://` or `mailto:`). */
+export function isExternalLink(href: string): boolean {
+  return isWebLink(href) || isMailtoLink(href);
+}
+
+/** Normalizes a Markdown link destination into a kept href (`http(s)://`,
+ *  `mailto:`, `#page`, or `www.` promoted to `https://`), or returns null when
+ *  unsupported/unsafe. */
+export function normalizeMarkdownLinkHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (isKeptLink(trimmed)) return trimmed;
+  if (/^www\./i.test(trimmed)) {
+    const promoted = `https://${trimmed}`;
+    try {
+      const url = new URL(promoted);
+      const host = url.hostname;
+      if (host.includes(".") && !host.startsWith(".") && !host.endsWith(".") && /[\p{L}]{2,}$/u.test(host.split(".").at(-1) ?? "")) {
+        return promoted;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** Text that is one web address and nothing else. */
@@ -406,7 +439,8 @@ export function inlineToHtml(content: InlineContent, describe?: DescribeMention,
     if (marks.strike) html = `<s>${html}</s>`;
     if (marks.color && isContentColor(marks.color)) html = `<span data-color="${marks.color}">${html}</span>`;
     if (marks.link && isKeptLink(marks.link)) {
-      html = `<a href="${escapeHtml(marks.link)}" title="${escapeHtml(marks.link)}" rel="noreferrer" target="_blank">${html}</a>`;
+      const target = isMailtoLink(marks.link) ? "" : ' rel="noreferrer" target="_blank"';
+      html = `<a href="${escapeHtml(marks.link)}" title="${escapeHtml(marks.link)}"${target}>${html}</a>`;
     }
     return html;
   }).join("");

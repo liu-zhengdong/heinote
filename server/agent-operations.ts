@@ -26,7 +26,7 @@ const position = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const toggle = z.boolean().nullable().optional();
 const marks = z.object({
   bold: toggle, italic: toggle, underline: toggle, strike: toggle, code: toggle,
-  link: z.string().max(4096).refine(isKeptLink, "链接必须使用 http、https 或页面引用。").nullable().optional(),
+  link: z.string().max(4096).refine(isKeptLink, "链接必须使用 http、https、mailto 或页面引用。").nullable().optional(),
   color: z.enum(CONTENT_COLORS).nullable().optional(),
 }).strict();
 const inlineFormat = z.enum(["markdown"]).optional();

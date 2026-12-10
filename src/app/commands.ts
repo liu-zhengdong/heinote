@@ -269,7 +269,7 @@ function richContent(host: CommandHost, input: ParagraphInput): InlineContent | 
   if (input.content === undefined) return undefined;
   for (const run of input.content) {
     if (run.mention && !normalizeMention(run.mention)) refuse("bad_request", "A mention is a page's (kind page, page_id) or a day's (kind date, date YYYY-MM-DD).");
-    if (run.marks?.link && !isKeptLink(run.marks.link)) refuse("bad_request", "A link goes to an http(s) address or a page (#<page id>).");
+    if (run.marks?.link && !isKeptLink(run.marks.link)) refuse("bad_request", "A link goes to an http(s) address, mailto: address, or a page (#<page id>).");
     if (run.mention?.kind === "page") pageOf(host, run.mention.page_id, { trash: true });
   }
   return normalizeInlineContent(input.content);

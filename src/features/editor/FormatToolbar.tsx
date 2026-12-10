@@ -4,7 +4,7 @@ import { Popover } from "../../components/Popover";
 import { imeComposing } from "../../core/keyboard";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { findAddresses } from "../../core/autolink";
-import { isWebLink, MENTION_CHAR, type ToggleableMark } from "../../core/inline-content";
+import { isExternalLink, MENTION_CHAR, type ToggleableMark } from "../../core/inline-content";
 import type { BlockKind, ContentColor, NotePage } from "../../core/types";
 import { PageIcon } from "./block-registry";
 import { ColorMenu } from "./ColorMenu";
@@ -41,7 +41,7 @@ export function selectedAddress(text: string | undefined): string | undefined {
  *  address — `https://` put in front of one typed without it. */
 export function linkHref(value: string): string | undefined {
   const words = value.trim();
-  return words ? (isWebLink(words) ? words : `https://${words}`) : undefined;
+  return words ? (isExternalLink(words) ? words : `https://${words}`) : undefined;
 }
 
 /** The Link box: the address typed or pasted, Link (Update when the words

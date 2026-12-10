@@ -78,5 +78,13 @@
         }
       ]
     }
-  }
+  },
+  "file_handlers": [
+    {
+      "action": "/?action=open-file",
+      "accept": {
+        "text/markdown": [".md", ".markdown"]
+      }
+    }
+  ]
 }
