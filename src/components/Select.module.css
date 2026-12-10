@@ -4,7 +4,7 @@
   justify-content: space-between; gap: 10px; padding: 5px 10px; border: 0;
   border-radius: var(--r-md); background: var(--paper); color: var(--ink);
   font-family: var(--heinote-font-body); font-size: 14px; font-weight: 400;
-  line-height: 20px; text-align: left; cursor: pointer;
+  line-height: 20px; text-align: left; cursor: pointer; overflow: hidden;
   transition: background var(--t-tap) var(--e-out), box-shadow var(--t-tap) var(--e-out);
 }
 .default { box-shadow: inset 0 0 0 1px var(--hairline-strong); }
@@ -13,7 +13,7 @@
 .trigger:disabled { cursor: default; color: var(--ink-3); opacity: .6; }
 .standard { min-height: 32px; }
 .field { min-height: 36px; padding-block: 7px; }
-.compact { min-height: 26px; padding: 3px 6px; font-size: 12.5px; line-height: 20px; }
+.compact { min-height: 26px; gap: 6px; padding: 3px 6px; font-size: 12.5px; line-height: 20px; }
 .ghost { background: transparent; box-shadow: none; color: var(--ink-2); }
 .cell { height: var(--db-row, 33px); min-height: 0; padding: 0; background: transparent; box-shadow: none; border-radius: 0; }
 .cell .chevron { opacity: 0; }

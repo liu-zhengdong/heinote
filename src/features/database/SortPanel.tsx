@@ -92,7 +92,7 @@ export function SortPanel({
                 onValueChange={(property_id) => replace(index, { ...sort, property_id })}
                 options={columns.filter((item) => item.id === sort.property_id || !used.has(item.id)).map((item) => ({
                   value: item.id, label: item.label,
-                  content: <><span className="sort-panel__mark" aria-hidden="true">{item.icon}</span>{item.label}</>,
+                  content: <><span className="sort-panel__mark" aria-hidden="true">{item.icon}</span><span className="sort-panel__label">{item.label}</span></>,
                 }))} />
               <Select className="sort-panel__field"
                 aria-label={`Sort ${index + 1}: direction`} value={sort.direction}

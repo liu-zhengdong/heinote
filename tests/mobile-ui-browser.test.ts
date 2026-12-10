@@ -633,3 +633,229 @@ test("UC-55 AC-06: 手机端宽表（含桌面自定义宽标题列）可正常�
     await guest.close();
   }
 });
+
+test("UC-55 AC-07: 手机端筛选/多选弹出层自适应全宽与两行栅格，且所有 BottomSheet 把手可拖动展开/收起/滑下关闭", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await registerMobile(page, "uc55_sheet_drag");
+  const token = await createToken(page, "UC-55 Sheet Drag");
+
+  const dbRes = await api(page, "/api/v1/databases", "POST", {
+    requestId: "uc55-sheet-drag-db",
+    title: "工作台",
+    database: {
+      properties: [
+        {
+          id: "prop_type",
+          name: "类型",
+          type: "select",
+          options: ["结晶", "实验", "长标签名称示例"],
+          option_colors: { "结晶": "brown", "实验": "blue", "长标签名称示例": "purple" },
+        },
+        {
+          id: "prop_tags",
+          name: "标签",
+          type: "multi_select",
+          options: ["核心", "性能", "移动端标签示例"],
+          option_colors: { "核心": "orange", "性能": "green", "移动端标签示例": "purple" },
+        },
+        { id: "prop_status", name: "状态", type: "status" },
+        { id: "prop_desc", name: "说明", type: "text" },
+      ],
+      views: [
+        {
+          id: "view_table",
+          name: "工作台",
+          kind: "table",
+          filters: [{ property_id: "prop_type", op: "is", value: "结晶" }],
+        },
+      ],
+    },
+  }, token);
+  expect(dbRes.status()).toBe(201);
+  const db = await dbRes.json();
+
+  const rowRes = await api(page, `/api/v1/databases/${db.id}/rows`, "POST", {
+    requestId: "uc55-sheet-drag-r1",
+    baseRevision: db.revision,
+    title: "弹性多相波池 (A+B)",
+    properties: {
+      prop_type: "结晶",
+      prop_tags: JSON.stringify(["核心", "性能"]),
+      prop_status: "Not started",
+      prop_desc: "移动端筛选与多选面板验收行",
+    },
+  }, token);
+  expect(rowRes.status()).toBe(201);
+
+  await page.goto(`${server.url}?page=${db.id}`);
+  await expect(page.locator(".db__table-wrap")).toBeVisible();
+
+  const cdp = await page.context().newCDPSession(page);
+  const touchDrag = async (x1: number, y1: number, x2: number, y2: number, steps = 12, stepDelayMs = 16) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps }],
+      });
+      await page.waitForTimeout(stepDelayMs);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(180);
+  };
+
+  // 1. Open Filter BottomSheet and verify two-row grid layout + full sheet width in dark mode.
+  await page.getByRole("button", { name: "Filtered by 1 condition", exact: true }).tap();
+  const filterSheet = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
+  const filterPanel = filterSheet.locator(".filter-panel");
+  await expect(filterPanel).toBeVisible();
+
+  const assertFilterGeometry = async () => {
+    const sheetBox = (await filterSheet.boundingBox())!;
+    const panelBox = (await filterPanel.boundingBox())!;
+    expect(Math.abs(panelBox.width - sheetBox.width)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    const propTrigger = filterPanel.getByRole("combobox", { name: "Filter property", exact: true });
+    const opTrigger = filterPanel.getByRole("combobox", { name: "Filter operator", exact: true });
+    const valTrigger = filterPanel.getByRole("combobox", { name: "Filter value", exact: true });
+    await expect(propTrigger).toContainText("类型");
+    await expect(opTrigger).toContainText("Is");
+    await expect(valTrigger).toContainText("结晶");
+
+    const propBox = (await propTrigger.boundingBox())!;
+    const opBox = (await opTrigger.boundingBox())!;
+    const valBox = (await valTrigger.boundingBox())!;
+    const chevronBox = (await propTrigger.locator("svg").last().boundingBox())!;
+    expect(propBox.width).toBeGreaterThanOrEqual(120);
+    expect(propBox.height).toBeGreaterThanOrEqual(35);
+    expect(opBox.width).toBeGreaterThanOrEqual(120);
+    expect(opBox.height).toBeGreaterThanOrEqual(35);
+    expect(valBox.width).toBeGreaterThanOrEqual(120);
+    expect(valBox.height).toBeGreaterThanOrEqual(35);
+    expect(chevronBox.x + chevronBox.width).toBeLessThanOrEqual(propBox.x + propBox.width + 0.5);
+    return { panelBox, opBox };
+  };
+
+  await assertFilterGeometry();
+  await saveShot(page, "06-filter-sheet-mobile-dark.png");
+
+  // Also check compact 360x800 phone viewport has zero overflow and uncrushed controls, then restore 390x844.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await assertFilterGeometry();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panelBox } = await assertFilterGeometry();
+
+  // Switching operator to "Is empty" makes operator span row 2 cleanly without orphan gap; then restore "Is".
+  await filterPanel.getByRole("combobox", { name: "Filter operator", exact: true }).tap();
+  await page.getByRole("option", { name: "Is empty", exact: true }).tap();
+  const emptyOpBox = (await filterPanel.getByRole("combobox", { name: "Filter operator", exact: true }).boundingBox())!;
+  expect(emptyOpBox.width).toBeGreaterThanOrEqual(panelBox.width - 40);
+  await filterPanel.getByRole("combobox", { name: "Filter operator", exact: true }).tap();
+  await page.getByRole("option", { name: "Is", exact: true }).tap();
+  await expect(filterPanel.getByRole("combobox", { name: "Filter value", exact: true })).toContainText("结晶");
+
+  // 2. Drag BottomSheet handle UP to expand, moderately DOWN to collapse, and DOWN from rest to dismiss.
+  const restBox = (await filterSheet.boundingBox())!;
+  const handle = filterSheet.locator(".bottom-sheet__handle");
+  const restHandle = (await handle.boundingBox())!;
+  await touchDrag(
+    restHandle.x + restHandle.width / 2,
+    restHandle.y + restHandle.height / 2,
+    restHandle.x + restHandle.width / 2,
+    restHandle.y + restHandle.height / 2 - 260,
+  );
+  await expect(filterSheet).toHaveClass(/bottom-sheet--expanded/);
+  await filterSheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
+  const expandedBox = (await filterSheet.boundingBox())!;
+  expect(expandedBox.height).toBeGreaterThan(restBox.height + 150);
+  await saveShot(page, "07-filter-sheet-expanded.png");
+
+  const expHandle = (await handle.boundingBox())!;
+  await touchDrag(
+    expHandle.x + expHandle.width / 2,
+    expHandle.y + expHandle.height / 2,
+    expHandle.x + expHandle.width / 2,
+    expHandle.y + expHandle.height / 2 + 220,
+    12,
+    20,
+  );
+  await expect(filterSheet).not.toHaveClass(/bottom-sheet--expanded/);
+  await expect(filterSheet).toBeVisible();
+  await filterSheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))));
+  const collapsedBox = (await filterSheet.boundingBox())!;
+  expect(Math.abs(collapsedBox.height - restBox.height)).toBeLessThanOrEqual(8);
+
+  const collapsedHandle = (await handle.boundingBox())!;
+  await touchDrag(
+    collapsedHandle.x + collapsedHandle.width / 2,
+    collapsedHandle.y + collapsedHandle.height / 2,
+    collapsedHandle.x + collapsedHandle.width / 2,
+    collapsedHandle.y + collapsedHandle.height / 2 + 180,
+  );
+  await expect(filterSheet).toBeHidden();
+
+  // Reopen Filter sheet and verify tapping the handle toggles expanded/rest cleanly.
+  await page.getByRole("button", { name: "Filtered by 1 condition", exact: true }).tap();
+  const reopenedFilter = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
+  await reopenedFilter.locator(".bottom-sheet__handle").tap();
+  await expect(reopenedFilter).toHaveClass(/bottom-sheet--expanded/);
+  await reopenedFilter.locator(".bottom-sheet__handle").tap();
+  await expect(reopenedFilter).not.toHaveClass(/bottom-sheet--expanded/);
+  await page.keyboard.press("Escape");
+  await expect(reopenedFilter).toBeHidden();
+
+  // 3. MultiSelect cell sheet spans full width and dismisses via handle drag down.
+  await page.locator("tbody .db__multi-cell").first().tap();
+  const multiSheet = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
+  const multiMenu = multiSheet.locator(".db-multi-menu");
+  await expect(multiMenu).toBeVisible();
+  const multiSheetBox = (await multiSheet.boundingBox())!;
+  const multiMenuBox = (await multiMenu.boundingBox())!;
+  expect(Math.abs(multiMenuBox.width - multiSheetBox.width)).toBeLessThanOrEqual(1);
+  await saveShot(page, "08-multiselect-sheet-mobile.png");
+
+  const multiHandle = (await multiSheet.locator(".bottom-sheet__handle").boundingBox())!;
+  await touchDrag(
+    multiHandle.x + multiHandle.width / 2,
+    multiHandle.y + multiHandle.height / 2,
+    multiHandle.x + multiHandle.width / 2,
+    multiHandle.y + multiHandle.height / 2 + 200,
+  );
+  await expect(multiSheet).toBeHidden();
+
+  // 4. Staged SidePeek handle supports drag UP -> expand, drag DOWN -> mid, drag DOWN -> dismiss.
+  await page.getByRole("button", { name: "Open 弹性多相波池 (A+B)", exact: true }).tap();
+  const peekSheet = await waitSheetReady(page, ".bottom-sheet.side-peek--sheet.is-shown");
+  await expect(peekSheet).toHaveClass(/bottom-sheet--mid/);
+
+  const peekHandle = peekSheet.locator(".bottom-sheet__handle");
+  const peekMidHandle = (await peekHandle.boundingBox())!;
+  await touchDrag(
+    peekMidHandle.x + peekMidHandle.width / 2,
+    peekMidHandle.y + peekMidHandle.height / 2,
+    peekMidHandle.x + peekMidHandle.width / 2,
+    peekMidHandle.y + peekMidHandle.height / 2 - 200,
+  );
+  await expect(peekSheet).toHaveClass(/bottom-sheet--expanded/);
+
+  const peekExpHandle = (await peekHandle.boundingBox())!;
+  await touchDrag(
+    peekExpHandle.x + peekExpHandle.width / 2,
+    peekExpHandle.y + peekExpHandle.height / 2,
+    peekExpHandle.x + peekExpHandle.width / 2,
+    peekExpHandle.y + peekExpHandle.height / 2 + 180,
+    12,
+    20,
+  );
+  await expect(peekSheet).toHaveClass(/bottom-sheet--mid/);
+
+  const peekCollapseHandle = (await peekHandle.boundingBox())!;
+  await touchDrag(
+    peekCollapseHandle.x + peekCollapseHandle.width / 2,
+    peekCollapseHandle.y + peekCollapseHandle.height / 2,
+    peekCollapseHandle.x + peekCollapseHandle.width / 2,
+    peekCollapseHandle.y + peekCollapseHandle.height / 2 + 260,
+  );
+  await expect(peekSheet).toBeHidden();
+});

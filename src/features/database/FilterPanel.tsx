@@ -71,7 +71,7 @@ function ConditionValue({
     const rows = target ? databaseRows(pages, target.id) : [];
     return (
       <Select
-        className="filter-panel__field"
+        className="filter-panel__field filter-panel__field--value"
         size="compact"
         aria-label="Filter value"
         value={condition.value ?? ""}
@@ -90,7 +90,7 @@ function ConditionValue({
   if (property.type === "select" || property.type === "status" || property.type === "multi_select") {
     return (
       <Select
-        className="filter-panel__field"
+        className="filter-panel__field filter-panel__field--value"
         size="compact"
         aria-label="Filter value"
         value={condition.value ?? ""}
@@ -104,7 +104,7 @@ function ConditionValue({
   if (property.type === "checkbox") {
     return (
       <Select
-        className="filter-panel__field"
+        className="filter-panel__field filter-panel__field--value"
         size="compact"
         aria-label="Filter value"
         value={condition.value ?? "true"}
@@ -167,7 +167,7 @@ function ConditionRow({
         onValueChange={(property_id) => onEdit(normalize({ ...condition, property_id }, properties.find((item) => item.id === property_id)))}
         options={columns.map((column) => ({
           value: column.id, label: column.label,
-          content: <><span className="filter-panel__mark" aria-hidden="true">{column.icon}</span>{column.label}</>,
+          content: <><span className="filter-panel__mark" aria-hidden="true">{column.icon}</span><span className="filter-panel__label">{column.label}</span></>,
         }))}
       />
       <Select
