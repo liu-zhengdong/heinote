@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.1.100",
+    "date": "2026-12-10",
+    "items": [
+      { "category": "fix", "text": "修复静态 HTML 导出中 Mermaid 流程图未渲染（改为预渲染独立内联 SVG 并附零 JS 可折叠源码）、数学公式退化或重影（改为离线标准 MathML）、代码块缺少语法高亮、音频块无法播放（改为原生 <audio controls>）、文字/块背景高亮色与文件卡片底色丢失以及渐变封面缺失的问题。" },
+      { "category": "improvement", "text": "抽离共享内容样式（content-tokens.css / content-rich.css）供编辑器与静态 HTML 导出共用同一份 CSS 源，并为导出链路补充 BlockKind/Mention 编译期穷举与零 JS 全块回归门禁，防止后续新增块遗漏导出渲染。" }
+    ]
+  },
+  {
     "version": "0.1.99",
     "date": "2026-12-10",
     "items": [
