@@ -15,6 +15,7 @@ release/
 # Local tool state and temp scripts
 .smyw/
 .tmp-*
+tools/onenote-wasm/target/
 
 # Design prototypes and test-captured evidence stay local, not in git
 .prototypes/

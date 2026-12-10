@@ -2,15 +2,17 @@ import { fork, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, createReadStream, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { open as openAsync } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createId } from "../src/core/ids.ts";
 import { analyzeBase, evalFormulas, parseFrontmatter, rowFacts, scanInlineTags, type BaseRow, type RowFacts } from "../src/core/base.ts";
 import { indexVault, noteToBlocks, planVault } from "../src/core/obsidian.ts";
 import { indexNotion, notionPageToBlocks, notionTitle } from "../src/core/notion.ts";
+import type { OneNoteImportMode } from "../src/core/onenote.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
-import type { Block } from "../src/core/types.ts";
+import type { Block, CanvasConfig } from "../src/core/types.ts";
 import { compareNaturalText } from "../src/features/database/database-model.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
+import { runOneNoteServerImport } from "./import-onenote.ts";
 import { openZipFile, readZip, type ZipEntryRead } from "./import-zip.ts";
 import { formatLimitLabel, maxAttachmentBytes } from "./files.ts";
 import { externalScope } from "./mutation.ts";
@@ -34,8 +36,13 @@ const MAX_OPEN_IMPORT_SESSIONS_PER_USER = 3;
 const MAX_OPEN_IMPORT_SESSIONS_GLOBAL = 12;
 const WORKER_MAX_HEAP_MB = Math.max(128, Number(process.env.IMPORT_WORKER_MAX_HEAP_MB ?? 512) || 512);
 
-export type ImportSource = "obsidian" | "notion";
+export type ImportSource = "obsidian" | "notion" | "onenote";
+export type OneNotePageMode = OneNoteImportMode;
 export type ImportStatus = "uploading" | "queued" | "scanning" | "importing" | "committing" | "done" | "failed";
+
+export interface ImportJobOptions {
+  mode?: OneNotePageMode;
+}
 
 export interface ImportInitiator {
   userId: string;
@@ -50,6 +57,9 @@ export interface ImportReport {
   topLevelPageIds: string[];
   title: string;
   pages: number;
+  canvasPages?: number;
+  documentPages?: number;
+  skippedSections?: number;
   attachments: number;
   links: number;
   unresolved: string[];
@@ -74,6 +84,7 @@ export interface ImportJob {
   receivedParts?: number[];
   sha256?: string;
   archivePath?: string;
+  options?: ImportJobOptions;
   expiresAt?: number;
   result?: ImportReport;
   error?: string;
@@ -100,6 +111,7 @@ export interface ImportJobDto {
   partCount: number;
   uploadedBytes: number;
   receivedParts?: number[];
+  options?: ImportJobOptions;
   expiresAt?: number;
   result?: ImportReport;
   error?: string;
@@ -148,6 +160,7 @@ const JOB_TABLE = `CREATE TABLE IF NOT EXISTS import_jobs(
   uploaded_bytes INTEGER,
   sha256 TEXT,
   archive_path TEXT,
+  options_json TEXT,
   actor_json TEXT,
   updated_at INTEGER,
   dismissed INTEGER NOT NULL DEFAULT 0
@@ -164,6 +177,7 @@ const EXTRA_COLUMNS: ReadonlyArray<[string, string]> = [
   ["uploaded_bytes", "INTEGER"],
   ["sha256", "TEXT"],
   ["archive_path", "TEXT"],
+  ["options_json", "TEXT"],
   ["actor_json", "TEXT"],
   ["updated_at", "INTEGER"],
   ["dismissed", "INTEGER NOT NULL DEFAULT 0"],
@@ -240,8 +254,8 @@ function persist(job: ImportJob, actor?: Actor): void {
     persistence.db.prepare(`INSERT INTO import_jobs(
       id,user_id,source,status,error,result,done,total,created,
       target_scope,parent_id,title,total_bytes,part_size,part_count,received_parts,uploaded_bytes,
-      sha256,archive_path,actor_json,updated_at,dismissed
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      sha256,archive_path,options_json,actor_json,updated_at,dismissed
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET
       status=excluded.status,
       error=excluded.error,
@@ -254,6 +268,7 @@ function persist(job: ImportJob, actor?: Actor): void {
       received_parts=excluded.received_parts,
       uploaded_bytes=excluded.uploaded_bytes,
       archive_path=excluded.archive_path,
+      options_json=COALESCE(excluded.options_json, import_jobs.options_json),
       actor_json=COALESCE(excluded.actor_json, import_jobs.actor_json),
       updated_at=excluded.updated_at,
       dismissed=excluded.dismissed`).run(
@@ -276,6 +291,7 @@ function persist(job: ImportJob, actor?: Actor): void {
       job.uploadedBytes,
       job.sha256 ?? null,
       job.archivePath ?? null,
+      job.options ? JSON.stringify(job.options) : null,
       actorValue ? JSON.stringify(actorValue) : null,
       job.updatedAt,
       job.dismissed ? 1 : 0,
@@ -308,7 +324,9 @@ function rowToJob(row: Row): { job: ImportJob; actor?: Actor; receivedSet: Set<n
     total: Number(row.total),
     targetScope: row.target_scope ? String(row.target_scope) : `user:${userId}`,
     ...(row.parent_id ? { parentId: String(row.parent_id) } : {}),
-    title: row.title ? String(row.title) : (row.source === "notion" ? "Notion 导入" : "Obsidian 导入"),
+    title: row.title
+      ? String(row.title)
+      : (row.source === "notion" ? "Notion 导入" : row.source === "onenote" ? "OneNote 导入" : "Obsidian 导入"),
     totalBytes,
     partSize,
     partCount,
@@ -316,6 +334,7 @@ function rowToJob(row: Row): { job: ImportJob; actor?: Actor; receivedSet: Set<n
     ...(status === "uploading" ? { receivedParts: [...receivedSet].sort((a, b) => a - b), expiresAt: created + IMPORT_SESSION_TTL_MS } : {}),
     ...(row.sha256 ? { sha256: String(row.sha256) } : {}),
     ...(row.archive_path ? { archivePath: String(row.archive_path) } : {}),
+    ...(row.options_json ? { options: JSON.parse(String(row.options_json)) as ImportJobOptions } : {}),
     ...(row.error != null ? { error: String(row.error) } : {}),
     ...(row.result ? { result: JSON.parse(String(row.result)) as ImportReport } : {}),
     created,
@@ -687,6 +706,7 @@ function pump(): void {
     targetScope: job.targetScope,
     parentId: job.parentId,
     title: job.title,
+    ...(job.options ? { options: job.options } : {}),
   });
 }
 
@@ -822,6 +842,7 @@ export interface CreateImportSessionInput {
   spaceId?: string;
   title?: string;
   sha256?: string;
+  options?: ImportJobOptions;
 }
 
 /** Create a disk-backed chunked upload session (zero heap buffering). */
@@ -841,7 +862,7 @@ export function createImportSession(store: Store, actor: Actor, input: CreateImp
   const jobId = `import_${createId("x")}`;
   const dir = jobDir(store.dataDir, jobId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const archivePath = join(dir, "archive.zip");
+  const archivePath = join(dir, input.source === "onenote" ? "archive.bin" : "archive.zip");
 
   try {
     const fd = openSync(archivePath, "w", 0o600);
@@ -853,7 +874,12 @@ export function createImportSession(store: Store, actor: Actor, input: CreateImp
   }
 
   const nowMs = Date.now();
-  const title = input.title?.trim() || (input.source === "notion" ? "Notion 导入" : "Obsidian 导入");
+  const defaultTitle = input.source === "notion"
+    ? "Notion 导入"
+    : input.source === "onenote"
+      ? "OneNote 导入"
+      : "Obsidian 导入";
+  const title = input.title?.trim() || defaultTitle;
   const job: ImportJob = {
     id: jobId,
     userId: actor.user.id,
@@ -871,6 +897,7 @@ export function createImportSession(store: Store, actor: Actor, input: CreateImp
     uploadedBytes: 0,
     receivedParts: [],
     ...(input.sha256 ? { sha256: input.sha256.toLowerCase() } : {}),
+    ...(input.options ? { options: input.options } : {}),
     archivePath,
     expiresAt: nowMs + IMPORT_SESSION_TTL_MS,
     created: nowMs,
@@ -1018,7 +1045,7 @@ export function startImport(store: Store, actor: Actor, source: ImportSource, zi
   const jobId = `import_${createId("x")}`;
   const dir = jobDir(store.dataDir, jobId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const archivePath = join(dir, "archive.zip");
+  const archivePath = join(dir, source === "onenote" ? "archive.bin" : "archive.zip");
   writeFileSync(archivePath, zip, { mode: 0o600 });
 
   const nowMs = Date.now();
@@ -1031,7 +1058,7 @@ export function startImport(store: Store, actor: Actor, source: ImportSource, zi
     done: 0,
     total: 0,
     targetScope: `user:${actor.user.id}`,
-    title: source === "notion" ? "Notion 导入" : "Obsidian 导入",
+    title: source === "notion" ? "Notion 导入" : source === "onenote" ? "OneNote 导入" : "Obsidian 导入",
     totalBytes: zip.length,
     partSize: zip.length || DEFAULT_PART_SIZE,
     partCount: 1,
@@ -1150,6 +1177,56 @@ export async function runImportBody(
 ): Promise<void> {
   job.status = "scanning";
   job.phase = "扫描文件…";
+
+  if (job.source === "onenote") {
+    const workDir = typeof source === "string" ? dirname(source) : jobDir(store.dataDir, job.id);
+    let sourcePath = typeof source === "string" ? source : "";
+    let cleanupInlineFile = false;
+    if (typeof source !== "string") {
+      mkdirSync(workDir, { recursive: true, mode: 0o700 });
+      sourcePath = join(workDir, "archive.bin");
+      writeFileSync(sourcePath, source, { mode: 0o600 });
+      cleanupInlineFile = true;
+    }
+    store.files.beginBatch();
+    try {
+      const scope = job.targetScope || `user:${actor.user.id}`;
+      const result = await runOneNoteServerImport({
+        store,
+        actor,
+        scope,
+        job,
+        sourcePath,
+        workDir,
+      });
+      await commit(store, actor, scope, job, result.pages, result.reportTitle, result.rootPageId, hooks);
+      job.result = {
+        rootPageId: result.rootPageId,
+        ...(job.parentId ? { parentPageId: job.parentId } : {}),
+        topLevelPageIds: result.topLevelPageIds,
+        title: result.reportTitle,
+        pages: result.pages.length,
+        canvasPages: result.canvasPages,
+        documentPages: result.documentPages,
+        ...(result.skippedSections ? { skippedSections: result.skippedSections } : {}),
+        attachments: result.attachments,
+        links: result.links,
+        unresolved: result.unresolved,
+        warnings: result.warnings,
+      };
+      job.status = "done";
+      job.phase = "完成";
+      return;
+    } catch (error) {
+      store.files.abortBatch();
+      throw error;
+    } finally {
+      if (cleanupInlineFile) {
+        try { rmSync(sourcePath, { force: true }); } catch { /* best-effort */ }
+      }
+    }
+  }
+
   const opened = typeof source === "string" ? openZipFile(source) : undefined;
   try {
     const rawEntries = opened ? opened.entries : readZip(source as Buffer);
@@ -1180,7 +1257,8 @@ interface PageBuild {
   title: string;
   blocks: Block[];
   parentId?: string;
-  kind?: "document" | "database";
+  kind?: "document" | "database" | "canvas";
+  canvas?: CanvasConfig;
   database?: { properties: Row[]; views: Row[]; title_name?: string };
   properties?: Record<string, string>;
   row_order?: number;
@@ -1222,6 +1300,7 @@ async function commit(
         ...(page.properties ? { properties: page.properties } : {}),
         ...(page.row_order !== undefined ? { row_order: page.row_order } : {}),
         ...(page.database ? { database: page.database } : {}),
+        ...(page.canvas ? { canvas: page.canvas } : {}),
         created_at: stamp,
         updated_at: stamp,
         created_by: who,
@@ -1249,6 +1328,12 @@ async function commit(
           ...(block.color ? { color: block.color } : {}),
           ...(block.icon ? { icon: block.icon } : {}),
           ...(block.width ? { width: block.width } : {}),
+          ...(block.align ? { align: block.align } : {}),
+          ...(block.embed ? { embed: block.embed } : {}),
+          ...(block.frame ? { frame: block.frame } : {}),
+          ...(block.shape ? { shape: block.shape } : {}),
+          ...(block.edge ? { edge: block.edge } : {}),
+          ...(block.ink ? { ink: block.ink } : {}),
         } as Row,
       });
     }

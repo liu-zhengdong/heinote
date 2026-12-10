@@ -820,12 +820,13 @@ func init() {
 	})
 	register("import", commandSpec{
 		group: "附件与批量导入",
-		usage: "heinote import <obsidian|notion> <dir-or-zip> [--parent-id P] [--space-id S] [--title T] [--concurrency N] [--part-size BYTES] [--resume-id ID] [--no-wait]",
-		help:  "分片并发导入本地 Obsidian/Notion 目录或 zip（支持断点续传）",
+		usage: "heinote import <obsidian|notion|onenote> <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--title T] [--concurrency N] [--part-size BYTES] [--resume-id ID] [--no-wait]",
+		help:  "分片并发导入 Obsidian/Notion 目录或 zip，以及 OneNote .onepkg/.one/笔记本目录（支持断点续传）",
 		flags: []flagSpec{
 			{name: "parent-id", valueName: "ID", help: "目标父页面 ID"},
 			{name: "space-id", valueName: "ID", help: "目标空间或知识库 ID"},
 			{name: "title", valueName: "TITLE", help: "进度提示显示名"},
+			{name: "mode", valueName: "MODE", choices: []string{"auto", "canvas", "document"}, help: "OneNote 页面判定模式：auto（默认，智能判定）、canvas 或 document"},
 			{name: "concurrency", valueName: "N", help: "并发上传通道数，默认 4"},
 			{name: "part-size", valueName: "BYTES", help: "分片大小（字节，默认 8MB）"},
 			{name: "resume-id", valueName: "ID", help: "显式断点续传的导入会话 ID"},

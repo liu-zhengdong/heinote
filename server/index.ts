@@ -274,7 +274,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     path.startsWith("/api/files/")
     || path.startsWith("/api/v1/files/")
     || /^\/api\/v1\/imports\/[^/]+\/parts\/\d+\/?$/i.test(path)
-    || /^\/api\/account\/import\/(obsidian|notion)\/?$/i.test(path)
+    || /^\/api\/account\/import\/(obsidian|notion|onenote)\/?$/i.test(path)
     || /^\/api\/account\/avatar\/?$/i.test(path)
     || /^\/api\/tokens\/[^/]+\/avatar\/?$/i.test(path);
   const isLargeJsonPath = (path: string) =>
@@ -986,9 +986,15 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     express.raw({ type: () => true, limit: "256mb" }),
     (req, res) => {
       const who = actor(req);
-      const source = req.params.source === "notion" ? "notion" : req.params.source === "obsidian" ? "obsidian" : null;
+      const source = req.params.source === "notion"
+        ? "notion"
+        : req.params.source === "obsidian"
+          ? "obsidian"
+          : req.params.source === "onenote"
+            ? "onenote"
+            : null;
       if (!source) fail(404, "不支持的导入来源。", "not_found");
-      if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, "需要 zip 内容。");
+      if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, "需要导入内容。");
       const job = startImport(store, who, source, req.body);
       res.status(202).json({ id: job.id, status: job.status });
     },

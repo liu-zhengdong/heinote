@@ -185,8 +185,8 @@ heinote upload <file> [--scope S | --page P] [--path P] [--name N] [--type T]
                                               # 上传附件，返回 StoredFile JSON（--page 自动推空间）
 heinote download --path P [--scope S] [--out F]
                                               # 下载附件（默认写 stdout）
-heinote import (obsidian|notion) <dir-or-zip> [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
-                                              # 自动打包、多通道并发分片上传并断点续传导入整库
+heinote import (obsidian|notion|onenote) <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
+                                              # 自动打包或直传 .onepkg/.one/.zip，多通道并发分片上传并断点续传导入整库
 heinote imports / import-status <id> / import-cancel <id>
                                               # 查看或取消批量导入任务
                                               # 状态查询偶发 500 属可重试错误，间隔几秒重试两次再下结论
@@ -266,6 +266,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 插入页面链接提及 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
 | 上传附件 | `heinote upload pic.png --name "截图"`（返回 `StoredFile`） |
 | 整库迁入指定父页 | `heinote import obsidian ./MyVault --parent-id <父页ID>`（支持断点续传） |
+| 导入 OneNote 离线包/单分区 | `heinote import onenote ./Notebook.onepkg [--mode auto\|canvas\|document]`（支持 `.onepkg` / `.one` / `.zip` / 本地笔记本目录） |
 
 ### 给用户返回可点击页面链接的约定
 

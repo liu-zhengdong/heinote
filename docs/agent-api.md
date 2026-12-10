@@ -340,7 +340,7 @@ POST /api/v1/pages/:id/copy
 
 ## 批量导入接口（分片与断点续传）
 
-Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsidian 笔记库或 Notion 导出 zip 迁移到个人空间、指定父页面或团队知识库。
+Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsidian 笔记库、Notion 导出 zip 或 OneNote 离线包（`.onepkg`、单分区 `.one`、本地笔记本 zip）迁移到个人空间、指定父页面或团队知识库。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -362,13 +362,16 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
   "parentId": "可选的目标文档父页面 ID",
   "spaceId": "可选的目标团队知识库或空间 ID",
   "title": "MyVault",
+  "mode": "可选（仅 source=onenote）：auto（默认，智能判定）| canvas | document",
   "sha256": "可选的 64 位小写 hex 整包校验和"
 }
 ```
 
+- `source` 取值为 `"obsidian"`、`"notion"` 或 `"onenote"`。
+- **OneNote 导入（`source: "onenote"`）**：直接上传 `.onepkg`（MS-CAB 离线笔记本包）、单个 `.one` 分区文件或包含 `.onetoc2` / `.one` 的 `.zip` 即可（无需提前转为 Markdown）；`mode` 默认为 `"auto"`（含手写墨迹 `Ink`、非单列自由排布容器或独立定位媒体自动转为 `canvas` 画布页并保留 `canvas_ink` / `canvas_card`，纯线性笔记转为 `document` 文档页），也可强制 `"canvas"` 或 `"document"`。已加密的 `.one` 分区会在 `warnings` 中告警跳过而不中断其余分区；最终 `result` 额外附带 `canvasPages`、`documentPages` 与可选 `skippedSections`。
 - `partSize` 可省略（默认 `8 MiB`，合法范围 `1024`–`16 MiB`）。
 - **直接展开挂载**：指定 `parentId` 时，自动继承父页面所属空间，剥离归档共有的最外层根目录（如 `MyVault/`）后，顶层文件夹页、顶层笔记页与 `.base` 数据库直接设置 `parent_id = parentId`（不额外套外框容器页，不修改父页面自身正文），报告返回 `parentPageId` 与 `topLevelPageIds`。
-- **仅指定 `spaceId`**：团队知识库默认挂载到其首页（`home_page_id`）下直接展开；都不指定时在个人空间新建「`Obsidian 导入 — <库名>`」／「`Notion 导入`」容器页。
+- **仅指定 `spaceId`**：团队知识库默认挂载到其首页（`home_page_id`）下直接展开；都不指定时在个人空间新建「`Obsidian 导入 — <库名>`」／「`Notion 导入`」／「`OneNote 导入 — <笔记本或分区名>`」容器页。
 - 只读令牌（403）、无权限或非文档/已归档父页面（403/404/409/400）、超出空间限额（413）或磁盘可用空间不足（507）在建会话时立即拒绝。
 
 ### 多通道上传、断点续传与后台隔离

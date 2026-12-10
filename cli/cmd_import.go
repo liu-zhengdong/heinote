@@ -49,10 +49,10 @@ func fileSHA256(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func packDirZip(directory string) (string, string) {
+func packDirZipE(directory, source string) (string, string, error) {
 	rootAbs, err := filepath.Abs(directory)
 	if err != nil {
-		die(fmt.Sprintf("解析目录失败: %v", err), 2)
+		return "", "", fmt.Errorf("解析目录失败: %w", err)
 	}
 	vaultName := filepath.Base(rootAbs)
 	if vaultName == "" || vaultName == "." || vaultName == "/" {
@@ -60,7 +60,7 @@ func packDirZip(directory string) (string, string) {
 	}
 	tmpFile, err := os.CreateTemp("", "heinote-import-*.zip")
 	if err != nil {
-		die(fmt.Sprintf("创建临时 zip 失败: %v", err), 2)
+		return "", "", fmt.Errorf("创建临时 zip 失败: %w", err)
 	}
 	tmpZip := tmpFile.Name()
 	cleanup := func() {
@@ -70,6 +70,7 @@ func packDirZip(directory string) (string, string) {
 
 	zw := zip.NewWriter(tmpFile)
 	mdCount := 0
+	oneCount := 0
 	var filesToZip []string
 	walkErr := filepath.WalkDir(rootAbs, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -81,6 +82,22 @@ func packDirZip(directory string) (string, string) {
 		rel, err := filepath.Rel(rootAbs, path)
 		if err != nil {
 			return err
+		}
+		if source == "onenote" {
+			if d.IsDir() {
+				if strings.HasPrefix(d.Name(), ".") || strings.EqualFold(d.Name(), "OneNote_RecycleBin") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") {
+				return nil
+			}
+			lowerName := strings.ToLower(d.Name())
+			if strings.HasSuffix(lowerName, ".one") || strings.HasSuffix(lowerName, ".onetoc2") {
+				filesToZip = append(filesToZip, path)
+			}
+			return nil
 		}
 		inObsidian := rel == ".obsidian" || strings.HasPrefix(rel, ".obsidian"+string(os.PathSeparator))
 		if d.IsDir() {
@@ -97,44 +114,87 @@ func packDirZip(directory string) (string, string) {
 	})
 	if walkErr != nil {
 		cleanup()
-		die(fmt.Sprintf("扫描目录失败: %v", walkErr), 2)
+		return "", "", fmt.Errorf("扫描目录失败: %w", walkErr)
 	}
 	sort.Strings(filesToZip)
 
 	for _, full := range filesToZip {
 		rel, _ := filepath.Rel(rootAbs, full)
 		relSlash := filepath.ToSlash(rel)
-		inObsidian := relSlash == ".obsidian" || strings.HasPrefix(relSlash, ".obsidian/")
-		if strings.HasSuffix(strings.ToLower(relSlash), ".md") && !inObsidian {
-			mdCount++
+		lowerRel := strings.ToLower(relSlash)
+		if source == "onenote" {
+			if strings.HasSuffix(lowerRel, ".one") {
+				oneCount++
+			}
+		} else {
+			inObsidian := relSlash == ".obsidian" || strings.HasPrefix(relSlash, ".obsidian/")
+			if strings.HasSuffix(lowerRel, ".md") && !inObsidian {
+				mdCount++
+			}
 		}
 		w, err := zw.Create(vaultName + "/" + relSlash)
 		if err != nil {
 			cleanup()
-			die(fmt.Sprintf("写入 zip 失败: %v", err), 2)
+			return "", "", fmt.Errorf("写入 zip 失败: %w", err)
 		}
 		src, err := os.Open(full)
 		if err != nil {
 			cleanup()
-			die(fmt.Sprintf("读取文件失败: %v", err), 2)
+			return "", "", fmt.Errorf("读取文件失败: %w", err)
 		}
 		_, copyErr := io.Copy(w, src)
 		_ = src.Close()
 		if copyErr != nil {
 			cleanup()
-			die(fmt.Sprintf("压缩文件失败: %v", copyErr), 2)
+			return "", "", fmt.Errorf("压缩文件失败: %w", copyErr)
 		}
 	}
 	if err := zw.Close(); err != nil {
 		cleanup()
-		die(fmt.Sprintf("完成 zip 写入失败: %v", err), 2)
+		return "", "", fmt.Errorf("完成 zip 写入失败: %w", err)
 	}
 	_ = tmpFile.Close()
+	if source == "onenote" {
+		if oneCount == 0 {
+			_ = os.Remove(tmpZip)
+			return "", "", fmt.Errorf("目录 %s 中没有找到 OneNote (.one) 分区文件。", directory)
+		}
+		return tmpZip, vaultName, nil
+	}
 	if mdCount == 0 {
 		_ = os.Remove(tmpZip)
-		die(fmt.Sprintf("目录 %s 中没有找到 Markdown (.md) 笔记。", directory), 2)
+		return "", "", fmt.Errorf("目录 %s 中没有找到 Markdown (.md) 笔记。", directory)
 	}
-	return tmpZip, vaultName
+	return tmpZip, vaultName, nil
+}
+
+func validateImportSourceAndMode(source, mode string) error {
+	if source != "obsidian" && source != "notion" && source != "onenote" {
+		return fmt.Errorf("导入来源必须是 obsidian、notion 或 onenote。")
+	}
+	if mode != "" {
+		if source != "onenote" {
+			return fmt.Errorf("--mode 仅适用于 onenote 导入来源。")
+		}
+		if mode != "auto" && mode != "canvas" && mode != "document" {
+			return fmt.Errorf("--mode 必须是 auto、canvas 或 document。")
+		}
+	}
+	return nil
+}
+
+func validateImportFileExt(source, filePath string) error {
+	lower := strings.ToLower(filePath)
+	if source == "onenote" {
+		if !strings.HasSuffix(lower, ".onepkg") && !strings.HasSuffix(lower, ".one") && !strings.HasSuffix(lower, ".zip") {
+			return fmt.Errorf("OneNote 文件必须是 .onepkg、.one 或 .zip（收到 %s）。", filepath.Base(filePath))
+		}
+		return nil
+	}
+	if !strings.HasSuffix(lower, ".zip") {
+		return fmt.Errorf("文件必须是 .zip（收到 %s）。", filepath.Base(filePath))
+	}
+	return nil
 }
 
 func jsonInt64(v any) int64 {
@@ -157,6 +217,7 @@ func cmdImport(c *Client, rawArgs []string) {
 		{name: "parent-id"},
 		{name: "space-id"},
 		{name: "title"},
+		{name: "mode"},
 		{name: "concurrency"},
 		{name: "part-size"},
 		{name: "resume-id"},
@@ -166,8 +227,9 @@ func cmdImport(c *Client, rawArgs []string) {
 		die(err.Error(), 2)
 	}
 	source := a.requirePos(0, "source")
-	if source != "obsidian" && source != "notion" {
-		die("导入来源必须是 obsidian 或 notion。", 2)
+	mode := a.str("mode")
+	if err := validateImportSourceAndMode(source, mode); err != nil {
+		die(err.Error(), 2)
 	}
 	sourcePath := expandHome(a.requirePos(1, "path"))
 	info, err := os.Stat(sourcePath)
@@ -180,8 +242,14 @@ func cmdImport(c *Client, rawArgs []string) {
 	defaultTitle := strings.TrimSuffix(filepath.Base(zipPath), filepath.Ext(zipPath))
 	if info.IsDir() {
 		fmt.Fprintf(os.Stderr, "# 正在打包目录 %s ...\n", sourcePath)
-		tempZip, defaultTitle = packDirZip(sourcePath)
+		var packErr error
+		tempZip, defaultTitle, packErr = packDirZipE(sourcePath, source)
+		if packErr != nil {
+			die(packErr.Error(), 2)
+		}
 		zipPath = tempZip
+	} else if err := validateImportFileExt(source, sourcePath); err != nil {
+		die(err.Error(), 2)
 	}
 	defer func() {
 		if tempZip != "" {
@@ -194,7 +262,7 @@ func cmdImport(c *Client, rawArgs []string) {
 
 	zipStat, err := os.Stat(zipPath)
 	if err != nil {
-		die(fmt.Sprintf("无法读取 zip 大小: %v", err), 2)
+		die(fmt.Sprintf("无法读取文件大小: %v", err), 2)
 	}
 	totalBytes := zipStat.Size()
 	partSize := int64(8 * 1024 * 1024)
@@ -209,6 +277,7 @@ func cmdImport(c *Client, rawArgs []string) {
 	fpSeed, _ := marshalJSONNoEscape(map[string]any{
 		"url":      c.URL,
 		"source":   source,
+		"mode":     mode,
 		"path":     absSource,
 		"parentId": a.str("parent-id"),
 		"spaceId":  a.str("space-id"),
@@ -263,6 +332,9 @@ func cmdImport(c *Client, rawArgs []string) {
 		}
 		if a.str("space-id") != "" {
 			body["spaceId"] = a.str("space-id")
+		}
+		if mode != "" {
+			body["mode"] = mode
 		}
 		st, created := c.request("POST", "/api/v1/imports", body)
 		m, ok := created.(map[string]any)
@@ -420,6 +492,13 @@ func cmdImport(c *Client, rawArgs []string) {
 	}
 
 	if job["status"] == "done" {
+		if rep, ok := job["result"].(map[string]any); ok {
+			if warns, ok := rep["warnings"].([]any); ok {
+				for _, w := range warns {
+					fmt.Fprintf(os.Stderr, "! %v\n", w)
+				}
+			}
+		}
 		emit(200, job)
 	} else {
 		emit(400, job)

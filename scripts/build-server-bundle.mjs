@@ -98,6 +98,9 @@ export async function buildServerBundle({ outDir, tag = null, skipClientBuild = 
   }
 
   cpSync(join(ROOT, "dist"), join(outDir, "dist"), { recursive: true });
+  if (existsSync(join(ROOT, "server", "assets"))) {
+    cpSync(join(ROOT, "server", "assets"), join(outDir, "server", "assets"), { recursive: true });
+  }
   if (existsSync(join(ROOT, "public"))) {
     cpSync(join(ROOT, "public"), join(outDir, "public"), { recursive: true });
   }

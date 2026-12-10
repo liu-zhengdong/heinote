@@ -37,6 +37,7 @@ const FUNCTIONAL_SPECS = [
   "knowledge-bases-browser.test.ts",
   "import-browser.test.ts",
   "import-base-browser.test.ts",
+  "import-onenote-browser.test.ts",
   "admin-console-browser.test.ts",
   "share-popover-browser.test.ts",
   "public-nav-browser.test.ts",

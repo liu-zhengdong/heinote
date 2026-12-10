@@ -15,20 +15,27 @@ import {
 import { fail, type Actor, type Store } from "./store.ts";
 
 const createSessionSchema = z.object({
-  source: z.enum(["obsidian", "notion"]),
+  source: z.enum(["obsidian", "notion", "onenote"]),
   totalBytes: z.number().int().min(22).max(100 * 1024 * 1024 * 1024),
   partSize: z.number().int().min(MIN_PART_SIZE).max(MAX_PART_SIZE).optional(),
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
   title: z.string().trim().min(1).max(200).optional(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i, "SHA-256 必须是 64 位十六进制字符串。").optional(),
+  mode: z.enum(["auto", "canvas", "document"]).optional(),
 }).strict();
 
 export function attachAgentImports(app: Express, store: Store, actor: (req: Request) => Actor): void {
   app.post("/api/v1/imports", (req, res) => {
     const who = actor(req);
-    const input = createSessionSchema.parse(req.body);
-    const job = createImportSession(store, who, input);
+    const { mode, ...rest } = createSessionSchema.parse(req.body);
+    if (mode && rest.source !== "onenote") {
+      fail(400, "mode 参数仅适用于 source=onenote。", "bad_request");
+    }
+    const job = createImportSession(store, who, {
+      ...rest,
+      ...(mode ? { options: { mode } } : {}),
+    });
     res.status(201).json(toImportDto(job));
   });
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -766,5 +767,74 @@ func TestCmdLinkEmitsJSON(t *testing.T) {
 		decoded.PwaProtocolURL != "web+heinote://open?page=Page_XYZ&chat=Msg_1" ||
 		decoded.IsLocalDesktop || decoded.Target != "page" {
 		t.Fatalf("unexpected cmdLink JSON: %+v", decoded)
+	}
+}
+
+func TestOneNoteImportValidationAndDirPacking(t *testing.T) {
+	if err := validateImportSourceAndMode("onenote", "auto"); err != nil {
+		t.Fatalf("expected valid onenote auto mode: %v", err)
+	}
+	if err := validateImportSourceAndMode("onenote", "canvas"); err != nil {
+		t.Fatalf("expected valid onenote canvas mode: %v", err)
+	}
+	if err := validateImportSourceAndMode("obsidian", "canvas"); err == nil {
+		t.Fatalf("expected --mode to be rejected for obsidian")
+	}
+	if err := validateImportSourceAndMode("onenote", "invalid"); err == nil {
+		t.Fatalf("expected invalid mode to be rejected")
+	}
+	if err := validateImportFileExt("onenote", "notebook.onepkg"); err != nil {
+		t.Fatalf("expected .onepkg accepted: %v", err)
+	}
+	if err := validateImportFileExt("onenote", "Section.one"); err != nil {
+		t.Fatalf("expected .one accepted: %v", err)
+	}
+	if err := validateImportFileExt("onenote", "notes.txt"); err == nil {
+		t.Fatalf("expected .txt rejected for onenote")
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Open Notebook.onetoc2"), []byte("toc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Notes.one"), []byte("sec"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recycleDir := filepath.Join(dir, "OneNote_RecycleBin")
+	if err := os.MkdirAll(recycleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recycleDir, "Deleted.one"), []byte("del"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	zipPath, title, err := packDirZipE(dir, "onenote")
+	if err != nil {
+		t.Fatalf("packDirZipE failed: %v", err)
+	}
+	defer os.Remove(zipPath)
+	if title == "" {
+		t.Fatalf("expected non-empty vault title")
+	}
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+		if strings.Contains(f.Name, "OneNote_RecycleBin") {
+			t.Fatalf("OneNote_RecycleBin must be excluded from packed zip: %s", f.Name)
+		}
+	}
+	if len(names) != 2 {
+		t.Fatalf("expected 2 packed OneNote files, got %v", names)
+	}
+
+	emptyDir := t.TempDir()
+	if _, _, err := packDirZipE(emptyDir, "onenote"); err == nil {
+		t.Fatalf("expected error packing directory without .one files")
 	}
 }

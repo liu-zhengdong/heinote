@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeImportUpdates } from "../../collaboration/client";
 import { api } from "./api";
 
-export type ImportSource = "obsidian" | "notion";
+export type ImportSource = "obsidian" | "notion" | "onenote";
+export type OneNotePageMode = "auto" | "canvas" | "document";
 export type ImportStatus = "uploading" | "queued" | "scanning" | "importing" | "committing" | "done" | "failed";
 
 export interface ImportInitiator {
@@ -18,6 +19,9 @@ export interface ImportReportDto {
   topLevelPageIds: string[];
   title: string;
   pages: number;
+  canvasPages?: number;
+  documentPages?: number;
+  skippedSections?: number;
   attachments: number;
   links: number;
   unresolved: string[];
@@ -39,6 +43,7 @@ export interface ImportJobDto {
   partCount: number;
   uploadedBytes: number;
   receivedParts?: number[];
+  options?: { mode?: OneNotePageMode };
   expiresAt?: number;
   result?: ImportReportDto;
   error?: string;

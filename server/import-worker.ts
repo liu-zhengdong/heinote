@@ -1,6 +1,6 @@
 import { setPriority } from "node:os";
 import { Store } from "./store.ts";
-import { runImportBody, type ImportJob, type ImportSource } from "./import.ts";
+import { runImportBody, type ImportJob, type ImportJobOptions, type ImportSource } from "./import.ts";
 
 /* Runs one whole import off the main server event loop, inside an isolated
    low-priority child process with its own SQLite connection and heap limit.
@@ -22,6 +22,7 @@ interface StartMessage {
   targetScope: string;
   parentId?: string;
   title: string;
+  options?: ImportJobOptions;
 }
 
 const PROGRESS_THROTTLE_MS = 200;
@@ -52,6 +53,7 @@ process.on("message", async (message: StartMessage | { kind: string }) => {
     total: 0,
     targetScope: data.targetScope,
     ...(data.parentId ? { parentId: data.parentId } : {}),
+    ...(data.options ? { options: data.options } : {}),
     title: data.title,
     totalBytes: 0,
     partSize: 0,
