@@ -13,7 +13,10 @@ import (
 	"fyne.io/systray"
 )
 
-const maxNICMenuSlots = 8
+const (
+	maxNICMenuSlots               = 8
+	backgroundUpdateCheckInterval = 10 * time.Minute
+)
 
 type DesktopApp struct {
 	baseDir          string
@@ -172,7 +175,7 @@ func (a *DesktopApp) onReady() {
 		a.startAndSync(!a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup)
 	}()
 
-	// Silent background update check: 10s after boot, then every 6 hours.
+	// Silent background update check: 10s after boot, then every 10 minutes.
 	go func() {
 		select {
 		case <-a.stopCh:
@@ -180,7 +183,7 @@ func (a *DesktopApp) onReady() {
 		case <-time.After(10 * time.Second):
 			a.checkUpdateSilent()
 		}
-		ticker := time.NewTicker(6 * time.Hour)
+		ticker := time.NewTicker(backgroundUpdateCheckInterval)
 		defer ticker.Stop()
 		for {
 			select {
