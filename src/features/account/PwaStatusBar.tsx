@@ -9,7 +9,8 @@ import {
   subscribeAppUpdateState,
 } from "../../platform/app-update";
 import { useSession } from "./AuthGate";
-import { ChangelogModal } from "./ChangelogModal";
+import { ChangelogModal, type ChangelogUpdateKind } from "./ChangelogModal";
+import { errorMessage } from "./api";
 import "../collaboration/collaboration.css";
 
 /** Quiet corner pills for offline cold-start mode and non-disruptive app update prompts. */
@@ -19,6 +20,7 @@ export function PwaStatusBar() {
   const update = useSyncExternalStore(subscribeAppUpdateState, getAppUpdateState, getAppUpdateState);
   const [reconnecting, setReconnecting] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [updateError, setUpdateError] = useState("");
   const [notesOpen, setNotesOpen] = useState(false);
 
   useEffect(() => startAppUpdateMonitor(), []);
@@ -36,12 +38,34 @@ export function PwaStatusBar() {
   const refreshToUpdate = () => {
     if (updating) return;
     setUpdating(true);
-    void applyAppUpdate(saveNow).catch(() => setUpdating(false));
+    setUpdateError("");
+    void applyAppUpdate(saveNow).catch((reason) => {
+      setUpdateError(errorMessage(reason));
+      setUpdating(false);
+    });
   };
 
   const latest = update.latestVersion.replace(/^v/i, "");
   const current = update.currentVersion.replace(/^v/i, "");
-  const updateLabel = latest && latest !== current ? `发现新版本 v${latest}` : "发现新版本";
+  const updateKind: ChangelogUpdateKind = update.source === "desktop"
+    ? (update.desktopMode === "installer"
+      ? "desktop-installer"
+      : update.desktopStaged
+        ? "desktop-hot-staged"
+        : "desktop-hot")
+    : "reload";
+  const updateLabel = updateKind === "desktop-installer" && latest
+    ? `发现新版客户端 v${latest}`
+    : updateKind === "desktop-hot-staged" && latest
+      ? `新版本 v${latest} 已就绪`
+      : latest && latest !== current
+        ? `发现新版本 v${latest}`
+        : "发现新版本";
+  const pillBusyLabel = updateKind === "desktop-installer"
+    ? "安装中…"
+    : updateKind === "desktop-hot-staged" || updateKind === "desktop-hot"
+      ? "更新中…"
+      : "刷新中…";
 
   return (
     <>
@@ -67,9 +91,9 @@ export function PwaStatusBar() {
             type="button"
             className="pwa-pill__action"
             disabled={updating}
-            onClick={() => setNotesOpen(true)}
+            onClick={() => { setUpdateError(""); setNotesOpen(true); }}
           >
-            {updating ? "刷新中…" : "查看更新"}
+            {updating ? pillBusyLabel : "查看更新"}
           </button>
           <button
             type="button"
@@ -87,9 +111,12 @@ export function PwaStatusBar() {
         mode="update"
         currentVersion={update.currentVersion}
         targetVersion={update.latestVersion}
+        updateKind={updateKind}
         updating={updating}
-        onClose={() => setNotesOpen(false)}
+        actionError={updateError}
+        onClose={() => { setUpdateError(""); setNotesOpen(false); }}
         onLater={() => {
+          setUpdateError("");
           setNotesOpen(false);
           dismissAppUpdate();
         }}

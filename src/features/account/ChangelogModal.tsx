@@ -44,12 +44,16 @@ function cleanVer(raw: string | undefined | null): string {
   return String(raw ?? "").trim().replace(/^v/i, "");
 }
 
+export type ChangelogUpdateKind = "reload" | "desktop-hot-staged" | "desktop-hot" | "desktop-installer";
+
 export function ChangelogModal({
   open,
   mode,
   currentVersion,
   targetVersion,
+  updateKind = "reload",
   updating = false,
+  actionError = "",
   onClose,
   onLater,
   onConfirmUpdate,
@@ -58,7 +62,9 @@ export function ChangelogModal({
   mode: "update" | "history";
   currentVersion?: string;
   targetVersion?: string;
+  updateKind?: ChangelogUpdateKind;
   updating?: boolean;
+  actionError?: string;
   onClose(): void;
   onLater?(): void;
   onConfirmUpdate?(): void;
@@ -145,6 +151,28 @@ export function ChangelogModal({
     ? (normCurrent && normCurrent !== resolvedTarget ? `自 v${normCurrent} 以来的更新内容` : "新版本更新内容")
     : (resolvedCurrent ? `当前版本 v${resolvedCurrent}` : "");
 
+  const confirmLabel = updateKind === "desktop-hot-staged"
+    ? "立即重启更新"
+    : updateKind === "desktop-hot"
+      ? "立即更新"
+      : updateKind === "desktop-installer"
+        ? "安装新版客户端"
+        : "刷新以更新";
+  const updatingLabel = updateKind === "desktop-hot-staged"
+    ? "正在切换版本…"
+    : updateKind === "desktop-hot"
+      ? "正在下载更新…"
+      : updateKind === "desktop-installer"
+        ? "正在下载并安装…"
+        : "刷新中…";
+  const emptyUpdateText = updateKind === "desktop-hot-staged"
+    ? "新版本已提前下载并校验完成，点击下方按钮立即重启生效（暂不更新也会在下次启动时自动生效）。"
+    : updateKind === "desktop-hot"
+      ? "点击下方按钮将自动下载并校验新版本，然后重启本地服务生效。"
+      : updateKind === "desktop-installer"
+        ? "此版本包含桌面启动器升级，点击下方按钮将在应用内自动下载校验安装包并静默覆装重启。"
+        : "新版本已准备就绪，刷新页面即可切换到最新版本。";
+
   return (
     <Modal open={open} label={title} className="changelog-modal" onClose={updating ? () => {} : onClose}>
       <header className="changelog-modal__head">
@@ -176,9 +204,7 @@ export function ChangelogModal({
           </div>
         ) : !data || data.releases.length === 0 ? (
           <p className="changelog-modal__empty">
-            {mode === "update"
-              ? "新版本已准备就绪，刷新页面即可切换到最新版本。"
-              : "暂无可显示的更新记录。"}
+            {mode === "update" ? emptyUpdateText : "暂无可显示的更新记录。"}
           </p>
         ) : (
           <>
@@ -251,6 +277,12 @@ export function ChangelogModal({
         )}
       </div>
 
+      {actionError ? (
+        <div className="changelog-modal__status changelog-modal__status--error" role="alert" style={{ padding: "8px 20px 0" }}>
+          <span>{actionError}</span>
+        </div>
+      ) : null}
+
       <footer className="changelog-modal__foot">
         {mode === "update" ? (
           <>
@@ -266,9 +298,9 @@ export function ChangelogModal({
               {updating ? (
                 <>
                   <RefreshCw size={14} className="sync-indicator__spin" aria-hidden="true" />
-                  刷新中…
+                  {updatingLabel}
                 </>
-              ) : "刷新以更新"}
+              ) : confirmLabel}
             </button>
           </>
         ) : (
@@ -283,7 +315,7 @@ export function ChangelogModal({
                 disabled={updating}
                 onClick={onConfirmUpdate}
               >
-                {updating ? "刷新中…" : "刷新以更新"}
+                {updating ? updatingLabel : confirmLabel}
               </button>
             ) : null}
           </>

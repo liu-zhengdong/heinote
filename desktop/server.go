@@ -105,6 +105,7 @@ type ServerManager struct {
 	logFile       *os.File
 	port          int
 	desktopSecret string
+	controlURL    string
 	running       bool
 	lastErr       string
 	stopping      bool
@@ -136,6 +137,18 @@ func (m *ServerManager) SetAppDir(appDir string) {
 	defer m.mu.Unlock()
 	m.layout.AppDir = appDir
 	m.layout.Entrypoint = filepath.Join(appDir, "server", "index.mjs")
+}
+
+func (m *ServerManager) SetControlURL(url string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.controlURL = strings.TrimSpace(url)
+}
+
+func (m *ServerManager) DesktopSecret() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.desktopSecret
 }
 
 func openRotatingLog(path string) (*os.File, error) {
@@ -198,6 +211,14 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 	env = setEnv(env, "HEINOTE_EXIT_ON_STDIN_EOF", "1")
 	env = setEnv(env, "HEINOTE_DESKTOP_MODE", "1")
 	env = setEnv(env, "HEINOTE_DESKTOP_SECRET", desktopSecret)
+	m.mu.Lock()
+	controlURL := m.controlURL
+	m.mu.Unlock()
+	if controlURL != "" {
+		env = setEnv(env, "HEINOTE_DESKTOP_CONTROL_URL", controlURL)
+	} else {
+		env = unsetEnv(env, "HEINOTE_DESKTOP_CONTROL_URL")
+	}
 	if cfg.PublicURL != "" {
 		env = setEnv(env, "PUBLIC_URL", cfg.PublicURL)
 	} else if cfg.PreferredIP != "" {

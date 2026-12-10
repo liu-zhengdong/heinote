@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { rolldown } from "rolldown";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_MIN_LAUNCHER_VERSION = "0.1.93";
+const DEFAULT_MIN_LAUNCHER_VERSION = "0.1.98";
 
 function parseArgs(argv) {
   let outDir = join(ROOT, "release", "desktop-app-bundle");
@@ -103,6 +103,9 @@ export async function buildServerBundle({ outDir, tag = null, skipClientBuild = 
   }
   if (existsSync(join(ROOT, "scripts", "update-runner.mjs"))) {
     cpSync(join(ROOT, "scripts", "update-runner.mjs"), join(outDir, "scripts", "update-runner.mjs"));
+  }
+  if (existsSync(join(ROOT, "changelog.json"))) {
+    cpSync(join(ROOT, "changelog.json"), join(outDir, "changelog.json"));
   }
 
   const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));

@@ -72,6 +72,9 @@ describe("platform/app-update", () => {
       latestVersion: "",
       latestBuildId: "",
       source: null,
+      desktopMode: null,
+      desktopStaged: false,
+      desktopState: "",
     });
 
     metaValues.set("heinote-version", "__HEINOTE_VERSION__");
@@ -299,5 +302,74 @@ describe("platform/app-update", () => {
     __resetAppUpdateForTests({ version: "0.1.68", buildId: "build-aaa111" });
     await applyAppUpdate();
     expect(reloadSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces staged desktop update from /api/version and applies it with flush and reload", async () => {
+    vi.useFakeTimers();
+    let versionCalls = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/admin/desktop-update/apply" && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 202,
+          json: async () => ({ managed: true, state: "applying", latestVersion: "0.1.98" }),
+        };
+      }
+      versionCalls += 1;
+      if (versionCalls === 1 || versionCalls === 2) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: "0.1.68",
+            buildId: "build-aaa111",
+            startedAt: "2026-12-10T01:00:00.000Z",
+            desktopUpdate: {
+              managed: true,
+              state: "ready",
+              available: true,
+              latestVersion: "0.1.98",
+              mode: "hot_update",
+              staged: true,
+            },
+          }),
+        };
+      }
+      if (versionCalls === 3) {
+        throw new TypeError("Failed to fetch");
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          version: "0.1.98",
+          buildId: "build-new999",
+          startedAt: "2026-12-10T01:05:00.000Z",
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(true);
+    expect(getAppUpdateState()).toMatchObject({
+      available: true,
+      dismissed: false,
+      latestVersion: "0.1.98",
+      source: "desktop",
+      desktopMode: "hot_update",
+      desktopStaged: true,
+    });
+
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const applyPromise = applyAppUpdate(flush);
+    await vi.advanceTimersByTimeAsync(2000);
+    await applyPromise;
+
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/admin/desktop-update/apply",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
   });
 });

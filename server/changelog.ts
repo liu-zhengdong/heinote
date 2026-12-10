@@ -82,21 +82,44 @@ export function selectChangelogReleases(options: {
   };
 }
 
+export function mergeChangelogReleases(
+  primary: readonly ChangelogRelease[],
+  extra: readonly ChangelogRelease[] | null | undefined,
+): ChangelogRelease[] {
+  if (!extra || extra.length === 0) return [...primary];
+  const byVersion = new Map<string, ChangelogRelease>();
+  for (const item of primary) {
+    byVersion.set(normalizeVersion(item.version), item);
+  }
+  for (const item of extra) {
+    byVersion.set(normalizeVersion(item.version), item);
+  }
+  return [...byVersion.values()].sort((a, b) => compareSemver(b.version, a.version));
+}
+
 export function attachChangelogRoute(app: Express, options: {
   getCurrentVersion: () => string;
   releases?: readonly ChangelogRelease[];
+  getExtraReleases?: () => Promise<readonly ChangelogRelease[] | null>;
 }): void {
-  app.get("/api/changelog", (req, res) => {
-    res.set("Cache-Control", "no-store");
-    const from = typeof req.query.from === "string" ? req.query.from : undefined;
-    const to = typeof req.query.to === "string" ? req.query.to : undefined;
-    const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
-    res.json(selectChangelogReleases({
-      releases: options.releases,
-      currentVersion: options.getCurrentVersion(),
-      from,
-      to,
-      limit,
-    }));
+  app.get("/api/changelog", async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const from = typeof req.query.from === "string" ? req.query.from : undefined;
+      const to = typeof req.query.to === "string" ? req.query.to : undefined;
+      const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+      const extra = options.getExtraReleases ? await options.getExtraReleases() : null;
+      const base = options.releases ?? CHANGELOG_RELEASES;
+      const releases = extra && extra.length > 0 ? mergeChangelogReleases(base, extra) : base;
+      res.json(selectChangelogReleases({
+        releases,
+        currentVersion: options.getCurrentVersion(),
+        from,
+        to,
+        limit,
+      }));
+    } catch (error) {
+      next(error);
+    }
   });
 }

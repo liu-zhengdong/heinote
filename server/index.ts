@@ -70,6 +70,7 @@ import { AVATAR_PRESETS, eventDto, normalizeAllowedScopesInput, parseAllowedScop
 import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from "./github-auth.ts";
 import { attachPeerAuth } from "./peer-auth.ts";
 import { attachDesktopAuth, type LoginMethod } from "./desktop-auth.ts";
+import { createDesktopUpdateBridge } from "./desktop-update.ts";
 import { clearEmbedCookie, createEmbed } from "./embed.ts";
 import { writeExport } from "./export.ts";
 import { cancelImport, importActive, importCommitting, importJob, initializeImports, setImportUpdateListener, shutdownImports, startImport, toImportDto } from "./import.ts";
@@ -129,7 +130,7 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[]; desktopSecret?: string; trustProxy?: boolean | number | string } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[]; desktopSecret?: string; desktopControlUrl?: string; trustProxy?: boolean | number | string } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
   const publicUrl = options.publicUrl !== undefined ? (options.publicUrl ?? undefined) : (githubConfig?.publicUrl ?? process.env.PUBLIC_URL);
   const startedAt = new Date();
@@ -302,7 +303,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     /* Embed tickets only write an in-memory map + last_used_at; the plugin
        must still be able to redeem a session while an import runs. */
     if (req.path.startsWith("/account/import") || req.path.startsWith("/v1/imports") || req.path.startsWith("/admin/update-apply") ||
-        req.path.startsWith("/auth/") || req.path.startsWith("/v1/embed/")) return next();
+        req.path.startsWith("/admin/desktop-update/") || req.path.startsWith("/auth/") || req.path.startsWith("/v1/embed/")) return next();
     if (importCommitting()) return fail(503, "导入提交中，请稍后再试。", "import_running");
     next();
   });
@@ -399,11 +400,16 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     tracker.recordLogin(userId, method, req);
     res.cookie("notes_session", token, { httpOnly: true, sameSite: "lax", secure, maxAge: 30 * 86400000, path: "/" });
   };
+  const resolvedDesktopSecret = options.desktopSecret ?? process.env.HEINOTE_DESKTOP_SECRET;
   const desktopAuth = attachDesktopAuth(app, {
     store,
-    desktopSecret: options.desktopSecret ?? process.env.HEINOTE_DESKTOP_SECRET,
+    desktopSecret: resolvedDesktopSecret,
     secure,
     establish,
+  });
+  const desktopUpdate = createDesktopUpdateBridge({
+    controlUrl: options.desktopControlUrl ?? process.env.HEINOTE_DESKTOP_CONTROL_URL,
+    secret: resolvedDesktopSecret,
   });
   const canRegister = (req?: Request) => {
     if (isRegistrationOpen()) return true;
@@ -439,11 +445,29 @@ export async function startServer(options: { dataDir?: string; host?: string; po
      lets a caller tell this process — and therefore this build — restarted.
      no-store: each answer must describe the process answering, not a cached
      deployment that was since replaced. */
-  app.get("/api/version", (_req, res) => {
-    res.set("Cache-Control", "no-store");
-    res.json({ name: packageMeta.name, version: appVersion, buildId: resolveBuildId(), startedAt: startedAt.toISOString() });
+  app.get("/api/version", async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      let desktopStatus = null;
+      if (desktopUpdate.enabled && !embed.resolve(req)) {
+        const who = sessionUser(req);
+        if (who?.siteRole === "admin") {
+          desktopStatus = await desktopUpdate.getStatus();
+        }
+      }
+      res.json({
+        name: packageMeta.name,
+        version: appVersion,
+        buildId: resolveBuildId(),
+        startedAt: startedAt.toISOString(),
+        ...(desktopStatus ? { desktopUpdate: desktopStatus } : {}),
+      });
+    } catch (error) { next(error); }
   });
-  attachChangelogRoute(app, { getCurrentVersion: () => appVersion });
+  attachChangelogRoute(app, {
+    getCurrentVersion: () => appVersion,
+    getExtraReleases: desktopUpdate.enabled ? () => desktopUpdate.getStagedChangelog() : undefined,
+  });
   let listenPort = options.port ?? Number(process.env.PORT ?? 3000);
   const shareOriginForRequest = (req: Request) => {
     const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",", 1)[0]?.trim().toLowerCase();
@@ -584,9 +608,68 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     try { admin(req); res.json(await checkUpdate(updateConfig)); }
     catch (error) { next(error); }
   });
+  app.get("/api/admin/desktop-update/status", async (req, res, next) => {
+    try {
+      admin(req);
+      res.set("Cache-Control", "no-store");
+      if (!desktopUpdate.enabled) {
+        res.json({
+          managed: false,
+          currentVersion: appVersion,
+          launcherVersion: "",
+          state: "idle",
+          available: false,
+          staged: false,
+        });
+        return;
+      }
+      const status = await desktopUpdate.getStatus();
+      res.json(status ?? {
+        managed: true,
+        currentVersion: appVersion,
+        launcherVersion: "",
+        state: "error",
+        available: false,
+        staged: false,
+        error: "无法连接桌面启动器控制服务",
+      });
+    } catch (error) { next(error); }
+  });
+  app.post("/api/admin/desktop-update/check", async (req, res, next) => {
+    try {
+      admin(req);
+      res.set("Cache-Control", "no-store");
+      const status = await desktopUpdate.triggerCheck();
+      res.status(202).json(status);
+    } catch (error) { next(error); }
+  });
+  app.post("/api/admin/desktop-update/apply", async (req, res, next) => {
+    try {
+      const who = admin(req);
+      res.set("Cache-Control", "no-store");
+      const { status, httpStatus } = await desktopUpdate.triggerApply();
+      if (httpStatus === 409) {
+        fail(409, "桌面端正在执行更新，请稍候。", "conflict");
+      }
+      tracker.audit(who, "site.update", "site", "update", "桌面端版本更新", status.latestVersion ? `更新到 v${status.latestVersion}` : "发起桌面端更新");
+      res.status(202).json(status);
+    } catch (error) { next(error); }
+  });
   app.post("/api/admin/update-apply", async (req, res, next) => {
     try {
       const who = admin(req);
+      if (desktopUpdate.enabled) {
+        const { status, httpStatus } = await desktopUpdate.triggerApply();
+        if (httpStatus === 409) fail(409, "已有更新任务进行中。", "conflict");
+        tracker.audit(who, "site.update", "site", "update", "桌面端版本更新", status.latestVersion ? `更新到 v${status.latestVersion}` : "发起桌面端更新");
+        res.status(202).json({
+          status: "running",
+          step: status.staged ? "switch" : "download",
+          version: status.latestVersion ? `v${status.latestVersion}` : undefined,
+          startedAt: new Date().toISOString(),
+        });
+        return;
+      }
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
       const result = await applyUpdate(updateConfig, port);

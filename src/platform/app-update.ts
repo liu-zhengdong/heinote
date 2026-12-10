@@ -1,4 +1,15 @@
-export type AppUpdateSource = "server" | "sw" | "chunk" | null;
+export type AppUpdateSource = "server" | "sw" | "chunk" | "desktop" | null;
+export type DesktopUpdateMode = "hot_update" | "installer" | null;
+
+export interface DesktopUpdatePayload {
+  managed?: boolean;
+  state?: string;
+  available?: boolean;
+  latestVersion?: string;
+  mode?: string;
+  staged?: boolean;
+  error?: string;
+}
 
 export interface AppUpdateState {
   available: boolean;
@@ -8,12 +19,20 @@ export interface AppUpdateState {
   latestVersion: string;
   latestBuildId: string;
   source: AppUpdateSource;
+  desktopMode: DesktopUpdateMode;
+  desktopStaged: boolean;
+  desktopState: string;
 }
 
 const MIN_CHECK_INTERVAL_MS = 60_000;
 const POLL_INTERVAL_MS = 5 * 60_000;
 const SW_CHECK_INTERVAL_MS = 5 * 60_000;
 const BOOT_FALLBACK_CHECK_MS = 5_000;
+const DESKTOP_FOLLOWUP_CHECK_MS = 18_000;
+const DESKTOP_DOWNLOADING_POLL_MS = 5_000;
+const DESKTOP_RELOAD_POLL_MS = 800;
+const DESKTOP_HOT_RELOAD_TIMEOUT_MS = 45_000;
+const DESKTOP_INSTALLER_RELOAD_TIMEOUT_MS = 120_000;
 const FLUSH_TIMEOUT_MS = 1_500;
 const SW_RELOAD_FALLBACK_MS = 1_200;
 
@@ -35,6 +54,9 @@ function buildInitialState(overrides?: { version?: string; buildId?: string }): 
     latestVersion: "",
     latestBuildId: "",
     source: null,
+    desktopMode: null,
+    desktopStaged: false,
+    desktopState: "",
   };
 }
 
@@ -54,6 +76,8 @@ let inFlightCheck: Promise<boolean> | null = null;
 let monitorRefs = 0;
 let stopMonitorListeners: (() => void) | null = null;
 let bootTimer: ReturnType<typeof setTimeout> | undefined;
+let desktopFollowUpTimer: ReturnType<typeof setTimeout> | undefined;
+let desktopFollowUpDone = false;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 
 function updateState(patch: Partial<AppUpdateState>): void {
@@ -66,6 +90,9 @@ function updateState(patch: Partial<AppUpdateState>): void {
     && next.latestVersion === currentState.latestVersion
     && next.latestBuildId === currentState.latestBuildId
     && next.source === currentState.source
+    && next.desktopMode === currentState.desktopMode
+    && next.desktopStaged === currentState.desktopStaged
+    && next.desktopState === currentState.desktopState
   ) {
     return;
   }
@@ -126,8 +153,81 @@ export function reportServerVersion(info: { version?: string; buildId?: string }
     latestVersion: nextVersion,
     latestBuildId: nextBuildId,
     source: "server",
+    desktopMode: null,
+    desktopStaged: false,
+    desktopState: "",
   });
   return true;
+}
+
+function normalizeDesktopMode(raw: unknown): DesktopUpdateMode {
+  if (raw === "installer") return "installer";
+  if (raw === "hot_update") return "hot_update";
+  return null;
+}
+
+function scheduleDesktopFollowUp(delayMs: number): void {
+  if (monitorRefs === 0 || desktopFollowUpTimer !== undefined) return;
+  desktopFollowUpTimer = setTimeout(() => {
+    desktopFollowUpTimer = undefined;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    void checkForAppUpdate({ force: true });
+  }, delayMs);
+}
+
+export function reportDesktopUpdate(info: DesktopUpdatePayload | null | undefined): boolean {
+  if (!info || info.managed === false) return false;
+  const state = typeof info.state === "string" ? info.state.trim() : "";
+  const latestVersion = typeof info.latestVersion === "string" ? info.latestVersion.trim().replace(/^v/i, "") : "";
+  const mode = normalizeDesktopMode(info.mode) ?? "hot_update";
+  const staged = Boolean(info.staged);
+
+  if (state === "checking" || state === "downloading") {
+    scheduleDesktopFollowUp(DESKTOP_DOWNLOADING_POLL_MS);
+  } else if (state === "idle" && !info.available && !desktopFollowUpDone) {
+    // Go desktop launcher runs its initial background check 10s after boot.
+    desktopFollowUpDone = true;
+    scheduleDesktopFollowUp(DESKTOP_FOLLOWUP_CHECK_MS);
+  }
+
+  // Never override an active server/sw/chunk reload prompt with desktop state.
+  if (currentState.available && currentState.source && currentState.source !== "desktop") {
+    return false;
+  }
+
+  if (info.available && latestVersion && latestVersion !== currentState.currentVersion.replace(/^v/i, "")) {
+    // Only surface once hot update is pre-downloaded (or requires launcher installer,
+    // or failed pre-download and is ready for on-demand click).
+    if (state === "downloading" && !staged && mode === "hot_update") {
+      return false;
+    }
+    const updateKey = `desktop|${latestVersion}`;
+    updateState({
+      available: true,
+      dismissed: dismissedKey === updateKey,
+      latestVersion,
+      latestBuildId: "",
+      source: "desktop",
+      desktopMode: mode,
+      desktopStaged: staged,
+      desktopState: state || "ready",
+    });
+    return true;
+  }
+
+  if (currentState.source === "desktop") {
+    updateState({
+      available: false,
+      dismissed: false,
+      latestVersion: "",
+      latestBuildId: "",
+      source: null,
+      desktopMode: null,
+      desktopStaged: false,
+      desktopState: state,
+    });
+  }
+  return false;
 }
 
 export function reportServiceWorkerUpdate(registration: ServiceWorkerRegistration): void {
@@ -188,11 +288,17 @@ export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: b
       });
       lastCheckedAt = Date.now();
       if (!response.ok) return false;
-      const payload = (await response.json()) as { version?: unknown; buildId?: unknown };
-      return reportServerVersion({
+      const payload = (await response.json()) as {
+        version?: unknown;
+        buildId?: unknown;
+        desktopUpdate?: DesktopUpdatePayload;
+      };
+      const serverChanged = reportServerVersion({
         version: typeof payload?.version === "string" ? payload.version : "",
         buildId: typeof payload?.buildId === "string" ? payload.buildId : "",
       });
+      if (serverChanged) return true;
+      return reportDesktopUpdate(payload?.desktopUpdate);
     } catch {
       return false;
     } finally {
@@ -205,6 +311,11 @@ export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: b
 }
 
 export function dismissAppUpdate(): void {
+  if (currentState.source === "desktop" && currentState.latestVersion) {
+    dismissedKey = `desktop|${currentState.latestVersion}`;
+    updateState({ dismissed: true });
+    return;
+  }
   const hasServerIdentity = Boolean(currentState.latestVersion || currentState.latestBuildId);
   dismissedKey = hasServerIdentity
     ? `${currentState.latestVersion}|${currentState.latestBuildId}`
@@ -222,6 +333,82 @@ async function safeFlush(flush: () => Promise<unknown>): Promise<void> {
   }
 }
 
+async function probeVersionMeta(): Promise<{
+  version: string;
+  buildId: string;
+  startedAt: string;
+  desktopUpdate?: DesktopUpdatePayload;
+} | null> {
+  try {
+    const response = await fetch("/api/version", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      version?: unknown;
+      buildId?: unknown;
+      startedAt?: unknown;
+      desktopUpdate?: DesktopUpdatePayload;
+    };
+    return {
+      version: typeof payload?.version === "string" ? payload.version.trim() : "",
+      buildId: typeof payload?.buildId === "string" ? payload.buildId.trim() : "",
+      startedAt: typeof payload?.startedAt === "string" ? payload.startedAt.trim() : "",
+      desktopUpdate: payload?.desktopUpdate,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function applyDesktopAppUpdate(): Promise<void> {
+  const before = await probeVersionMeta();
+  const mode = currentState.desktopMode;
+  const response = await fetch("/api/admin/desktop-update/apply", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok && response.status !== 409) {
+    let message = `发起桌面端更新失败（HTTP ${response.status}）`;
+    try {
+      const errBody = (await response.json()) as { error?: unknown; message?: unknown };
+      if (typeof errBody?.error === "string" && errBody.error.trim()) message = errBody.error.trim();
+      else if (typeof errBody?.message === "string" && errBody.message.trim()) message = errBody.message.trim();
+    } catch {
+      // keep default message
+    }
+    throw new Error(message);
+  }
+
+  const timeoutMs = mode === "installer" ? DESKTOP_INSTALLER_RELOAD_TIMEOUT_MS : DESKTOP_HOT_RELOAD_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const prevVersion = before?.version || currentState.currentVersion;
+  const prevBuildId = before?.buildId || currentState.currentBuildId;
+  const prevStartedAt = before?.startedAt || "";
+
+  while (Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, DESKTOP_RELOAD_POLL_MS));
+    const probed = await probeVersionMeta();
+    if (!probed) continue;
+    const restarted = Boolean(
+      (prevVersion && probed.version && probed.version !== prevVersion)
+      || (prevBuildId && probed.buildId && probed.buildId !== prevBuildId)
+      || (prevStartedAt && probed.startedAt && probed.startedAt !== prevStartedAt),
+    );
+    if (restarted) {
+      window.location.reload();
+      return;
+    }
+    if (probed.desktopUpdate?.state === "error") {
+      throw new Error(probed.desktopUpdate.error || "桌面端更新失败，请查看运行日志");
+    }
+  }
+  throw new Error("更新等待超时，请稍后刷新页面或查看托盘菜单状态。");
+}
+
 export async function applyAppUpdate(flush?: () => Promise<unknown>): Promise<void> {
   if (flush) {
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -236,6 +423,11 @@ export async function applyAppUpdate(flush?: () => Promise<unknown>): Promise<vo
   }
 
   if (typeof window === "undefined") return;
+
+  if (currentState.source === "desktop") {
+    await applyDesktopAppUpdate();
+    return;
+  }
 
   const waiting = waitingRegistration?.waiting;
   if (waiting && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
@@ -266,6 +458,10 @@ function stopMonitor(): void {
   if (bootTimer !== undefined) {
     clearTimeout(bootTimer);
     bootTimer = undefined;
+  }
+  if (desktopFollowUpTimer !== undefined) {
+    clearTimeout(desktopFollowUpTimer);
+    desktopFollowUpTimer = undefined;
   }
   if (pollTimer !== undefined) {
     clearInterval(pollTimer);
@@ -342,5 +538,6 @@ export function __resetAppUpdateForTests(initial?: { version?: string; buildId?:
   lastCheckedAt = 0;
   lastSwCheckedAt = 0;
   inFlightCheck = null;
+  desktopFollowUpDone = false;
   currentState = buildInitialState(initial);
 }

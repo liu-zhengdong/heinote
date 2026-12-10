@@ -17,7 +17,7 @@ import { DataExport } from "./DataExport";
 import { SpaceAttachmentsPanel } from "./SpaceAttachmentsPanel";
 import { GithubLoginMethods } from "./GithubLoginMethods";
 import { PasswordLoginMethod } from "./PasswordLoginMethod";
-import { ChangelogModal } from "./ChangelogModal";
+import { ChangelogModal, type ChangelogUpdateKind } from "./ChangelogModal";
 import "./settings.css";
 
 type SectionId = "profile" | "preferences" | "invitations" | "tokens" | "data" | "users";
@@ -54,6 +54,7 @@ export function AccountSettings({ onClose, notice, initialSection }: { onClose()
   const appUpdate = useSyncExternalStore(subscribeAppUpdateState, getAppUpdateState, getAppUpdateState);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
+  const [updateAppError, setUpdateAppError] = useState("");
   const attachmentSpaces = [
     { id: "personal", label: "个人空间" },
     ...Object.values(spaces).map((space) => ({ id: space.spaceId, label: space.name || "共享空间" })),
@@ -289,12 +290,24 @@ export function AccountSettings({ onClose, notice, initialSection }: { onClose()
     mode="history"
     currentVersion={appUpdate.currentVersion}
     targetVersion={appUpdate.latestVersion}
+    updateKind={(appUpdate.source === "desktop"
+      ? (appUpdate.desktopMode === "installer"
+        ? "desktop-installer"
+        : appUpdate.desktopStaged
+          ? "desktop-hot-staged"
+          : "desktop-hot")
+      : "reload") as ChangelogUpdateKind}
     updating={updatingApp}
-    onClose={() => setChangelogOpen(false)}
+    actionError={updateAppError}
+    onClose={() => { setUpdateAppError(""); setChangelogOpen(false); }}
     onConfirmUpdate={appUpdate.available ? () => {
       if (updatingApp) return;
       setUpdatingApp(true);
-      void applyAppUpdate(saveNow).catch(() => setUpdatingApp(false));
+      setUpdateAppError("");
+      void applyAppUpdate(saveNow).catch((reason) => {
+        setUpdateAppError(errorMessage(reason));
+        setUpdatingApp(false);
+      });
     } : undefined}
   />
   </>;

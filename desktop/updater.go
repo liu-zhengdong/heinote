@@ -41,6 +41,12 @@ type ActiveAppRecord struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
+type PendingAppRecord struct {
+	Version    string    `json:"version"`
+	AppDir     string    `json:"appDir"`
+	PreparedAt time.Time `json:"preparedAt"`
+}
+
 type DesktopAppManifest struct {
 	Name               string `json:"name"`
 	Version            string `json:"version"`
@@ -116,6 +122,10 @@ func updatesRootDir(baseDir string) string {
 
 func activeAppRecordPath(baseDir string) string {
 	return filepath.Join(updatesRootDir(baseDir), "active.json")
+}
+
+func pendingAppRecordPath(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "pending.json")
 }
 
 func updateVersionsDir(baseDir string) string {
@@ -235,29 +245,134 @@ func SaveActiveAppRecord(baseDir string, rec ActiveAppRecord) error {
 	return os.Rename(tmp, activeAppRecordPath(baseDir))
 }
 
-// ResolveActiveApp picks between the installer-bundled app directory and any
-// previously applied hot-update directory. If the user manually installed a
-// newer full installer, the newer bundled app automatically takes precedence.
+func LoadPendingAppRecord(baseDir string) (*PendingAppRecord, error) {
+	raw, err := os.ReadFile(pendingAppRecordPath(baseDir))
+	if err != nil {
+		return nil, err
+	}
+	var rec PendingAppRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func SavePendingAppRecord(baseDir string, rec PendingAppRecord) error {
+	if err := os.MkdirAll(updatesRootDir(baseDir), 0o755); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	tmp := pendingAppRecordPath(baseDir) + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, pendingAppRecordPath(baseDir))
+}
+
+func ClearPendingAppRecord(baseDir string) {
+	_ = os.Remove(pendingAppRecordPath(baseDir))
+}
+
+func readDesktopAppManifest(appDir string) (DesktopAppManifest, error) {
+	raw, err := os.ReadFile(filepath.Join(appDir, "desktop-app-manifest.json"))
+	if err != nil {
+		return DesktopAppManifest{}, err
+	}
+	var manifest DesktopAppManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return DesktopAppManifest{}, err
+	}
+	return manifest, nil
+}
+
+// IsStagedAppReady verifies that an already-extracted hot-update directory is
+// complete, matches expectedVersion (when given), and is compatible with
+// launcherVersion.
+func IsStagedAppReady(appDir, expectedVersion, launcherVersion string) (DesktopAppManifest, bool) {
+	if strings.TrimSpace(appDir) == "" {
+		return DesktopAppManifest{}, false
+	}
+	for _, rel := range []string{
+		filepath.Join("server", "index.mjs"),
+		filepath.Join("dist", "index.html"),
+		"package.json",
+		"desktop-app-manifest.json",
+	} {
+		if !fileExists(filepath.Join(appDir, rel)) {
+			return DesktopAppManifest{}, false
+		}
+	}
+	manifest, err := readDesktopAppManifest(appDir)
+	if err != nil {
+		return DesktopAppManifest{}, false
+	}
+	if manifest.MinLauncherVersion != "" && launcherVersion != "" && CompareSemver(launcherVersion, manifest.MinLauncherVersion) < 0 {
+		return manifest, false
+	}
+	if expected := normalizeVersion(expectedVersion); expected != "" {
+		actual := ReadAppVersionFromDir(appDir, manifest.Version)
+		if CompareSemver(actual, expected) != 0 {
+			return manifest, false
+		}
+	}
+	return manifest, true
+}
+
+// ResolveActiveApp picks between the installer-bundled app directory, any
+// previously applied hot-update directory, and any pre-downloaded pending
+// hot-update ready to take effect on next launch. If the user manually
+// installed a newer full installer, the newer bundled app automatically wins.
 func ResolveActiveApp(baseDir, bundledAppDir, bundledVersion string) ActiveApp {
 	bundledVer := ReadAppVersionFromDir(bundledAppDir, bundledVersion)
-	rec, err := LoadActiveAppRecord(baseDir)
-	if err == nil && rec != nil && rec.AppDir != "" {
-		entry := filepath.Join(rec.AppDir, "server", "index.mjs")
-		if fileExists(entry) && IsNewerVersion(rec.Version, bundledVer) {
-			return ActiveApp{
-				Version: normalizeVersion(rec.Version),
-				AppDir:  rec.AppDir,
-				Source:  "hot_update",
-			}
-		}
-		// Bundled installer is newer or hot-update dir vanished: clear stale pointer.
-		_ = os.Remove(activeAppRecordPath(baseDir))
-	}
-	return ActiveApp{
+	selected := ActiveApp{
 		Version: bundledVer,
 		AppDir:  bundledAppDir,
 		Source:  "bundled",
 	}
+
+	if rec, err := LoadActiveAppRecord(baseDir); err == nil && rec != nil && rec.AppDir != "" {
+		entry := filepath.Join(rec.AppDir, "server", "index.mjs")
+		if fileExists(entry) && IsNewerVersion(rec.Version, bundledVer) {
+			selected = ActiveApp{
+				Version: normalizeVersion(rec.Version),
+				AppDir:  rec.AppDir,
+				Source:  "hot_update",
+			}
+		} else {
+			// Bundled installer is newer or hot-update dir vanished: clear stale pointer.
+			_ = os.Remove(activeAppRecordPath(baseDir))
+		}
+	}
+
+	if pending, err := LoadPendingAppRecord(baseDir); err == nil && pending != nil && pending.AppDir != "" {
+		pendingVer := normalizeVersion(pending.Version)
+		if _, ok := IsStagedAppReady(pending.AppDir, pendingVer, Version); ok && IsNewerVersion(pendingVer, selected.Version) {
+			prevDir := selected.AppDir
+			prevVer := selected.Version
+			_ = SaveActiveAppRecord(baseDir, ActiveAppRecord{
+				Version:         pendingVer,
+				AppDir:          pending.AppDir,
+				PreviousVersion: prevVer,
+				PreviousAppDir:  prevDir,
+				UpdatedAt:       time.Now().UTC(),
+			})
+			ClearPendingAppRecord(baseDir)
+			PruneOldUpdateVersions(baseDir, pending.AppDir, prevDir)
+			return ActiveApp{
+				Version: pendingVer,
+				AppDir:  pending.AppDir,
+				Source:  "hot_update",
+			}
+		}
+		// Pending update is already superseded, incompatible, or vanished.
+		ClearPendingAppRecord(baseDir)
+	}
+
+	return selected
 }
 
 func expectedInstallerSuffix(goos, goarch string) string {
@@ -584,6 +699,12 @@ func DownloadInstallerUpdate(client *http.Client, baseDir string, check UpdateCh
 func DownloadAndStageAppUpdate(client *http.Client, baseDir string, check UpdateCheckResult, launcherVersion string) (string, DesktopAppManifest, error) {
 	if check.AppAssetURL == "" {
 		return "", DesktopAppManifest{}, ErrLauncherUpdateRequired
+	}
+	if versionLabel := normalizeVersion(check.LatestVersion); versionLabel != "" {
+		existingDir := filepath.Join(updateVersionsDir(baseDir), versionLabel)
+		if manifest, ok := IsStagedAppReady(existingDir, versionLabel, launcherVersion); ok {
+			return existingDir, manifest, nil
+		}
 	}
 	expectedSHA, err := fetchExpectedSHA256(client, check)
 	if err != nil {
