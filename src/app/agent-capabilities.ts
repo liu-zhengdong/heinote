@@ -268,6 +268,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
     cli: null,
     cliExempt: "Web UI notification dismiss action for completed/failed import banners",
   },
+  "GET /api/v1/export": { cli: "export", docPath: "/export" },
 
   // ── Memos (UC-64) ──
   "GET /api/v1/memos": { cli: "memos", mcp: "list_memos", docPath: "/memos" },

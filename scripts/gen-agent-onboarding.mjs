@@ -58,7 +58,7 @@ const llmsTxt = [
   "- [站点根路径](/): `GET /` 在 `Accept` 不偏好 `text/html`（如 `*/*` 或优先 `text/markdown`）时直接返回本导览；HTML 响应也附 `Link` 头与 `<noscript>` 指针",
   "- [接入技能](api/v1/skill.md): 精简使用说明与命令行用法",
   "- [一键安装 CLI](api/v1/cli/install.sh): 零依赖跨平台静态二进制 `heinote`（支持自动静默更新，Windows 见 `/api/v1/cli/install.ps1`）",
-  "- [API 契约](api/v1/agent-api.md): 完整接口文档（认证、页面、页面聊天室、SSE 实时事件流与 Webhook、闪念、待办、数据库、附件、批量导入、版本）",
+  "- [API 契约](api/v1/agent-api.md): 完整接口文档（认证、页面、页面聊天室、SSE 实时事件流与 Webhook、闪念、待办、数据库、附件、整体导出、批量导入、版本）",
   "- [远程 MCP](mcp): 同源 Streamable HTTP MCP 端点，支持 OAuth 2.1（Claude / ChatGPT 远程连接）与 Bearer 令牌直连",
   "- [版本探测](api/version): 部署名称与版本号",
   "",

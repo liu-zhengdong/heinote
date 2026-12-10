@@ -958,18 +958,26 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json({ ok: true });
   });
   app.get("/api/files/:scope", (req, res) => { const { scope, path } = fileInput(req); sendFile(req, res, scope, path); });
-  app.get("/api/account/export", async (req, res) => {
+  const exportQuerySchema = z.object({
+    space: z.string().trim().min(1).max(256).optional(),
+  }).strict();
+  const handleExport = async (req: Request, res: Response) => {
     const who = actor(req);
+    const query = exportQuerySchema.parse(req.query ?? {});
+    const onlyScope = query.space !== undefined
+      ? store.scope(who, query.space === "personal" ? "personal" : query.space)
+      : undefined;
     const userExports = activeExportsByUser.get(who.user.id) ?? 0;
     if (userExports >= 1) fail(429, "你已有一个导出任务正在进行，请等待完成后重试。", "export_busy");
     if (activeExportsGlobal >= 2) fail(503, "当前站点导出任务较忙，请稍后再试。", "export_busy");
     req.setTimeout(0);
+    res.setTimeout(0);
     activeExportsByUser.set(who.user.id, userExports + 1);
     activeExportsGlobal += 1;
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="notes-export-${new Date().toISOString().slice(0, 10)}.zip"`);
     try {
-      await writeExport(res, store, who);
+      await writeExport(res, store, who, { onlyScope });
       res.end();
     } catch (error) {
       res.destroy(error instanceof Error ? error : new Error(String(error)));
@@ -979,7 +987,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       if (remaining <= 0) activeExportsByUser.delete(who.user.id);
       else activeExportsByUser.set(who.user.id, remaining);
     }
-  });
+  };
+  app.get("/api/account/export", handleExport);
   app.post(
     "/api/account/import/:source",
     (req, _res, next) => { actor(req); req.setTimeout(0); next(); },
@@ -1467,6 +1476,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentOrganize(app, { store, actor });
   attachAgentFiles(app, store, actor);
   attachAgentImports(app, store, actor);
+  app.get("/api/v1/export", handleExport);
   attachPublicApp(app, store);
   const mcpOAuth = attachMcpOAuth(app, {
     store,

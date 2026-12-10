@@ -33,18 +33,31 @@ interface ScopeExport {
   records: Record<string, Record<string, Row>>;
 }
 
-export async function writeExport(out: NodeJS.WritableStream, store: Store, who: Actor): Promise<void> {
+export interface WriteExportOptions {
+  onlyScope?: string;
+}
+
+export async function writeExport(out: NodeJS.WritableStream, store: Store, who: Actor, options: WriteExportOptions = {}): Promise<void> {
   // One consistent snapshot of the index; attachment bytes are immutable
   // and read by hash afterwards, outside the transaction.
   store.db.exec("BEGIN DEFERRED");
   let scopeExports: ScopeExport[];
   let state: { pages: Record<string, LoadedNotePage> };
   try {
-    state = store.state(who);
+    const onlyScope = options.onlyScope;
+    state = store.projectScopes(who, ["pages", "blocks"], onlyScope);
     const purgingIds = purgingPageIds(state.pages);
     const personal = `user:${who.user.id}`;
-    const spaces = store.all("SELECT s.id,s.name FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=? ORDER BY s.name", who.user.id);
-    const scopes = [personal, ...spaces.map((space) => String(space.id))];
+    const spaceRows = store
+      .all("SELECT s.id,s.name FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=? ORDER BY s.name", who.user.id)
+      .filter((space) => store.scopeAllowed(who, String(space.id)))
+      .filter((space) => !onlyScope || String(space.id) === onlyScope);
+    const spaceNameById = new Map(spaceRows.map((space) => [String(space.id), String(space.name)]));
+    const includePersonal = store.scopeAllowed(who, "personal") && (!onlyScope || onlyScope === personal);
+    const scopes = [
+      ...(includePersonal ? [personal] : []),
+      ...spaceRows.map((space) => String(space.id)),
+    ];
     // Each page's record lives in exactly one plane — a shared root's twice:
     // the sharer's plane keeps a pointer record under the same id.
     const planes = new Map<string, string[]>();
@@ -62,16 +75,16 @@ export async function writeExport(out: NodeJS.WritableStream, store: Store, who:
       recordsByScope.set(scope, held);
       for (const id of Object.keys(held.pages)) planes.set(id, [...planes.get(id) ?? [], scope]);
     }
-    const homes = new Map(Object.keys(state.pages).filter((id) => !purgingIds.has(id)).map((id) => [id, homeOfPage(state.pages, planes, id, personal)]));
+    const homes = new Map(Object.keys(state.pages).filter((id) => !purgingIds.has(id)).map((id) => [id, homeOfPage(state.pages, planes, id, onlyScope ?? personal)]));
 
     const dirs = new Namer();
-    const scopeDir = new Map(scopes.map((scope, index) => [
+    const scopeDir = new Map(scopes.map((scope) => [
       scope,
-      dirs.claim(index === 0 ? "个人笔记" : `空间-${safeName(scope === spaces[index - 1]?.id ? String(spaces[index - 1].name) : scope)}`),
+      dirs.claim(scope === personal ? "个人笔记" : `空间-${safeName(spaceNameById.get(scope) ?? scope)}`),
     ]));
     scopeExports = scopes.map((scope) => ({
       scope,
-      label: scope === personal ? "个人笔记" : String(spaces.find((space) => String(space.id) === scope)?.name ?? scope),
+      label: scope === personal ? "个人笔记" : (spaceNameById.get(scope) ?? scope),
       dir: scopeDir.get(scope)!,
       pages: Object.values(state.pages).filter((page) => !purgingIds.has(page.id) && homes.get(page.id) === scope),
       records: recordsByScope.get(scope)!,
@@ -178,7 +191,7 @@ export async function writeExport(out: NodeJS.WritableStream, store: Store, who:
     }
     for (const page of part.pages) {
       const path = paths.get(page.id)!;
-      const depth = path.split("/").length - 1; // directories between the file and the scope root
+      const depth = Math.max(0, path.split("/").length - 2); // directories between the file and the scope root
       await zip.add(path, pageMarkdown(state.pages, page, depth));
     }
 

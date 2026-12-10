@@ -382,6 +382,17 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 - 解析支持 ZIP64（按文件偏移随机读取，不把整包读入堆内存），并在低优先级、带堆内存上限的独立子进程中执行；准备阶段（扫描、Markdown／`.base` 解析、写附件）不阻塞主服务普通读写，仅最后单事务原子提交 `bulkTransaction` 的极短窗口进入写保护（其他写请求返回 503）。
 - 进行中与未关闭失败任务会在网页端侧边栏目标父页下以纯虚拟占位条目呈现（不写入 `records` 表），点击可查看实时进度与取消操作。
 
+## 整体导出接口
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/export` | 流式下载当前账号（或指定 `?space=`）的完整工作区 zip 导出包 |
+
+- **认证与权限**：同时支持 `read` 与 `write` Bearer 令牌，严格遵守令牌的 `allowedScopes` 白名单与成员角色；省略 `space` 时导出令牌获准访问的全部可见范围（个人空间及已加入的共享空间／团队知识库）。传入未授权空间返回 `403`（`code: "scope_forbidden"`），传入非成员或不存在空间返回 `403`，多余查询参数返回 `400`。
+- **可选筛选**：`GET /api/v1/export?space=personal` 仅导出个人空间；`?space=<spaceId>` 仅导出指定共享空间或团队知识库。
+- **归档结构**：流式返回 `application/zip`（带 `Content-Disposition: attachment; filename="notes-export-YYYY-MM-DD.zip"`）。内含根目录 `README.md` 与 `export.json` 清单，以及按空间分目录的 `pages/`（每页一个 Markdown，图片/文件使用相对链接指向同范围 `attachments/`）、`trash/`（回收站镜像）、`attachments/`（全部图片与文件附件）和 `records.json`（无损原始记录，含页面、块、历史版本与个人设置）。
+- **并发保护**：与网页端账号导出共享单用户并发上限 1、全站并发上限 2 的限流保护；超出分别返回 `429` 或 `503`（`code: "export_busy"`）。
+
 ## 数据库接口
 
 以下路径也以 `/api/v1` 开头。数据库条目是以 Database 为父页面的普通文档。正文继续使用页面与 `operations` 接口。数据库及条目创建、属性和视图修改均使用 Bearer 令牌，不需要浏览器会话。

@@ -817,6 +817,17 @@ func init() {
 		requireToken: true,
 		run:          cmdDownload,
 	})
+	register("export", commandSpec{
+		group: "附件与批量导入",
+		usage: "heinote export [--out FILE] [--space S]",
+		help:  "整体导出工作区（Markdown、附件与无损 records.json）为 zip（--out - 输出到 stdout）",
+		flags: []flagSpec{
+			{name: "out", valueName: "FILE", help: "输出 zip 路径或目录（默认当前目录按日期命名，- 输出到 stdout）"},
+			{name: "space", valueName: "SCOPE", help: "仅导出指定空间：personal 或空间 ID（省略时导出令牌可见的全部空间）"},
+		},
+		requireToken: true,
+		run:          cmdExport,
+	})
 	register("files", commandSpec{
 		group: "附件与批量导入",
 		usage: "heinote files [--scope S] [--sort size_desc|created_desc] [--category all|image|pdf|document|media|archive|other] [--q Q] [--limit N] [--offset N]",

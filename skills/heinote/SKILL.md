@@ -186,6 +186,7 @@ heinote upload <file> [--scope S | --page P] [--path P] [--name N] [--type T]
                                               # 上传附件，返回 StoredFile JSON（--page 自动推空间）
 heinote download --path P [--scope S] [--out F]
                                               # 下载附件（默认写 stdout）
+heinote export [--out FILE] [--space S]       # 整体导出工作区（或指定空间）为 zip（--out - 输出到 stdout）
 heinote import (obsidian|notion|onenote) <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
                                               # 自动打包或直传 .onepkg/.one/.zip，多通道并发分片上传并断点续传导入整库
 heinote imports / import-status <id> / import-cancel <id>
@@ -267,6 +268,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 改已嵌 HTML | `get-app <app> --out f.html` → 改文件 → `set-app <app> --file f.html` |
 | 插入页面链接提及 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
 | 上传附件 | `heinote upload pic.png --name "截图"`（返回 `StoredFile`） |
+| 整体导出工作区或单空间备份包 | `heinote export [--out backup.zip] [--space personal\|<spaceId>]` |
 | 整库迁入指定父页 | `heinote import obsidian ./MyVault --parent-id <父页ID>`（支持断点续传） |
 | 导入 OneNote 离线包/单分区 | `heinote import onenote ./Notebook.onepkg [--mode auto\|canvas\|document]`（支持 `.onepkg` / `.one` / `.zip` / 本地笔记本目录） |
 

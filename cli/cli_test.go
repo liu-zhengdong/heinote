@@ -904,3 +904,170 @@ func TestTodoColorCommands(t *testing.T) {
 		t.Fatalf("expected todo-color-label clear body, got %s", bodies[5])
 	}
 }
+
+func TestParseExportFilename(t *testing.T) {
+	now := time.Date(2026, 12, 10, 22, 30, 0, 0, time.UTC)
+	cases := []struct {
+		header string
+		want   string
+	}{
+		{`attachment; filename="notes-export-2026-12-10.zip"`, "notes-export-2026-12-10.zip"},
+		{`attachment; filename=notes-custom.zip`, "notes-custom.zip"},
+		{`attachment; filename="../../evil.zip"`, "evil.zip"},
+		{`attachment; filename="..\\evil.zip"`, "notes-export-2026-12-10.zip"},
+		{`attachment; filename=".."`, "notes-export-2026-12-10.zip"},
+		{``, "notes-export-2026-12-10.zip"},
+	}
+	for _, tc := range cases {
+		if got := parseExportFilename(tc.header, now); got != tc.want {
+			t.Fatalf("parseExportFilename(%q) = %q, want %q", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestExportCommand(t *testing.T) {
+	var seen []string
+	var auths []string
+	zipBytes := []byte("PK\x03\x04dummy-zip-payload")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		auths = append(auths, r.Header.Get("Authorization"))
+		if r.URL.Query().Get("space") == "forbidden" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"error":"此令牌未被授权访问该空间。","code":"scope_forbidden"}`))
+			return
+		}
+		if r.URL.Query().Get("space") == "busy" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(429)
+			_, _ = w.Write([]byte(`{"error":"导出忙","code":"export_busy"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="notes-export-2026-12-10.zip"`)
+		w.WriteHeader(200)
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_export_tok", AutoUpdate: false, HTTP: srv.Client()}
+
+	// 1. --out <file>
+	tmpDir := t.TempDir()
+	outFile := filepath.Join(tmpDir, "nested", "custom.zip")
+	st, payload, err := exportZipE(c, "", outFile, io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("exportZipE file failed: status=%d err=%v", st, err)
+	}
+	gotBytes, err := os.ReadFile(outFile)
+	if err != nil || !bytes.Equal(gotBytes, zipBytes) {
+		t.Fatalf("saved zip mismatch: err=%v bytes=%q", err, gotBytes)
+	}
+	m, _ := payload.(map[string]any)
+	if m["saved"] != outFile || m["bytes"] != int64(len(zipBytes)) {
+		t.Fatalf("unexpected payload: %#v", payload)
+	}
+
+	// 2. --out <existing-dir>
+	existingDir := filepath.Join(tmpDir, "dir")
+	if err := os.MkdirAll(existingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, payload, err = exportZipE(c, "personal", existingDir, io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("exportZipE dir failed: status=%d err=%v", st, err)
+	}
+	wantInDir := filepath.Join(existingDir, "notes-export-2026-12-10.zip")
+	if got, err := os.ReadFile(wantInDir); err != nil || !bytes.Equal(got, zipBytes) {
+		t.Fatalf("saved zip in dir mismatch: err=%v bytes=%q", err, got)
+	}
+	m, _ = payload.(map[string]any)
+	if m["saved"] != wantInDir || m["space"] != "personal" {
+		t.Fatalf("unexpected dir payload: %#v", payload)
+	}
+
+	// 3. --out - writes raw bytes to stdout writer
+	var stdoutBuf bytes.Buffer
+	st, payload, err = exportZipE(c, "", "-", &stdoutBuf)
+	if err != nil || st != 200 || payload != nil {
+		t.Fatalf("exportZipE stdout failed: status=%d payload=%#v err=%v", st, payload, err)
+	}
+	if !bytes.Equal(stdoutBuf.Bytes(), zipBytes) {
+		t.Fatalf("stdout zip mismatch: got %q", stdoutBuf.Bytes())
+	}
+
+	// 4. Default outPath == "" saves into current working directory
+	cwdDir := filepath.Join(tmpDir, "cwd")
+	if err := os.MkdirAll(cwdDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(cwdDir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	st, payload, err = exportZipE(c, "", "", io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("exportZipE cwd failed: status=%d err=%v", st, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(cwdDir, "notes-export-2026-12-10.zip")); err != nil || !bytes.Equal(got, zipBytes) {
+		t.Fatalf("cwd default file mismatch: err=%v bytes=%q", err, got)
+	}
+
+	// 5. Non-200 JSON responses (403, 429) leave no target or temp files
+	errTarget := filepath.Join(tmpDir, "should-not-exist.zip")
+	st, payload, err = exportZipE(c, "forbidden", errTarget, io.Discard)
+	if err != nil || st != 403 {
+		t.Fatalf("expected 403 payload without go err, got status=%d err=%v", st, err)
+	}
+	if em, ok := payload.(map[string]any); !ok || em["code"] != "scope_forbidden" {
+		t.Fatalf("expected scope_forbidden json error, got %#v", payload)
+	}
+	if _, statErr := os.Stat(errTarget); !os.IsNotExist(statErr) {
+		t.Fatalf("error response must not create target file")
+	}
+
+	st, payload, err = exportZipE(c, "busy", errTarget, io.Discard)
+	if err != nil || st != 429 {
+		t.Fatalf("expected 429 payload without go err, got status=%d err=%v", st, err)
+	}
+	if em, ok := payload.(map[string]any); !ok || em["code"] != "export_busy" {
+		t.Fatalf("expected export_busy json error, got %#v", payload)
+	}
+
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".heinote-export-") {
+			t.Fatalf("unexpected temp file left behind: %s", entry.Name())
+		}
+	}
+
+	wantSeen := []string{
+		"GET /api/v1/export",
+		"GET /api/v1/export?space=personal",
+		"GET /api/v1/export",
+		"GET /api/v1/export",
+		"GET /api/v1/export?space=forbidden",
+		"GET /api/v1/export?space=busy",
+	}
+	if len(seen) != len(wantSeen) {
+		t.Fatalf("expected %d requests, got %d (%v)", len(wantSeen), len(seen), seen)
+	}
+	for i, want := range wantSeen {
+		if seen[i] != want {
+			t.Fatalf("req[%d]: got %q, want %q", i, seen[i], want)
+		}
+		if auths[i] != "Bearer notes_export_tok" {
+			t.Fatalf("auth[%d]: got %q", i, auths[i])
+		}
+	}
+}
