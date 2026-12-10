@@ -844,3 +844,155 @@ test("page quote anchors: right-margin badge, phrase CSS highlight, edit non-int
 
   expect(errors).toEqual([]);
 });
+
+test("SidePeek Direction B: docks inside pane-island sharing .island-dock with Chat, aligns 44px topbar & 16px icons, resizes via seam, and toggles mutually exclusively in workspace and public share", async ({ page, browser, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "peek_dock_owner", "副栏测试");
+
+  const mainRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "主文档工作台", markdown: "点击下方链接打开副栏" },
+  });
+  expect(mainRes.status()).toBe(201);
+  const mainDoc = await mainRes.json();
+
+  const childRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "伴生子页面", parentId: mainDoc.id, markdown: "这是在岛内副栏中展示的子页面正文。" },
+  });
+  expect(childRes.status()).toBe(201);
+  const childDoc = await childRes.json();
+
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(`${app.url}/?page=${encodeURIComponent(mainDoc.id)}`);
+  await expect(page.getByRole("textbox", { name: "Page title", exact: true })).toContainText("主文档工作台");
+
+  // Insert an inline @mention to childDoc so clicking it opens SidePeek.
+  const firstEditable = page.locator(".blocks .block__editable").first();
+  await firstEditable.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" @伴生子页面", { delay: 10 });
+  await page.getByRole("listbox", { name: "Mention", exact: true }).getByRole("option", { name: /^伴生子页面/ }).first().click();
+  const mention = page.locator(`.blocks .mention[data-page="${childDoc.id}"]`);
+  await expect(mention).toBeVisible();
+
+  // 1. Open SidePeek and verify Direction B geometry & shared .island-dock appearance.
+  await mention.click();
+  const peek = page.locator("aside.side-peek.island-dock.side-peek--docked");
+  await expect(peek).toBeVisible();
+  await expect(peek).toContainText("这是在岛内副栏中展示的子页面正文。");
+
+  const tabbarBox = await page.locator(".tabbar").first().boundingBox();
+  const bodyBox = await page.locator(".pane-island__body").first().boundingBox();
+  const mainTopbarBox = await page.locator(".pane-island__body .topbar").first().boundingBox();
+  const peekBox = await peek.boundingBox();
+  const peekBarBox = await peek.locator(".side-peek__bar").boundingBox();
+  expect(tabbarBox && bodyBox && mainTopbarBox && peekBox && peekBarBox).toBeTruthy();
+
+  // Docked cleanly below TabBar beside pane-island__body with 0px topbar alignment delta.
+  expect(peekBox!.y).toBeGreaterThanOrEqual(tabbarBox!.y + tabbarBox!.height - 1);
+  expect(bodyBox!.x + bodyBox!.width).toBeLessThanOrEqual(peekBox!.x + 1);
+  expect(Math.abs(peekBarBox!.y - mainTopbarBox!.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(peekBarBox!.height - mainTopbarBox!.height)).toBeLessThanOrEqual(1);
+
+  // Workspace SidePeek does not duplicate Copy link button in header; all icons are strictly 16x16.
+  await expect(peek.locator(".side-peek__bar").getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
+
+  const peekLayoutStats = await page.evaluate(() => {
+    const mainSvgs = [...document.querySelectorAll(".pane-island__body .topbar__actions .icon-btn svg")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    const peekSvgs = [...document.querySelectorAll(".side-peek__bar .icon-btn svg")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    const peekEl = document.querySelector(".side-peek--docked")!;
+    const cs = getComputedStyle(peekEl);
+    return {
+      position: cs.position,
+      bg: cs.backgroundColor,
+      mainSvgs,
+      peekSvgs,
+    };
+  });
+  expect(peekLayoutStats.position).toBe("relative");
+  expect(peekLayoutStats.bg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(peekLayoutStats.mainSvgs.length).toBeGreaterThan(0);
+  expect(peekLayoutStats.peekSvgs.length).toBeGreaterThan(0);
+  for (const s of [...peekLayoutStats.mainSvgs, ...peekLayoutStats.peekSvgs]) {
+    expect(s).toEqual({ w: 16, h: 16 });
+  }
+
+  // 2. Dragging .island-dock__seam resizes SidePeek width cleanly.
+  const seamBox = await peek.locator(".island-dock__seam").boundingBox();
+  expect(seamBox).not.toBeNull();
+  const widthBefore = peekBox!.width;
+  await page.mouse.move(seamBox!.x + seamBox!.width / 2, seamBox!.y + 140);
+  await page.mouse.down();
+  await page.mouse.move(seamBox!.x - 70, seamBox!.y + 140, { steps: 5 });
+  await page.mouse.up();
+  const widthAfter = (await peek.boundingBox())!.width;
+  expect(widthAfter).toBeGreaterThan(widthBefore + 40);
+
+  // 3. Peek -> Chat mutual exclusion reuses the same in-island right slot.
+  await page.locator(".pane-island__body .topbar").getByRole("button", { name: "页面讨论", exact: true }).click();
+  await expect(peek).toHaveCount(0);
+  const drawer = page.getByRole("complementary", { name: /页面讨论：主文档工作台/ });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toHaveClass(/island-dock/);
+  const chatStats = await page.evaluate(() => {
+    const el = document.querySelector(".page-chat--docked")!;
+    const svgs = [...el.querySelectorAll(".page-chat__head .icon-btn svg")].map((svg) => {
+      const r = svg.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    return { bg: getComputedStyle(el).backgroundColor, svgs };
+  });
+  expect(chatStats.bg).toBe(peekLayoutStats.bg);
+  expect(chatStats.svgs.length).toBeGreaterThan(0);
+  for (const s of chatStats.svgs) {
+    expect(s).toEqual({ w: 16, h: 16 });
+  }
+
+  // 4. Chat -> Peek mutual exclusion returns SidePeek into the same slot.
+  await mention.click();
+  await expect(drawer).toHaveCount(0);
+  await expect(peek).toBeVisible();
+
+  // 5. Public share reader also supports docked SidePeek <-> Chat mutual exclusion.
+  const shareRes = await page.request.post(`${app.url}/api/shares`, {
+    headers: { Origin: app.url },
+    data: { pageId: mainDoc.id },
+  });
+  expect(shareRes.status()).toBe(201);
+  const share = await shareRes.json();
+
+  const guestCtx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const guestPage = await guestCtx.newPage();
+  guestPage.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await guestPage.goto(`${app.url}${share.url}`);
+    const pubMention = guestPage.locator(`.blocks .mention[data-page="${childDoc.id}"]`);
+    await expect(pubMention).toBeVisible();
+    await pubMention.click();
+    const pubPeek = guestPage.locator("aside.side-peek.island-dock.side-peek--docked");
+    await expect(pubPeek).toBeVisible();
+    await expect(pubPeek.locator(".side-peek__bar").getByRole("button", { name: "Copy link", exact: true })).toBeVisible();
+
+    await guestPage.locator(".public-reader__head").getByRole("button", { name: /讨论/ }).click();
+    await expect(pubPeek).toHaveCount(0);
+    const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：主文档工作台/ });
+    await expect(pubDrawer).toBeVisible();
+
+    await pubMention.click();
+    await expect(pubDrawer).toHaveCount(0);
+    await expect(pubPeek).toBeVisible();
+  } finally {
+    await guestCtx.close();
+  }
+
+  expect(errors).toEqual([]);
+});

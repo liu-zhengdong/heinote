@@ -186,7 +186,16 @@
   grid-template-columns: var(--public-nav-w, 200px) minmax(0, 1fr) minmax(280px, 360px);
 }
 
-.public-reader__stage--chat > .page-chat--docked {
+.public-reader__stage--peek {
+  grid-template-columns: minmax(0, 1fr) var(--peek-w);
+}
+
+.public-reader__stage--with-nav.public-reader__stage--peek {
+  grid-template-columns: var(--public-nav-w, 200px) minmax(0, 1fr) var(--peek-w);
+}
+
+.public-reader__stage--chat > .page-chat--docked,
+.public-reader__stage--peek > .side-peek--docked {
   width: 100%;
   min-width: 0;
 }
@@ -296,10 +305,6 @@
   scroll-padding-top: 8px;
 }
 
-.public-reader--peek .public-reader__surface {
-  margin-right: calc(var(--peek-w) + 16px);
-}
-
 .public-reader__document {
   min-width: 0;
   animation: public-reader-appear var(--t-base) var(--e-out);
@@ -335,22 +340,12 @@
   text-align: center;
 }
 
-/* Keep the public reader's SidePeek docked nicely inside the stage. */
-.public-reader .side-peek--docked {
-  top: 8px;
-  right: 8px;
-  bottom: 8px;
-}
-
-.public-reader.is-resizing-peek,
 .public-reader.is-resizing-nav {
   cursor: col-resize;
   -webkit-user-select: none;
   user-select: none;
 }
 
-.public-reader.is-resizing-peek .side-peek,
-.public-reader.is-resizing-peek .public-reader__surface,
 .public-reader.is-resizing-nav .side-peek,
 .public-reader.is-resizing-nav .public-reader__surface {
   pointer-events: none;
@@ -407,10 +402,6 @@
 
   .public-reader__nav-resize {
     display: none;
-  }
-
-  .public-reader--peek .public-reader__surface {
-    margin-right: 0;
   }
 
   .public-reader__document--with-mobile-pill {

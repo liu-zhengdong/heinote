@@ -310,7 +310,7 @@ export function PageActions({
         aria-expanded={Boolean(moreAnchor)}
         onClick={(event) => setMoreAnchor(moreAnchor ? null : rectOf(event.currentTarget))}
       >
-        <MoreHorizontal size={17} />
+        <MoreHorizontal size={16} />
       </button>
 
       <Popover

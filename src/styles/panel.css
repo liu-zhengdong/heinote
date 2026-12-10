@@ -67,3 +67,79 @@
 .panel__foot .btn {
   flex: 1;
 }
+
+/* ============================================================================
+   Shared in-island right docked pane (SidePeek, docked PageChatDrawer)
+   ========================================================================== */
+
+.island-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: color-mix(in srgb, var(--sidebar) 46%, var(--paper));
+  border-left: 1px solid var(--hairline);
+}
+
+.island-dock__head {
+  display: flex;
+  height: var(--topbar-h);
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 10px;
+  border-bottom: 0;
+}
+
+/* Interactive vertical resize handle straddling the 1px divider. */
+.island-dock__seam {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.island-dock__seam::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  content: "";
+  transition: background var(--t-fast) var(--e-out);
+}
+
+.island-dock__seam:hover::after,
+:is(.app-shell, .public-reader).is-resizing-dock .island-dock__seam::after {
+  background: var(--blue);
+}
+
+:is(.app-shell, .public-reader).is-resizing-dock {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:is(.app-shell, .public-reader).is-resizing-dock .island-dock,
+:is(.app-shell, .public-reader).is-resizing-dock .page-surface,
+:is(.app-shell, .public-reader).is-resizing-dock .public-reader__surface {
+  pointer-events: none;
+}
+
+@keyframes island-dock-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island-dock {
+    animation: none !important;
+  }
+}

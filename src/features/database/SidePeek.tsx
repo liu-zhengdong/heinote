@@ -1,3 +1,4 @@
+import "../../styles/panel.css";
 import "./side-peek.css";
 import { ChevronsDown, ChevronsRight, ChevronsUp, Link as LinkIcon, Maximize2, Redo2, Undo2, X } from "lucide-react";
 import {
@@ -84,7 +85,7 @@ export function usePeekLayout(shell: HTMLElement | null, paneLeft: number) {
   }, [shell]);
   const pane = Math.max(0, shellWidth - paneLeft);
   const docked = pane >= PEEK_MIN + PANE_MIN;
-  const width = docked ? clampPeekWidth(stored ?? pane / 2, pane) : Math.max(0, pane - PEEK_STRIP);
+  const width = docked ? clampPeekWidth(stored ?? Math.round(pane * 0.46), pane) : Math.max(0, pane - PEEK_STRIP);
   return {
     docked,
     width,
@@ -176,7 +177,7 @@ export function SidePeek({
   // The peeked page's body is pulled in as it opens (UC-48).
   useEffect(() => { if (peekPageId) loadPages([peekPageId]); }, [loadPages, peekPageId]);
   const open = Boolean(page && !page.archived);
-  const { mounted, shown } = useMountTransition(open && !mobile, PEEK_EXIT_MS);
+  const { mounted, shown } = useMountTransition(open && !mobile && !docked, PEEK_EXIT_MS);
   const panelRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -222,19 +223,28 @@ export function SidePeek({
     if (!shell) return;
     const startX = event.clientX;
     let next = width;
-    shell.classList.add("is-resizing-peek");
+    shell.classList.add("is-resizing-dock");
     const onMove = (move: PointerEvent) => {
       next = clampPeekWidth(width + startX - move.clientX, pane);
       shell.style.setProperty("--peek-w", `${Math.round(next)}px`);
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      shell.classList.remove("is-resizing-peek");
+      window.removeEventListener("pointercancel", onCancel);
+      shell.classList.remove("is-resizing-dock");
+    };
+    const onUp = () => {
+      cleanup();
       onResize(next);
+    };
+    const onCancel = () => {
+      cleanup();
+      shell.style.setProperty("--peek-w", `${Math.round(width)}px`);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
   };
 
   const drawn = open && page ? page : lastPage;
@@ -325,7 +335,7 @@ export function SidePeek({
                   aria-label={expanded ? "恢复半屏" : "展开全屏"}
                   onClick={toggleExpanded}
                 >
-                  {expanded ? <ChevronsDown size={17} /> : <ChevronsUp size={17} />}
+                  {expanded ? <ChevronsDown size={16} /> : <ChevronsUp size={16} />}
                 </button>
                 <button
                   type="button"
@@ -337,19 +347,19 @@ export function SidePeek({
                     closePeek();
                   }}
                 >
-                  <Maximize2 size={15} />
+                  <Maximize2 size={16} />
                 </button>
                 <span className="side-peek__spacer" />
                 <div className="side-peek__head-actions">
                   {shareToken ? (
                     <button type="button" className="icon-btn" aria-label="Copy link" onClick={() => copyLink(drawn.id)}>
-                      <LinkIcon size={15} />
+                      <LinkIcon size={16} />
                     </button>
                   ) : (
                     <PageActions page={drawn} compact link onHistory={onHistory} />
                   )}
                   <button type="button" className="icon-btn" aria-label="Close side peek" onClick={closePeek}>
-                    <X size={17} />
+                    <X size={16} />
                   </button>
                 </div>
               </>
@@ -364,7 +374,8 @@ export function SidePeek({
     );
   }
 
-  if (!mounted || !drawn) return null;
+  if (!drawn || (docked ? !open : !mounted)) return null;
+  const activeShown = docked ? open : shown;
 
   return (
     <>
@@ -375,49 +386,58 @@ export function SidePeek({
       )}
       <aside
         ref={panelRef}
-        className={`side-peek ${docked ? "side-peek--docked" : "side-peek--over"} ${shown ? "is-shown" : ""}`}
+        className={`side-peek ${docked ? "island-dock side-peek--docked" : "side-peek--over"} ${activeShown ? "is-shown" : ""}`}
         aria-label={title}
         tabIndex={-1}
       >
         {docked ? (
           <div
-            className="side-peek__seam"
+            className="island-dock__seam side-peek__seam"
             role="separator"
             aria-label="Resize the side peek"
             aria-orientation="vertical"
             onPointerDown={startResize}
           />
         ) : null}
-        <header className="side-peek__bar">
-          <Tooltip label="Close" hint="Esc">
-            <button type="button" className="icon-btn" aria-label="Close side peek" onClick={closePeek}>
-              <ChevronsRight size={17} />
-            </button>
-          </Tooltip>
-          <Tooltip label="Open as full page">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Open as full page"
-              onClick={() => {
-                if (sidebarView === "memos" || sidebarView === "todos") setPreference("sidebar_view", "files");
-                selectPage(drawn.id);
-                closePeek();
-              }}
-            >
-              <Maximize2 size={15} />
-            </button>
-          </Tooltip>
-          <span className="side-peek__spacer" />
-          {shareToken ? (
-            <Tooltip label="Copy link">
-              <button type="button" className="icon-btn" aria-label="Copy link" onClick={() => copyLink(drawn.id)}>
-                <LinkIcon size={15} />
+        <header className="island-dock__head side-peek__bar">
+          <div className="side-peek__bar-left">
+            <Tooltip label="Close" hint="Esc">
+              <button type="button" className="icon-btn" aria-label="Close side peek" onClick={closePeek}>
+                <ChevronsRight size={16} />
               </button>
             </Tooltip>
-          ) : (
-            <PageActions page={drawn} compact={width < COMPACT_BELOW} link onHistory={onHistory} />
-          )}
+            <Tooltip label="Open as full page">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Open as full page"
+                onClick={() => {
+                  if (sidebarView === "memos" || sidebarView === "todos") setPreference("sidebar_view", "files");
+                  selectPage(drawn.id);
+                  closePeek();
+                }}
+              >
+                <Maximize2 size={16} />
+              </button>
+            </Tooltip>
+            {title ? (
+              <>
+                <span className="side-peek__bar-sep" aria-hidden="true" />
+                <span className="side-peek__bar-title" title={title}>{title}</span>
+              </>
+            ) : null}
+          </div>
+          <div className="topbar__actions">
+            {shareToken ? (
+              <Tooltip label="Copy link">
+                <button type="button" className="icon-btn" aria-label="Copy link" onClick={() => copyLink(drawn.id)}>
+                  <LinkIcon size={16} />
+                </button>
+              </Tooltip>
+            ) : (
+              <PageActions page={drawn} compact={width < COMPACT_BELOW} onHistory={onHistory} />
+            )}
+          </div>
         </header>
         <div ref={scrollRef} className="side-peek__scroll scroller">
           {/* A database is its views, an app its surface — never a page's words. */}

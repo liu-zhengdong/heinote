@@ -163,7 +163,8 @@ export function App() {
   /* The side peek is laid out by the shell: docked beside the page when the
      page pane holds both, over it when it does not. */
   const [shell, setShell] = useState<HTMLDivElement | null>(null);
-  const peek = usePeekLayout(shell, mobile ? 0 : railed ? SIDEBAR_RAIL_WIDTH : preferences.sidebar_width);
+  const paneLeft = mobile ? 0 : (railed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_RAIL_WIDTH + preferences.sidebar_width) + 8;
+  const peek = usePeekLayout(shell, paneLeft);
   /* What the shell draws of the workspace — the open page's kind, whether
      the row in the peek is still there, whether sharing still follows the
      page — each read on its own, so typing redraws none of it. */
@@ -667,6 +668,20 @@ export function App() {
   const canFitSplit = !mobile && (peek.pane === 0 || peek.pane >= SPLIT_PANE_MIN * 2 + 8);
   const splitVisible = !mobile && !inPersonalFeed && tabLayout.split && canFitSplit;
   const activePaneId: PaneId = tabLayout.split ? tabLayout.activePane : "left";
+  const peekDocked = !mobile && !adminOpen && peekOpen && peek.docked && !splitVisible;
+  const chatDocked = chatUsed && Boolean(selectedPageId) && !mobile && !adminOpen && !splitVisible && !inPersonalFeed && canDockChatWidth && !peekDocked;
+
+  const handlePeekHistory = useCallback(() => {
+    if (!peekPageId) return;
+    if (peekPageId !== selectedPageId) {
+      historyForRef.current = peekPageId;
+      selectPage(peekPageId);
+    } else {
+      closePeek();
+      setHistoryOpen(true);
+      setHistoryUsed(true);
+    }
+  }, [closePeek, peekPageId, selectPage, selectedPageId, setHistoryOpen]);
 
   const [fullscreenPane, setFullscreenPane] = useState<PaneId | null>(null);
   const exitPaneFullscreen = useCallback(() => {
@@ -717,22 +732,42 @@ export function App() {
     );
   }
 
+  const dockedSidePeek = peekDocked ? (
+    <SidePeek
+      docked
+      width={peek.width}
+      pane={peek.pane}
+      onResize={peek.resize}
+      onHistory={handlePeekHistory}
+    />
+  ) : null;
+
   return (
     <div
       ref={setShell}
-      className={`app-shell ${mobile ? "app-shell--mobile" : ""} ${railed ? "app-shell--railed" : ""} ${!mobile && adminOpen ? "app-shell--admin" : ""} ${!mobile && !adminOpen && peekOpen && peek.docked && !splitVisible ? "app-shell--peek" : ""} ${fullscreenPane ? "app-shell--fullscreen" : ""}`}
+      className={`app-shell ${mobile ? "app-shell--mobile" : ""} ${railed ? "app-shell--railed" : ""} ${!mobile && adminOpen ? "app-shell--admin" : ""} ${fullscreenPane ? "app-shell--fullscreen" : ""}`}
       style={{ ["--sidebar-w" as string]: `${preferences.sidebar_width}px`, ["--peek-w" as string]: `${peek.width}px` }}
     >
       <Sidebar />
-      <div ref={mainContainerRef} className={`app-main ${!mobile && !inPersonalFeed ? "app-main--tabbed" : ""}`}>
+      <div ref={mainContainerRef} className={`app-main ${!mobile && !inPersonalFeed ? "app-main--tabbed" : ""} ${!mobile && inPersonalFeed ? "app-main--feed" : ""}`}>
         {inMemos ? (
-          <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
-            <MemoStream onSurfaceRef={setSurfaceEl} />
-          </Suspense>
+          <>
+            <div className="pane-island__body">
+              <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
+                <MemoStream onSurfaceRef={setSurfaceEl} />
+              </Suspense>
+            </div>
+            {dockedSidePeek}
+          </>
         ) : inTodos ? (
-          <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
-            <TodoWorkspace onSurfaceRef={setSurfaceEl} />
-          </Suspense>
+          <>
+            <div className="pane-island__body">
+              <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
+                <TodoWorkspace onSurfaceRef={setSurfaceEl} />
+              </Suspense>
+            </div>
+            {dockedSidePeek}
+          </>
         ) : splitVisible ? (
           <>
             <WorkspacePane
@@ -788,7 +823,7 @@ export function App() {
             historyPreview={historyPreview}
             selectedImportJob={selectedImportJob}
             style={{ flex: "1 1 0%" }}
-            chatPanel={chatUsed && selectedPageId && !mobile && canDockChatWidth ? (
+            sidePanel={dockedSidePeek ?? (chatDocked && selectedPageId ? (
               <Suspense fallback={null}>
                 <WorkspaceChatHost
                   pageId={selectedPageId}
@@ -797,7 +832,7 @@ export function App() {
                   onClose={() => setChatOpen(false)}
                 />
               </Suspense>
-            ) : undefined}
+            ) : undefined)}
             onHistory={toggleHistoryPanel}
             onSurfaceRef={setSurfaceEl}
             onConfirmPermanentDelete={setDeleteTargetId}
@@ -805,23 +840,15 @@ export function App() {
         )}
       </div>
 
-      <SidePeek
-        docked={peek.docked && !splitVisible}
-        width={peek.width}
-        pane={peek.pane}
-        onResize={peek.resize}
-        onHistory={() => {
-          if (!peekPageId) return;
-          if (peekPageId !== selectedPageId) {
-            historyForRef.current = peekPageId;
-            selectPage(peekPageId);
-          } else {
-            closePeek();
-            setHistoryOpen(true);
-            setHistoryUsed(true);
-          }
-        }}
-      />
+      {!peekDocked ? (
+        <SidePeek
+          docked={false}
+          width={peek.width}
+          pane={peek.pane}
+          onResize={peek.resize}
+          onHistory={handlePeekHistory}
+        />
+      ) : null}
       {historyUsed ? (
         <Suspense fallback={null}>
           <HistoryPanel
@@ -832,7 +859,7 @@ export function App() {
           />
         </Suspense>
       ) : null}
-      {chatUsed && selectedPageId && (mobile || splitVisible || !canDockChatWidth || inPersonalFeed) ? (
+      {chatUsed && selectedPageId && !chatDocked ? (
         <Suspense fallback={null}>
           <WorkspaceChatHost
             pageId={selectedPageId}

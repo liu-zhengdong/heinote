@@ -164,7 +164,7 @@ export function TopBar({
             </span>
             <div className="topbar__actions">
               <button type="button" className="icon-btn" aria-label="Close graph" onClick={closeGraph}>
-                <X size={17} />
+                <X size={16} />
               </button>
             </div>
           </>

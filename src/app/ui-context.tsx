@@ -174,21 +174,30 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [chatTarget, setChatTarget] = useState<ChatOpenTarget | null>(null);
   const setHistoryOpen = useCallback((open: boolean) => {
     setHistoryOpenRaw(open);
-    if (open) setChatOpenRaw(false);
-    else setHistoryTarget(null);
+    if (open) {
+      setChatOpenRaw(false);
+      setPeekPageId(null);
+    } else {
+      setHistoryTarget(null);
+    }
   }, []);
   const openHistoryVersion = useCallback((target: Omit<HistoryOpenTarget, "nonce">) => {
     setChatOpenRaw(false);
+    setPeekPageId(null);
     setHistoryOpenRaw(true);
     setHistoryTarget({ ...target, nonce: Date.now() + Math.random() });
   }, []);
   const clearHistoryTarget = useCallback(() => setHistoryTarget(null), []);
   const setChatOpen = useCallback((open: boolean) => {
     setChatOpenRaw(open);
-    if (open) setHistoryOpenRaw(false);
+    if (open) {
+      setHistoryOpenRaw(false);
+      setPeekPageId(null);
+    }
   }, []);
   const openChat = useCallback((options?: { pageId?: string; messageId?: string; quoteBlockId?: string; quotePreview?: string }) => {
     setHistoryOpenRaw(false);
+    setPeekPageId(null);
     setChatOpenRaw(true);
     if (options && (options.pageId || options.messageId || options.quoteBlockId || options.quotePreview)) {
       setChatTarget({ ...options, nonce: Date.now() + Math.random() });
@@ -246,7 +255,12 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const closeShare = useCallback(() => setSharePageId(null), []);
   const openShareImage = useCallback((pageId: string) => setShareImagePageId(pageId), []);
   const closeShareImage = useCallback(() => setShareImagePageId(null), []);
-  const openPeek = useCallback((pageId: string) => setPeekPageId(pageId), []);
+  const openPeek = useCallback((pageId: string) => {
+    setChatOpenRaw(false);
+    setHistoryOpenRaw(false);
+    setHistoryTarget(null);
+    setPeekPageId(pageId);
+  }, []);
   const closePeek = useCallback(() => setPeekPageId(null), []);
   const openAccountSettings = useCallback((notice: GithubResult | null = null, section: AccountSettingsSection | null = null) => {
     setAccountSettingsNotice(notice);

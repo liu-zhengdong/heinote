@@ -777,10 +777,10 @@ export function PageChatDrawer({
     <>
       {!docked && open ? <button type="button" className="panel__scrim" aria-label="关闭聊天室" onClick={onClose} /> : null}
       <aside
-        className={docked ? "page-chat page-chat--docked" : `panel page-chat ${shown ? "is-shown" : ""}`}
+        className={docked ? "island-dock page-chat page-chat--docked" : `panel page-chat ${shown ? "is-shown" : ""}`}
         aria-label={`页面讨论：${pageTitle}`}
       >
-        <div className="panel__head page-chat__head">
+        <div className={docked ? "island-dock__head page-chat__head" : "panel__head page-chat__head"}>
           {!docked ? <MessageSquare size={15} className="page-chat__head-icon" aria-hidden="true" /> : null}
           <h2>
             讨论
@@ -795,7 +795,7 @@ export function PageChatDrawer({
               title={showQuoteAnchors ? "隐藏正文引用标记" : "显示正文引用标记"}
               onClick={() => setShowQuoteAnchors(!showQuoteAnchors)}
             >
-              <MessageSquareQuote size={15} />
+              <MessageSquareQuote size={16} />
             </button>
           ) : null}
           <button
@@ -810,7 +810,7 @@ export function PageChatDrawer({
               });
             }}
           >
-            <Search size={15} />
+            <Search size={16} />
           </button>
           <button type="button" className="icon-btn" aria-label="关闭讨论" onClick={onClose}>
             <X size={16} />

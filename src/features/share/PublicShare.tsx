@@ -133,6 +133,7 @@ function PublicShareShell({
   chatPanel,
   chatCount,
   onToggleChat,
+  onCloseChat,
   onQuoteInChat,
   onOpenChatFromQuote,
 }: {
@@ -161,10 +162,11 @@ function PublicShareShell({
   chatPanel?: ReactNode;
   chatCount: number;
   onToggleChat(): void;
+  onCloseChat(): void;
   onQuoteInChat?(quote: ChatQuoteDraft): void;
   onOpenChatFromQuote?(messageId: string): void;
 }) {
-  const { peekPageId } = useUi();
+  const { peekPageId, closePeek } = useUi();
   const [shellEl, setShellEl] = useState<HTMLElement | null>(null);
   const [navEl, setNavEl] = useState<HTMLElement | null>(null);
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null);
@@ -227,7 +229,17 @@ function PublicShareShell({
   const manualNavMax = publicNavMaxWidth(effectiveViewportWidth, "manual");
   const peek = usePeekLayout(shellEl, navWidth);
   const peekOpen = Boolean(peekPageId && pagesMap.has(peekPageId));
-  const peekDocked = peekOpen && peek.docked;
+  const prevPeekOpenRef = useRef(peekOpen);
+  const prevChatOpenRef = useRef(chatOpen);
+  useEffect(() => {
+    const peekJustOpened = peekOpen && !prevPeekOpenRef.current;
+    const chatJustOpened = chatOpen && !prevChatOpenRef.current;
+    prevPeekOpenRef.current = peekOpen;
+    prevChatOpenRef.current = chatOpen;
+    if (peekJustOpened && chatOpen) onCloseChat();
+    else if (chatJustOpened && peekOpen) closePeek();
+  }, [chatOpen, closePeek, onCloseChat, peekOpen]);
+  const peekDocked = !mobile && peekOpen && peek.docked && !chatDocked;
 
   const resetNavWidth = useCallback(() => {
     setManualNavWidth(null);
@@ -325,7 +337,6 @@ function PublicShareShell({
         isCanvas ? "public-reader--canvas" : "",
         isDatabase ? "public-reader--db" : "",
         fullscreen ? "public-reader--fullscreen" : "",
-        peekDocked ? "public-reader--peek" : "",
       ].filter(Boolean).join(" ")}
     >
       <header className="public-reader__head">
@@ -397,7 +408,7 @@ function PublicShareShell({
         ) : null}
       </header>
       {fullscreen ? <FullscreenExitPill onExit={onExitFullscreen} /> : null}
-      <div className={`public-reader__stage${hasDesktopNav ? " public-reader__stage--with-nav" : ""}${chatDocked ? " public-reader__stage--chat" : ""}`}>
+      <div className={`public-reader__stage${hasDesktopNav ? " public-reader__stage--with-nav" : ""}${chatDocked ? " public-reader__stage--chat" : ""}${peekDocked ? " public-reader__stage--peek" : ""}`}>
         {hasDesktopNav && tree ? (
           <div className={`public-reader__nav-pane${resizingNav ? " is-resizing" : ""}`}>
             <nav ref={setNavEl} className="public-reader__nav" aria-label="公开页面">
@@ -470,8 +481,9 @@ function PublicShareShell({
             </div>
           )}
         </div>
-        <SidePeek docked={peek.docked} width={peek.width} pane={peek.pane} onResize={peek.resize} />
+        {peekDocked ? <SidePeek docked width={peek.width} pane={peek.pane} onResize={peek.resize} /> : null}
         {chatDocked ? chatPanel : null}
+        {!peekDocked ? <SidePeek docked={false} width={peek.width} pane={peek.pane} onResize={peek.resize} /> : null}
         {mobile && hasNav && tree ? (
           <>
             <div className="public-mobile-pill-wrap">
@@ -835,6 +847,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         chatPanel={publicChatDrawer}
         chatCount={activeChatCount}
         onToggleChat={() => setChatOpen((v) => !v)}
+        onCloseChat={() => { setChatOpen(false); setChatInitialQuote(null); }}
         onQuoteInChat={chatVisible && publicChatMode === "open" ? (quote) => {
           setChatInitialQuote({
             ...quote,

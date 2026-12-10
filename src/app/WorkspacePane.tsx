@@ -79,7 +79,7 @@ export function WorkspacePane({
   historyPreview,
   selectedImportJob,
   style,
-  chatPanel,
+  sidePanel,
   onHistory,
   onSurfaceRef,
   onConfirmPermanentDelete,
@@ -95,7 +95,7 @@ export function WorkspacePane({
   historyPreview: NotePage | null;
   selectedImportJob: ImportJobDto | null;
   style?: CSSProperties;
-  chatPanel?: ReactNode;
+  sidePanel?: ReactNode;
   onHistory(): void;
   onSurfaceRef?(element: HTMLElement | null): void;
   onConfirmPermanentDelete(trashedAt: string): void;
@@ -329,7 +329,7 @@ export function WorkspacePane({
           )}
           </div>
         </div>
-        {chatPanel}
+        {sidePanel}
       </div>
 
       {fullscreen && (isAppPane || isCanvasPane) && onToggleFullscreen ? (

@@ -91,6 +91,10 @@
   overflow: visible;
 }
 
+.app-main--feed {
+  flex-direction: row;
+}
+
 .workspace-pane {
   position: relative;
   display: flex;
@@ -354,11 +358,6 @@
   padding: 0 10px;
   color: var(--blue);
   font-weight: 600;
-}
-
-.topbar__actions .icon-btn > svg {
-  width: 20px;
-  height: 20px;
 }
 
 .topbar__share.is-on {
