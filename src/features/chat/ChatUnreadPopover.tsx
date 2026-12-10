@@ -1,4 +1,4 @@
-import { AtSign, Bell, Globe, MessageSquare, Reply } from "lucide-react";
+import { AtSign, Bell, Globe, MessagesSquare, Reply } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { Popover } from "../../components/Popover";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -56,7 +56,7 @@ export function ChatUnreadPopover({
         </div>
         {summary.pages.length === 0 ? (
           <div className="chat-unread-pop__empty">
-            <MessageSquare size={20} strokeWidth={1.5} aria-hidden="true" />
+            <MessagesSquare size={20} strokeWidth={1.5} aria-hidden="true" />
             <span>暂无未读讨论</span>
           </div>
         ) : (

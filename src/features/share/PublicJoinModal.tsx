@@ -1,4 +1,4 @@
-import { CheckCircle2, Eye, EyeOff, LoaderCircle, MessageSquare, UserPlus, X } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, LoaderCircle, MessagesSquare, UserPlus, X } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
@@ -233,7 +233,7 @@ export function PublicJoinModal({
     <Modal open={open} label={titleText} className="public-join-modal" onClose={() => { if (!busy) onClose(); }}>
       <header className="public-join-modal__head">
         <span className="public-join-modal__head-icon" aria-hidden="true">
-          {chatOnly ? <MessageSquare size={17} /> : (isPending || isMember ? <CheckCircle2 size={17} /> : <UserPlus size={17} />)}
+          {chatOnly ? <MessagesSquare size={17} /> : (isPending || isMember ? <CheckCircle2 size={17} /> : <UserPlus size={17} />)}
         </span>
         <h2>{titleText}</h2>
         <button type="button" className="icon-btn" aria-label="关闭弹窗" disabled={busy} onClick={onClose}>

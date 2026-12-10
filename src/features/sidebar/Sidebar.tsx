@@ -14,7 +14,7 @@ import {
   Frame,
   Link,
   FolderInput,
-  MessageSquare,
+  MessagesSquare,
   PanelLeft,
   Plus,
   Search,
@@ -1567,7 +1567,7 @@ export function Sidebar() {
                 aria-label="未读讨论"
                 onClick={(event) => setUnreadChatAnchor(unreadChatAnchor ? null : rectOf(event.currentTarget))}
               >
-                <MessageSquare size={15} aria-hidden="true" />
+                <MessagesSquare size={15} aria-hidden="true" />
                 {chatUnreadSummary.totalUnread > 0 ? (
                   <span className={`topbar__chat-dot ${chatUnreadSummary.totalMentions > 0 ? "is-mention" : ""}`} aria-hidden="true" />
                 ) : null}
@@ -2013,7 +2013,7 @@ export function Sidebar() {
                 aria-label="未读讨论"
                 onClick={(event) => setUnreadChatAnchor(unreadChatAnchor ? null : rectOf(event.currentTarget))}
               >
-                <MessageSquare size={16} aria-hidden="true" />
+                <MessagesSquare size={16} aria-hidden="true" />
                 {chatUnreadSummary.totalUnread > 0 ? (
                   <span className="rail__badge" aria-hidden="true">
                     {chatUnreadSummary.totalUnread > 9 ? "9+" : chatUnreadSummary.totalUnread}

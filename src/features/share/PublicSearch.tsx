@@ -1,4 +1,4 @@
-import { MessageSquare, Search, X } from "lucide-react";
+import { MessagesSquare, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal } from "../../components/Modal";
 import { imeComposing } from "../../core/keyboard";
@@ -181,7 +181,7 @@ export function PublicSearch({
               </span>
               {hit.crumb ? <span className="quickfind__crumb">{hit.crumb}</span> : null}
               {hit.chatMessageId ? (
-                <span className="quickfind__badge"><MessageSquare size={10} aria-hidden="true" /> 讨论</span>
+                <span className="quickfind__badge"><MessagesSquare size={10} aria-hidden="true" /> 讨论</span>
               ) : hit.matchCount > 1 ? (
                 <span className="quickfind__badge">{hit.matchCount} 处</span>
               ) : null}

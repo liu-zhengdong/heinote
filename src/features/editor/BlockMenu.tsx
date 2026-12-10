@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, MessageSquare, Palette, Replace, Rows3, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, MessagesSquare, Palette, Replace, Rows3, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
@@ -155,7 +155,7 @@ export function BlockMenu({
           <MenuItem icon={<Group size={16} />} label="组合为块" onSelect={() => { onClose(); onMakeBlock(); }} />
           <MenuItem icon={<Link size={16} />} label="复制块链接" onSelect={() => { onClose(); onCopyBlockLink(); }} />
           {!several && onDiscussInChat ? (
-            <MenuItem icon={<MessageSquare size={16} />} label="在聊天室讨论" onSelect={() => { onClose(); onDiscussInChat(); }} />
+            <MenuItem icon={<MessagesSquare size={16} />} label="在聊天室讨论" onSelect={() => { onClose(); onDiscussInChat(); }} />
           ) : null}
           <MenuDivider />
           <MenuItem icon={<Trash2 size={16} />} label="删除" hint="Del" tone="danger" onSelect={() => { onClose(); onDelete(); }} />

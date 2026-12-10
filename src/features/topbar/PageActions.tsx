@@ -11,8 +11,8 @@ import {
   Image as ImageIcon,
   Link,
   Maximize2,
-  MessageSquare,
   MessageSquareQuote,
+  MessagesSquare,
   Minimize2,
   MoreHorizontal,
   MoveHorizontal,
@@ -283,7 +283,7 @@ export function PageActions({
             aria-pressed={chatOpen && page.id === selectedPageId}
             onClick={toggleChat}
           >
-            <MessageSquare size={16} />
+            <MessagesSquare size={16} />
             {pageUnread && pageUnread.unreadCount > 0 ? (
               <span className={`topbar__chat-dot ${pageUnread.mentionCount > 0 ? "is-mention" : ""}`} aria-hidden="true" />
             ) : null}

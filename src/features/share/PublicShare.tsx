@@ -1,4 +1,4 @@
-import { Globe, Maximize2, Menu, MessageSquare, Search, UserPlus } from "lucide-react";
+import { Globe, Maximize2, Menu, MessagesSquare, Search, UserPlus } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -377,7 +377,7 @@ function PublicShareShell({
             aria-pressed={chatOpen}
             onClick={onToggleChat}
           >
-            <MessageSquare size={14} aria-hidden="true" />
+            <MessagesSquare size={14} aria-hidden="true" />
             <span>讨论{chatCount > 0 ? ` (${chatCount})` : ""}</span>
           </button>
         ) : null}

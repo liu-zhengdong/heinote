@@ -1,4 +1,4 @@
-import { Archive, ChevronRight, MessageSquare, Search } from "lucide-react";
+import { Archive, ChevronRight, MessagesSquare, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal } from "../../components/Modal";
 import { imeComposing } from "../../core/keyboard";
@@ -477,7 +477,7 @@ export function QuickFind() {
         {hit.excerpt ? <span className="menu__description">{markText(hit.excerpt, query)}</span> : null}
       </span>
       {hit.crumb ? <span className="quickfind__crumb">{hit.crumb}</span> : null}
-      {hit.chatMatch ? <span className="quickfind__badge"><MessageSquare size={10} aria-hidden="true" /> 讨论</span> : null}
+      {hit.chatMatch ? <span className="quickfind__badge"><MessagesSquare size={10} aria-hidden="true" /> 讨论</span> : null}
       {hit.page.kind === "memo" ? <span className="quickfind__badge">{hit.memoComment ? "批注" : "闪念"}</span> : null}
       {hit.page.kind === "todo" ? <span className="quickfind__badge">{hit.completed ? "已完成待办" : "待办"}</span> : null}
       {hit.archived ? <span className="quickfind__badge">已归档</span> : null}

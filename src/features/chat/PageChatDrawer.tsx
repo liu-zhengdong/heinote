@@ -13,8 +13,8 @@ import {
   History,
   LocateFixed,
   Lock,
-  MessageSquare,
   MessageSquareQuote,
+  MessagesSquare,
   Paperclip,
   Pin,
   PinOff,
@@ -781,7 +781,7 @@ export function PageChatDrawer({
         aria-label={`页面讨论：${pageTitle}`}
       >
         <div className={docked ? "island-dock__head page-chat__head" : "panel__head page-chat__head"}>
-          {!docked ? <MessageSquare size={15} className="page-chat__head-icon" aria-hidden="true" /> : null}
+          {!docked ? <MessagesSquare size={15} className="page-chat__head-icon" aria-hidden="true" /> : null}
           <h2>
             讨论
             {controller.totalCount > 0 ? <span className="page-chat__count">{controller.totalCount}</span> : null}
@@ -879,7 +879,7 @@ export function PageChatDrawer({
             <div className="page-chat__state">加载讨论记录…</div>
           ) : controller.messages.length === 0 ? (
             <div className="page-chat__empty">
-              <MessageSquare size={26} strokeWidth={1.5} aria-hidden="true" />
+              <MessagesSquare size={26} strokeWidth={1.5} aria-hidden="true" />
               <p>{controller.searchQuery ? `没有找到包含「${controller.searchQuery}」的讨论` : "还没有讨论记录"}</p>
               <small>
                 {controller.searchQuery
