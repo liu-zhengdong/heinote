@@ -117,6 +117,14 @@ export function highlighterReady(): boolean {
   return highlight !== null;
 }
 
+/** Resolves once highlight.js grammars have loaded (or false if loading failed). */
+export async function ensureHighlighterReady(): Promise<boolean> {
+  if (highlight) return true;
+  if (!loading) whenHighlighterReady(() => undefined);
+  await loading;
+  return highlight !== null;
+}
+
 const CODE_HTML_CACHE_LIMIT = 250;
 const codeHtmlCache = new Map<string, string>();
 

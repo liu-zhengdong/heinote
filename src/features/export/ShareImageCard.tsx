@@ -230,13 +230,17 @@ function ShareItemBody({ item, context }: { item: ShareFlowItem; context: Reader
         </div>
       );
     }
-    default:
+    case "text":
       return (
         <div className="public-reader__paragraph">
           {inline}
           <br className="public-reader__empty-line" />
         </div>
       );
+    default: {
+      const _exhaustive: never = block.kind;
+      return _exhaustive;
+    }
   }
 }
 

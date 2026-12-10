@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -137,6 +138,11 @@ function heinotePwaSw(): Plugin {
 export default defineConfig({
   base: "/",
   plugins: [browserSchema(), react(), heinotePwaSw()],
+  test: {
+    css: {
+      include: [/(?:content-tokens|content-rich|export-reader)\.css/],
+    },
+  },
   build: {
     rollupOptions: { input: { app: "index.html", select: "components/select.html" } },
   },

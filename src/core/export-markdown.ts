@@ -79,19 +79,33 @@ function markdownLine(block: Block, number: number, describe: DescribeMention, h
     case "file": return `[${block.file?.name || "file"}](${href(block.file ?? { path: "", owner: "", name: "file", size: 0, type: "" })})${text ? ` ${text}` : ""}`;
     // Outside HeiNote a card is its link.
     case "embed": return normalizeEmbed(block.embed)?.url ?? "";
-    default: return text;
+    case "text":
+    case "callout":
+    case "page":
+      return text;
+    default: {
+      const _exhaustive: never = block.kind;
+      return _exhaustive;
+    }
   }
 }
 
 /** How mentions read once they leave HeiNote — copied as HTML or Markdown:
  *  a page as its name, a date written out. */
 export function readableDescriber(titleOf: (pageId: string) => string): DescribeMention {
-  return (mention) => ({
-    label: mention.kind === "page" ? titleOf(mention.page_id) || "Untitled"
-      : mention.kind === "image" || mention.kind === "file" ? mention.file.name
-        : mention.kind === "equation" ? `$${mention.expression}$`
-          : dateLabel(mention.date),
-  });
+  return (mention) => {
+    switch (mention.kind) {
+      case "page": return { label: titleOf(mention.page_id) || "Untitled" };
+      case "image":
+      case "file": return { label: mention.file.name };
+      case "equation": return { label: `$${mention.expression}$` };
+      case "date": return { label: dateLabel(mention.date) };
+      default: {
+        const _exhaustive: never = mention;
+        return _exhaustive;
+      }
+    }
+  };
 }
 
 /** Page mentions as Obsidian wikilinks: `[[Title]]` keeps the link alive in

@@ -1,3 +1,5 @@
+@import "../../styles/content-rich.css";
+
 /* ============================================================================
    Document
 
@@ -1552,45 +1554,7 @@ pre.block__editable {
   text-wrap: wrap;
 }
 
-/* highlight.js names every token with a class; these are Prism's groupings,
-   which is how Notion colours a code block. */
-.hljs-comment,
-.hljs-quote { color: var(--syntax-comment); }
-.hljs-punctuation,
-.hljs-tag,
-.hljs-meta { color: var(--syntax-punctuation); }
-.hljs-keyword,
-.hljs-selector-tag,
-.hljs-doctag,
-.hljs-meta .hljs-keyword { color: var(--syntax-keyword); }
-.hljs-string,
-.hljs-char,
-.hljs-built_in,
-.hljs-selector-attr,
-.hljs-selector-pseudo,
-.hljs-addition,
-.hljs-meta .hljs-string { color: var(--syntax-string); }
-.hljs-number,
-.hljs-literal,
-.hljs-symbol,
-.hljs-bullet,
-.hljs-attr,
-.hljs-attribute,
-.hljs-property,
-.hljs-name,
-.hljs-selector-id { color: var(--syntax-number); }
-.hljs-title,
-.hljs-section,
-.hljs-type,
-.hljs-selector-class { color: var(--syntax-title); }
-.hljs-variable,
-.hljs-template-variable,
-.hljs-regexp { color: var(--syntax-variable); }
-.hljs-operator { color: var(--syntax-operator); }
-.hljs-deletion { color: var(--text-red); }
-.hljs-emphasis { font-style: italic; }
-.hljs-strong { font-weight: 600; }
-.hljs-link { text-decoration: underline; }
+/* highlight.js token colours live in `src/styles/content-rich.css`. */
 
 .block__code-bar {
   position: absolute;
@@ -1616,35 +1580,7 @@ pre.block__editable {
   opacity: 1;
 }
 
-/* A Mermaid block's diagram above its source. Pele takes its colours and
-   fonts from --pele-* variables; here they take the page's, so a diagram
-   follows the theme and needs no re-draw when the theme flips. */
-.mermaid {
-  --pele-bg: var(--fill);
-  --pele-fg: var(--ink);
-  --pele-muted: var(--ink-3);
-  --pele-line: var(--ink-2);
-  --pele-surface: var(--paper);
-  --pele-surface-alt: var(--fill);
-  --pele-border: var(--hairline);
-  --pele-accent: var(--blue);
-  --pele-error: var(--danger);
-  --pele-font: var(--heinote-font-body);
-  --pele-font-mono: var(--heinote-font-code);
-  padding: 8px 4px 10px;
-}
-
-.mermaid__host svg {
-  display: block;
-  max-width: 100%;
-  margin: 0 auto;
-}
-
-.mermaid__hint {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--ink-3);
-}
+/* Mermaid styles live in `src/styles/content-rich.css`. */
 
 /* A page's line — a line holding nothing but its link — is marked as a
    block is: its icon at the start of the line, the triangle under the
@@ -3921,27 +3857,7 @@ button.block__equation.is-empty:hover {
   margin: 0;
 }
 
-.math-empty {
-  color: var(--ink-3);
-  font-size: 13.5px;
-}
-
-.math-fallback {
-  font-family: var(--heinote-font-code, monospace);
-  font-size: 0.9em;
-}
-
-.katex,
-.math-fallback {
-  line-break: auto;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  hanging-punctuation: none;
-}
-
-.math-view.is-error .katex-error {
-  border-bottom: 1px dashed #eb5757;
-}
+/* Shared math styles (.math-empty, .math-fallback, .katex, .math-view) live in `src/styles/content-rich.css`. */
 
 .equation-popover {
   width: min(380px, calc(100vw - 24px));

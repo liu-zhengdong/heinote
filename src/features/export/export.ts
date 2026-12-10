@@ -124,7 +124,7 @@ export async function buildExport(source: ExportSource, exportPage: ExportPage, 
     return { name: `${safeName(pageName(root))}.csv`, type: "text/csv", body: new Blob([csv], { type: "text/csv" }), missing };
   }
 
-  const html = format === "html" ? buildHtml(exportPage) : null;
+  const html = format === "html" ? await buildHtml(exportPage) : null;
   const needsArchive = files.size > 0 || entries.length > 1;
 
   if (!needsArchive) {

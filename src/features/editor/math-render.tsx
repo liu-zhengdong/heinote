@@ -11,6 +11,14 @@ export function mathReady(): boolean {
   return katexMod !== null;
 }
 
+/** Resolves once KaTeX has loaded (or false if loading failed). */
+export async function ensureMathReady(): Promise<boolean> {
+  if (katexMod) return true;
+  if (!katexLoading) whenMathReady(() => undefined);
+  await katexLoading;
+  return katexMod !== null;
+}
+
 export function mathStyleSheet(): CSSStyleSheet | null {
   return sharedSheet;
 }
@@ -49,13 +57,17 @@ export interface MathRenderResult {
   error?: string;
 }
 
-export function renderMathHtml(expression: string, displayMode: boolean): MathRenderResult {
+export function renderMathHtml(
+  expression: string,
+  displayMode: boolean,
+  output: "htmlAndMathml" | "mathml" = "htmlAndMathml",
+): MathRenderResult {
   if (!katexMod || !expression.trim()) return { html: "" };
   const baseOptions = {
     displayMode,
     strict: "ignore" as const,
     trust: false,
-    output: "htmlAndMathml" as const,
+    output,
     maxSize: 500,
     maxExpand: 1000,
   };
@@ -75,11 +87,13 @@ export function renderMathHtml(expression: string, displayMode: boolean): MathRe
 export const MathView = memo(function MathView({
   expression,
   display = false,
+  output = "htmlAndMathml",
   placeholder,
   className = "",
 }: {
   expression: string;
   display?: boolean;
+  output?: "htmlAndMathml" | "mathml";
   placeholder?: string;
   className?: string;
 }) {
@@ -95,8 +109,8 @@ export const MathView = memo(function MathView({
   }, [ready]);
 
   const rendered = useMemo(
-    () => (ready ? renderMathHtml(expression, display) : { html: "" }),
-    [display, expression, ready],
+    () => (ready ? renderMathHtml(expression, display, output) : { html: "" }),
+    [display, expression, output, ready],
   );
 
   if (!expression.trim()) {

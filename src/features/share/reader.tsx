@@ -36,6 +36,10 @@ export interface ReaderContext {
   eagerMedia?: boolean;
   /** Called when an async diagram or image finishes rendering or fails. */
   onMediaReady?: () => void;
+  /** Pre-rendered standalone Mermaid SVG for static HTML exports (SSR never runs effects). */
+  mermaidSvg?(blockId: string, source: string): string | undefined;
+  /** True when rendering a zero-JS static HTML export (uses native <audio controls>, MathML, etc.). */
+  staticExport?: boolean;
 }
 
 const COLORS = new Set(["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]);
@@ -70,76 +74,84 @@ function safeHref(value: string | undefined, context: ReaderContext): string | u
 export function ReaderInline({ content, context }: { content: InlineContent; context: ReaderContext }) {
   return <>{content.map((run, index) => {
     const mention = run.mention;
-    if (mention?.kind === "image") {
-      const clickable = Boolean(context.onImageClick);
-      return <img
-        key={index}
-        className={`public-reader__image${clickable ? " is-clickable" : ""}`}
-        src={context.fileHref(mention.file)}
-        alt={mention.file.name}
-        loading={context.eagerMedia ? "eager" : "lazy"}
-        width={mention.width ?? mention.file.width}
-        height={mention.width ? undefined : mention.file.height}
-        style={{ maxWidth: "100%", height: "auto" }}
-        tabIndex={clickable ? 0 : undefined}
-        role={clickable ? "button" : undefined}
-        onLoad={context.onMediaReady}
-        onError={context.onMediaReady}
-        onClick={clickable ? () => context.onImageClick!(mention.file) : undefined}
-        onKeyDown={clickable ? (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            context.onImageClick!(mention.file);
-          }
-        } : undefined}
-      />;
-    }
-    if (mention?.kind === "file") {
-      const file = mention.file;
-      const href = context.fileHref(file);
-      const canPreview = Boolean(context.onFileClick && filePreviewKind(file));
-      const alone = content.filter((r) => r.mention).length === 1 && !content.filter((r) => !r.mention).map((r) => r.text).join("").trim();
-      const asCard = mention.display === "card" || (mention.display !== "inline" && alone);
-      const cls = `public-reader__file-chip${asCard ? " public-reader__file-chip--card" : ""}`;
-      if (canPreview) {
-        return (
-          <button
+    if (mention) {
+      switch (mention.kind) {
+        case "image": {
+          const clickable = Boolean(context.onImageClick);
+          return <img
             key={index}
-            type="button"
-            className={cls}
-            onClick={() => context.onFileClick?.(file)}
-            title={`预览 ${file.name}`}
-          >
-            <FileCategoryIcon file={file} size={15} />
-            <span className="public-reader__file-name">{file.name}</span>
-            <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
-          </button>
-        );
+            className={`public-reader__image${clickable ? " is-clickable" : ""}`}
+            src={context.fileHref(mention.file)}
+            alt={mention.file.name}
+            loading={context.eagerMedia ? "eager" : "lazy"}
+            width={mention.width ?? mention.file.width}
+            height={mention.width ? undefined : mention.file.height}
+            style={{ maxWidth: "100%", height: "auto" }}
+            tabIndex={clickable ? 0 : undefined}
+            role={clickable ? "button" : undefined}
+            onLoad={context.onMediaReady}
+            onError={context.onMediaReady}
+            onClick={clickable ? () => context.onImageClick!(mention.file) : undefined}
+            onKeyDown={clickable ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                context.onImageClick!(mention.file);
+              }
+            } : undefined}
+          />;
+        }
+        case "file": {
+          const file = mention.file;
+          const href = context.fileHref(file);
+          const canPreview = Boolean(context.onFileClick && filePreviewKind(file));
+          const alone = content.filter((r) => r.mention).length === 1 && !content.filter((r) => !r.mention).map((r) => r.text).join("").trim();
+          const asCard = mention.display === "card" || (mention.display !== "inline" && alone);
+          const cls = `public-reader__file-chip${asCard ? " public-reader__file-chip--card" : ""}`;
+          if (canPreview) {
+            return (
+              <button
+                key={index}
+                type="button"
+                className={cls}
+                onClick={() => context.onFileClick?.(file)}
+                title={`预览 ${file.name}`}
+              >
+                <FileCategoryIcon file={file} size={15} />
+                <span className="public-reader__file-name">{file.name}</span>
+                <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+              </button>
+            );
+          }
+          return (
+            <a
+              key={index}
+              className={cls}
+              href={href}
+              download={downloadFileName(file)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`下载 ${file.name}`}
+            >
+              <FileCategoryIcon file={file} size={15} />
+              <span className="public-reader__file-name">{file.name}</span>
+              <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+            </a>
+          );
+        }
+        case "page": {
+          const target = context.pages.get(mention.page_id);
+          const href = target ? context.pageHref(target.id) : undefined;
+          return target ? <a key={index} href={href}>{titleOf(target)}</a> : <span key={index} className="account-muted">{context.unresolvedPageLabel}</span>;
+        }
+        case "date":
+          return <time key={index} dateTime={mention.date}>{mention.date}</time>;
+        case "equation":
+          return <span key={index} className="public-reader__math-inline"><MathView expression={mention.expression} display={false} output={context.staticExport ? "mathml" : "htmlAndMathml"} /></span>;
+        default: {
+          const _exhaustive: never = mention;
+          return _exhaustive;
+        }
       }
-      return (
-        <a
-          key={index}
-          className={cls}
-          href={href}
-          download={downloadFileName(file)}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`下载 ${file.name}`}
-        >
-          <FileCategoryIcon file={file} size={15} />
-          <span className="public-reader__file-name">{file.name}</span>
-          <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
-        </a>
-      );
-    }
-    if (mention?.kind === "page") {
-      const target = context.pages.get(mention.page_id);
-      const href = target ? context.pageHref(target.id) : undefined;
-      return target ? <a key={index} href={href}>{titleOf(target)}</a> : <span key={index} className="account-muted">{context.unresolvedPageLabel}</span>;
-    }
-    if (mention?.kind === "date") return <time key={index} dateTime={mention.date}>{mention.date}</time>;
-    if (mention?.kind === "equation") {
-      return <span key={index} className="public-reader__math-inline"><MathView expression={mention.expression} display={false} /></span>;
     }
     const marks = run.marks;
     let child: ReactNode = run.text;
@@ -181,17 +193,37 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
     case "todo": return <div className={`public-reader__todo${block.checked ? " is-checked" : ""}`}><span role="img" aria-label={block.checked ? "已完成" : "未完成"}>{block.checked ? "☑" : "☐"}</span><span>{text}</span></div>;
     case "code": {
       const source = block.content.map((run) => run.text).join("");
+      const isMermaid = codeLanguage(block.language).id === "mermaid";
+      const staticSvg = isMermaid ? context.mermaidSvg?.(block.id, source) : undefined;
       /* A Mermaid block reads as its diagram here, the source under it —
-         same shape the editor's read-only view has. */
+         in static HTML exports, tuck the source inside a zero-JS <details>
+         disclosure when the diagram rendered so the page stays clean while
+         keeping the Mermaid text copyable. */
+      if (isMermaid && context.staticExport) {
+        if (staticSvg) {
+          return <>
+            <div className="mermaid" role="region" tabIndex={0} aria-label="Mermaid diagram">
+              <div className="mermaid__host" dangerouslySetInnerHTML={{ __html: staticSvg }} />
+            </div>
+            <details className="mermaid__source">
+              <summary>Mermaid 源码</summary>
+              <ReaderCode source={source} language={block.language} />
+            </details>
+          </>;
+        }
+        return <ReaderCode source={source} language={block.language} />;
+      }
       return <>
-        {codeLanguage(block.language).id === "mermaid"
-          ? <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />
+        {isMermaid
+          ? (staticSvg
+            ? <div className="mermaid" role="region" tabIndex={0} aria-label="Mermaid diagram"><div className="mermaid__host" dangerouslySetInnerHTML={{ __html: staticSvg }} /></div>
+            : <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />)
           : null}
         <ReaderCode source={source} language={block.language} />
       </>;
     }
     case "equation":
-      return <div className="public-reader__equation"><MathView expression={block.content.map((run) => run.text).join("")} display /></div>;
+      return <div className="public-reader__equation"><MathView expression={block.content.map((run) => run.text).join("")} display output={context.staticExport ? "mathml" : "htmlAndMathml"} /></div>;
     case "file": {
       const file = block.file;
       if (!file) return <div>文件不可用</div>;
@@ -200,6 +232,22 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
         const downloadHref = href.includes("?")
           ? `${href}&download=1&name=${encodeURIComponent(downloadFileName(file))}`
           : href;
+        if (context.staticExport) {
+          return (
+            <div className="public-reader__audio-block">
+              <div className="public-reader__audio-static">
+                <div className="public-reader__audio-static-head">
+                  <FileCategoryIcon file={file} size={15} />
+                  <span>{file.name}</span>
+                  <span className="public-reader__file-size">{formatFileSize(file.size)}</span>
+                  <a href={downloadHref} download={downloadFileName(file)}>下载</a>
+                </div>
+                <audio controls preload="metadata" src={href} />
+              </div>
+              {block.content.length ? <p>{text}</p> : null}
+            </div>
+          );
+        }
         return (
           <div className="public-reader__audio-block">
             <AudioPlayer file={file} src={href} downloadHref={downloadHref} />
@@ -297,7 +345,14 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
       const title = <>{block.name ? <strong>{block.name}</strong> : null}{text}</>;
       return target ? <a href={href} className="public-reader__page-link">{title}</a> : <div>{title}</div>;
     }
-    default: return <div className="public-reader__paragraph">{text}<br className="public-reader__empty-line" /></div>;
+    case "text":
+    case "bullet":
+    case "numbered":
+      return <div className="public-reader__paragraph">{text}<br className="public-reader__empty-line" /></div>;
+    default: {
+      const _exhaustive: never = block.kind;
+      return _exhaustive;
+    }
   }
 }
 

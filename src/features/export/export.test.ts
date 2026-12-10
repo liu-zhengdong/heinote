@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Block, NotePage, StoredFile } from "../../core/types";
+import { COLOR_NAMES } from "../../../schema";
+import type { Block, BlockKind, InlineRun, Mention, NotePage, StoredFile } from "../../core/types";
 import { databaseCsv, pageMarkdown, buildExport } from "./export";
 import type { ExportSource } from "./export-model";
 import { exportPages } from "./export-model";
@@ -196,5 +197,169 @@ describe("exportPages + buildExport", () => {
     expect(htmlEntries.get("导出根/关联表.html")).not.toContain("回收站孙子页");
     expect(htmlEntries.get("导出根.html")).toContain("存活目标页");
     expect(htmlEntries.get("导出根.html")).not.toContain("回收站孙子页");
+  });
+
+  it("renders Mermaid diagrams as standalone inline SVG in HTML exports and falls back cleanly on invalid syntax", async () => {
+    const flowBlock = {
+      id: "m_flow",
+      kind: "code",
+      language: "mermaid",
+      parent_id: null,
+      order: 1024,
+      content: [{ text: "graph TD\n  A[请求入口] --> B[结果返回]" }],
+    } as Block;
+    const seqBlock = {
+      id: "m_seq",
+      kind: "code",
+      language: "mermaid",
+      parent_id: null,
+      order: 2048,
+      content: [{ text: "sequenceDiagram\n  Client->>Server: Ping" }],
+    } as Block;
+    const brokenBlock = {
+      id: "m_bad",
+      kind: "code",
+      language: "mermaid",
+      parent_id: null,
+      order: 3072,
+      content: [{ text: "graph TD\n  --> ???" }],
+    } as Block;
+    const mermaidPage = page({
+      id: "p_mermaid",
+      title: "Mermaid 导出",
+      block_tree: blockTree(flowBlock, seqBlock, brokenBlock),
+    });
+    const mermaidSource: ExportSource = { ...source, pages: { p_mermaid: mermaidPage } };
+    const result = await buildExport(mermaidSource, await exportPages(mermaidSource, "p_mermaid"), "html");
+    expect(result.name).toBe("Mermaid 导出.html");
+    const html = await result.body.text();
+
+    // Both valid diagrams render standalone SVG with Pele CSS variables and collapsible source.
+    const svgMatches = html.match(/<svg\b[^>]*class="pele\b/g) ?? [];
+    expect(svgMatches).toHaveLength(2);
+    expect(html).toContain("pele-flowchart");
+    expect(html).toContain("pele-sequence");
+    expect(html).toContain("请求入口");
+    expect(html).toContain("结果返回");
+    expect(html).toContain("--pele-bg:");
+    expect((html.match(/<details class="mermaid__source">/g) ?? [])).toHaveLength(2);
+    // Source code remains preserved, and the invalid diagram emits no empty placeholder wrapper.
+    expect(html).toContain("graph TD");
+    expect(html).toContain("--&gt; ???");
+    expect((html.match(/class="mermaid__host"/g) ?? [])).toHaveLength(2);
+  });
+
+  it("kitchen-sink static HTML guard: covers every BlockKind, Mention, color token, and zero-JS static contract", async () => {
+    // Exhaustive maps enforced by TypeScript: adding a new BlockKind or Mention kind
+    // in schema.ts / types.ts fails `tsc --noEmit` until added here and verified.
+    const imgFile: StoredFile = { path: "files/ks/img.png", owner: "u", name: "img.png", size: 120, type: "image/png" };
+    const pdfFile: StoredFile = { path: "files/ks/spec.pdf", owner: "u", name: "spec.pdf", size: 2048, type: "application/pdf" };
+    const audioFile: StoredFile = { path: "files/ks/voice.mp3", owner: "u", name: "voice.mp3", size: 4096, type: "audio/mpeg", duration: 12 };
+    const targetPage = page({ id: "ks_target", title: "关联目标页" });
+
+    const mentionSamples: Record<Mention["kind"], InlineRun> = {
+      page: { text: "", mention: { kind: "page", page_id: targetPage.id } },
+      date: { text: "", mention: { kind: "date", date: "2026-12-10" } },
+      equation: { text: "", mention: { kind: "equation", expression: "E = mc^2" } },
+      image: { text: "", mention: { kind: "image", file: imgFile } },
+      file: { text: "", mention: { kind: "file", file: pdfFile, display: "inline" } },
+    };
+
+    const colorRuns: InlineRun[] = COLOR_NAMES.flatMap((name) => [
+      { text: `${name} `, marks: { color: name } },
+      { text: `${name}_bg `, marks: { color: `${name}_background` } },
+    ]);
+
+    let order = 0;
+    const nextOrder = () => { order += 1024; return order; };
+
+    const blockSamples: Record<BlockKind, Block> = {
+      text: { id: "ks_text", kind: "text", parent_id: null, order: nextOrder(), content: [...Object.values(mentionSamples), ...colorRuns] },
+      heading1: { id: "ks_h1", kind: "heading1", parent_id: null, order: nextOrder(), content: [{ text: "一级标题" }] },
+      heading2: { id: "ks_h2", kind: "heading2", parent_id: null, order: nextOrder(), content: [{ text: "二级标题" }] },
+      heading3: { id: "ks_h3", kind: "heading3", parent_id: null, order: nextOrder(), content: [{ text: "三级标题" }] },
+      heading4: { id: "ks_h4", kind: "heading4", parent_id: null, order: nextOrder(), content: [{ text: "四级标题" }] },
+      heading5: { id: "ks_h5", kind: "heading5", parent_id: null, order: nextOrder(), content: [{ text: "五级标题" }] },
+      todo: { id: "ks_todo", kind: "todo", parent_id: null, order: nextOrder(), checked: true, content: [{ text: "已完成待办" }] },
+      bullet: { id: "ks_bullet", kind: "bullet", parent_id: null, order: nextOrder(), content: [{ text: "无序列表项" }] },
+      numbered: { id: "ks_num", kind: "numbered", parent_id: null, order: nextOrder(), content: [{ text: "有序列表项" }] },
+      quote: { id: "ks_quote", kind: "quote", parent_id: null, order: nextOrder(), content: [{ text: "引用内容" }] },
+      callout: { id: "ks_callout", kind: "callout", parent_id: null, order: nextOrder(), icon: "📌", content: [{ text: "提示框内容" }] },
+      divider: { id: "ks_div", kind: "divider", parent_id: null, order: nextOrder(), content: [] },
+      code: { id: "ks_code", kind: "code", parent_id: null, order: nextOrder(), language: "typescript", content: [{ text: "export const answer: number = 42;" }] },
+      equation: { id: "ks_eq", kind: "equation", parent_id: null, order: nextOrder(), content: [{ text: "\\frac{a+b}{2} = \\sqrt{c}" }] },
+      file: { id: "ks_audio", kind: "file", parent_id: null, order: nextOrder(), file: audioFile, content: [{ text: "音频说明" }] },
+      table: {
+        id: "ks_table",
+        kind: "table",
+        parent_id: null,
+        order: nextOrder(),
+        content: [],
+        table: {
+          header_row: true,
+          columns: [{ id: "c1", width: 160 }, { id: "c2", width: 200 }],
+          rows: {
+            r1: { order: 1024, cells: { c1: [{ text: "列一" }], c2: [{ text: "列二" }] } },
+            r2: { order: 2048, cells: { c1: [{ text: "值一" }], c2: [{ text: "值二" }] } },
+          },
+        },
+      },
+      embed: { id: "ks_embed", kind: "embed", parent_id: null, order: nextOrder(), embed: { provider: "youtube", video_id: "dQw4w9WgXcQ", url: "https://example.com/watch", title: "示例视频" }, content: [] },
+      page: { id: "ks_page", kind: "page", parent_id: null, order: nextOrder(), name: "子页引用", content: [{ text: "", mention: { kind: "page", page_id: targetPage.id } }] },
+    };
+
+    const mermaidExtra: Block = {
+      id: "ks_mermaid",
+      kind: "code",
+      parent_id: null,
+      order: nextOrder(),
+      language: "mermaid",
+      content: [{ text: "graph LR\n  A[输入] --> B[输出]" }],
+    };
+
+    const ksPage = page({
+      id: "ks_root",
+      title: "全块厨房水槽",
+      cover: "dawn",
+      block_tree: blockTree(...Object.values(blockSamples), mermaidExtra),
+    });
+
+    const ksSource: ExportSource = {
+      pages: { ks_root: ksPage, ks_target: targetPage },
+      files: { read: async () => new Blob(["stub"]) } as unknown as ExportSource["files"],
+      loadPages: async () => {},
+    };
+    const zipped = await buildExport(ksSource, await exportPages(ksSource, "ks_root"), "html");
+    const entries = zipEntries(await zipped.body.arrayBuffer());
+    const html = entries.get("全块厨房水槽.html")!;
+    expect(html).toBeTruthy();
+
+    // 1. No React SSR error markers.
+    expect(html).not.toMatch(/Missing getServerSnapshot|revert to client rendering|data-msg=/);
+    // 2. Gradient cover rendered.
+    expect(html).toMatch(/class="public-reader__cover"[^>]*linear-gradient/);
+    // 3. Mermaid rendered to inline SVG (no empty host).
+    expect(html).toContain("<svg");
+    expect(html).not.toMatch(/<div class="mermaid__host">\s*<\/div>/);
+    // 4. Math rendered to native MathML (both inline & block), zero raw fallback.
+    expect((html.match(/<math xmlns="http:\/\/www\.w3\.org\/1998\/Math\/MathML"/g) ?? [])).toHaveLength(2);
+    expect(html).not.toContain('class="math-fallback');
+    // 5. Code syntax highlighted with hljs tokens + styles present.
+    expect(html).toContain('class="hljs-keyword"');
+    expect(html).toContain(".hljs-keyword");
+    // 6. Audio uses native zero-JS <audio controls>, no broken React <button> inside <main>.
+    expect(html).toMatch(/<audio\b[^>]*\bcontrols\b/);
+    const mainMatch = html.match(/<main>([\s\S]*?)<\/main>/);
+    expect(mainMatch).not.toBeNull();
+    expect(mainMatch![1]).not.toMatch(/<button\b/);
+    // 7. Every `var(--token)` without a fallback used anywhere in the exported HTML
+    //    (inline styles or `<style>`) is defined in `<style>` (prevents CSS drift).
+    const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/);
+    expect(styleMatch).not.toBeNull();
+    const css = styleMatch![1];
+    const definedVars = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+    const bareUsedVars = new Set([...html.matchAll(/var\(\s*(--[a-z0-9-]+)\s*\)/gi)].map((m) => m[1]));
+    const missingVars = [...bareUsedVars].filter((name) => !definedVars.has(name));
+    expect(missingVars).toEqual([]);
   });
 });

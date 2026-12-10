@@ -1,0 +1,163 @@
+/* Single source of truth for rich-content block styles shared between the live
+   editor (`editor.css`) and static HTML exports (`export-html.tsx`). Adding
+   visual rules for a new rich block here updates both surfaces automatically. */
+
+/* Code syntax highlighting (highlight.js) */
+.hljs-comment,
+.hljs-quote { color: var(--syntax-comment); }
+.hljs-punctuation,
+.hljs-tag,
+.hljs-meta { color: var(--syntax-punctuation); }
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-meta .hljs-keyword { color: var(--syntax-keyword); }
+.hljs-string,
+.hljs-char,
+.hljs-built_in,
+.hljs-selector-attr,
+.hljs-selector-pseudo,
+.hljs-addition,
+.hljs-meta .hljs-string { color: var(--syntax-string); }
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-name,
+.hljs-selector-id { color: var(--syntax-number); }
+.hljs-title,
+.hljs-section,
+.hljs-type,
+.hljs-selector-class { color: var(--syntax-title); }
+.hljs-variable,
+.hljs-template-variable,
+.hljs-regexp { color: var(--syntax-variable); }
+.hljs-operator { color: var(--syntax-operator); }
+.hljs-deletion { color: var(--text-red); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+.hljs-link { text-decoration: underline; }
+
+/* Mermaid diagrams (Pele SVG) */
+.mermaid {
+  --pele-bg: var(--fill);
+  --pele-fg: var(--ink);
+  --pele-muted: var(--ink-3);
+  --pele-line: var(--ink-2);
+  --pele-surface: var(--paper);
+  --pele-surface-alt: var(--fill);
+  --pele-border: var(--hairline-strong);
+  --pele-accent: var(--blue);
+  --pele-error: var(--danger);
+  --pele-font: var(--heinote-font-body);
+  --pele-font-mono: var(--heinote-font-code);
+  padding: 8px 4px 10px;
+  white-space: normal;
+}
+
+.mermaid__host svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.mermaid__hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.mermaid__source {
+  margin-top: 6px;
+  white-space: normal;
+}
+
+.mermaid__source summary {
+  display: inline-block;
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mermaid__source summary:hover {
+  color: var(--ink-2);
+}
+
+.mermaid__source pre {
+  margin-top: 6px;
+}
+
+/* Math equations (KaTeX HTML & standalone MathML) */
+.math-empty {
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+
+.math-fallback {
+  font-family: var(--heinote-font-code, monospace);
+  font-size: 0.9em;
+}
+
+.katex,
+.math-fallback {
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+}
+
+.math-view.is-error .katex-error {
+  border-bottom: 1px dashed var(--danger);
+}
+
+.public-reader__equation {
+  margin: 12px 0;
+  padding: 8px 4px;
+  overflow-x: auto;
+  text-align: center;
+  white-space: normal;
+  font-size: 1.1em;
+}
+
+.public-reader__math-inline {
+  display: inline-block;
+  vertical-align: baseline;
+  white-space: normal;
+}
+
+/* Static audio fallback for zero-JS HTML exports */
+.public-reader__audio-static {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  white-space: normal;
+}
+
+.public-reader__audio-static-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.public-reader__audio-static-head a {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.public-reader__audio-static audio {
+  display: block;
+  width: 100%;
+  height: 36px;
+}

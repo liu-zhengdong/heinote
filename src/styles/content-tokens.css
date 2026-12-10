@@ -1,0 +1,100 @@
+/* Single source of truth for content-level design tokens shared between the
+   live app (`index.css`) and static HTML exports (`export-html.tsx`). Dark
+   theme overrides live in `index.css` under `:root[data-theme="dark"]`. */
+:root {
+  --heinote-font-body: "Noto Sans SC Variable", "Noto Sans SC", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --heinote-font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif;
+  --heinote-font-code: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", monospace;
+  --heinote-font-body-italic: var(--heinote-font-body);
+  --heinote-font-serif-italic: var(--heinote-font-serif);
+
+  /* Ink */
+  --ink-strong: #111110;
+  --ink: #37352f;
+  --ink-2: rgba(55, 53, 47, 0.65);
+  --ink-3: rgba(55, 53, 47, 0.5);
+  --ink-4: rgba(55, 53, 47, 0.3);
+
+  /* Surfaces */
+  --paper: #ffffff;
+  --surface: var(--paper);
+  --fill: rgba(55, 53, 47, 0.04);
+  --fill-hover: rgba(55, 53, 47, 0.06);
+  --fill-active: rgba(55, 53, 47, 0.08);
+  --fill-strong: rgba(55, 53, 47, 0.12);
+  --hairline: rgba(55, 53, 47, 0.09);
+  --hairline-strong: rgba(55, 53, 47, 0.16);
+
+  /* Accent & semantic */
+  --blue: #2383e2;
+  --blue-press: #0b6bcb;
+  --blue-ink: #ffffff;
+  --blue-tint: rgba(35, 131, 226, 0.1);
+  --danger: #eb5757;
+  --danger-tint: rgba(235, 87, 87, 0.1);
+  --green: #0f7b6c;
+  --yellow: #cb912f;
+  --code-bg: rgba(135, 131, 120, 0.15);
+  --code-ink: #eb5757;
+  --callout-bg: rgba(55, 53, 47, 0.045);
+
+  /* Code block syntax palette */
+  --syntax-comment: #708090;
+  --syntax-punctuation: #8c8c8c;
+  --syntax-keyword: #0077aa;
+  --syntax-string: #669900;
+  --syntax-number: #990055;
+  --syntax-title: #dd4a68;
+  --syntax-variable: #ee9900;
+  --syntax-operator: #9a6e3a;
+
+  /* Tag & status option colours */
+  --tag-default-bg: rgba(227, 226, 224, 0.5);
+  --tag-default-ink: rgb(50, 48, 44);
+  --tag-default-dot: rgb(145, 145, 142);
+  --tag-gray-bg: rgb(227, 226, 224);
+  --tag-gray-ink: rgb(50, 48, 44);
+  --tag-brown-bg: rgb(238, 224, 218);
+  --tag-brown-ink: rgb(68, 42, 30);
+  --tag-orange-bg: rgb(250, 222, 201);
+  --tag-orange-ink: rgb(73, 41, 14);
+  --tag-yellow-bg: rgb(253, 236, 200);
+  --tag-yellow-ink: rgb(64, 44, 27);
+  --tag-green-bg: rgb(219, 237, 219);
+  --tag-green-ink: rgb(28, 56, 41);
+  --tag-blue-bg: rgb(211, 229, 239);
+  --tag-blue-ink: rgb(24, 51, 71);
+  --tag-purple-bg: rgb(232, 222, 238);
+  --tag-purple-ink: rgb(65, 36, 84);
+  --tag-pink-bg: rgb(245, 224, 233);
+  --tag-pink-ink: rgb(76, 35, 55);
+  --tag-red-bg: rgb(255, 226, 221);
+  --tag-red-ink: rgb(93, 23, 21);
+  --today: #eb5757;
+
+  /* Nine Notion content text & background highlight colours */
+  --text-gray: #787774;
+  --bg-gray: #f1f1ef;
+  --text-brown: #9f6b53;
+  --bg-brown: #f4eeee;
+  --text-orange: #d9730d;
+  --bg-orange: #fbecdd;
+  --text-yellow: #cb912f;
+  --bg-yellow: #fbf3db;
+  --text-green: #448361;
+  --bg-green: #edf3ec;
+  --text-blue: #337ea9;
+  --bg-blue: #e7f3f8;
+  --text-purple: #9065b0;
+  --bg-purple: #f4f0f7;
+  --text-pink: #c14c8a;
+  --bg-pink: #f9eef3;
+  --text-red: #d44c47;
+  --bg-red: #fdebec;
+
+  /* Radii */
+  --r-xs: 3px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+}

@@ -1,45 +1,22 @@
+@import "./content-tokens.css";
+
 /* HeiNote follows Notion's typography and surface scale.
    Desktop: 44px top bar, 14px navigation, 16px body and 40px page titles.
    Narrow views retain the rail and drawer. User sidebar widths remain saved.
    Page controls appear on hover or focus. The concrete data-theme owns dark
-   colours; motion tokens govern feedback and panel transitions. */
-
-/* Font stacks come from standalone.css. All platforms use async-loaded
-   Noto Sans SC Variable for continuous 100–900 CJK weights, falling back to
-   system sans before the slices arrive. */
+   colours; motion tokens govern feedback and panel transitions.
+   Shared content tokens live in `content-tokens.css` (also inlined by static
+   HTML exports); app-chrome tokens and dark overrides live below. */
 :root {
   color-scheme: light dark;
 
-  /* Ink — Notion's warm near-black, stepped by opacity, never by hue. The
-     third step carries 12px labels, so it sits a touch above Notion's 0.45.
-     `--ink-strong` deepens headings and bold runs so emphasis reads cleanly
-     against body copy in both themes. */
-  --ink-strong: #111110;
-  --ink: #37352f;
-  --ink-2: rgba(55, 53, 47, 0.65);
-  --ink-3: rgba(55, 53, 47, 0.5);
-  --ink-4: rgba(55, 53, 47, 0.3);
-
-  /* Surfaces */
-  --paper: #ffffff;
+  /* App-chrome surfaces */
   --sidebar: #f4f4f1;
   --elevated: #ffffff;
-  --fill: rgba(55, 53, 47, 0.04);
-  --fill-hover: rgba(55, 53, 47, 0.06);
-  --fill-active: rgba(55, 53, 47, 0.08);
-  --fill-strong: rgba(55, 53, 47, 0.12);
-  --hairline: rgba(55, 53, 47, 0.09);
-  --hairline-strong: rgba(55, 53, 47, 0.16);
   --scrim: rgba(15, 15, 15, 0.3);
 
-  /* The one accent */
-  --blue: #2383e2;
-  --blue-press: #0b6bcb;
-  --blue-ink: #ffffff;
-  --blue-tint: rgba(35, 131, 226, 0.1);
+  /* Editor selection, search & marquee highlights */
   --selection: rgba(35, 131, 226, 0.28);
-  /* Blocks selected as blocks: Notion's paler blue, so the words still read
-     through a whole selected page. The box that selects them is paler still. */
   --block-selected: rgba(35, 131, 226, 0.14);
   --block-flash: rgba(35, 131, 226, 0.2);
   --search-match-bg: #fdecc8;
@@ -55,74 +32,6 @@
   --marquee-fill: rgba(35, 131, 226, 0.08);
   --marquee-edge: rgba(35, 131, 226, 0.35);
 
-  /* Semantic, used only inside tags, status chips and destructive verbs. */
-  --danger: #eb5757;
-  --danger-tint: rgba(235, 87, 87, 0.1);
-  --green: #0f7b6c;
-  --yellow: #cb912f;
-  --code-bg: rgba(135, 131, 120, 0.15);
-  --code-ink: #eb5757;
-  /* Code block colours — the palette Notion's code blocks use in light. */
-  --syntax-comment: #708090;
-  --syntax-punctuation: #8c8c8c;
-  --syntax-keyword: #0077aa;
-  --syntax-string: #669900;
-  --syntax-number: #990055;
-  --syntax-title: #dd4a68;
-  --syntax-variable: #ee9900;
-  --syntax-operator: #9a6e3a;
-  --callout-bg: rgba(55, 53, 47, 0.045);
-
-  /* Notion's option colours, for the pills of statuses and selects: a pale
-     wash and a darker word; a status's dot is the matching text colour
-     below (the default's is its own grey). They are the person's choice,
-     like the nine colours below — content, never chrome. */
-  --tag-default-bg: rgba(227, 226, 224, 0.5);
-  --tag-default-ink: rgb(50, 48, 44);
-  --tag-default-dot: rgb(145, 145, 142);
-  --tag-gray-bg: rgb(227, 226, 224);
-  --tag-gray-ink: rgb(50, 48, 44);
-  --tag-brown-bg: rgb(238, 224, 218);
-  --tag-brown-ink: rgb(68, 42, 30);
-  --tag-orange-bg: rgb(250, 222, 201);
-  --tag-orange-ink: rgb(73, 41, 14);
-  --tag-yellow-bg: rgb(253, 236, 200);
-  --tag-yellow-ink: rgb(64, 44, 27);
-  --tag-green-bg: rgb(219, 237, 219);
-  --tag-green-ink: rgb(28, 56, 41);
-  --tag-blue-bg: rgb(211, 229, 239);
-  --tag-blue-ink: rgb(24, 51, 71);
-  --tag-purple-bg: rgb(232, 222, 238);
-  --tag-purple-ink: rgb(65, 36, 84);
-  --tag-pink-bg: rgb(245, 224, 233);
-  --tag-pink-ink: rgb(76, 35, 55);
-  --tag-red-bg: rgb(255, 226, 221);
-  --tag-red-ink: rgb(93, 23, 21);
-  /* Today, in a calendar, is Notion's red. */
-  --today: #eb5757;
-
-  /* The nine colours a person gives a block or a stretch of text — Notion's own
-     values. They are content, never chrome: they appear only where someone
-     put them. */
-  --text-gray: #787774;
-  --bg-gray: #f1f1ef;
-  --text-brown: #9f6b53;
-  --bg-brown: #f4eeee;
-  --text-orange: #d9730d;
-  --bg-orange: #fbecdd;
-  --text-yellow: #cb912f;
-  --bg-yellow: #fbf3db;
-  --text-green: #448361;
-  --bg-green: #edf3ec;
-  --text-blue: #337ea9;
-  --bg-blue: #e7f3f8;
-  --text-purple: #9065b0;
-  --bg-purple: #f4f0f7;
-  --text-pink: #c14c8a;
-  --bg-pink: #f9eef3;
-  --text-red: #d44c47;
-  --bg-red: #fdebec;
-
   /* Elevation. One shadow for every floating surface, exactly as Notion draws
      it: a hairline ring, a close shadow, and a wide soft one. */
   --shadow-pop:
@@ -136,13 +45,6 @@
   /* Small floating pills (sync indicator, toasts, the draft pill) share the
      one elevation — this name had gone undefined, leaving them shadowless. */
   --shadow-menu: var(--shadow-pop);
-
-  /* Radii — Notion's: small on anything that sits in the page, a little
-     larger on what floats over it. */
-  --r-xs: 3px;
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
 
   /* Motion */
   --e-out: cubic-bezier(0.2, 0, 0, 1);

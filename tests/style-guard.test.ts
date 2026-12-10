@@ -17,6 +17,7 @@ const ALLOWED_COUNTS: Record<string, number> = {
   "features/chat/page-chat.css": 3,
   "features/database/database.css": 1,
   "features/editor/editor.css": 1, // Markdown `.block--quote` only
+  "features/export/export-reader.css": 1, // Semantic Markdown blockquote only
   "features/history/history.css": 1,
   "features/memos/memos.css": 1,
   "features/todos/todos.css": 1,

@@ -19,7 +19,8 @@ interface PeleMounted {
 }
 
 interface PeleLazy {
-  mountAsync(element: HTMLElement, text: string, options?: { links?: boolean; images?: boolean; zoom?: boolean }): Promise<PeleMounted>;
+  mountAsync(element: HTMLElement, text: string, options?: { links?: boolean; images?: boolean; zoom?: boolean; fontSize?: number }): Promise<PeleMounted>;
+  renderAsync(text: string, options?: { links?: boolean; images?: boolean; fontSize?: number; idPrefix?: string }): Promise<{ svg: string }>;
   detectType(text: string): string | null;
   load(type: string | null): Promise<boolean>;
 }
@@ -41,6 +42,25 @@ function peleModule(): Promise<PeleLazy | null> {
 /* Diagram text a step under the page's 16px body: labels read as captions,
    not as competing text. Pele derives every other size from this one. */
 const OPTIONS = { links: false, images: false, zoom: false, fontSize: 14 } as const;
+
+/** Render a Mermaid diagram to standalone SVG for static exports where client
+ *  effects never run. Returns null on empty, unsupported, or invalid input. */
+export async function renderMermaidSvg(text: string, idPrefix?: string): Promise<string | null> {
+  if (!text.trim()) return null;
+  const module = await peleModule();
+  if (!module) return null;
+  try {
+    const rendered = await module.renderAsync(text, {
+      links: OPTIONS.links,
+      images: OPTIONS.images,
+      fontSize: OPTIONS.fontSize,
+      ...(idPrefix ? { idPrefix } : {}),
+    });
+    return rendered.svg || null;
+  } catch {
+    return null;
+  }
+}
 
 export const MermaidDiagram = memo(function MermaidDiagram({
   text,
