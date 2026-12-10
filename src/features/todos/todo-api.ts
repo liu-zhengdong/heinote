@@ -1,4 +1,4 @@
-import type { BlockTree, InlineContent, StoredFile } from "../../core/types";
+import type { BlockTree, ColorName, InlineContent, StoredFile } from "../../core/types";
 import { request } from "../../platform/http";
 
 export interface TodoLinkedPageDto {
@@ -18,6 +18,7 @@ export interface TodoDto {
   attachments: StoredFile[];
   pinned: boolean;
   order: number;
+  color: ColorName | null;
   linkedPageIds: string[];
   linkedPages: TodoLinkedPageDto[];
   completed: boolean;
@@ -43,6 +44,7 @@ export interface TodoListResponse {
   todos: TodoDto[];
   counts: TodoCounts;
   days: TodoDaySummary[];
+  colorLabels: Partial<Record<ColorName, string>>;
 }
 
 export type TodoNavTarget =
@@ -57,6 +59,7 @@ export interface ListTodosOptions {
   from?: string;
   to?: string;
   pageId?: string;
+  color?: ColorName | "none";
   q?: string;
   tzOffset?: number;
   limit?: number;
@@ -71,6 +74,7 @@ export function listTodos(options: ListTodosOptions = {}): Promise<TodoListRespo
   if (options.from) params.set("from", options.from);
   if (options.to) params.set("to", options.to);
   if (options.pageId) params.set("pageId", options.pageId);
+  if (options.color) params.set("color", options.color);
   if (options.q) params.set("q", options.q);
   const tzOffset = options.tzOffset ?? new Date().getTimezoneOffset();
   params.set("tzOffset", String(tzOffset));
@@ -89,6 +93,7 @@ export function createTodo(input: {
   attachments?: StoredFile[];
   pinned?: boolean;
   order?: number;
+  color?: ColorName | null;
   linkedPageIds?: string[];
   completed?: boolean;
   completedAt?: string | null;
@@ -109,6 +114,7 @@ export function updateTodo(
     attachments?: StoredFile[];
     pinned?: boolean;
     order?: number;
+    color?: ColorName | null;
     linkedPageIds?: string[];
     completed?: boolean;
     completedAt?: string | null;
@@ -170,6 +176,15 @@ export function purgeTodo(todoId: string): Promise<{ ok: true; id: string; delet
     `/api/v1/todos/${encodeURIComponent(todoId)}?permanent=true`,
     { method: "DELETE" },
   );
+}
+
+export function updateTodoColorLabels(
+  labels: Partial<Record<ColorName, string | null>>,
+): Promise<{ colorLabels: Partial<Record<ColorName, string>> }> {
+  return request<{ colorLabels: Partial<Record<ColorName, string>> }>("/api/v1/todos/colors", {
+    method: "PUT",
+    body: JSON.stringify({ labels }),
+  });
 }
 
 export function restoreTodo(todoId: string): Promise<TodoDto> {

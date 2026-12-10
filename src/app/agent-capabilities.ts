@@ -285,6 +285,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "GET /api/v1/todos": { cli: "todos", mcp: "list_todos", docPath: "/todos" },
   "POST /api/v1/todos": { cli: "todo-add", mcp: "save_todo", docPath: "/todos" },
   "PATCH /api/v1/todos/:id": { cli: "todo-edit", mcp: "save_todo", docPath: "/todos/:id" },
+  "PUT /api/v1/todos/colors": { cli: "todo-color-label", docPath: "/todos/colors" },
   "DELETE /api/v1/todos/:id": { cli: "todo-delete", docPath: "/todos/:id" },
   "POST /api/v1/todos/:id/restore": { cli: "todo-restore", docPath: "/todos/:id/restore" },
 

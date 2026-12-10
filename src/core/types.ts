@@ -318,11 +318,13 @@ export type GraphGroup = GraphSettings["groups"][number];
  *  one of their settings but `roots`, each there (readPreferences). They
  *  ride in personal managed records so a member's workspace looks the same
  *  on every device they sign in from. */
-export type WorkspacePreferences = Required<Omit<SettingsRecord, "roots" | "database_views">> & {
+export type WorkspacePreferences = Required<Omit<SettingsRecord, "roots" | "database_views" | "todo_color_labels">> & {
   /** The view each database was last open on, by database id. Personal, like
    *  Notion's: switching a shared database to Board does not switch it for
    *  anyone else. */
   database_views: Record<string, string>;
+  /** User-defined type names for personal todo background colors, keyed by ColorName. */
+  todo_color_labels: Partial<Record<ColorName, string>>;
 };
 
 export interface WorkspaceState {

@@ -353,3 +353,88 @@ test("todos support rich title links, blockTree, image & file attachments, prese
   const globalSearch = ok(await f.agent.request(`/search?q=${encodeURIComponent("Q4-budget-report")}`));
   assert.ok(globalSearch.hits.some((h: Json) => h.id === richTodo.id && h.kind === "todo"));
 });
+
+test("todos support all 9 background colors, filtering, custom type labels, and trash preservation", async (t) => {
+  const f = await fixture(t);
+  const allColors = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"] as const;
+
+  // Reject invalid color on create and list filter
+  ok(await f.agent.request("/todos", { method: "POST", body: { title: "非法色", color: "neon" } }), 400);
+  ok(await f.agent.request("/todos?color=neon"), 400);
+
+  // Create todos across all 9 colors + 1 untinted
+  const createdIds: Record<string, string> = {};
+  for (const color of allColors) {
+    const created = ok(await f.agent.request("/todos", {
+      method: "POST",
+      body: { title: `颜色待办 ${color}`, color },
+    }), 201);
+    assert.equal(created.color, color);
+    createdIds[color] = created.id;
+  }
+  const untinted = ok(await f.agent.request("/todos", {
+    method: "POST",
+    body: { title: "无色待办" },
+  }), 201);
+  assert.equal(untinted.color, null);
+
+  // Filter by specific color & none; global counts stay intact
+  const blueList = ok(await f.agent.request("/todos?status=active&color=blue"));
+  assert.equal(blueList.todos.length, 1);
+  assert.equal(blueList.todos[0].id, createdIds.blue);
+  assert.equal(blueList.counts.active, 10);
+
+  const noneList = ok(await f.agent.request("/todos?status=active&color=none"));
+  assert.equal(noneList.todos.length, 1);
+  assert.equal(noneList.todos[0].id, untinted.id);
+
+  // Update color & clear via null / empty string
+  const recolored = ok(await f.agent.request(`/todos/${untinted.id}`, {
+    method: "PATCH",
+    body: { color: "pink" },
+  }));
+  assert.equal(recolored.color, "pink");
+
+  const clearedNull = ok(await f.agent.request(`/todos/${recolored.id}`, {
+    method: "PATCH",
+    body: { color: null },
+  }));
+  assert.equal(clearedNull.color, null);
+
+  const recolored2 = ok(await f.agent.request(`/todos/${untinted.id}`, {
+    method: "PATCH",
+    body: { color: "brown" },
+  }));
+  assert.equal(recolored2.color, "brown");
+  const clearedEmpty = ok(await f.agent.request(`/todos/${recolored2.id}`, {
+    method: "PATCH",
+    body: { color: "" },
+  }));
+  assert.equal(clearedEmpty.color, null);
+
+  // Trash + restore preserves color
+  ok(await f.agent.request(`/todos/${createdIds.purple}`, { method: "DELETE" }));
+  const restored = ok(await f.agent.request(`/todos/${createdIds.purple}/restore`, { method: "POST" }));
+  assert.equal(restored.color, "purple");
+
+  // Custom type labels: read-only token forbidden, validation enforced, merge & clear work
+  ok(await f.reader.request("/todos/colors", { method: "PUT", body: { labels: { blue: "研发" } } }), 403);
+  ok(await f.agent.request("/todos/colors", { method: "PUT", body: { labels: { neon: "非法" } } }), 400);
+  ok(await f.agent.request("/todos/colors", { method: "PUT", body: { labels: { blue: "a".repeat(25) } } }), 400);
+
+  const setLabels1 = ok(await f.agent.request("/todos/colors", {
+    method: "PUT",
+    body: { labels: { blue: " 研发 ", red: "紧急" } },
+  }));
+  assert.deepEqual(setLabels1.colorLabels, { blue: "研发", red: "紧急" });
+
+  // Merge another color & clear red
+  const setLabels2 = ok(await f.agent.request("/todos/colors", {
+    method: "PUT",
+    body: { labels: { pink: "生活", red: null } },
+  }));
+  assert.deepEqual(setLabels2.colorLabels, { blue: "研发", pink: "生活" });
+
+  const listAfterLabels = ok(await f.agent.request("/todos"));
+  assert.deepEqual(listAfterLabels.colorLabels, { blue: "研发", pink: "生活" });
+});

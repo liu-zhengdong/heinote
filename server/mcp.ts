@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
+import { COLOR_NAMES } from "../schema.ts";
 import { pageName } from "../src/core/block-tree.ts";
 import { inTrash, isShelved } from "../src/core/page-tree.ts";
 import type { NotePage } from "../src/core/types.ts";
@@ -172,6 +173,7 @@ const listTodosArgsSchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   pageId: z.string().min(1).max(256).optional(),
+  color: z.union([z.literal("none"), z.enum(COLOR_NAMES)]).optional(),
   q: z.string().max(200).optional(),
   tzOffset: z.number().int().min(-840).max(840).optional(),
   limit: z.number().int().min(1).max(200).optional(),
@@ -184,6 +186,7 @@ const saveTodoArgsSchema = z.object({
   attachments: z.array(storedFileSchema).max(30).optional(),
   pinned: z.boolean().optional(),
   order: z.number().finite().optional(),
+  color: z.union([z.enum(COLOR_NAMES), z.literal("")]).nullable().optional(),
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
@@ -711,6 +714,7 @@ const TOOLS: ToolDefinition[] = [
         from: { type: "string", description: "按完成日期起 YYYY-MM-DD 筛选" },
         to: { type: "string", description: "按完成日期止 YYYY-MM-DD 筛选" },
         pageId: { type: "string", description: "仅返回关联了指定页面 ID 的待办" },
+        color: { type: "string", enum: ["none", ...COLOR_NAMES], description: "可选：按背景色筛选（9 色或 none 表示无色）" },
         q: { type: "string", description: "按标题、备注或关联页标题搜索" },
         tzOffset: { type: "integer", description: "时区偏移分钟，同 JS getTimezoneOffset（如东八区 -480）" },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "最多返回条数（1-200）" },
@@ -739,6 +743,10 @@ const TOOLS: ToolDefinition[] = [
         },
         pinned: { type: "boolean", description: "可选：是否置顶" },
         order: { type: "number", description: "可选：排序数值" },
+        color: {
+          type: ["string", "null"],
+          description: "可选：条目背景色（gray|brown|orange|yellow|green|blue|purple|pink|red；传 null 或空字符串清除）",
+        },
         linkedPageIds: {
           type: "array",
           items: { type: "string" },
@@ -766,6 +774,7 @@ const TOOLS: ToolDefinition[] = [
         ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
         ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
         ...(input.order !== undefined ? { order: input.order } : {}),
+        ...(input.color !== undefined ? { color: input.color } : {}),
         ...(input.linkedPageIds !== undefined ? { linkedPageIds: input.linkedPageIds } : {}),
         ...(input.completed !== undefined ? { completed: input.completed } : {}),
         ...(input.completedAt !== undefined ? { completedAt: input.completedAt } : {}),

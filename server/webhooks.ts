@@ -1430,6 +1430,7 @@ export class WebhookManager {
         completed: Boolean(completedAt),
         completedAt,
         pinned: Boolean(next.pinned),
+        color: typeof next.color === "string" && next.color ? next.color : null,
         linkedPageIds,
         url: pageUrlOf(pageId),
       };

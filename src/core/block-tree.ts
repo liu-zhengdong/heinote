@@ -19,6 +19,7 @@ import {
 } from "./canvas";
 import { normalizeEmbed } from "./embeds";
 import { normalizeSimpleTable } from "./simple-table";
+import { normalizeTodoColor } from "./todos";
 import type { Block, BlockKind, BlockTree, InlineContent, LoadedNotePage, NotePage } from "./types";
 
 export const BLOCK_ORDER_STEP = 1024;
@@ -376,6 +377,7 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
   const todo_order = typeof candidate.todo_order === "number" && Number.isFinite(candidate.todo_order)
     ? candidate.todo_order
     : undefined;
+  const color = normalizeTodoColor(candidate.color) ?? undefined;
   return {
     ...candidate,
     kind,
@@ -385,6 +387,7 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
     ...(completed_at !== undefined ? { completed_at } : {}),
     ...(linked_page_ids !== undefined ? { linked_page_ids } : {}),
     ...(todo_order !== undefined ? { todo_order } : {}),
+    ...(color !== undefined ? { color } : {}),
     block_tree: blockTree,
   } as unknown as NotePage;
 }

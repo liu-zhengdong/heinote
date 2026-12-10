@@ -551,9 +551,11 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
     note: "验证关联页与补录时间",
     linkedPageIds: [pageId],
     pinned: true,
+    color: "blue",
   });
   assert.ok(todoCreated.id);
   assert.equal(todoCreated.completed, false);
+  assert.equal(todoCreated.color, "blue");
   assert.deepEqual(todoCreated.linkedPageIds, [pageId]);
 
   const todoCompleted = await callTool("save_todo", {
@@ -562,13 +564,14 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
     completedAt: "2026-11-30T13:45:00.000Z",
   });
   assert.equal(todoCompleted.completed, true);
+  assert.equal(todoCompleted.color, "blue");
   assert.equal(todoCompleted.completedAt, "2026-11-30T13:45:00.000Z");
 
   const todoRead = await callTool("read_page", { pageId: todoCreated.id });
   assert.equal(todoRead.kind, "todo");
   assert.equal(todoRead.title, "MCP 待办回归检查");
 
-  const todoList = await callTool("list_todos", { status: "completed", date: "2026-11-30", tzOffset: -480 });
+  const todoList = await callTool("list_todos", { status: "completed", date: "2026-11-30", color: "blue", tzOffset: -480 });
   assert.equal((todoList.todos as Array<Json>).length, 1);
   assert.equal(todoList.todos[0].id, todoCreated.id);
   assert.deepEqual(todoList.days, [{ date: "2026-11-30", count: 1 }]);

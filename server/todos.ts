@@ -1,5 +1,6 @@
 import type { Express, Request } from "express";
 import { z } from "zod";
+import { COLOR_NAMES } from "../schema.ts";
 import { linkifyContent } from "../src/core/autolink.ts";
 import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
@@ -7,8 +8,15 @@ import { isImageType } from "../src/core/files.ts";
 import { inlineFromText, inlinePlainText, MENTION_CHAR, sliceInlineContent } from "../src/core/inline-content.ts";
 import { contentOfRuns } from "../src/core/stored-runs.ts";
 import { titleRuns } from "../src/core/title.ts";
-import { localDateKey, normalizeLinkedPageIds } from "../src/core/todos.ts";
-import type { Block, BlockTree, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
+import {
+  isTodoColor,
+  localDateKey,
+  normalizeLinkedPageIds,
+  normalizeTodoColor,
+  normalizeTodoColorLabels,
+  TODO_COLOR_LABEL_MAX_LENGTH,
+} from "../src/core/todos.ts";
+import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
 import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store } from "./store.ts";
@@ -31,6 +39,7 @@ export interface TodoDto {
   attachments: StoredFile[];
   pinned: boolean;
   order: number;
+  color: ColorName | null;
   linkedPageIds: string[];
   linkedPages: TodoLinkedPageDto[];
   completed: boolean;
@@ -56,6 +65,7 @@ export interface TodoListResponse {
   todos: TodoDto[];
   counts: TodoCounts;
   days: TodoDaySummary[];
+  colorLabels: Partial<Record<ColorName, string>>;
 }
 
 export interface ListPersonalTodosOptions {
@@ -65,6 +75,7 @@ export interface ListPersonalTodosOptions {
   from?: string;
   to?: string;
   pageId?: string;
+  color?: ColorName | "none";
   q?: string;
   tzOffset?: number;
   limit?: number;
@@ -459,6 +470,7 @@ function serializeTodo(
     attachments,
     pinned: Boolean(row.pinned),
     order: todoOrderOf(row),
+    color: normalizeTodoColor(row.color),
     linkedPageIds,
     linkedPages: resolveLinked(linkedPageIds),
     completed: Boolean(completedAt),
@@ -472,6 +484,7 @@ function serializeTodo(
 
 const rawBlockTreeSchema = z.object({ by_id: z.record(z.string(), z.unknown()) }).strict();
 const titleContentSchema = z.array(z.unknown()).max(200);
+const todoColorInputSchema = z.union([z.enum(COLOR_NAMES), z.literal("")]).nullable().optional();
 
 const createTodoSchema = z.object({
   title: z.string().max(500).optional(),
@@ -481,6 +494,7 @@ const createTodoSchema = z.object({
   attachments: z.array(storedFileSchema).max(30).optional(),
   pinned: z.boolean().optional(),
   order: z.number().finite().optional(),
+  color: todoColorInputSchema,
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
@@ -496,10 +510,32 @@ const updateTodoSchema = z.object({
   attachments: z.array(storedFileSchema).max(30).optional(),
   pinned: z.boolean().optional(),
   order: z.number().finite().optional(),
+  color: todoColorInputSchema,
   linkedPageIds: z.array(z.string().min(1).max(256)).max(30).optional(),
   completed: z.boolean().optional(),
   completedAt: z.string().min(10).max(64).nullable().optional(),
 }).strict();
+
+const updateTodoColorLabelsSchema = z.object({
+  labels: z.record(z.string(), z.string().nullable()),
+}).strict();
+
+function readTodoColorLabels(store: Store, scope: string): Partial<Record<ColorName, string>> {
+  const settings = store.record(scope, "workspace_settings", "preferences");
+  if (!settings) return {};
+  return normalizeTodoColorLabels(settings.todo_color_labels);
+}
+
+function writeTodoColorLabels(
+  store: Store,
+  scope: string,
+  labels: Partial<Record<ColorName, string>>,
+): Partial<Record<ColorName, string>> {
+  const current = store.record(scope, "workspace_settings", "preferences") ?? {};
+  const normalized = normalizeTodoColorLabels(labels);
+  store.put(scope, "workspace_settings", "preferences", { ...current, todo_color_labels: normalized });
+  return normalized;
+}
 
 function normalizeTzOffset(raw: unknown): number {
   if (raw === undefined || raw === null || raw === "") return 0;
@@ -525,6 +561,12 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
   const fromFilter = checkDateParam(options.from, "from");
   const toFilter = checkDateParam(options.to, "to");
   const pageIdFilter = options.pageId?.trim() || undefined;
+  const rawColorFilter = options.color !== undefined ? String(options.color).trim() : "";
+  let colorFilter: ColorName | "none" | undefined;
+  if (rawColorFilter) {
+    if (rawColorFilter === "none" || isTodoColor(rawColorFilter)) colorFilter = rawColorFilter;
+    else fail(400, "color 参数无效。", "bad_request");
+  }
   const q = options.q ? fold(options.q.trim()) : "";
   const limit = Math.min(Math.max(Number(options.limit) || 100, 1), 200);
 
@@ -596,6 +638,13 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
     });
   }
 
+  if (colorFilter) {
+    pool = pool.filter((row) => {
+      const c = normalizeTodoColor(row.color);
+      return colorFilter === "none" ? !c : c === colorFilter;
+    });
+  }
+
   if (q) {
     pool = pool.filter((row) => {
       const rowId = String(row.id);
@@ -614,7 +663,7 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
   const todos = sliced.map((row) =>
     serializeTodo(row, treesMap.get(String(row.id)) ?? { by_id: {} }, resolveLinked, titleOf),
   );
-  return { todos, counts, days };
+  return { todos, counts, days, colorLabels: readTodoColorLabels(store, scope) };
 }
 
 export function readPersonalTodo(store: Store, who: Actor, todoId: string): TodoDto {
@@ -678,6 +727,8 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
     page.title_content = finalTitleContent;
     page.block_tree = detailTree;
     page.todo_order = order;
+    const color = normalizeTodoColor(input.color);
+    if (color) page.color = color;
     if (input.pinned) page.pinned = true;
     if (linkedPageIds.length) page.linked_page_ids = linkedPageIds;
     if (completedAt) page.completed_at = completedAt;
@@ -700,6 +751,7 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
     && input.attachments === undefined
     && input.pinned === undefined
     && input.order === undefined
+    && input.color === undefined
     && input.linkedPageIds === undefined
     && input.completed === undefined
     && input.completedAt === undefined
@@ -780,6 +832,11 @@ export function updatePersonalTodo(store: Store, who: Actor, todoId: string, raw
       if (input.pinned) page.pinned = true;
       else delete page.pinned;
     }
+    if (input.color !== undefined) {
+      const nextColor = normalizeTodoColor(input.color);
+      if (nextColor) page.color = nextColor;
+      else delete page.color;
+    }
     if (nextLinked.length) page.linked_page_ids = nextLinked;
     else delete page.linked_page_ids;
 
@@ -845,6 +902,31 @@ export function restorePersonalTodo(store: Store, who: Actor, todoId: string): T
   });
 }
 
+export function updatePersonalTodoColorLabels(
+  store: Store,
+  who: Actor,
+  rawInput: unknown,
+): { colorLabels: Partial<Record<ColorName, string>> } {
+  const scope = requirePersonalScope(store, who, true);
+  const input = updateTodoColorLabelsSchema.parse(rawInput ?? {});
+  for (const [key, val] of Object.entries(input.labels)) {
+    if (!isTodoColor(key)) fail(400, `颜色名无效：${key}`, "bad_request");
+    if (val !== null && val.trim().length > TODO_COLOR_LABEL_MAX_LENGTH) {
+      fail(400, `颜色类型名称不能超过 ${TODO_COLOR_LABEL_MAX_LENGTH} 个字符。`, "bad_request");
+    }
+  }
+  return store.transaction(() => {
+    const next = { ...readTodoColorLabels(store, scope) };
+    for (const [key, val] of Object.entries(input.labels)) {
+      if (!isTodoColor(key)) continue;
+      if (val === null || !val.trim()) delete next[key];
+      else next[key] = val.trim();
+    }
+    const saved = writeTodoColorLabels(store, scope, next);
+    return { colorLabels: saved };
+  });
+}
+
 export function attachTodos(app: Express, store: Store, actor: (req: Request) => Actor): void {
   app.get("/api/v1/todos", (req, res) => {
     const who = actor(req);
@@ -855,10 +937,15 @@ export function attachTodos(app: Express, store: Store, actor: (req: Request) =>
     const from = typeof req.query.from === "string" ? req.query.from : undefined;
     const to = typeof req.query.to === "string" ? req.query.to : undefined;
     const pageId = typeof req.query.pageId === "string" ? req.query.pageId : undefined;
+    const color = typeof req.query.color === "string" ? (req.query.color as ListPersonalTodosOptions["color"]) : undefined;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
     const tzOffset = req.query.tzOffset !== undefined ? Number(req.query.tzOffset) : undefined;
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
-    res.json(listPersonalTodos(store, who, { space, status, date, from, to, pageId, q, tzOffset, limit }));
+    res.json(listPersonalTodos(store, who, { space, status, date, from, to, pageId, color, q, tzOffset, limit }));
+  });
+
+  app.put("/api/v1/todos/colors", (req, res) => {
+    res.json(updatePersonalTodoColorLabels(store, actor(req), req.body));
   });
 
   app.post("/api/v1/todos", (req, res) => {

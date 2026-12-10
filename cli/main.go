@@ -705,7 +705,7 @@ func init() {
 	// ── 待办 ──
 	register("todos", commandSpec{
 		group: "待办",
-		usage: "heinote todos [--status active|completed|all|trashed] [--date YYYY-MM-DD] [--from D] [--to D] [--page-id P] [--q Q] [--tz-offset MIN] [--limit N]",
+		usage: "heinote todos [--status active|completed|all|trashed] [--date YYYY-MM-DD] [--from D] [--to D] [--page-id P] [--color C] [--q Q] [--tz-offset MIN] [--limit N]",
 		help:  "列出个人空间极简待办与完成日志日期树",
 		flags: []flagSpec{
 			{name: "status", valueName: "ST", choices: []string{"active", "completed", "all", "trashed"}, help: "筛选状态"},
@@ -713,6 +713,7 @@ func init() {
 			{name: "from", valueName: "YYYY-MM-DD", help: "完成日期起"},
 			{name: "to", valueName: "YYYY-MM-DD", help: "完成日期止"},
 			{name: "page-id", valueName: "ID", help: "仅返回关联指定页面的待办"},
+			{name: "color", valueName: "COLOR", choices: todoColorFilterChoices, help: "按背景色筛选（9 色或 none 表示无色）"},
 			{name: "q", valueName: "QUERY", help: "搜索标题、备注或关联页面"},
 			{name: "tz-offset", valueName: "MIN", help: "时区偏移分钟（如东八区 -480）"},
 			{name: "limit", valueName: "N", help: "最大返回条数"},
@@ -722,13 +723,14 @@ func init() {
 	})
 	register("todo-add", commandSpec{
 		group: "待办",
-		usage: "heinote todo-add [title] [--title T] [--note N] [--attach FILE] [--link PAGE_ID] [--pin] [--done|--undone] [--completed-at ISO] [--order NUM]",
+		usage: "heinote todo-add [title] [--title T] [--note N] [--attach FILE] [--link PAGE_ID] [--color C] [--pin] [--done|--undone] [--completed-at ISO] [--order NUM]",
 		help:  "创建个人空间极简待办",
 		flags: []flagSpec{
 			{name: "title", valueName: "TITLE", help: "待办标题（与位置参数二选一；传 --attach 或 --note 时可省略）"},
 			{name: "note", valueName: "TEXT|-", help: "备注（支持 Markdown）或 - 读 stdin"},
 			{name: "attach", valueName: "FILE", multi: true, help: "上传并附带本地图片或任意文件（可重复）"},
 			{name: "link", valueName: "PAGE_ID", multi: true, help: "关联已有页面 ID"},
+			{name: "color", valueName: "COLOR", choices: todoColorChoices, help: "条目背景色（gray|brown|orange|yellow|green|blue|purple|pink|red）"},
 			{name: "pin", isBool: true, help: "创建时置顶"},
 			{name: "done", isBool: true, help: "创建时标记已完成"},
 			{name: "undone", isBool: true, help: "显式标记未完成"},
@@ -740,14 +742,16 @@ func init() {
 	})
 	register("todo-edit", commandSpec{
 		group: "待办",
-		usage: "heinote todo-edit <id> [--title T] [--note N] [--attach FILE] [--link P | --clear-links] [--pin|--unpin] [--done|--undone] [--completed-at ISO|null] [--order NUM]",
-		help:  "修改极简待办内容、备注、附件、关联页或完成状态",
+		usage: "heinote todo-edit <id> [--title T] [--note N] [--attach FILE] [--link P | --clear-links] [--color C | --clear-color] [--pin|--unpin] [--done|--undone] [--completed-at ISO|null] [--order NUM]",
+		help:  "修改极简待办内容、备注、附件、关联页、背景色或完成状态",
 		flags: []flagSpec{
 			{name: "title", valueName: "TITLE", help: "新标题"},
 			{name: "note", valueName: "TEXT|-", help: "新备注（支持 Markdown）或 - 读 stdin"},
 			{name: "attach", valueName: "FILE", multi: true, help: "上传并更新附件列表（可重复）"},
 			{name: "link", valueName: "PAGE_ID", multi: true, help: "覆盖关联页面 ID 列表"},
 			{name: "clear-links", isBool: true, help: "清空所有关联页面"},
+			{name: "color", valueName: "COLOR", choices: todoColorChoices, help: "设置条目背景色（gray|brown|orange|yellow|green|blue|purple|pink|red）"},
+			{name: "clear-color", isBool: true, help: "清除条目背景色"},
 			{name: "pin", isBool: true, help: "置顶"},
 			{name: "unpin", isBool: true, help: "取消置顶"},
 			{name: "done", isBool: true, help: "标记已完成"},
@@ -757,6 +761,16 @@ func init() {
 		},
 		requireToken: true,
 		run:          cmdTodoEdit,
+	})
+	register("todo-color-label", commandSpec{
+		group: "待办",
+		usage: "heinote todo-color-label <color> [<label> | --clear]",
+		help:  "设置或清空个人待办颜色类型名称",
+		flags: []flagSpec{
+			{name: "clear", isBool: true, help: "清除该颜色的自定义名称，恢复默认颜色名"},
+		},
+		requireToken: true,
+		run:          cmdTodoColorLabel,
 	})
 	register("todo-delete", commandSpec{
 		group: "待办",

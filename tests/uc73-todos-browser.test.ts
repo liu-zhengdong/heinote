@@ -494,3 +494,112 @@ test("todos rich editing: paste links, images & file attachments in composer and
 
   expect(errors).toEqual([]);
 });
+
+test("todos Option B background coloring: all 9 colors, inline type rename, filter & composer inheritance", async ({ page, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "todo_colors", "待办着色验收");
+  await todoRailTab(page).click();
+
+  const main = page.getByRole("main", { name: "极简待办", exact: true });
+  await expect(main).toBeVisible();
+  const composer = main.getByLabel("新建待办", { exact: true });
+
+  // 1. Open composer color popover -> verify "无颜色" + all 9 colors render
+  await main.getByRole("button", { name: "给新待办着色", exact: true }).click();
+  const colorPop = page.getByRole("dialog", { name: "选择待办背景颜色类型", exact: true });
+  await expect(colorPop).toBeVisible();
+  await expect(colorPop.locator('[role="option"]')).toHaveCount(9);
+  await expect(colorPop).toContainText("无颜色");
+
+  // Pick blue & create first colored todo
+  await colorPop.locator('[data-todo-color="blue"]').click();
+  await expect(colorPop).toBeHidden();
+  await expect(main.locator(".todo-composer__color-pill")).toContainText("蓝色");
+  await composer.fill("联调 9 色待办背景");
+  await composer.press("Enter");
+
+  const blueRow = main.locator(".todo-row", { hasText: "联调 9 色待办背景" }).first();
+  await expect(blueRow).toHaveAttribute("data-todo-color", "blue");
+  await expect(blueRow).toHaveClass(/is-tinted/);
+
+  // Create red, pink, and untinted todos
+  await main.getByRole("button", { name: "给新待办着色", exact: true }).click();
+  await page.getByRole("dialog", { name: "选择待办背景颜色类型", exact: true }).locator('[data-todo-color="red"]').click();
+  await composer.fill("处理紧急告警");
+  await composer.press("Enter");
+  await expect(main.locator(".todo-row", { hasText: "处理紧急告警" })).toBeVisible();
+
+  await main.getByRole("button", { name: "给新待办着色", exact: true }).click();
+  await page.getByRole("dialog", { name: "选择待办背景颜色类型", exact: true }).locator('[data-todo-color="pink"]').click();
+  await composer.fill("买花送给朋友");
+  await composer.press("Enter");
+  await expect(main.locator(".todo-row", { hasText: "买花送给朋友" })).toBeVisible();
+
+  await composer.fill("普通未着色事项");
+  await composer.press("Enter");
+  await expect(main.locator(".todo-row", { hasText: "普通未着色事项" })).toBeVisible();
+
+  const filterBar = main.getByRole("group", { name: "按颜色类型筛选待办", exact: true });
+  await expect(filterBar).toBeVisible();
+  await expect(filterBar).toContainText("全部4");
+  await expect(filterBar).toContainText("蓝色1");
+  await expect(filterBar).toContainText("红色1");
+  await expect(filterBar).toContainText("粉色1");
+  await expect(filterBar).toContainText("无色1");
+
+  // 2. Rename "蓝色" -> "研发" inside row popover; verify Escape cancels edit without closing popover, then Enter saves
+  await blueRow.hover();
+  await blueRow.getByRole("button", { name: /设置颜色 联调 9 色待办背景/ }).click();
+  const rowPop = page.getByRole("dialog", { name: "选择待办背景颜色类型", exact: true });
+  await expect(rowPop).toBeVisible();
+  await rowPop.getByRole("button", { name: "重命名蓝色", exact: true }).click();
+  const renameInput = rowPop.getByLabel("编辑蓝色类型名称", { exact: true });
+  await expect(renameInput).toBeFocused();
+  await renameInput.fill("临时误改");
+  await renameInput.press("Escape");
+  await expect(rowPop).toBeVisible();
+  await expect(rowPop).toContainText("蓝色");
+
+  await rowPop.getByRole("button", { name: "重命名蓝色", exact: true }).click();
+  await rowPop.getByLabel("编辑蓝色类型名称", { exact: true }).fill("研发");
+  await rowPop.getByLabel("编辑蓝色类型名称", { exact: true }).press("Enter");
+  await expect(rowPop).toBeVisible();
+  await expect(rowPop).toContainText("研发");
+  await expect(filterBar).toContainText("研发1");
+  await page.keyboard.press("Escape");
+  await expect(rowPop).toBeHidden();
+
+  // 3. Click "研发" filter pill -> filters list AND composer auto-inherits "研发"
+  await filterBar.getByRole("button", { name: /研发/ }).click();
+  await expect(main.locator(".todo-list .todo-row")).toHaveCount(1);
+  await expect(main.locator(".todo-composer__color-pill")).toContainText("研发");
+
+  // Add new todo while filtered -> auto-inherits blue color
+  await composer.fill("补充前端单元测试");
+  await composer.press("Enter");
+  await expect(main.locator(".todo-list .todo-row")).toHaveCount(2);
+  await expect(main.locator(".todo-row", { hasText: "补充前端单元测试" })).toHaveAttribute("data-todo-color", "blue");
+
+  // Reload and verify colors & custom label persisted
+  await page.reload();
+  await todoRailTab(page).click();
+  const reloadedFilterBar = main.getByRole("group", { name: "按颜色类型筛选待办", exact: true });
+  await expect(reloadedFilterBar).toContainText("研发2");
+  await expect(main.locator(".todo-row", { hasText: "买花送给朋友" })).toHaveAttribute("data-todo-color", "pink");
+
+  // Clear color via "无颜色"
+  const pinkRow = main.locator(".todo-row", { hasText: "买花送给朋友" }).first();
+  await pinkRow.hover();
+  await pinkRow.getByRole("button", { name: /设置颜色 买花送给朋友/ }).click();
+  await page.getByRole("dialog", { name: "选择待办背景颜色类型", exact: true }).getByRole("button", { name: /无颜色/ }).click();
+  await expect(pinkRow).not.toHaveClass(/is-tinted/);
+
+  // Mobile 390px sanity check: filter bar & composer color pill render with zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(main.locator(".todo-mobile-filters")).toContainText("研发2");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  expect(errors).toEqual([]);
+});

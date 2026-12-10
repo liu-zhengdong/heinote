@@ -1,5 +1,6 @@
 import { normalizeBlockTree, normalizePage } from "./block-tree";
 import { DEFAULT_GRAPH_SETTINGS } from "./graph-settings";
+import { normalizeTodoColorLabels } from "./todos";
 import type { PageVersion, SettingsRecord, WorkspaceMutation, WorkspacePreferences, WorkspaceState } from "./types";
 
 /* The list's width is the member's to choose, inside bounds that protect the
@@ -23,6 +24,7 @@ export const DEFAULT_PREFERENCES: WorkspacePreferences = {
   sidebar_sort: "manual",
   graph: DEFAULT_GRAPH_SETTINGS,
   pinned_memo_tags: [],
+  todo_color_labels: {},
 };
 
 /** Whether a page renders full-width: explicit page override wins over the account default. */
@@ -40,7 +42,8 @@ export function readPreferences(value: SettingsRecord | undefined): WorkspacePre
   const pinned_memo_tags = Array.isArray(set.pinned_memo_tags)
     ? set.pinned_memo_tags.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
     : DEFAULT_PREFERENCES.pinned_memo_tags;
-  return { ...DEFAULT_PREFERENCES, ...set, pinned_memo_tags } as WorkspacePreferences;
+  const todo_color_labels = normalizeTodoColorLabels(set.todo_color_labels);
+  return { ...DEFAULT_PREFERENCES, ...set, pinned_memo_tags, todo_color_labels } as WorkspacePreferences;
 }
 
 export function emptyWorkspace(): WorkspaceState {

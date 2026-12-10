@@ -838,3 +838,69 @@ func TestOneNoteImportValidationAndDirPacking(t *testing.T) {
 		t.Fatalf("expected error packing directory without .one files")
 	}
 }
+
+func TestTodoColorCommands(t *testing.T) {
+	var seen []string
+	var bodies []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		bodies = append(bodies, string(raw))
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	oldStdout := os.Stdout
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = devNull
+	defer func() {
+		os.Stdout = oldStdout
+		_ = devNull.Close()
+	}()
+
+	c := &Client{URL: srv.URL, Token: "notes_test", AutoUpdate: false, HTTP: srv.Client()}
+
+	cmdTodos(c, []string{"--status", "active", "--color", "blue"})
+	cmdTodoAdd(c, []string{"发布检查", "--color", "pink"})
+	cmdTodoEdit(c, []string{"todo_1", "--color", "green"})
+	cmdTodoEdit(c, []string{"todo_1", "--clear-color"})
+	cmdTodoColorLabel(c, []string{"blue", "研发"})
+	cmdTodoColorLabel(c, []string{"blue", "--clear"})
+
+	wantSeen := []string{
+		"GET /api/v1/todos?color=blue&status=active",
+		"POST /api/v1/todos",
+		"PATCH /api/v1/todos/todo_1",
+		"PATCH /api/v1/todos/todo_1",
+		"PUT /api/v1/todos/colors",
+		"PUT /api/v1/todos/colors",
+	}
+	if len(seen) != len(wantSeen) {
+		t.Fatalf("expected %d requests, got %d (%v)", len(wantSeen), len(seen), seen)
+	}
+	for i, want := range wantSeen {
+		if seen[i] != want {
+			t.Fatalf("req[%d]: got %q, want %q", i, seen[i], want)
+		}
+	}
+	if !strings.Contains(bodies[1], `"color":"pink"`) {
+		t.Fatalf("expected todo-add color pink, got %s", bodies[1])
+	}
+	if !strings.Contains(bodies[2], `"color":"green"`) {
+		t.Fatalf("expected todo-edit color green, got %s", bodies[2])
+	}
+	if !strings.Contains(bodies[3], `"color":null`) {
+		t.Fatalf("expected todo-edit --clear-color null, got %s", bodies[3])
+	}
+	if !strings.Contains(bodies[4], `"labels":{"blue":"研发"}`) {
+		t.Fatalf("expected todo-color-label set body, got %s", bodies[4])
+	}
+	if !strings.Contains(bodies[5], `"labels":{"blue":null}`) {
+		t.Fatalf("expected todo-color-label clear body, got %s", bodies[5])
+	}
+}

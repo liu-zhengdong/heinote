@@ -356,6 +356,8 @@ export default schema({
         linked_page_ids: t.list(t.string()).optional(),
         /** Manual sort order among active personal todo items. */
         todo_order: t.number().optional(),
+        /** Optional background color name for personal todo items (one of the nine Notion colors). */
+        color: t.choice(...COLOR_NAMES).optional(),
         /** The page it is in; none at the top level. */
         parent_id: t.string().optional(),
         /** A database row's values, words, and its pictures apart from them,
@@ -472,6 +474,8 @@ export default schema({
         graph: graph.optional(),
         roots: t.list(t.string()).optional(),
         pinned_memo_tags: t.list(t.string()).optional(),
+        /** Optional user-defined type names for personal todo background colors, keyed by ColorName. */
+        todo_color_labels: object().optional(),
       },
       agents: "read",
     },

@@ -1,6 +1,64 @@
+import { COLOR_NAMES } from "../../schema";
 import { inlinePlainText } from "./inline-content";
 import { replaceInTitle, titleRuns } from "./title";
-import type { InlineContent } from "./types";
+import type { ColorName, InlineContent } from "./types";
+
+/** All 9 HeiNote background colors exposed for personal todos (vibrant hues first). */
+export const TODO_COLORS: readonly ColorName[] = [
+  "blue",
+  "green",
+  "yellow",
+  "orange",
+  "red",
+  "purple",
+  "pink",
+  "brown",
+  "gray",
+] as const;
+
+export const TODO_COLOR_DEFAULT_NAMES: Readonly<Record<ColorName, string>> = {
+  blue: "蓝色",
+  green: "绿色",
+  yellow: "黄色",
+  orange: "橙色",
+  red: "红色",
+  purple: "紫色",
+  pink: "粉色",
+  brown: "棕色",
+  gray: "灰色",
+};
+
+export const TODO_COLOR_LABEL_MAX_LENGTH = 24;
+
+const TODO_COLOR_SET = new Set<string>(COLOR_NAMES);
+
+export function isTodoColor(raw: unknown): raw is ColorName {
+  return typeof raw === "string" && TODO_COLOR_SET.has(raw);
+}
+
+export function normalizeTodoColor(raw: unknown): ColorName | null {
+  return isTodoColor(raw) ? raw : null;
+}
+
+export function normalizeTodoColorLabels(raw: unknown): Partial<Record<ColorName, string>> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Partial<Record<ColorName, string>> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isTodoColor(key) || typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    out[key] = trimmed.slice(0, TODO_COLOR_LABEL_MAX_LENGTH);
+  }
+  return out;
+}
+
+export function todoColorDisplayName(
+  color: ColorName,
+  labels?: Readonly<Partial<Record<ColorName, string>>>,
+): string {
+  const custom = labels?.[color]?.trim();
+  return custom || TODO_COLOR_DEFAULT_NAMES[color];
+}
 
 export interface TodoMarkdownItem {
   title: string;

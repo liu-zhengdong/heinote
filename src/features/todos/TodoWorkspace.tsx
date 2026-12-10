@@ -1,5 +1,6 @@
 import {
   AtSign,
+  Ban,
   Calendar,
   Check,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   GripVertical,
   Image as ImageIcon,
   ListTodo,
+  Palette,
   Paperclip,
   Pencil,
   Pin,
@@ -58,9 +60,13 @@ import {
   localTimeHHMM,
   normalizeLinkedPageIds,
   stripInlineMentionFromContent,
+  TODO_COLOR_DEFAULT_NAMES,
+  TODO_COLOR_LABEL_MAX_LENGTH,
+  TODO_COLORS,
+  todoColorDisplayName,
   type InlineMentionTrigger,
 } from "../../core/todos";
-import type { Block, BlockTree, InlineContent, LoadedNotePage, NotePage, SpaceSummary, StoredFile } from "../../core/types";
+import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, NotePage, SpaceSummary, StoredFile } from "../../core/types";
 import { useAnchoredPosition, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useDismiss } from "../../hooks/useDismiss";
 import { useFold } from "../../hooks/useFold";
@@ -78,6 +84,7 @@ import {
   todoFileUrl,
   trashTodo,
   updateTodo,
+  updateTodoColorLabels,
   uploadTodoFile,
   type TodoCounts,
   type TodoDaySummary,
@@ -692,6 +699,182 @@ function TimeBackfillPopover({
   );
 }
 
+interface TodoColorPopoverProps {
+  open: boolean;
+  anchor: AnchorRect | null;
+  popGroup: string;
+  selectedColor: ColorName | null;
+  colorLabels: Readonly<Partial<Record<ColorName, string>>>;
+  onSelectColor(color: ColorName | null): void;
+  onSaveLabel(color: ColorName, label: string): Promise<void> | void;
+  onClose(): void;
+}
+
+function TodoColorPopover({
+  open,
+  anchor,
+  popGroup,
+  selectedColor,
+  colorLabels,
+  onSelectColor,
+  onSaveLabel,
+  onClose,
+}: TodoColorPopoverProps) {
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
+  const cancelEditRef = useRef(false);
+  const [editingColor, setEditingColor] = useState<ColorName | null>(null);
+  const [labelDraft, setLabelDraft] = useState("");
+
+  const { style } = useAnchoredPosition(popRef, open ? anchor : null, "bottom-end", 6);
+  useDismiss(
+    open,
+    popRef,
+    (reason) => {
+      if (reason === "escape" && editingColor !== null) {
+        cancelEditRef.current = true;
+        setEditingColor(null);
+        return;
+      }
+      onClose();
+    },
+    { group: popGroup },
+  );
+
+  useEffect(() => {
+    if (!open) {
+      cancelEditRef.current = false;
+      setEditingColor(null);
+      setLabelDraft("");
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!editingColor) return;
+    const frame = requestAnimationFrame(() => {
+      labelInputRef.current?.focus();
+      labelInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editingColor]);
+
+  if (!open) return null;
+
+  const commitEdit = () => {
+    if (!editingColor) return;
+    if (cancelEditRef.current) {
+      cancelEditRef.current = false;
+      setEditingColor(null);
+      return;
+    }
+    const targetColor = editingColor;
+    const nextValue = labelDraft.trim();
+    setEditingColor(null);
+    void onSaveLabel(targetColor, nextValue);
+  };
+
+  return createPortal(
+    <div
+      ref={popRef}
+      style={style}
+      data-pop-group={popGroup}
+      className="todo-popover todo-color-pop"
+      role="dialog"
+      aria-label="选择待办背景颜色类型"
+    >
+      <button
+        type="button"
+        className={`todo-color-pop__row ${selectedColor === null ? "is-selected" : ""}`}
+        onClick={() => {
+          onSelectColor(null);
+          onClose();
+        }}
+      >
+        <span className="todo-color-pop__chip todo-color-pop__chip--clear" aria-hidden="true">
+          <Ban size={11} />
+        </span>
+        <span className="todo-color-pop__label">无颜色</span>
+        <span className="todo-color-pop__check" aria-hidden="true">
+          {selectedColor === null ? <Check size={12} /> : null}
+        </span>
+      </button>
+      <div className="todo-color-pop__divider" />
+      <div className="todo-color-pop__list" role="listbox" aria-label="背景颜色类型">
+        {TODO_COLORS.map((color) => {
+          const isSelected = selectedColor === color;
+          const isEditing = editingColor === color;
+          const label = todoColorDisplayName(color, colorLabels);
+          return (
+            <div
+              key={color}
+              role="option"
+              aria-selected={isSelected}
+              data-todo-color={color}
+              className={`todo-color-pop__row ${isSelected ? "is-selected" : ""}`}
+              onClick={() => {
+                if (isEditing) return;
+                onSelectColor(color);
+                onClose();
+              }}
+            >
+              <span className="todo-color-pop__chip" aria-hidden="true">
+                <span className="todo-color-pop__dot" />
+              </span>
+              {isEditing ? (
+                <input
+                  ref={labelInputRef}
+                  type="text"
+                  className="todo-color-pop__input"
+                  value={labelDraft}
+                  placeholder={TODO_COLOR_DEFAULT_NAMES[color]}
+                  maxLength={TODO_COLOR_LABEL_MAX_LENGTH}
+                  aria-label={`编辑${TODO_COLOR_DEFAULT_NAMES[color]}类型名称`}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => setLabelDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (imeComposing(event)) return;
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      commitEdit();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      cancelEditRef.current = true;
+                      setEditingColor(null);
+                    }
+                  }}
+                  onBlur={commitEdit}
+                />
+              ) : (
+                <span className="todo-color-pop__label">{label}</span>
+              )}
+              <button
+                type="button"
+                className="todo-color-pop__edit"
+                aria-label={`重命名${label}`}
+                title="编辑颜色类型名"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  cancelEditRef.current = false;
+                  setLabelDraft(colorLabels[color] ?? "");
+                  setEditingColor(color);
+                }}
+              >
+                <Pencil size={11} />
+              </button>
+              <span className="todo-color-pop__check" aria-hidden="true">
+                {isSelected ? <Check size={12} /> : null}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 interface TodoRowProps {
   todo: TodoDto;
   pages: Readonly<Record<string, NotePage>>;
@@ -701,6 +884,8 @@ interface TodoRowProps {
   isTarget: boolean;
   canDrag: boolean;
   linkPickerActive: boolean;
+  colorPickerActive: boolean;
+  colorLabels: Readonly<Partial<Record<ColorName, string>>>;
   onToggleExpand(todoId: string): void;
   onExpandRow(todoId: string): void;
   onStartEditTitle(todoId: string | null): void;
@@ -714,6 +899,7 @@ interface TodoRowProps {
   onOpenPage(ref: TodoLinkedPageDto): void;
   onOpenPageId(pageId: string): void;
   onOpenLinkPicker(todoId: string, anchor: AnchorRect): void;
+  onOpenColorPicker(todoId: string, anchor: AnchorRect): void;
   onOpenTimePopover(todo: TodoDto, anchor: AnchorRect): void;
   onCreateLinkedPage(todo: TodoDto): Promise<void>;
   onDragStartRow(todoId: string): void;
@@ -733,6 +919,8 @@ function TodoRow({
   isTarget,
   canDrag,
   linkPickerActive,
+  colorPickerActive,
+  colorLabels,
   onToggleExpand,
   onExpandRow,
   onStartEditTitle,
@@ -746,6 +934,7 @@ function TodoRow({
   onOpenPage,
   onOpenPageId,
   onOpenLinkPicker,
+  onOpenColorPicker,
   onOpenTimePopover,
   onCreateLinkedPage,
   onDragStartRow,
@@ -1058,6 +1247,7 @@ function TodoRow({
     <div
       ref={rowRef}
       data-todo-id={todo.id}
+      data-todo-color={todo.color ?? undefined}
       draggable={canDrag && !editingTitle && !expanded}
       onDragStart={() => onDragStartRow(todo.id)}
       onDragOver={handleDragOver}
@@ -1065,6 +1255,7 @@ function TodoRow({
       onDrop={handleDrop}
       className={[
         "todo-row",
+        todo.color ? "is-tinted" : "",
         todo.completed ? "is-done" : "",
         todo.pinned && !todo.completed ? "is-pinned" : "",
         expanded ? "is-expanded" : "",
@@ -1302,7 +1493,17 @@ function TodoRow({
             </span>
           )}
 
-          <div className={`todo-row__actions ${expanded || linkPickerActive || mobile ? "is-visible" : ""}`}>
+          <div className={`todo-row__actions ${expanded || linkPickerActive || colorPickerActive || mobile ? "is-visible" : ""}`}>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--sm ${colorPickerActive ? "is-active" : ""}`}
+              data-pop-group={`todo-color-${todo.id}`}
+              aria-label={`设置颜色 ${todo.title}`}
+              title={todo.color ? `颜色：${todoColorDisplayName(todo.color, colorLabels)}` : "设置背景色"}
+              onClick={(event) => onOpenColorPicker(todo.id, rectOf(event.currentTarget))}
+            >
+              <Palette size={13} />
+            </button>
             <button
               type="button"
               className={`icon-btn icon-btn--sm ${linkPickerActive ? "is-active" : ""}`}
@@ -1459,6 +1660,9 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   const [todos, setTodos] = useState<TodoDto[]>([]);
   const [counts, setCounts] = useState<TodoCounts>({ active: 0, completed: 0, trashed: 0 });
   const [days, setDays] = useState<TodoDaySummary[]>([]);
+  const [colorLabels, setColorLabels] = useState<Partial<Record<ColorName, string>>>({});
+  const [colorFilter, setColorFilter] = useState<"all" | "none" | ColorName>("all");
+  const [draftColor, setDraftColor] = useState<ColorName | null>(null);
 
   const [draftTitleContent, setDraftTitleContent] = useState<InlineContent>([]);
   const draftTitleContentRef = useRef(draftTitleContent);
@@ -1484,6 +1688,8 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
   const [pickerState, setPickerState] = useState<{ mode: "draft" } | { mode: "row"; todoId: string } | null>(null);
   const [pickerAnchor, setPickerAnchor] = useState<AnchorRect | null>(null);
+  const [colorPickerState, setColorPickerState] = useState<{ mode: "draft" } | { mode: "row"; todoId: string } | null>(null);
+  const [colorPickerAnchor, setColorPickerAnchor] = useState<AnchorRect | null>(null);
 
   const [timeTarget, setTimeTarget] = useState<{ todo: TodoDto; anchor: AnchorRect } | null>(null);
   const draggingIdRef = useRef<string | null>(null);
@@ -1522,6 +1728,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       setTodos(res.todos);
       setCounts(res.counts);
       setDays(res.days);
+      setColorLabels(res.colorLabels ?? {});
     } catch {
       /* Preserve visible list if fetch fails transiently. */
     } finally {
@@ -1556,6 +1763,12 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     } else if (!todoTarget.completed && todoNav.kind !== "active") {
       setTodoNav({ kind: "active" });
       return;
+    } else if (!todoTarget.completed && todoNav.kind === "active" && colorFilter !== "all") {
+      const target = todos.find((item) => item.id === todoTarget.id);
+      if (target && (colorFilter === "none" ? target.color !== null : target.color !== colorFilter)) {
+        setColorFilter("all");
+        return;
+      }
     }
 
     setHighlightId(todoTarget.id);
@@ -1568,9 +1781,49 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [setTodoNav, todayKey, todoNav.kind, todoTarget, todos, tzOffset]);
+  }, [colorFilter, setTodoNav, todayKey, todoNav.kind, todoTarget, todos, tzOffset]);
 
   const activeTodos = useMemo(() => todos.filter((t) => !t.completed), [todos]);
+  const activeColorCounts = useMemo(() => {
+    const byColor: Record<ColorName, number> = {
+      gray: 0,
+      brown: 0,
+      orange: 0,
+      yellow: 0,
+      green: 0,
+      blue: 0,
+      purple: 0,
+      pink: 0,
+      red: 0,
+    };
+    let none = 0;
+    let colored = 0;
+    for (const item of activeTodos) {
+      if (item.color) {
+        byColor[item.color] += 1;
+        colored += 1;
+      } else {
+        none += 1;
+      }
+    }
+    return { byColor, none, colored };
+  }, [activeTodos]);
+
+  useEffect(() => {
+    if (colorFilter === "all") return;
+    const count = colorFilter === "none" ? activeColorCounts.none : activeColorCounts.byColor[colorFilter];
+    if (!count) {
+      setColorFilter("all");
+      setDraftColor((cur) => (cur === colorFilter ? null : cur));
+    }
+  }, [activeColorCounts, colorFilter]);
+
+  const visibleActiveTodos = useMemo(() => {
+    if (colorFilter === "all") return activeTodos;
+    if (colorFilter === "none") return activeTodos.filter((item) => !item.color);
+    return activeTodos.filter((item) => item.color === colorFilter);
+  }, [activeTodos, colorFilter]);
+
   const todayDoneTodos = useMemo(
     () => todos.filter((t) => t.completed && t.completedAt && localDateKey(t.completedAt, tzOffset) === todayKey),
     [todayKey, todos, tzOffset],
@@ -1640,13 +1893,16 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
         ...(trimmed ? { titleContent: latestRuns } : {}),
         ...(draftAttachments.length ? { attachments: draftAttachments } : {}),
         ...(draftLinkedIds.length ? { linkedPageIds: draftLinkedIds } : {}),
+        ...(draftColor ? { color: draftColor } : {}),
       });
       setTodos((current) => [created, ...current]);
       draftTitleContentRef.current = [];
       setDraftTitleContent([]);
       setDraftAttachments([]);
       setDraftLinkedIds([]);
+      setDraftColor(colorFilter !== "all" && colorFilter !== "none" ? colorFilter : null);
       setPickerState(null);
+      setColorPickerState(null);
       setComposerMention(null);
       setComposerMentionDismissedAt(null);
       prevComposerQueryRef.current = null;
@@ -1678,6 +1934,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     if (composerMentionDismissedAt === trigger.start) return;
     if (composerFieldRef.current) setComposerMentionAnchor(rectOf(composerFieldRef.current));
     setPickerState(null);
+    setColorPickerState(null);
     if (prevComposerQueryRef.current !== trigger.query) {
       setComposerMentionIndex(0);
       prevComposerQueryRef.current = trigger.query;
@@ -1875,6 +2132,39 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     }
   };
 
+  const handleSetTodoColor = async (todo: TodoDto, nextColor: ColorName | null) => {
+    try {
+      const updated = await updateTodo(todo.id, { color: nextColor });
+      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
+      bumpTodoRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "设置颜色失败", "error");
+    }
+  };
+
+  const handleSaveColorLabel = async (color: ColorName, rawLabel: string) => {
+    const trimmed = rawLabel.trim();
+    const prev = colorLabels;
+    const optimistic = { ...prev };
+    if (trimmed) optimistic[color] = trimmed;
+    else delete optimistic[color];
+    setColorLabels(optimistic);
+    try {
+      const res = await updateTodoColorLabels({ [color]: trimmed || null });
+      setColorLabels(res.colorLabels ?? {});
+    } catch (error) {
+      setColorLabels(prev);
+      toast(error instanceof Error ? error.message : "更新颜色名称失败", "error");
+    }
+  };
+
+  const handleToggleColorFilter = (target: "all" | "none" | ColorName) => {
+    const nextFilter = colorFilter === target ? "all" : target;
+    setColorFilter(nextFilter);
+    setDraftColor(nextFilter !== "all" && nextFilter !== "none" ? nextFilter : null);
+    setColorPickerState(null);
+  };
+
   const handleUnlinkPage = async (todo: TodoDto, pageId: string) => {
     try {
       const updated = await updateTodo(todo.id, {
@@ -1992,6 +2282,14 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
     pickerState && pickerAnchor && (pickerState.mode === "draft" || pickerRowTodo),
   );
 
+  const colorPickerRowTodo = colorPickerState?.mode === "row"
+    ? todos.find((item) => item.id === colorPickerState.todoId) ?? null
+    : null;
+
+  const colorPickerOpen = Boolean(
+    colorPickerState && colorPickerAnchor && (colorPickerState.mode === "draft" || colorPickerRowTodo),
+  );
+
   const mobileHeading =
     todoNav.kind === "active"
       ? `待办 (${counts.active})`
@@ -2010,6 +2308,8 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       isTarget={highlightId === todo.id}
       canDrag={canDrag}
       linkPickerActive={pickerState?.mode === "row" && pickerState.todoId === todo.id}
+      colorPickerActive={colorPickerState?.mode === "row" && colorPickerState.todoId === todo.id}
+      colorLabels={colorLabels}
       onToggleExpand={(id) => setExpandedId((cur) => (cur === id ? null : id))}
       onExpandRow={(id) => setExpandedId(id)}
       onStartEditTitle={setEditingTitleId}
@@ -2039,8 +2339,14 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
         openPeek(pageId);
       }}
       onOpenLinkPicker={(todoId, anchor) => {
+        setColorPickerState(null);
         setPickerAnchor(anchor);
         setPickerState({ mode: "row", todoId });
+      }}
+      onOpenColorPicker={(todoId, anchor) => {
+        setPickerState(null);
+        setColorPickerAnchor(anchor);
+        setColorPickerState((cur) => (cur?.mode === "row" && cur.todoId === todoId ? null : { mode: "row", todoId }));
       }}
       onOpenTimePopover={(targetTodo, anchor) => setTimeTarget({ todo: targetTodo, anchor })}
       onCreateLinkedPage={(targetTodo) => handleCreateLinkedPageForTodo(targetTodo)}
@@ -2052,6 +2358,51 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
       onCreateAndLinkFromInline={(targetTodo, title) => handleCreateLinkedPageForTodo(targetTodo, title, false)}
     />
   );
+
+  const filterPills = activeColorCounts.colored > 0 ? (
+    <div className="todo-filter-pills" role="group" aria-label="按颜色类型筛选待办">
+      <button
+        type="button"
+        className={`todo-filter-pill ${colorFilter === "all" ? "is-active" : ""}`}
+        aria-pressed={colorFilter === "all"}
+        onClick={() => handleToggleColorFilter("all")}
+      >
+        <span>全部</span>
+        <span className="todo-filter-pill__count">{activeTodos.length}</span>
+      </button>
+      {TODO_COLORS.map((color) => {
+        const count = activeColorCounts.byColor[color];
+        if (!count) return null;
+        const active = colorFilter === color;
+        return (
+          <button
+            key={color}
+            type="button"
+            data-todo-color={color}
+            className={`todo-filter-pill is-tinted ${active ? "is-active" : ""}`}
+            aria-pressed={active}
+            onClick={() => handleToggleColorFilter(color)}
+          >
+            <span className="todo-filter-pill__dot" aria-hidden="true" />
+            <span>{todoColorDisplayName(color, colorLabels)}</span>
+            <span className="todo-filter-pill__count">{count}</span>
+          </button>
+        );
+      })}
+      {activeColorCounts.none > 0 ? (
+        <button
+          type="button"
+          className={`todo-filter-pill ${colorFilter === "none" ? "is-active" : ""}`}
+          aria-pressed={colorFilter === "none"}
+          onClick={() => handleToggleColorFilter("none")}
+        >
+          <span className="todo-filter-pill__dot todo-filter-pill__dot--ring" aria-hidden="true" />
+          <span>无色</span>
+          <span className="todo-filter-pill__count">{activeColorCounts.none}</span>
+        </button>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <main ref={onSurfaceRef} className="todo-ws" aria-label="极简待办">
@@ -2081,13 +2432,22 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                 <div className="todo-header__copy">
                   <h1 className="todo-header__title">待办</h1>
                   <span className="todo-header__sub">
-                    {activeTodos.length ? `${activeTodos.length} 项待完成` : "当前无未完成事项"}
+                    {colorFilter !== "all"
+                      ? `筛选 ${visibleActiveTodos.length} / ${activeTodos.length} 项`
+                      : activeTodos.length
+                        ? `${activeTodos.length} 项待完成`
+                        : "当前无未完成事项"}
                   </span>
                 </div>
+                {!mobile ? filterPills : null}
               </header>
+              {mobile && filterPills ? (
+                <div className="todo-mobile-filters">{filterPills}</div>
+              ) : null}
 
               <div
-                className={`todo-composer ${draftFileDropActive ? "is-file-drop" : ""}`}
+                data-todo-color={draftColor ?? undefined}
+                className={`todo-composer ${draftColor ? "is-tinted" : ""} ${draftFileDropActive ? "is-file-drop" : ""}`}
                 onDragOver={(event) => {
                   if (!hasDataTransferFiles(event.dataTransfer)) return;
                   event.preventDefault();
@@ -2146,6 +2506,51 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                       if (picked.length) void uploadFilesForDraft(picked);
                     }}
                   />
+                  {draftColor ? (
+                    <span className="todo-composer__color-pill" data-todo-color={draftColor}>
+                      <button
+                        type="button"
+                        className="todo-composer__color-pill-main"
+                        data-pop-group="todo-color-draft"
+                        aria-label="切换新待办颜色类型"
+                        title="切换新待办颜色类型"
+                        onClick={(event) => {
+                          setComposerMention(null);
+                          setPickerState(null);
+                          setColorPickerAnchor(rectOf(event.currentTarget));
+                          setColorPickerState((cur) => (cur?.mode === "draft" ? null : { mode: "draft" }));
+                        }}
+                      >
+                        <span className="todo-composer__color-dot" aria-hidden="true" />
+                        <span>{todoColorDisplayName(draftColor, colorLabels)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="todo-composer__color-pill-clear"
+                        aria-label="清除待办着色"
+                        title="清除着色"
+                        onClick={() => setDraftColor(null)}
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`todo-composer__color-btn ${colorPickerState?.mode === "draft" ? "is-active" : ""}`}
+                      data-pop-group="todo-color-draft"
+                      aria-label="给新待办着色"
+                      title="设置背景色类型"
+                      onClick={(event) => {
+                        setComposerMention(null);
+                        setPickerState(null);
+                        setColorPickerAnchor(rectOf(event.currentTarget));
+                        setColorPickerState((cur) => (cur?.mode === "draft" ? null : { mode: "draft" }));
+                      }}
+                    >
+                      <Palette size={14} aria-hidden="true" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`todo-composer__attach-btn ${draftAttachments.length ? "has-files" : ""}`}
@@ -2164,6 +2569,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
                     aria-label="关联页面到新待办"
                     onClick={(event) => {
                       setComposerMention(null);
+                      setColorPickerState(null);
                       setPickerAnchor(rectOf(event.currentTarget));
                       setPickerState((cur) => (cur?.mode === "draft" ? null : { mode: "draft" }));
                     }}
@@ -2253,13 +2659,13 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
 
               {loading && !todos.length ? (
                 <div className="todo-empty">加载中…</div>
-              ) : activeTodos.length ? (
+              ) : visibleActiveTodos.length ? (
                 <div className="todo-list" role="list" aria-label="进行中待办">
-                  {activeTodos.map((todo) => renderRow(todo, true))}
+                  {visibleActiveTodos.map((todo) => renderRow(todo, true))}
                 </div>
               ) : (
                 <div className="todo-empty">
-                  <p>手头事项已全部清零。</p>
+                  <p>{colorFilter === "all" ? "手头事项已全部清零。" : "当前颜色分类下没有待办。"}</p>
                 </div>
               )}
 
@@ -2383,6 +2789,25 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
           }
         }}
         onClose={() => setPickerState(null)}
+      />
+
+      <TodoColorPopover
+        open={colorPickerOpen}
+        anchor={colorPickerAnchor}
+        popGroup={colorPickerState?.mode === "row" ? `todo-color-${colorPickerState.todoId}` : "todo-color-draft"}
+        selectedColor={colorPickerState?.mode === "row" && colorPickerRowTodo ? colorPickerRowTodo.color : draftColor}
+        colorLabels={colorLabels}
+        onSelectColor={(nextColor) => {
+          if (colorPickerState?.mode === "draft") {
+            setDraftColor(nextColor);
+            return;
+          }
+          if (colorPickerState?.mode === "row" && colorPickerRowTodo) {
+            void handleSetTodoColor(colorPickerRowTodo, nextColor);
+          }
+        }}
+        onSaveLabel={handleSaveColorLabel}
+        onClose={() => setColorPickerState(null)}
       />
 
       <InlineMentionPopover

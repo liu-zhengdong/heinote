@@ -234,6 +234,9 @@ func cmdMemoTagDelete(c *Client, rawArgs []string) {
 	emit(st, payload)
 }
 
+var todoColorChoices = []string{"gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"}
+var todoColorFilterChoices = []string{"none", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"}
+
 func cmdTodos(c *Client, rawArgs []string) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "status"},
@@ -241,6 +244,7 @@ func cmdTodos(c *Client, rawArgs []string) {
 		{name: "from"},
 		{name: "to"},
 		{name: "page-id"},
+		{name: "color"},
 		{name: "q"},
 		{name: "tz-offset"},
 		{name: "limit"},
@@ -249,6 +253,7 @@ func cmdTodos(c *Client, rawArgs []string) {
 		die(err.Error(), 2)
 	}
 	a.checkChoice("status", "active", "completed", "all", "trashed")
+	a.checkChoice("color", todoColorFilterChoices...)
 	q := url.Values{}
 	if a.str("status") != "" {
 		q.Set("status", a.str("status"))
@@ -264,6 +269,9 @@ func cmdTodos(c *Client, rawArgs []string) {
 	}
 	if a.str("page-id") != "" {
 		q.Set("pageId", a.str("page-id"))
+	}
+	if a.str("color") != "" {
+		q.Set("color", a.str("color"))
 	}
 	if a.str("q") != "" {
 		q.Set("q", a.str("q"))
@@ -288,6 +296,7 @@ func cmdTodoAdd(c *Client, rawArgs []string) {
 		{name: "note"},
 		{name: "attach", multi: true},
 		{name: "link", multi: true},
+		{name: "color"},
 		{name: "pin", isBool: true},
 		{name: "done", isBool: true},
 		{name: "undone", isBool: true},
@@ -297,6 +306,7 @@ func cmdTodoAdd(c *Client, rawArgs []string) {
 	if err != nil {
 		die(err.Error(), 2)
 	}
+	a.checkChoice("color", todoColorChoices...)
 	title := ""
 	if a.has("title") {
 		title = a.str("title")
@@ -321,6 +331,9 @@ func cmdTodoAdd(c *Client, rawArgs []string) {
 	}
 	if len(a.list("link")) > 0 {
 		body["linkedPageIds"] = a.list("link")
+	}
+	if a.str("color") != "" {
+		body["color"] = a.str("color")
 	}
 	if a.flag("pin") {
 		body["pinned"] = true
@@ -347,6 +360,8 @@ func cmdTodoEdit(c *Client, rawArgs []string) {
 		{name: "attach", multi: true},
 		{name: "link", multi: true},
 		{name: "clear-links", isBool: true},
+		{name: "color"},
+		{name: "clear-color", isBool: true},
 		{name: "pin", isBool: true},
 		{name: "unpin", isBool: true},
 		{name: "done", isBool: true},
@@ -357,6 +372,7 @@ func cmdTodoEdit(c *Client, rawArgs []string) {
 	if err != nil {
 		die(err.Error(), 2)
 	}
+	a.checkChoice("color", todoColorChoices...)
 	id := a.requirePos(0, "id")
 	if a.flag("pin") && a.flag("unpin") {
 		die("--pin 与 --unpin 不能同时指定。", 2)
@@ -366,6 +382,9 @@ func cmdTodoEdit(c *Client, rawArgs []string) {
 	}
 	if len(a.list("link")) > 0 && a.flag("clear-links") {
 		die("--link 与 --clear-links 不能同时指定。", 2)
+	}
+	if a.has("color") && a.flag("clear-color") {
+		die("--color 与 --clear-color 不能同时指定。", 2)
 	}
 	body := map[string]any{}
 	if a.has("title") {
@@ -381,6 +400,11 @@ func cmdTodoEdit(c *Client, rawArgs []string) {
 		body["linkedPageIds"] = []string{}
 	} else if len(a.list("link")) > 0 {
 		body["linkedPageIds"] = a.list("link")
+	}
+	if a.flag("clear-color") {
+		body["color"] = nil
+	} else if a.has("color") {
+		body["color"] = a.str("color")
 	}
 	if a.flag("pin") {
 		body["pinned"] = true
@@ -431,5 +455,36 @@ func cmdTodoRestore(c *Client, rawArgs []string) {
 	}
 	id := a.requirePos(0, "id")
 	st, payload := c.request("POST", "/api/v1/todos/"+url.PathEscape(id)+"/restore", nil)
+	emit(st, payload)
+}
+
+func cmdTodoColorLabel(c *Client, rawArgs []string) {
+	a, err := parseFlags(rawArgs, []flagSpec{{name: "clear", isBool: true}})
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	color := a.requirePos(0, "color")
+	valid := false
+	for _, cName := range todoColorChoices {
+		if color == cName {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		die("color 必须为 gray|brown|orange|yellow|green|blue|purple|pink|red 之一。", 2)
+	}
+	var val any
+	if a.flag("clear") {
+		if len(a.pos) > 1 {
+			die("--clear 与类型名称参数不能同时使用。", 2)
+		}
+		val = nil
+	} else {
+		val = a.requirePos(1, "label")
+	}
+	st, payload := c.request("PUT", "/api/v1/todos/colors", map[string]any{
+		"labels": map[string]any{color: val},
+	})
 	emit(st, payload)
 }

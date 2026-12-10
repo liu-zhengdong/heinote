@@ -8,11 +8,16 @@ import {
   formatTodoDayLabel,
   formatTodoDuration,
   formatTodosDayMarkdown,
+  isTodoColor,
   localDateKey,
   localTimeHHMM,
   normalizeLinkedPageIds,
+  normalizeTodoColor,
+  normalizeTodoColorLabels,
   stripInlineMentionFromContent,
   stripInlineMentionToken,
+  TODO_COLORS,
+  todoColorDisplayName,
 } from "./todos";
 
 const TZ_UTC8 = -480;
@@ -148,5 +153,31 @@ describe("core/todos", () => {
     );
     expect(md).toContain("- [x] 查看 [官网](https://hei.example.com) 和 <https://example.com>（09:05 → 09:32）");
     expect(md).toContain("  > - [x] 核对 [规格书](/api/v1/files/personal?path=files%2Fa%2Fspec.pdf)");
+  });
+
+  it("validates all 9 todo colors and normalizes custom color type labels", () => {
+    expect(TODO_COLORS).toEqual(["blue", "green", "yellow", "orange", "red", "purple", "pink", "brown", "gray"]);
+    for (const c of TODO_COLORS) {
+      expect(isTodoColor(c)).toBe(true);
+      expect(normalizeTodoColor(c)).toBe(c);
+    }
+    expect(isTodoColor("neon")).toBe(false);
+    expect(isTodoColor("blue_background")).toBe(false);
+    expect(normalizeTodoColor("")).toBeNull();
+    expect(normalizeTodoColor(null)).toBeNull();
+
+    const normalized = normalizeTodoColorLabels({
+      blue: "  核心研发  ",
+      red: "   ",
+      pink: "x".repeat(40),
+      invalid: "忽略",
+      green: 123,
+    });
+    expect(normalized).toEqual({
+      blue: "核心研发",
+      pink: "x".repeat(24),
+    });
+    expect(todoColorDisplayName("blue", normalized)).toBe("核心研发");
+    expect(todoColorDisplayName("green", normalized)).toBe("绿色");
   });
 });
