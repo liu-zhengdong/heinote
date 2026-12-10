@@ -1128,8 +1128,45 @@ test("cross-space moves are restricted to spaces owned by the actor on both tran
   assert.equal(sharedAfterMovePointer.parent_id, "alice_private");
   assert.equal(sharedAfterMovePointer.share_space_id, spaceId);
   assert.equal(sharedAfterMovePointer.sidebar_order, 777);
-  // Share remains intact for collaborators (bob can still read it).
+  // Share remains intact for collaborators (bob can still read it and write descendants under it).
   assert.ok(status(await bob.request(`/api/records/${spaceId}/pages`), 200).some((r: Json) => r.id === "shared_root"));
+  const nestedChild = status(await bob.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "Child Under Nested Shared Root", parentId: "shared_root" },
+  }), 201);
+  const nestedGrandchild = status(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "Grandchild Under Nested Shared Root", parentId: nestedChild.id },
+  }), 201);
+  assert.equal(nestedGrandchild.page.parent_id, nestedChild.id);
+  const orphanWrite = await alice.structure(`/api/records/${spaceId}/pages/stray_orphan`, {
+    method: "POST",
+    body: { action: "put", value: page("stray_orphan", aliceUser.id, { parent_id: "missing_parent" }), base: null },
+  });
+  assert.equal(orphanWrite.status, 400);
+  assert.match(String(orphanWrite.body.error), /父页面必须位于同一空间/);
+
+  // A database nested under a personal parent and shared as a space root still accepts row writes.
+  const nestedDbSpace = status(await alice.request("/api/spaces", { method: "POST", body: { name: "Shared Nested DB" } }), 201);
+  const nestedDb = status(await alice.request("/api/v1/databases", {
+    method: "POST",
+    body: { requestId: "nested-shared-db", title: "Nested Shared DB", parentId: "alice_private" },
+  }), 201);
+  status(await alice.request(`/api/pages/${nestedDb.id}/transfer`, {
+    method: "POST",
+    body: { action: "share", spaceId: nestedDbSpace.spaceId },
+  }), 200);
+  const sharedNestedDb = status(await alice.request(`/api/v1/databases/${nestedDb.id}`), 200);
+  const createdRow = status(await alice.request(`/api/v1/databases/${nestedDb.id}/rows`, {
+    method: "POST",
+    body: { requestId: "nested-shared-db-row-1", baseRevision: sharedNestedDb.revision, title: "API Row 1" },
+  }), 201);
+  assert.equal(createdRow.page.parent_id, nestedDb.id);
+  const updatedRow = status(await alice.request(`/api/v1/databases/${nestedDb.id}/rows/${createdRow.id}`, {
+    method: "PATCH",
+    body: { requestId: "nested-shared-db-row-1-patch", databaseRevision: sharedNestedDb.revision, baseRevision: createdRow.revision, title: "API Row 1 Updated" },
+  }), 200);
+  assert.equal(updatedRow.title, "API Row 1 Updated");
 
   // Private parent containing a shared root cannot move into another shared space, nor can non-owner patch shared_root parent_id.
   assert.equal((await alice.request("/api/pages/alice_private/transfer", { method: "POST", body: { action: "move", targetParentId: "other_root" } })).status, 400);

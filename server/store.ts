@@ -1066,6 +1066,30 @@ export class Store {
     },
   ): void {
     const library = this.knowledgeBases.get(scope);
+    const validatePage = (pageId: string, page: Row, getPage: (id: string) => Row | undefined): void => {
+      if (library && pageId !== library.homePageId && page.share_space_id !== undefined) fail(400, "知识库页面必须继承首页的空间。", "knowledge_base_boundary");
+      const seen = new Set([pageId]);
+      let current = page;
+      let reachedShareRoot = page.share_space_id === scope;
+      let parentId = current.parent_id;
+      while (typeof parentId === "string") {
+        if (seen.has(parentId)) fail(400, "页面不能形成循环。");
+        seen.add(parentId);
+        const parent = getPage(parentId);
+        if (!parent) {
+          // A shared root may retain its owner's personal parent_id, which lives outside this space.
+          if (current.share_space_id === scope) break;
+          fail(400, "父页面必须位于同一空间。");
+        }
+        current = parent;
+        if (current.share_space_id === scope) reachedShareRoot = true;
+        parentId = current.parent_id;
+      }
+      if (library && !seen.has(library.homePageId)) fail(400, "知识库页面必须位于首页下。", "knowledge_base_boundary");
+      if (!scope.startsWith("user:") && !reachedShareRoot) fail(400, "空间页面必须属于已分享的页面树。");
+      // A private sharing pointer must refer to a space the writer can read.
+      if (actor && scope === `user:${actor.user.id}` && typeof page.share_space_id === "string") this.role(actor, page.share_space_id);
+    };
     if (touched) {
       const pageCache = new Map<string, Row | null>();
       const getPage = (pageId: string): Row | undefined => {
@@ -1081,32 +1105,7 @@ export class Store {
       for (const pageId of touched.putPages) {
         const page = getPage(pageId);
         if (!page) continue;
-        if (library && pageId !== library.homePageId && page.share_space_id !== undefined) fail(400, "知识库页面必须继承首页的空间。", "knowledge_base_boundary");
-        const seen = new Set([pageId]);
-        let parentId = page.parent_id;
-        while (typeof parentId === "string") {
-          if (seen.has(parentId)) fail(400, "页面不能形成循环。");
-          seen.add(parentId);
-          const parent = getPage(parentId);
-          if (!parent) {
-            if (page.share_space_id === scope) break;
-            fail(400, "父页面必须位于同一空间。");
-          }
-          parentId = parent.parent_id;
-        }
-        if (library && !seen.has(library.homePageId)) fail(400, "知识库页面必须位于首页下。", "knowledge_base_boundary");
-        if (!scope.startsWith("user:")) {
-          let root = page;
-          const visited = new Set<string>();
-          while (root.share_space_id !== scope && typeof root.parent_id === "string" && !visited.has(String(root.id))) {
-            visited.add(String(root.id));
-            const parent = getPage(root.parent_id);
-            if (!parent) break;
-            root = parent;
-          }
-          if (root.share_space_id !== scope) fail(400, "空间页面必须属于已分享的页面树。");
-        }
-        if (actor && scope === `user:${actor.user.id}` && typeof page.share_space_id === "string") this.role(actor, page.share_space_id);
+        validatePage(pageId, page, getPage);
       }
       if (touched.deletedPages.size) {
         const deletedList = [...touched.deletedPages];
@@ -1150,35 +1149,8 @@ export class Store {
       const home = pages.get(library.homePageId);
       if (!home || home.parent_id != null || home.share_space_id !== scope || home.archived || home.shelved) fail(403, "知识库首页不能删除、归档或移动。", "knowledge_base_home");
     }
-    for (const [pageId, page] of pages) {
-      if (library && pageId !== library.homePageId && page.share_space_id !== undefined) fail(400, "知识库页面必须继承首页的空间。", "knowledge_base_boundary");
-      const seen = new Set([pageId]);
-      let parentId = page.parent_id;
-      while (typeof parentId === "string") {
-        if (seen.has(parentId)) fail(400, "页面不能形成循环。");
-        seen.add(parentId);
-        const parent = pages.get(parentId);
-        if (!parent) {
-          if (page.share_space_id === scope) break;
-          fail(400, "父页面必须位于同一空间。");
-        }
-        parentId = parent.parent_id;
-      }
-      if (library && !seen.has(library.homePageId)) fail(400, "知识库页面必须位于首页下。", "knowledge_base_boundary");
-      if (!scope.startsWith("user:")) {
-        let root = page;
-        const visited = new Set<string>();
-        while (root.share_space_id !== scope && typeof root.parent_id === "string" && !visited.has(String(root.id))) {
-          visited.add(String(root.id));
-          const parent = pages.get(root.parent_id);
-          if (!parent) break;
-          root = parent;
-        }
-        if (root.share_space_id !== scope) fail(400, "空间页面必须属于已分享的页面树。");
-      }
-      // A private sharing pointer must refer to a space the writer can read.
-      if (actor && scope === `user:${actor.user.id}` && typeof page.share_space_id === "string") this.role(actor, page.share_space_id);
-    }
+    const getFullPage = (pageId: string): Row | undefined => pages.get(pageId);
+    for (const [pageId, page] of pages) validatePage(pageId, page, getFullPage);
     for (const collection of ["blocks", "versions"]) for (const row of this.records(scope, collection)) {
       if (!pages.has(String(row.value.page))) fail(400, "记录必须属于当前空间的页面。");
       if (collection === "blocks") {
