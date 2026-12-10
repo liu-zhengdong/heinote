@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.99",
+    "date": "2026-12-10",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复长文档公开分享与编辑视图中，位于渐进渲染分片内的宽表格两侧被裁剪且缺少横向滚动条的问题，同时保留页边空白拖拽框选。"
+      }
+    ]
+  },
+  {
     "version": "0.1.98",
     "date": "2026-12-10",
     "items": [
