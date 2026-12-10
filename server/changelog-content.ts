@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.105",
+    "date": "2026-12-10",
+    "items": [
+      {
+        "category": "feature",
+        "text": "新增 Agent HTTP API（GET /api/v1/export）与 heinote export 命令行整体导出入口：支持只读与读写令牌流式打包导出 Markdown、附件、回收站与无损 records.json，支持通过 ?space= / --space 按单空间导出，并严格执行令牌 allowedScopes 白名单隔离与并发保护；CLI 支持 --out 指定文件或目录原子写盘，以及 --out - 输出到 stdout。"
+      },
+      {
+        "category": "fix",
+        "text": "修复工作区整体导出 Markdown 中图片与文件附件相对路径多计算一层 ../ 的问题，确保导出包内链接准确指向同范围 attachments/ 目录。"
+      }
+    ]
+  },
+  {
     "version": "0.1.104",
     "date": "2026-12-10",
     "items": [
