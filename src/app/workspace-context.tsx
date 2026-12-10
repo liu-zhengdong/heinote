@@ -55,6 +55,7 @@ import { consumePrefetchedSpaces, request } from "../platform/http";
 import { isNetworkError, readCachedSpaces, writeCachedSpaces } from "../platform/pwa";
 import { useSession } from "../features/account/AuthGate";
 import { firstPageInSpace, navigationSpaceOf } from "../core/space-navigation";
+import { resolveIncomingAppRoute } from "../core/deep-link";
 import { readSpaceNavigation, rememberSpacePage } from "./space-navigation-state";
 import { useWorkspaceHistory } from "./workspace-history-hook";
 import { useWorkspacePageOps, type CreatePageOptions, type MovePageOptions, type MovePagesOptions, type PagePatch } from "./workspace-page-ops";
@@ -261,7 +262,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [spaces, setSpaces] = useState<Record<string, SpaceSummary>>({});
   const spacesRef = useRef(spaces);
   const initialSpacesRef = useRef<SpaceSummary[] | undefined>(undefined);
-  const initialUrlPage = useRef(typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("page") ?? undefined : undefined).current;
+  const initialResolvedRoute = typeof window !== "undefined"
+    ? resolveIncomingAppRoute(window.location.href, window.location.origin)
+    : null;
+  const initialUrlPage = useRef(
+    initialResolvedRoute
+      ? (new URL(initialResolvedRoute, "http://heinote.local").searchParams.get("page") ?? undefined)
+      : undefined,
+  ).current;
   const setSpaceCatalog = useCallback((list: readonly SpaceSummary[]) => {
     const next = Object.fromEntries(list.map((space) => [space.spaceId, space]));
     spacesRef.current = next;
@@ -719,6 +727,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (located.spaceId !== "personal" && !spacesRef.current[located.spaceId]?.knowledgeBase) return false;
     setEmptySpaceId(located.spaceId);
     await document.activateSpace(located.spaceId, { seedPageId: candidate });
+    if (!document.state.pages[candidate]) {
+      await document.refreshScope(located.scope);
+      await Promise.resolve();
+    }
     if (!document.state.pages[candidate]) return false;
     selectPage(candidate);
     return true;

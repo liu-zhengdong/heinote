@@ -676,3 +676,95 @@ func TestBuildCreatePageBodyForCanvas(t *testing.T) {
 		t.Fatalf("expected error when passing --canvas without --kind canvas")
 	}
 }
+
+func TestBuildLinkResultAndLocalDesktopDetection(t *testing.T) {
+	localPage := buildLinkResult("http://127.0.0.1:3000", true, linkTargetOpts{PageID: "Page_1", ChatID: "Msg_2"})
+	if localPage.PreferredURL != "heinote://open?page=Page_1&chat=Msg_2" ||
+		localPage.WebURL != "http://127.0.0.1:3000/?page=Page_1&chat=Msg_2" ||
+		localPage.DesktopURL != "heinote://open?page=Page_1&chat=Msg_2" ||
+		localPage.PwaProtocolURL != "web+heinote://open?page=Page_1&chat=Msg_2" ||
+		!localPage.IsLocalDesktop || localPage.Target != "page" {
+		t.Fatalf("unexpected local page link result: %+v", localPage)
+	}
+
+	remotePage := buildLinkResult("https://notes.example.com/", false, linkTargetOpts{PageID: "Page_1"})
+	if remotePage.PreferredURL != "https://notes.example.com/?page=Page_1" ||
+		remotePage.WebURL != "https://notes.example.com/?page=Page_1" ||
+		remotePage.DesktopURL != "heinote://open?page=Page_1" ||
+		remotePage.PwaProtocolURL != "web+heinote://open?page=Page_1" ||
+		remotePage.IsLocalDesktop || remotePage.Target != "page" {
+		t.Fatalf("unexpected remote page link result: %+v", remotePage)
+	}
+
+	memosLink := buildLinkResult("http://127.0.0.1:3000", true, linkTargetOpts{Action: "memo"})
+	if memosLink.PreferredURL != "heinote://memos" || memosLink.WebURL != "http://127.0.0.1:3000/?action=memo" || memosLink.Target != "memos" {
+		t.Fatalf("unexpected memos link: %+v", memosLink)
+	}
+	todosLink := buildLinkResult("https://notes.example.com", false, linkTargetOpts{Action: "todo"})
+	if todosLink.PreferredURL != "https://notes.example.com/?action=todo" || todosLink.DesktopURL != "heinote://todos" || todosLink.Target != "todos" {
+		t.Fatalf("unexpected todos link: %+v", todosLink)
+	}
+	newLink := buildLinkResult("http://127.0.0.1:3000", true, linkTargetOpts{Action: "new"})
+	if newLink.PreferredURL != "heinote://new" || newLink.Target != "new" {
+		t.Fatalf("unexpected new link: %+v", newLink)
+	}
+	homeLink := buildLinkResult("http://127.0.0.1:3000", true, linkTargetOpts{})
+	if homeLink.PreferredURL != "heinote://open" || homeLink.Target != "home" {
+		t.Fatalf("unexpected home link: %+v", homeLink)
+	}
+
+	liveState := func() (desktopRuntimeFile, string, bool) {
+		return desktopRuntimeFile{
+			LocalURL: "http://127.0.0.1:3000",
+			ShareURL: "http://192.168.1.50:3000",
+			OpenURL:  "http://192.168.1.50:3000",
+			Port:     3000,
+		}, "", true
+	}
+	if !isLocalDesktopTargetWithState("http://127.0.0.1:3000", "desktop_runtime", nil) {
+		t.Fatal("desktop_runtime source should be local desktop")
+	}
+	if !isLocalDesktopTargetWithState("http://localhost:3000", "env", liveState) {
+		t.Fatal("localhost matching live desktop port should be local desktop")
+	}
+	if !isLocalDesktopTargetWithState("http://192.168.1.50:3000", "flag", liveState) {
+		t.Fatal("matching desktop ShareURL should be local desktop")
+	}
+	if isLocalDesktopTargetWithState("https://notes.example.com", "profile", liveState) {
+		t.Fatal("remote HTTPS site should NOT be local desktop")
+	}
+	if isLocalDesktopTargetWithState("http://127.0.0.1:3000", "default", func() (desktopRuntimeFile, string, bool) { return desktopRuntimeFile{}, "", false }) {
+		t.Fatal("absent desktop runtime should NOT be classified as local desktop")
+	}
+}
+
+func TestCmdLinkEmitsJSON(t *testing.T) {
+	oldStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() {
+		os.Stdout = oldStdout
+	}()
+
+	c := &Client{URL: "https://notes.example.com", URLSource: "profile"}
+	cmdLink(c, []string{"Page_XYZ", "--chat", "Msg_1"})
+	_ = w.Close()
+
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded linkResult
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("invalid json from cmdLink: %v (raw=%s)", err, string(raw))
+	}
+	if decoded.PreferredURL != "https://notes.example.com/?page=Page_XYZ&chat=Msg_1" ||
+		decoded.DesktopURL != "heinote://open?page=Page_XYZ&chat=Msg_1" ||
+		decoded.PwaProtocolURL != "web+heinote://open?page=Page_XYZ&chat=Msg_1" ||
+		decoded.IsLocalDesktop || decoded.Target != "page" {
+		t.Fatalf("unexpected cmdLink JSON: %+v", decoded)
+	}
+}

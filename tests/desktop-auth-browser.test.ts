@@ -148,3 +148,90 @@ test("desktop agent onboarding card shows stable local URL and approves pending 
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test("desktop navigate reuses existing browser window in-place across pages and views without reload", async ({ page }) => {
+  const desktopSecret = "desktop-reuse-e2e-secret-0123456789";
+  const dataDir = await mkdtemp(join(tmpdir(), "notes-desktop-reuse-browser-"));
+  const server = await startServer({
+    dataDir,
+    host: "127.0.0.1",
+    port: 0,
+    github: null,
+    registrationOpen: false,
+    desktopSecret,
+  });
+
+  try {
+    const ticket = await mintTicket(server.url, desktopSecret);
+    await page.goto(`${server.url}/api/auth/desktop/enter?ticket=${encodeURIComponent(ticket)}`);
+    await page.locator('input[name="displayName"]').fill("窗口复用测试");
+    await page.getByRole("button", { name: "开始使用", exact: true }).click();
+    await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+
+    // Create Page A and Page B via browser session API, then open Page A.
+    const created = await page.evaluate(async () => {
+      const tokenRes = await fetch("/api/tokens", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "temp-e2e-token", access: "write" }),
+      });
+      const { token } = await tokenRes.json() as { token: string };
+      const postPage = async (title: string) => {
+        const res = await fetch("/api/v1/pages", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify({ title, text: `${title} body` }),
+        });
+        return (await res.json() as { id: string }).id;
+      };
+      return { pageA: await postPage("复用页面甲"), pageB: await postPage("复用页面乙") };
+    });
+
+    await page.goto(`${server.url}/?page=${encodeURIComponent(created.pageA)}`);
+    await expect(page.getByLabel("Page title", { exact: true })).toHaveText("复用页面甲");
+
+    await page.evaluate(() => {
+      (window as unknown as { __desktopReuseMarker?: string }).__desktopReuseMarker = "alive";
+    });
+
+    // Wait until WS client has connected so desktop_navigate delivers to it.
+    await expect.poll(async () => {
+      const res = await fetch(`${server.url}/api/auth/desktop/navigate`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-desktop-secret": desktopSecret },
+        body: JSON.stringify({ path: `/?page=${encodeURIComponent(created.pageB)}` }),
+      });
+      const body = await res.json() as { delivered: number };
+      return body.delivered;
+    }, { timeout: 10_000 }).toBe(1);
+
+    await expect(page.getByLabel("Page title", { exact: true })).toHaveText("复用页面乙");
+    expect(new URL(page.url()).searchParams.get("page")).toBe(created.pageB);
+    expect(await page.evaluate(() => (window as unknown as { __desktopReuseMarker?: string }).__desktopReuseMarker)).toBe("alive");
+
+    // Navigate to memos view in-place without reload.
+    const memoRes = await fetch(`${server.url}/api/auth/desktop/navigate`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-desktop-secret": desktopSecret },
+      body: JSON.stringify({ path: "/?action=memo" }),
+    });
+    expect(memoRes.status).toBe(200);
+    expect((await memoRes.json() as { delivered: number }).delivered).toBe(1);
+    await expect(page.locator(".memo-composer")).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __desktopReuseMarker?: string }).__desktopReuseMarker)).toBe("alive");
+
+    // Switch back from memos to Page A in-place without reload.
+    const backRes = await fetch(`${server.url}/api/auth/desktop/navigate`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-desktop-secret": desktopSecret },
+      body: JSON.stringify({ path: `/?page=${encodeURIComponent(created.pageA)}` }),
+    });
+    expect(backRes.status).toBe(200);
+    expect((await backRes.json() as { delivered: number }).delivered).toBe(1);
+    await expect(page.getByLabel("Page title", { exact: true })).toHaveText("复用页面甲");
+    expect(await page.evaluate(() => (window as unknown as { __desktopReuseMarker?: string }).__desktopReuseMarker)).toBe("alive");
+  } finally {
+    await server.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

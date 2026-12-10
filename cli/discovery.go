@@ -17,6 +17,8 @@ const desktopProbeTimeout = 400 * time.Millisecond
 
 type desktopRuntimeFile struct {
 	LocalURL string `json:"localUrl"`
+	ShareURL string `json:"shareUrl"`
+	OpenURL  string `json:"openUrl"`
 	Port     int    `json:"port"`
 }
 
@@ -74,32 +76,91 @@ func probeLocalHeiNote(baseURL string) bool {
 	return strings.EqualFold(strings.TrimSpace(payload.Name), "heinote")
 }
 
-// discoverDesktopURL inspects the local HeiNote Desktop runtime.json and
-// returns its verified loopback URL when a live desktop instance is running.
-func discoverDesktopURL() (string, string, bool) {
+// discoverDesktopState inspects the local HeiNote Desktop runtime.json and
+// returns the verified runtime state when a live desktop instance is running.
+func discoverDesktopState() (desktopRuntimeFile, string, bool) {
 	path := desktopRuntimeStatePath()
 	if path == "" {
-		return "", "", false
+		return desktopRuntimeFile{}, "", false
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", path, false
+		return desktopRuntimeFile{}, path, false
 	}
 	var state desktopRuntimeFile
 	if json.Unmarshal(raw, &state) != nil {
-		return "", path, false
+		return desktopRuntimeFile{}, path, false
 	}
 	candidate := strings.TrimRight(strings.TrimSpace(state.LocalURL), "/")
 	if candidate == "" && state.Port > 0 && state.Port <= 65535 {
 		candidate = fmt.Sprintf("http://127.0.0.1:%d", state.Port)
 	}
 	if !isLoopbackOriginURL(candidate) {
-		return "", path, false
+		return desktopRuntimeFile{}, path, false
 	}
 	if !probeLocalHeiNote(candidate) {
+		return desktopRuntimeFile{}, path, false
+	}
+	state.LocalURL = candidate
+	return state, path, true
+}
+
+// discoverDesktopURL inspects the local HeiNote Desktop runtime.json and
+// returns its verified loopback URL when a live desktop instance is running.
+func discoverDesktopURL() (string, string, bool) {
+	state, path, ok := discoverDesktopState()
+	if !ok {
 		return "", path, false
 	}
-	return candidate, path, true
+	return state.LocalURL, path, true
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
+}
+
+func isLocalDesktopTarget(baseURL, urlSource string) bool {
+	return isLocalDesktopTargetWithState(baseURL, urlSource, discoverDesktopState)
+}
+
+func isLocalDesktopTargetWithState(baseURL, urlSource string, discover func() (desktopRuntimeFile, string, bool)) bool {
+	if urlSource == "desktop_runtime" {
+		return true
+	}
+	if discover == nil {
+		return false
+	}
+	state, _, ok := discover()
+	if !ok {
+		return false
+	}
+	target := normalizeOrigin(baseURL)
+	if target == "" {
+		return false
+	}
+	for _, candidate := range []string{state.LocalURL, state.ShareURL, state.OpenURL} {
+		if norm := normalizeOrigin(candidate); norm != "" && norm == target {
+			return true
+		}
+	}
+	if isLoopbackOriginURL(target) && isLoopbackOriginURL(state.LocalURL) {
+		tu, terr := url.Parse(target)
+		lu, lerr := url.Parse(state.LocalURL)
+		if terr == nil && lerr == nil && effectivePort(tu) == effectivePort(lu) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveBaseURL resolves the effective HeiNote server URL with clear precedence:

@@ -145,6 +145,10 @@ heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
 heinote markdown <id> [--out F]               # 读正文 Markdown（块树的可读投影，默认 stdout）
+heinote link [<id>] [--chat M] [--memos|--todos|--new]
+                                              # 生成直达链接（本机桌面端优先 heinote://，远端返回 https 与 web+heinote://）
+heinote open [<id>] [--chat M] [--memos|--todos|--new] [--desktop|--web|--pwa]
+                                              # 直接在桌面客户端或浏览器中打开指定页面或视图
 heinote create-page [--title T] [--text STR | --markdown STR | --markdown-file F] [--kind document|app|canvas] [--canvas JSON] [--assets-dir D] [--parent-id P] [--space-id S]
                                               # 创建文档页、应用页或画布页（--markdown-file 自动传图）
 heinote update-page <id> [--title T] [--canvas JSON] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
@@ -222,6 +226,8 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 跨空间搜索页面与闪念 | `heinote search "关键词"` |
 | 读页面与块树 | `heinote page <id>`（要块 ID、修订时） |
 | 读正文为 Markdown | `heinote markdown <id>`（人类可读；页面提及为标题、附件为下载链接） |
+| 生成页面直达链接 | `heinote link <id> [--chat <msg_id>]`（自动区分本机桌面端 `heinote://` 与远端 `https://`） |
+| 调起客户端或网页打开页面 | `heinote open <id> [--desktop \| --web \| --pwa]`（本机桌面端自动复用已打开窗口） |
 | 追加文字 | `heinote append <id> --text "内容"` 或 `--text -` |
 | 追加富文本 | `heinote append <id> --markdown -`（或 `--markdown-file note.md` 自动传图） |
 | 追加行内标记 | `heinote append <id> --text "`code` **粗**" --format markdown` |
@@ -260,6 +266,13 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 插入页面链接提及 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
 | 上传附件 | `heinote upload pic.png --name "截图"`（返回 `StoredFile`） |
 | 整库迁入指定父页 | `heinote import obsidian ./MyVault --parent-id <父页ID>`（支持断点续传） |
+
+### 给用户返回可点击页面链接的约定
+
+- **编辑或新建页面后向用户汇报时，优先运行 `heinote link <page_id>` 取回 `preferredUrl`**：
+  - 连接**本机桌面端内置服务**时，`preferredUrl` 为 `heinote://open?page=<id>`（以及可选 `&chat=<msg_id>`、`heinote://memos`、`heinote://todos`、`heinote://new`），点击后由本机桌面客户端直接复用已打开的独立窗口原地切页并置顶，不跳转外部普通浏览器。
+  - 连接**远端 HTTPS 服务**时，`preferredUrl` 为 `https://<origin>/?page=<id>`（同时附带 `web+heinote://open?page=<id>`）；当用户在浏览器将远端站点安装为 PWA 并启用链接捕获后，同样会直接聚焦并复用已有 PWA 桌面窗口打开目标页面。
+  - 需要直接帮用户弹开页面时，可直接执行 `heinote open <page_id>`。
 
 **Obsidian 批量迁移优先用 imports 接口，不要逐页 POST 手工重建**：wikilink
 按 Obsidian 规则解析为页面 mention、`![[图片]]` 与 frontmatter 自动落为

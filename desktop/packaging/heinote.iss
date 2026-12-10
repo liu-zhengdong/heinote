@@ -50,6 +50,15 @@ Root: HKCR; Subkey: "HeiNote.Markdown\shell\open"; ValueType: string; ValueName:
 Root: HKCR; Subkey: "HeiNote.Markdown\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\HeiNote.exe"" ""%1"""
 Root: HKCR; Subkey: ".md\OpenWithProgids"; ValueType: string; ValueName: "HeiNote.Markdown"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCR; Subkey: ".markdown\OpenWithProgids"; ValueType: string; ValueName: "HeiNote.Markdown"; ValueData: ""; Flags: uninsdeletevalue
+; Register heinote:// custom URL protocol for local desktop deep links.
+Root: HKCR; Subkey: "heinote"; ValueType: string; ValueName: ""; ValueData: "URL:HeiNote Protocol"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "heinote"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCR; Subkey: "heinote\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\heinote.ico,0"
+Root: HKCR; Subkey: "heinote\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\HeiNote.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\heinote"; ValueType: string; ValueName: ""; ValueData: "URL:HeiNote Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\heinote"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\heinote\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\heinote.ico,0"
+Root: HKCU; Subkey: "Software\Classes\heinote\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\HeiNote.exe"" ""%1"""
 
 [Run]
 ; Remove stale rule before adding the current path so upgrades stay clean.

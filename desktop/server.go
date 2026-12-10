@@ -440,6 +440,51 @@ func (m *ServerManager) MintLaunchTicketFor(nextPath string) (string, error) {
 	return strings.TrimSpace(payload.Ticket), nil
 }
 
+// NavigateExistingWindow asks the local desktop backend over loopback to push
+// an in-place route transition to connected local desktop WebSocket clients.
+func (m *ServerManager) NavigateExistingWindow(nextPath string) (int, error) {
+	m.mu.Lock()
+	running := m.running
+	port := m.port
+	secret := m.desktopSecret
+	m.mu.Unlock()
+	if !running || port <= 0 || secret == "" {
+		return 0, errors.New("desktop server not ready")
+	}
+
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/auth/desktop/navigate", port)
+	raw, err := json.Marshal(map[string]string{"path": strings.TrimSpace(nextPath)})
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("X-Desktop-Secret", secret)
+	req.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("navigate existing window failed: HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Delivered int `json:"delivered"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&payload); err != nil {
+		return 0, err
+	}
+	return payload.Delivered, nil
+}
+
 func (m *ServerManager) setError(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

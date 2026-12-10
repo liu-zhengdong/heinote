@@ -22,6 +22,7 @@ export interface DesktopAuthDeps {
   desktopSecret?: string;
   secure: boolean;
   establish(req: Request, res: Response, userId: string, method?: LoginMethod): void;
+  navigateLocalClients?: (userId: string, path: string) => number;
 }
 
 export interface DesktopAuthController {
@@ -46,7 +47,7 @@ function safeDesktopNextPath(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 512) return undefined;
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\r\n]/.test(trimmed)) return undefined;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\") || /[\r\n]/.test(trimmed)) return undefined;
   return trimmed;
 }
 
@@ -196,6 +197,39 @@ export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopA
     const ticket = secret();
     launchTickets.set(hash(ticket), { expires: now + TICKET_TTL_MS, ...(next ? { next } : {}) });
     res.status(201).json({ ticket, expiresInMs: TICKET_TTL_MS });
+  });
+
+  // Called exclusively by the local Go desktop launcher over loopback to reuse
+  // an already-open local desktop window by navigating it in-place via WS.
+  app.post("/api/auth/desktop/navigate", (req, res) => {
+    if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      fail(403, "仅限本机桌面启动器调用。", "forbidden");
+    }
+    const provided = typeof req.headers["x-desktop-secret"] === "string"
+      ? req.headers["x-desktop-secret"].trim()
+      : "";
+    if (!secretsEqual(provided, expectedSecret)) {
+      fail(403, "桌面启动凭证无效。", "forbidden");
+    }
+    if (req.body !== undefined && (typeof req.body !== "object" || req.body === null || Array.isArray(req.body))) {
+      fail(400, "导航请求格式无效。", "bad_request");
+    }
+    const rawPath = (req.body as Record<string, unknown> | undefined)?.path;
+    let targetPath = "";
+    if (rawPath !== undefined && rawPath !== null && rawPath !== "") {
+      const validated = safeDesktopNextPath(rawPath);
+      if (!validated) {
+        fail(400, "导航路径无效。", "bad_request");
+      }
+      targetPath = validated;
+    }
+    const owner = resolveDesktopOwner();
+    if (!owner) {
+      res.status(200).json({ delivered: 0, path: targetPath, reason: "setup_required" });
+      return;
+    }
+    const delivered = deps.navigateLocalClients?.(owner.id, targetPath) ?? 0;
+    res.status(200).json({ delivered, path: targetPath });
   });
 
   // Called exclusively by the local Go desktop launcher when the user opens a

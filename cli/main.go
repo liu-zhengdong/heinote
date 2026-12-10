@@ -94,6 +94,35 @@ func init() {
 		requireToken: true,
 		run:          cmdMarkdown,
 	})
+	register("link", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote link [<page_id>] [--chat <msg_id>] [--memos | --todos | --new]",
+		help:  "生成页面或视图直达链接（本机桌面端优先 heinote://，远端返回 https 与 web+heinote://）",
+		flags: []flagSpec{
+			{name: "chat", valueName: "MSG_ID", help: "可选：定位到页面聊天室指定消息 ID（需配合 page_id）"},
+			{name: "memos", isBool: true, help: "生成闪念视图链接"},
+			{name: "todos", isBool: true, help: "生成待办视图链接"},
+			{name: "new", isBool: true, help: "生成新建页面链接"},
+		},
+		requireToken: false,
+		run:          cmdLink,
+	})
+	register("open", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote open [<page_id>] [--chat <msg_id>] [--memos | --todos | --new] [--desktop | --web | --pwa]",
+		help:  "在桌面客户端或默认浏览器中打开指定页面或视图",
+		flags: []flagSpec{
+			{name: "chat", valueName: "MSG_ID", help: "可选：定位到页面聊天室指定消息 ID（需配合 page_id）"},
+			{name: "memos", isBool: true, help: "打开闪念视图"},
+			{name: "todos", isBool: true, help: "打开待办视图"},
+			{name: "new", isBool: true, help: "打开并新建页面"},
+			{name: "desktop", isBool: true, help: "强制使用 heinote:// 协议在桌面客户端打开"},
+			{name: "web", isBool: true, help: "强制使用 HTTP/HTTPS 网页链接打开"},
+			{name: "pwa", isBool: true, help: "强制使用 web+heinote:// 协议打开"},
+		},
+		requireToken: false,
+		run:          cmdOpen,
+	})
 	register("create-page", commandSpec{
 		group: "页面与搜索",
 		usage: "heinote create-page [title] [--title T] [--text S | --markdown S | --markdown-file F] [--assets-dir D] [--kind document|app|canvas] [--canvas JSON|FILE|-] [--parent-id P] [--space-id S]",

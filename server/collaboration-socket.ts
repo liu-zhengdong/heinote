@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server } from "node:http";
 import { randomUUID } from "node:crypto";
+import { networkInterfaces } from "node:os";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { documentKey, type DocumentSnapshot } from "../src/collaboration/protocol.ts";
@@ -140,6 +141,28 @@ export class PresenceHub {
   }
 }
 
+/** Returns true if `remoteAddress` belongs to loopback or a local network interface on this machine. */
+export function isLocalMachineAddress(remoteAddress: string | undefined): boolean {
+  if (!remoteAddress) return false;
+  const normalize = (addr: string): string => {
+    let clean = addr.trim().toLowerCase().replace(/%[^%]*$/, "");
+    if (clean.startsWith("::ffff:")) clean = clean.slice("::ffff:".length);
+    return clean;
+  };
+  const addr = normalize(remoteAddress);
+  if (!addr) return false;
+  if (addr === "127.0.0.1" || addr === "::1" || addr.startsWith("127.")) {
+    return true;
+  }
+  const ifaces = networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    for (const entry of entries ?? []) {
+      if (normalize(entry.address) === addr) return true;
+    }
+  }
+  return false;
+}
+
 interface Subscription {
   scope: string;
   pageId: string;
@@ -150,6 +173,7 @@ interface Client {
   id: string;
   socket: WebSocket;
   creds: SocketCredentials;
+  isLocalHost: boolean;
   alive: boolean;
   subscriptions: Map<string, Subscription>;
   spaces: Set<string>;
@@ -397,14 +421,16 @@ export function attachCollaborationSocket(
       socket.end("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
       return;
     }
-    sockets.handleUpgrade(request, socket, head, (websocket) => sockets.emit("connection", websocket, creds));
+    const isLocalHost = isLocalMachineAddress(request.socket.remoteAddress);
+    sockets.handleUpgrade(request, socket, head, (websocket) => sockets.emit("connection", websocket, creds, isLocalHost));
   });
 
-  sockets.on("connection", (socket: WebSocket, creds: SocketCredentials) => {
+  sockets.on("connection", (socket: WebSocket, creds: SocketCredentials, isLocalHost = false) => {
     const client: Client = {
       id: randomUUID(),
       socket,
       creds,
+      isLocalHost,
       alive: true,
       subscriptions: new Map(),
       spaces: new Set(),
@@ -500,6 +526,21 @@ export function attachCollaborationSocket(
       for (const client of clients) {
         if (client.authRequestsUser === userId) send(client, { type: "auth_requests", pending });
       }
+    },
+    notifyDesktopNavigate(userId: string, path: string): number {
+      let delivered = 0;
+      for (const client of clients) {
+        if (
+          client.socket.readyState === WebSocket.OPEN
+          && !client.creds.embedHash
+          && client.creds.userId === userId
+          && client.isLocalHost
+        ) {
+          send(client, { type: "desktop_navigate", path });
+          delivered += 1;
+        }
+      }
+      return delivered;
     },
     notifyJoinRequests(userId: string, pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) {
       for (const client of clients) {

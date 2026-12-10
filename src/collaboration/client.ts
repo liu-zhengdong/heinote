@@ -156,6 +156,7 @@ const joinResolvedListeners = new Set<(detail: { requestId: string; decision: "a
 const importUpdateListeners = new Set<(scope?: string) => void>();
 const spacesChangeListeners = new Set<(spaceId?: string) => void>();
 const chatEventListeners = new Set<(event: ChatRealtimeEvent) => void>();
+const desktopNavigateListeners = new Set<(path: string) => void>();
 const socketStateListeners = new Set<(connected: boolean) => void>();
 
 let readRecords: (scope: string, collection: string) => Array<{ id: string; value: JsonRecord }> = () => [];
@@ -892,6 +893,7 @@ function connect(): void {
       detail?: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string };
       version?: string;
       buildId?: string;
+      path?: string;
     };
     try {
       message = JSON.parse(String(event.data));
@@ -957,6 +959,11 @@ function connect(): void {
 
     if (message.type === "chat_event") {
       for (const listener of [...chatEventListeners]) listener(message as unknown as ChatRealtimeEvent);
+      return;
+    }
+
+    if (message.type === "desktop_navigate" && typeof message.path === "string") {
+      for (const listener of [...desktopNavigateListeners]) listener(message.path);
       return;
     }
 
@@ -1133,6 +1140,13 @@ export function subscribeChatEvents(listener: (event: ChatRealtimeEvent) => void
   chatEventListeners.add(listener);
   if (accountId && !suspended) connect();
   return () => { chatEventListeners.delete(listener); };
+}
+
+/** Subscribe to desktop launcher in-place window navigation pushes over the shared WebSocket. */
+export function subscribeDesktopNavigate(listener: (path: string) => void): () => void {
+  desktopNavigateListeners.add(listener);
+  if (accountId && !suspended) connect();
+  return () => { desktopNavigateListeners.delete(listener); };
 }
 
 /**
@@ -2327,6 +2341,7 @@ export function closeCollaboration(): void {
   joinResolvedListeners.clear();
   spacesChangeListeners.clear();
   chatEventListeners.clear();
+  desktopNavigateListeners.clear();
   collabVersion += 1;
 }
 

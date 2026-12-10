@@ -841,4 +841,10 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | GET | `/admin/settings` | 读取公开注册开关、本机与内网 Webhook 放行开关（`webhookAllowPrivateNet`）与实时运行状态（在线用户数、协作连接数、待清理队列、单附件上限与数据库版本） |
 | GET | `/admin/audit-logs` | 读取管理员操作审计日志（支持 `?limit=50`、`?action=user.\|team.\|quota.\|site.\|backup.`） |
 
+## 客户端直达链接与协议约定（`heinote://` 与 PWA `web+heinote://`）
+
+- **本机桌面端内置服务（`heinote://`）**：Windows 与 macOS 桌面客户端已注册系统级 `heinote://` 协议。支持 `heinote://open?page=<id>`（可选 `&chat=<msg_id>`）、`heinote://page/<id>`、`heinote://memos`、`heinote://todos`、`heinote://new`、`heinote://admin` 与 `heinote://open`；若本地独立应用窗口已打开，客户端会通过本地控制通道原地切页并置顶窗口，不重复弹窗或跳转普通浏览器。
+- **远端 HTTPS 部署与桌面 PWA（`https://` 与 `web+heinote://`）**：`manifest.webmanifest` 已配置 `launch_handler`（`focus-existing`）与 `protocol_handlers`（`web+heinote://` → `/?protocol=%s`）。远端站点建议继续提供标准 `https://<origin>/?page=<id>`（或 `web+heinote://open?page=<id>`），在已安装 PWA 且开启链接捕获的桌面浏览器上同样会直接复用既有 PWA 窗口。
+- **CLI 一键生成与打开**：运行 `heinote link <page_id>` 自动识别当前目标是否属于本机桌面端，在 `preferredUrl` 返回最适合给用户的直达链接（本机返回 `heinote://...`，远端返回 `https://...`，同时提供 `desktopUrl`、`webUrl` 与 `pwaProtocolUrl`）；`heinote open <page_id>` 可直接调起对应端打开。
+
 

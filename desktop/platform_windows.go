@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -134,4 +135,41 @@ func setAutoStartEnabled(enabled bool) error {
 		return err
 	}
 	return key.SetStringValue(winRunValueName, fmt.Sprintf(`"%s" --autostart`, exe))
+}
+
+// ensureProtocolRegistered registers `heinote://` under HKCU\Software\Classes
+// so portable `.zip` users (who did not run the Inno Setup installer) also get
+// native `heinote://` launching without requiring administrator privileges.
+func ensureProtocolRegistered() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if realExe, symErr := filepath.EvalSymlinks(exe); symErr == nil {
+		exe = realExe
+	}
+	exe = filepath.Clean(exe)
+
+	iconVal := exe + ",0"
+	icoPath := filepath.Join(filepath.Dir(exe), "heinote.ico")
+	if fileExists(icoPath) {
+		iconVal = icoPath + ",0"
+	}
+
+	baseKey, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\heinote`, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	_ = baseKey.SetStringValue("", "URL:HeiNote Protocol")
+	_ = baseKey.SetStringValue("URL Protocol", "")
+	_ = baseKey.Close()
+
+	if iconKey, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\heinote\DefaultIcon`, registry.SET_VALUE); err == nil {
+		_ = iconKey.SetStringValue("", iconVal)
+		_ = iconKey.Close()
+	}
+	if cmdKey, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Classes\heinote\shell\open\command`, registry.SET_VALUE); err == nil {
+		_ = cmdKey.SetStringValue("", buildWindowsProtocolCommand(exe))
+		_ = cmdKey.Close()
+	}
 }

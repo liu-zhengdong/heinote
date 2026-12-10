@@ -3,7 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import WebSocket from "ws";
 import { startServer } from "../server/index.ts";
+import { isLocalMachineAddress } from "../server/collaboration-socket.ts";
 import { deriveDesktopHandle, isLoopbackAddress } from "../server/desktop-auth.ts";
 
 class CookieClient {
@@ -23,6 +25,10 @@ class CookieClient {
 
   private cookieHeader(): string {
     return Array.from(this.cookies.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+
+  rawCookieHeader(): string {
+    return this.cookieHeader();
   }
 
   private absorb(response: Response): void {
@@ -423,4 +429,118 @@ test("desktop launcher imports a local markdown file with images and redirects d
   assert.ok(allRuns.some((r) => r.text === "官网" && r.marks?.link === "https://www.example.com"));
   assert.ok(allRuns.some((r) => r.text === "发邮件" && r.marks?.link === "mailto:dev@example.com"));
   assert.ok(allRuns.some((r) => r.mention?.kind === "image" && r.mention.file?.path?.startsWith("files/")));
+});
+
+test("POST /api/auth/desktop/navigate validates secret/path and pushes desktop_navigate over local WS", async (t) => {
+  assert.equal(isLocalMachineAddress("127.0.0.1"), true);
+  assert.equal(isLocalMachineAddress("::1"), true);
+  assert.equal(isLocalMachineAddress("::ffff:127.0.0.1"), true);
+  assert.equal(isLocalMachineAddress("192.0.2.99"), false);
+  assert.equal(isLocalMachineAddress(undefined), false);
+
+  const desktopSecret = "desktop-navigate-secret-0123456789";
+  const { server } = await bootServer(t, { desktopSecret });
+  const launcher = new CookieClient(() => server.url);
+  const owner = new CookieClient(() => server.url);
+
+  const missingSecret = await launcher.request("/api/auth/desktop/navigate", {
+    method: "POST",
+    body: JSON.stringify({ path: "/?page=p1" }),
+  });
+  assert.equal(missingSecret.status, 403);
+
+  const wrongSecret = await launcher.request("/api/auth/desktop/navigate", {
+    method: "POST",
+    headers: { "x-desktop-secret": "wrong-secret-0000000000000000000" },
+    body: JSON.stringify({ path: "/?page=p1" }),
+  });
+  assert.equal(wrongSecret.status, 403);
+
+  for (const badBody of [
+    { path: "https://evil.example/?page=p1" },
+    { path: "//evil.example/steal" },
+    { path: "/\\evil.example" },
+    { path: "no-leading-slash" },
+    { path: 123 },
+  ]) {
+    const badRes = await launcher.request("/api/auth/desktop/navigate", {
+      method: "POST",
+      headers: { "x-desktop-secret": desktopSecret },
+      body: JSON.stringify(badBody),
+    });
+    assert.equal(badRes.status, 400);
+  }
+
+  // Before setup, returns delivered: 0 with setup_required reason.
+  const beforeSetup = await launcher.request("/api/auth/desktop/navigate", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+    body: JSON.stringify({ path: "/?page=p1" }),
+  });
+  assert.equal(beforeSetup.status, 200);
+  assert.equal(beforeSetup.body.delivered, 0);
+  assert.equal(beforeSetup.body.reason, "setup_required");
+
+  // Complete first-run setup for owner.
+  const initTicket = await launcher.request("/api/auth/desktop/ticket", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+  });
+  await owner.request(`/api/auth/desktop/enter?ticket=${encodeURIComponent(initTicket.body.ticket)}`);
+  const setup = await owner.request("/api/auth/desktop/setup", {
+    method: "POST",
+    body: JSON.stringify({ displayName: "协议测试者" }),
+  });
+  assert.equal(setup.status, 201);
+
+  // Connect local WebSocket session as owner.
+  const wsUrl = server.url.replace(/^http:/, "ws:") + "/api/collaboration";
+  const ws = new WebSocket(wsUrl, {
+    headers: {
+      Cookie: owner.rawCookieHeader(),
+      Origin: server.url,
+    },
+  });
+  const receivedFrames: Array<{ type?: string; path?: string }> = [];
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", reject);
+  });
+  ws.on("message", (raw) => {
+    try {
+      receivedFrames.push(JSON.parse(raw.toString()) as { type?: string; path?: string });
+    } catch {
+      // Ignore non-JSON frames.
+    }
+  });
+  t.after(() => {
+    ws.close();
+  });
+
+  const navRes = await launcher.request("/api/auth/desktop/navigate", {
+    method: "POST",
+    headers: { "x-desktop-secret": desktopSecret },
+    body: JSON.stringify({ path: "/?page=Page_1&chat=Msg_2" }),
+  });
+  assert.equal(navRes.status, 200);
+  assert.equal(navRes.body.delivered, 1);
+  assert.equal(navRes.body.path, "/?page=Page_1&chat=Msg_2");
+
+  await new Promise<void>((resolve, reject) => {
+    const deadline = Date.now() + 2000;
+    const poll = () => {
+      const hit = receivedFrames.find((f) => f.type === "desktop_navigate");
+      if (hit) {
+        assert.equal(hit.path, "/?page=Page_1&chat=Msg_2");
+        resolve();
+        return;
+      }
+      if (Date.now() >= deadline) {
+        reject(new Error(`timed out waiting for desktop_navigate frame; got ${JSON.stringify(receivedFrames)}`));
+        return;
+      }
+      setTimeout(poll, 20);
+    };
+    poll();
+  });
 });

@@ -33,6 +33,8 @@ test("UC-72: manifest.webmanifest 与 sw.js 带 no-cache 响应头与正确类�
     id: string;
     start_url: string;
     display: string;
+    launch_handler?: { client_mode?: string[] };
+    protocol_handlers?: Array<{ protocol: string; url: string }>;
     icons: Array<{ src: string; sizes: string; purpose?: string }>;
     shortcuts: Array<{ url: string }>;
     share_target: { action: string; method: string; enctype: string };
@@ -40,6 +42,8 @@ test("UC-72: manifest.webmanifest 与 sw.js 带 no-cache 响应头与正确类�
   assert.equal(manifest.id, "/");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.display, "standalone");
+  assert.ok(manifest.launch_handler?.client_mode?.includes("focus-existing"));
+  assert.ok(manifest.protocol_handlers?.some((item) => item.protocol === "web+heinote" && item.url === "/?protocol=%s"));
   assert.ok(manifest.icons.some((icon) => icon.sizes === "192x192" && icon.purpose === "any"));
   assert.ok(manifest.icons.some((icon) => icon.sizes === "512x512" && icon.purpose === "any"));
   assert.ok(manifest.icons.some((icon) => icon.sizes === "192x192" && icon.purpose === "maskable"));

@@ -18,7 +18,7 @@ func openBrowser(targetURL string) error {
 	case "darwin":
 		return exec.Command("open", targetURL).Start()
 	case "windows":
-		return exec.Command("cmd", "/c", "start", "", targetURL).Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
 	default:
 		return exec.Command("xdg-open", targetURL).Start()
 	}

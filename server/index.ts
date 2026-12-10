@@ -407,6 +407,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     desktopSecret: resolvedDesktopSecret,
     secure,
     establish,
+    navigateLocalClients: (userId, path) => collaborationSocket?.notifyDesktopNavigate(userId, path) ?? 0,
   });
   const desktopUpdate = createDesktopUpdateBridge({
     controlUrl: options.desktopControlUrl ?? process.env.HEINOTE_DESKTOP_CONTROL_URL,

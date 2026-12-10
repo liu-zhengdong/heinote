@@ -16,6 +16,7 @@ import (
 
 type activatePayload struct {
 	Files []string `json:"files,omitempty"`
+	URLs  []string `json:"urls,omitempty"`
 }
 
 type instanceInfo struct {
@@ -42,7 +43,7 @@ func instanceInfoPath(baseDir string) string {
 // endpoint. If another instance already holds the lock, it asks that instance
 // to open the app window and returns (nil, true, nil).
 func AcquireSingleInstance(baseDir string, onActivate func()) (*SingleInstance, bool, error) {
-	return AcquireSingleInstanceWithFiles(baseDir, nil, func(_ []string) {
+	return AcquireSingleInstanceWithLaunch(baseDir, nil, nil, func(_ []string, _ []string) {
 		if onActivate != nil {
 			onActivate()
 		}
@@ -53,6 +54,16 @@ func AcquireSingleInstance(baseDir string, onActivate func()) (*SingleInstance, 
 // forwards any file paths passed on the command line to the already-running
 // instance so opening a `.md` file imports and focuses it in the active app.
 func AcquireSingleInstanceWithFiles(baseDir string, openFiles []string, onActivate func(files []string)) (*SingleInstance, bool, error) {
+	return AcquireSingleInstanceWithLaunch(baseDir, openFiles, nil, func(files []string, _ []string) {
+		if onActivate != nil {
+			onActivate(files)
+		}
+	})
+}
+
+// AcquireSingleInstanceWithLaunch behaves like AcquireSingleInstance and forwards
+// both file paths and `heinote://` URLs passed on the command line to the active instance.
+func AcquireSingleInstanceWithLaunch(baseDir string, openFiles []string, openURLs []string, onActivate func(files []string, urls []string)) (*SingleInstance, bool, error) {
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
 		return nil, false, err
 	}
@@ -62,7 +73,7 @@ func AcquireSingleInstanceWithFiles(baseDir string, openFiles []string, onActiva
 	}
 	if err := tryLockFile(f); err != nil {
 		_ = f.Close()
-		_ = activateRunningInstanceWithFiles(baseDir, openFiles)
+		_ = activateRunningInstanceWithLaunch(baseDir, openFiles, openURLs)
 		return nil, true, nil
 	}
 
@@ -88,7 +99,7 @@ func AcquireSingleInstanceWithFiles(baseDir string, openFiles []string, onActiva
 			_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&payload)
 		}
 		if onActivate != nil {
-			go onActivate(payload.Files)
+			go onActivate(payload.Files, payload.URLs)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -119,10 +130,14 @@ func (s *SingleInstance) Close() {
 }
 
 func activateRunningInstance(baseDir string) error {
-	return activateRunningInstanceWithFiles(baseDir, nil)
+	return activateRunningInstanceWithLaunch(baseDir, nil, nil)
 }
 
 func activateRunningInstanceWithFiles(baseDir string, files []string) error {
+	return activateRunningInstanceWithLaunch(baseDir, files, nil)
+}
+
+func activateRunningInstanceWithLaunch(baseDir string, files []string, urls []string) error {
 	raw, err := os.ReadFile(instanceInfoPath(baseDir))
 	if err != nil {
 		return err
@@ -132,8 +147,9 @@ func activateRunningInstanceWithFiles(baseDir string, files []string) error {
 		return fmt.Errorf("invalid instance info")
 	}
 	var body io.Reader
-	if len(files) > 0 {
-		encoded, _ := json.Marshal(activatePayload{Files: files})
+	hasPayload := len(files) > 0 || len(urls) > 0
+	if hasPayload {
+		encoded, _ := json.Marshal(activatePayload{Files: files, URLs: urls})
 		body = bytes.NewReader(encoded)
 	}
 	client := &http.Client{
@@ -145,7 +161,7 @@ func activateRunningInstanceWithFiles(baseDir string, files []string) error {
 		return err
 	}
 	req.Header.Set("X-HeiNote-Token", info.Token)
-	if len(files) > 0 {
+	if hasPayload {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := client.Do(req)

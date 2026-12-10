@@ -27,8 +27,9 @@ import { linkedPageId } from "../features/editor/mentions";
 import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store";
 import { WorkspacePane } from "./WorkspacePane";
 import { consumePendingShare } from "../platform/pwa";
+import { resolveIncomingAppRoute } from "../core/deep-link";
 import { useJoinRequestNotifications } from "../features/share/useJoinRequests";
-import { subscribeAuthRequests } from "../collaboration/client";
+import { subscribeAuthRequests, subscribeDesktopNavigate } from "../collaboration/client";
 import { useChatNotifications } from "../features/chat/usePageChat";
 
 /* Sharing, page history, the graph, databases, apps, settings and the admin
@@ -284,12 +285,145 @@ export function App() {
      the platform shim: today a `popstate` listener). Each is honoured
      once: it is asked again as pages arrive, and must not drag the reader
      back after they navigate away. */
+  const initialRawHrefRef = useRef<string | null>(typeof window !== "undefined" ? window.location.href : null);
+  const consumedInitialLaunchRef = useRef(false);
+  const initialRouteRef = useRef<string | null>(null);
+  if (typeof window !== "undefined" && initialRouteRef.current === null) {
+    initialRouteRef.current = resolveIncomingAppRoute(window.location.href, window.location.origin) ?? "/";
+  }
+  const initialRouteUrl = useRef(new URL(initialRouteRef.current ?? "/", "http://heinote.local")).current;
+
   const openedFromHash = useRef("");
-  const wantedPage = useRef<string | null>(new URLSearchParams(window.location.search).get("page"));
-  const wantedChat = useRef<string | null>(new URLSearchParams(window.location.search).get("chat"));
+  const wantedPage = useRef<string | null>(initialRouteUrl.searchParams.get("page"));
+  const wantedChat = useRef<string | null>(initialRouteUrl.searchParams.get("chat"));
   const locating = useRef(new Set<string>());
   const sidebarViewRef = useRef(preferences.sidebar_view);
   sidebarViewRef.current = preferences.sidebar_view;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).has("protocol") && initialRouteRef.current) {
+      window.history.replaceState(window.history.state, "", initialRouteRef.current);
+    }
+  }, []);
+
+  const applyActionRef = useRef<((action: string, params: URLSearchParams) => void) | null>(null);
+  applyActionRef.current = (action: string, params: URLSearchParams) => {
+    const cleanActionUrl = () => {
+      const cleaned = new URL(window.location.href);
+      if (cleaned.pathname === "/admin") cleaned.pathname = "/";
+      cleaned.searchParams.delete("protocol");
+      cleaned.searchParams.delete("action");
+      cleaned.searchParams.delete("title");
+      cleaned.searchParams.delete("text");
+      cleaned.searchParams.delete("url");
+      if (cleaned.href !== window.location.href) {
+        window.history.replaceState(window.history.state, "", cleaned);
+      }
+    };
+
+    if (action === "memo") {
+      setAdminOpen(false);
+      closeGraph();
+      selectImport(null);
+      if (activeSpace?.knowledgeBase) switchSpace("personal");
+      setPreference("sidebar_view", "memos");
+      focusMemoComposer();
+      cleanActionUrl();
+      return;
+    }
+
+    if (action === "todo") {
+      setAdminOpen(false);
+      closeGraph();
+      selectImport(null);
+      if (activeSpace?.knowledgeBase) switchSpace("personal");
+      setPreference("sidebar_view", "todos");
+      setTodoNav({ kind: "active" });
+      focusTodoComposer();
+      cleanActionUrl();
+      return;
+    }
+
+    if (action === "new") {
+      setAdminOpen(false);
+      closeGraph();
+      selectImport(null);
+      if (activeSpace?.knowledgeBase) switchSpace("personal");
+      setPreference("sidebar_view", "files");
+      createPage(null, "document");
+      cleanActionUrl();
+      return;
+    }
+
+    if (action === "share") {
+      const snapshotParams = new URLSearchParams(params);
+      cleanActionUrl();
+      void consumePendingShare(snapshotParams).then((payload) => {
+        if (!payload) return;
+        setAdminOpen(false);
+        closeGraph();
+        selectImport(null);
+        if (activeSpace?.knowledgeBase) switchSpace("personal");
+        setPreference("sidebar_view", "memos");
+        setPendingMemoShare(payload);
+        focusMemoComposer();
+      });
+      return;
+    }
+
+    if (action === "open-file") {
+      cleanActionUrl();
+    }
+  };
+
+  const openWantedRef = useRef<(() => void) | null>(null);
+  const applyIncomingRouteRef = useRef<((rawRoute: string) => void) | null>(null);
+  applyIncomingRouteRef.current = (rawRoute: string) => {
+    if (rawRoute === "") {
+      window.focus?.();
+      return;
+    }
+    const resolved = resolveIncomingAppRoute(rawRoute, window.location.origin);
+    if (!resolved) return;
+    const place = new URL(resolved, window.location.origin);
+    const action = place.searchParams.get("action");
+    if (action) {
+      wantedPage.current = null;
+      wantedChat.current = null;
+      applyActionRef.current?.(action, place.searchParams);
+      window.focus?.();
+      return;
+    }
+    if (place.pathname === "/admin") {
+      wantedPage.current = null;
+      wantedChat.current = null;
+      setAdminOpen(true);
+      if (window.location.pathname !== "/admin") {
+        window.history.replaceState(window.history.state, "", "/admin");
+      }
+      window.focus?.();
+      return;
+    }
+    setAdminOpen(false);
+    if (window.location.pathname === "/admin") {
+      const cleaned = new URL(window.location.href);
+      cleaned.pathname = "/";
+      window.history.replaceState(window.history.state, "", cleaned);
+    }
+    const targetPage = place.searchParams.get("page") ?? (place.hash.length > 1 ? place.hash : null);
+    const targetChat = place.searchParams.get("chat");
+    if (targetPage) {
+      closeGraph();
+      selectImport(null);
+      locating.current.delete(targetPage);
+    }
+    wantedPage.current = targetPage;
+    wantedChat.current = targetChat;
+    openWantedRef.current?.();
+    window.focus?.();
+  };
+
   useEffect(() => {
     const consumeWantedChat = (targetPageId: string) => {
       const chatId = wantedChat.current;
@@ -324,6 +458,7 @@ export function App() {
         });
       }
     };
+    openWantedRef.current = openWanted;
     const openFromHash = () => {
       const link = window.location.hash;
       if (!link || openedFromHash.current === link) return;
@@ -341,17 +476,13 @@ export function App() {
     const stop = store.subscribe(open);
     window.addEventListener("hashchange", openFromHash);
     const stopRoutes = routes.listen((route) => {
-      const place = new URL(route, window.location.origin);
-      if (place.pathname !== "/admin") setAdminOpen(false);
-      else setAdminOpen(true);
-      wantedPage.current = place.searchParams.get("page") ?? (place.hash.length > 1 ? place.hash : null);
-      wantedChat.current = place.searchParams.get("chat");
-      openWanted();
+      applyIncomingRouteRef.current?.(route);
     });
     return () => {
       stop();
       stopRoutes();
       window.removeEventListener("hashchange", openFromHash);
+      openWantedRef.current = null;
     };
   }, [loading, openChat, openLocatedPage, selectPage, setPreference, store]);
 
@@ -371,120 +502,87 @@ export function App() {
   const handledPwaAction = useRef(false);
   useEffect(() => {
     if (loading || handledPwaAction.current) return;
-    const here = new URL(window.location.href);
-    const action = here.searchParams.get("action");
-    if (!action) return;
     handledPwaAction.current = true;
-
-    const cleanActionUrl = () => {
-      const cleaned = new URL(window.location.href);
-      cleaned.searchParams.delete("action");
-      cleaned.searchParams.delete("title");
-      cleaned.searchParams.delete("text");
-      cleaned.searchParams.delete("url");
-      if (cleaned.href !== window.location.href) {
-        window.history.replaceState(window.history.state, "", cleaned);
-      }
-    };
-
-    if (action === "memo") {
-      setAdminOpen(false);
-      closeGraph();
-      if (activeSpace?.knowledgeBase) switchSpace("personal");
-      setPreference("sidebar_view", "memos");
-      focusMemoComposer();
-      cleanActionUrl();
-      return;
+    if (initialRouteUrl.pathname === "/admin") {
+      setAdminOpen(true);
     }
+    const action = initialRouteUrl.searchParams.get("action");
+    if (!action) return;
+    applyActionRef.current?.(action, new URLSearchParams(initialRouteUrl.search));
+  }, [initialRouteUrl, loading, setAdminOpen]);
 
-    if (action === "todo") {
-      setAdminOpen(false);
-      closeGraph();
-      if (activeSpace?.knowledgeBase) switchSpace("personal");
-      setPreference("sidebar_view", "todos");
-      setTodoNav({ kind: "active" });
-      focusTodoComposer();
-      cleanActionUrl();
-      return;
-    }
+  /* Desktop protocol / launcher in-place window navigation over the local WebSocket. */
+  useEffect(() => {
+    if (loading || !user) return;
+    return subscribeDesktopNavigate((path) => {
+      applyIncomingRouteRef.current?.(path);
+    });
+  }, [loading, user]);
 
-    if (action === "new") {
-      setAdminOpen(false);
-      closeGraph();
-      if (activeSpace?.knowledgeBase) switchSpace("personal");
-      setPreference("sidebar_view", "files");
-      createPage(null, "document");
-      cleanActionUrl();
-      return;
-    }
-
-    if (action === "share") {
-      const snapshotParams = new URLSearchParams(here.search);
-      cleanActionUrl();
-      void consumePendingShare(snapshotParams).then((payload) => {
-        if (!payload) return;
-        setAdminOpen(false);
-        closeGraph();
-        if (activeSpace?.knowledgeBase) switchSpace("personal");
-        setPreference("sidebar_view", "memos");
-        setPendingMemoShare(payload);
-        focusMemoComposer();
-      });
-      return;
-    }
-
-    if (action === "open-file") {
-      cleanActionUrl();
-    }
-  }, [activeSpace, closeGraph, createPage, focusMemoComposer, loading, setAdminOpen, setPendingMemoShare, setPreference, switchSpace]);
-
-  /* PWA File Handling API: when launched by opening `.md` / `.markdown` files
-     with the installed PWA, import them directly as new pages and open the last one. */
+  /* PWA Launch Handler & File Handling API: handle both opened `.md` / `.markdown`
+     files and `launchQueue` `targetURL` (HTTPS Link Capturing & `web+heinote://`). */
   useEffect(() => {
     if (loading || !user || typeof window === "undefined") return;
     type LaunchFileHandle = { getFile(): Promise<File> };
-    type LaunchQueue = { setConsumer(consumer: (params: { files?: LaunchFileHandle[] }) => void): void };
+    type LaunchQueue = { setConsumer(consumer: (params: { files?: LaunchFileHandle[]; targetURL?: string }) => void): void };
     const queue = (window as unknown as { launchQueue?: LaunchQueue }).launchQueue;
     if (!queue?.setConsumer) return;
     queue.setConsumer((params) => {
       const handles = params?.files ?? [];
-      if (!handles.length) return;
-      void (async () => {
-        const loaded: File[] = [];
-        for (const handle of handles) {
-          try {
-            const file = await handle.getFile();
-            if (isMarkdownFileName(file.name)) loaded.push(file);
-          } catch {
-            // Skip unreadable handles.
+      if (handles.length > 0) {
+        void (async () => {
+          const loaded: File[] = [];
+          for (const handle of handles) {
+            try {
+              const file = await handle.getFile();
+              if (isMarkdownFileName(file.name)) loaded.push(file);
+            } catch {
+              // Skip unreadable handles.
+            }
           }
+          if (!loaded.length) {
+            toast("仅支持打开 .md 或 .markdown 文件", "info");
+            return;
+          }
+          setAdminOpen(false);
+          closeGraph();
+          setPreference("sidebar_view", "files");
+          let lastTitle = "";
+          let count = 0;
+          for (let i = 0; i < loaded.length; i += 1) {
+            const file = loaded[i];
+            const text = await file.text();
+            const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
+            const id = createPage(null, "document", {
+              title,
+              blockTree,
+              select: i === loaded.length - 1,
+            });
+            if (id) {
+              count += 1;
+              lastTitle = title;
+            }
+          }
+          if (count === 1) toast(`已导入《${lastTitle}》`, "success");
+          else if (count > 1) toast(`已导入 ${count} 篇 Markdown 笔记`, "success");
+        })();
+        return;
+      }
+
+      if (typeof params?.targetURL === "string" && params.targetURL.trim()) {
+        let normalizedIncomingHref = params.targetURL;
+        try {
+          normalizedIncomingHref = new URL(params.targetURL, window.location.origin).href;
+        } catch {
+          // Keep raw value for resolver validation.
         }
-        if (!loaded.length) {
-          toast("仅支持打开 .md 或 .markdown 文件", "info");
+        if (!consumedInitialLaunchRef.current && initialRawHrefRef.current && normalizedIncomingHref === initialRawHrefRef.current) {
+          consumedInitialLaunchRef.current = true;
           return;
         }
-        setAdminOpen(false);
-        closeGraph();
-        setPreference("sidebar_view", "files");
-        let lastTitle = "";
-        let count = 0;
-        for (let i = 0; i < loaded.length; i += 1) {
-          const file = loaded[i];
-          const text = await file.text();
-          const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
-          const id = createPage(null, "document", {
-            title,
-            blockTree,
-            select: i === loaded.length - 1,
-          });
-          if (id) {
-            count += 1;
-            lastTitle = title;
-          }
-        }
-        if (count === 1) toast(`已导入《${lastTitle}》`, "success");
-        else if (count > 1) toast(`已导入 ${count} 篇 Markdown 笔记`, "success");
-      })();
+        consumedInitialLaunchRef.current = true;
+        applyIncomingRouteRef.current?.(params.targetURL);
+      }
     });
   }, [closeGraph, createPage, loading, setAdminOpen, setPreference, toast, user]);
 

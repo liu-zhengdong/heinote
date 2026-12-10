@@ -19,12 +19,15 @@ const (
 )
 
 type DesktopApp struct {
-	baseDir          string
-	bundledAppDir    string
-	layout           ServerLayout
-	autoStart        bool
-	noOpenFlag       bool
-	pendingOpenFiles []string
+	baseDir           string
+	bundledAppDir     string
+	layout            ServerLayout
+	autoStart         bool
+	noOpenFlag        bool
+	pendingOpenFiles  []string
+	pendingOpenURLs   []string
+	pendingOpenWindow bool
+	starting          bool
 
 	mu             sync.Mutex
 	stageMu        sync.Mutex
@@ -83,18 +86,28 @@ func main() {
 	_ = SaveConfig(baseDir, cfg)
 
 	initialFiles := collectMarkdownArgs(flag.Args())
+	initialURLs := collectDeepLinkArgs(flag.Args())
 
 	app := &DesktopApp{
 		baseDir:          baseDir,
 		autoStart:        *autostartLaunch,
 		noOpenFlag:       *noOpen,
 		pendingOpenFiles: initialFiles,
+		pendingOpenURLs:  initialURLs,
 		cfg:              cfg,
 		stopCh:           make(chan struct{}),
 	}
 
-	instance, alreadyRunning, err := AcquireSingleInstanceWithFiles(baseDir, initialFiles, func(files []string) {
-		app.openWithFiles(files)
+	instance, alreadyRunning, err := AcquireSingleInstanceWithLaunch(baseDir, initialFiles, initialURLs, func(files []string, urls []string) {
+		if len(files) > 0 {
+			app.openWithFiles(files)
+		}
+		if len(urls) > 0 {
+			app.openWithURLs(urls)
+		}
+		if len(files) == 0 && len(urls) == 0 {
+			app.openWindow()
+		}
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "HeiNote single-instance lock error: %v\n", err)
@@ -134,6 +147,15 @@ func main() {
 		app.appendUpdateLog("desktop control server disabled: %v", ctrlErr)
 	}
 
+	installNativeOpenHandlers(
+		func(rawURL string) {
+			app.openWithURLs([]string{rawURL})
+		},
+		func(filePath string) {
+			app.openWithFiles([]string{filePath})
+		},
+	)
+
 	systray.Run(app.onReady, app.onExit)
 }
 
@@ -170,6 +192,7 @@ func (a *DesktopApp) onReady() {
 	mQuit := systray.AddMenuItem("退出小黑笔记", "优雅关闭服务并退出托盘程序")
 
 	// Start server in background so tray icon appears immediately.
+	ensureProtocolRegistered()
 	a.iconGuardian = StartAppWindowIconGuardian(browserProfileDirPath(a.baseDir))
 	go func() {
 		a.startAndSync(!a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup)
@@ -788,10 +811,24 @@ func (a *DesktopApp) refreshUpdateMenuItem() {
 
 func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	a.mu.Lock()
+	if openAfterStart {
+		a.pendingOpenWindow = true
+	}
+	if a.starting {
+		a.mu.Unlock()
+		return
+	}
+	a.starting = true
 	cfg := a.cfg
 	active := a.activeApp
 	bundledDir := a.bundledAppDir
 	a.mu.Unlock()
+
+	defer func() {
+		a.mu.Lock()
+		a.starting = false
+		a.mu.Unlock()
+	}()
 
 	_, err := a.server.Start(cfg)
 	if err != nil && active.Source == "hot_update" {
@@ -832,12 +869,18 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	a.mu.Lock()
 	initialFiles := a.pendingOpenFiles
 	a.pendingOpenFiles = nil
+	initialURLs := a.pendingOpenURLs
+	a.pendingOpenURLs = nil
+	shouldOpen := a.pendingOpenWindow
+	a.pendingOpenWindow = false
 	a.mu.Unlock()
 	if len(initialFiles) > 0 {
 		a.openWithFiles(initialFiles)
-		return
 	}
-	if openAfterStart {
+	if len(initialURLs) > 0 {
+		a.openWithURLs(initialURLs)
+	}
+	if len(initialFiles) == 0 && len(initialURLs) == 0 && shouldOpen {
 		a.openWindow()
 	}
 }
@@ -989,6 +1032,32 @@ func (a *DesktopApp) openWithFiles(files []string) {
 	a.openWindowPath(lastPath)
 }
 
+func (a *DesktopApp) openWithURLs(urls []string) {
+	var lastRoute string
+	hasValid := false
+	for _, raw := range urls {
+		route, ok := ParseDeepLinkRoute(raw)
+		if !ok {
+			a.appendUpdateLog("ignored invalid heinote url: %s", raw)
+			continue
+		}
+		lastRoute = route
+		hasValid = true
+	}
+	if !hasValid {
+		return
+	}
+	running, port, _ := a.server.Status()
+	if !running || port == 0 {
+		a.mu.Lock()
+		a.pendingOpenURLs = append(a.pendingOpenURLs, urls...)
+		a.mu.Unlock()
+		a.startAndSync(false)
+		return
+	}
+	a.openWindowPath(lastRoute)
+}
+
 func (a *DesktopApp) openWindow() {
 	a.openWindowPath("")
 }
@@ -999,6 +1068,24 @@ func (a *DesktopApp) openWindowPath(nextPath string) {
 		a.startAndSync(true)
 		return
 	}
+	profileDir := browserProfileDirPath(a.baseDir)
+	if nextPath == "" {
+		if focusExistingAppWindow(profileDir) {
+			if a.iconGuardian != nil {
+				a.iconGuardian.Nudge()
+			}
+			return
+		}
+	} else if hasExistingAppWindow(profileDir) {
+		if delivered, err := a.server.NavigateExistingWindow(nextPath); err == nil && delivered > 0 {
+			focusExistingAppWindow(profileDir)
+			if a.iconGuardian != nil {
+				a.iconGuardian.Nudge()
+			}
+			return
+		}
+	}
+
 	a.mu.Lock()
 	target := a.urls.OpenURL
 	if target == "" {
@@ -1008,7 +1095,7 @@ func (a *DesktopApp) openWindowPath(nextPath string) {
 	if ticket, err := a.server.MintLaunchTicketFor(nextPath); err == nil && ticket != "" {
 		target = BuildDesktopEnterURL(target, ticket)
 	}
-	if err := OpenAppWindow(target, browserProfileDirPath(a.baseDir)); err == nil && a.iconGuardian != nil {
+	if err := OpenAppWindow(target, profileDir); err == nil && a.iconGuardian != nil {
 		a.iconGuardian.Nudge()
 	}
 }

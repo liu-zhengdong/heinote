@@ -307,3 +307,103 @@ test("AC-06/AC-07: 快捷方式、设置页安装引导与 Web Share Target 预�
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator(".memo-feed article").first()).toContainText("分享标题");
 });
+
+test("AC-08: ?protocol= 路由解析与 launchQueue targetURL 复用现有窗口且冷启动不重复创建", async ({ page }) => {
+  await register(page, "pwa_protocol");
+
+  // Create two pages via API token for deterministic target IDs.
+  const created = await page.evaluate(async () => {
+    const tokenRes = await fetch("/api/tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "pwa-e2e-token", access: "write" }),
+    });
+    const { token } = await tokenRes.json() as { token: string };
+    const postPage = async (title: string) => {
+      const res = await fetch("/api/v1/pages", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ title, text: `${title} body` }),
+      });
+      return (await res.json() as { id: string }).id;
+    };
+    return { pageA: await postPage("协议页面甲"), pageB: await postPage("协议页面乙") };
+  });
+
+  // 1. Cold navigation with ?protocol=web+heinote://... opens target page and strips ?protocol=
+  await page.goto(`${server.url}/?protocol=${encodeURIComponent(`web+heinote://open?page=${created.pageA}`)}`);
+  await expect(page.getByLabel("Page title", { exact: true })).toHaveText("协议页面甲");
+  await expect.poll(() => new URL(page.url()).searchParams.has("protocol")).toBe(false);
+  expect(new URL(page.url()).searchParams.get("page")).toBe(created.pageA);
+
+  // 2. Simulate PWA launchQueue on cold start with ?action=new (must create only 1 page)
+  //    and subsequent targetURL deliveries reusing the same window without reload.
+  await page.addInitScript(() => {
+    const initialHref = window.location.href;
+    let registered: ((params: { targetURL?: string }) => void) | null = null;
+    let initialDispatched = false;
+    const mockLaunchQueue = {
+      setConsumer(cb: (params: { targetURL?: string }) => void) {
+        registered = cb;
+        if (!initialDispatched) {
+          initialDispatched = true;
+          cb({ targetURL: initialHref });
+        }
+      },
+    };
+    Object.defineProperty(window, "launchQueue", {
+      value: mockLaunchQueue,
+      configurable: true,
+      writable: true,
+    });
+    (window as unknown as { __fireLaunchURL?: (url: string) => void }).__fireLaunchURL = (url: string) => {
+      registered?.({ targetURL: url });
+    };
+  });
+
+  const beforeColdNew = await page.evaluate(async () => {
+    const res = await fetch("/api/records/personal/pages");
+    return ((await res.json()) as unknown[]).length;
+  });
+
+  await page.goto(`${server.url}/?action=new`);
+  await expect(page.getByLabel("Page title", { exact: true })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.has("action")).toBe(false);
+  await expect.poll(async () => {
+    const res = await fetch(`${server.url}/api/records/personal/pages`, {
+      headers: { cookie: (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join("; ") },
+    });
+    return ((await res.json()) as unknown[]).length;
+  }).toBe(beforeColdNew + 1);
+
+  await page.evaluate(() => {
+    (window as unknown as { __pwaReuseMarker?: string }).__pwaReuseMarker = "alive";
+  });
+
+  // Subsequent HTTPS link capture reuses existing window without reload.
+  await page.evaluate((targetUrl) => {
+    (window as unknown as { __fireLaunchURL?: (url: string) => void }).__fireLaunchURL?.(targetUrl);
+  }, `${server.url}/?page=${encodeURIComponent(created.pageA)}`);
+  await expect(page.getByLabel("Page title", { exact: true })).toHaveText("协议页面甲");
+  expect(await page.evaluate(() => (window as unknown as { __pwaReuseMarker?: string }).__pwaReuseMarker)).toBe("alive");
+
+  // Subsequent web+heinote:// protocol launch reuses existing window without reload.
+  await page.evaluate((targetUrl) => {
+    (window as unknown as { __fireLaunchURL?: (url: string) => void }).__fireLaunchURL?.(targetUrl);
+  }, `${server.url}/?protocol=${encodeURIComponent(`web+heinote://open?page=${created.pageB}`)}`);
+  await expect(page.getByLabel("Page title", { exact: true })).toHaveText("协议页面乙");
+  expect(new URL(page.url()).searchParams.has("protocol")).toBe(false);
+  expect(await page.evaluate(() => (window as unknown as { __pwaReuseMarker?: string }).__pwaReuseMarker)).toBe("alive");
+
+  // Repeat ?action=new via launchQueue AFTER cold start creates another page without reload.
+  await page.evaluate((targetUrl) => {
+    (window as unknown as { __fireLaunchURL?: (url: string) => void }).__fireLaunchURL?.(targetUrl);
+  }, `${server.url}/?action=new`);
+  await expect.poll(async () => {
+    const res = await fetch(`${server.url}/api/records/personal/pages`, {
+      headers: { cookie: (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join("; ") },
+    });
+    return ((await res.json()) as unknown[]).length;
+  }).toBe(beforeColdNew + 2);
+  expect(await page.evaluate(() => (window as unknown as { __pwaReuseMarker?: string }).__pwaReuseMarker)).toBe("alive");
+});
