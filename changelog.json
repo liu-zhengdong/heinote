@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.103",
+    "date": "2026-12-10",
+    "items": [
+      { "category": "feature", "text": "新增原生 OneNote 离线包导入，支持上传 .onepkg、单个或多个 .one、本地笔记本目录与 .zip（兼容桌面版 MS-ONESTORE 与 OneDrive 云格式）；内置零原生依赖跨平台 WASM 解析器，默认智能判定页面类型（多容器并排、游离媒体或手写墨迹落成可编辑画布与矢量 canvas_ink，单列线性笔记落成文档，亦支持手动切换模式），自动还原目录排序与子页嵌套、两遍解析跨页内部链接并对加密/损坏分区隔离告警；网页导入向导、/api/v1/imports 与 heinote import onenote 全端同步支持。" },
+      { "category": "feature", "text": "新增 heinote:// 与 PWA web+heinote:// 深链唤起及原地复用窗口能力，支持桌面端（macOS/Windows）、PWA 与 heinote link 命令行直接定位页面、讨论或快捷入口。" },
+      { "category": "improvement", "text": "数据库侧滑预览（SidePeek）改为与页面讨论共用工作区右侧停靠面板并统一 16px 图标，页面讨论图标更新为双气泡样式；桌面端后台静默检查更新间隔缩短至 10 分钟；发布说明前置桌面客户端直链并将 CLI 二进制归拢至 cli-assets 发布页。" },
+      { "category": "fix", "text": "修复版本发布脚本在查询未打标签的未知版本时误将未发版提交归入其发布说明的问题。" }
+    ]
+  },
+  {
     "version": "0.1.102",
     "date": "2026-12-10",
     "items": [
