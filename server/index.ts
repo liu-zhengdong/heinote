@@ -78,6 +78,7 @@ import { applyUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, type Upd
 import { attachAdminBackupRoutes, Backups } from "./backups.ts";
 import { resolveShareOrigin, type LanAddress } from "./network.ts";
 import { attachChangelogRoute } from "./changelog.ts";
+import { BoundedRateLimiter, clientIpFromRequest, parseTrustProxy } from "./rate-limit.ts";
 
 const derive = promisify(scrypt);
 const passwordHash = async (password: string) => {
@@ -120,7 +121,7 @@ const parse = <T extends z.ZodType>(schema: T, input: unknown): z.infer<T> => sc
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const currentTime = () => new Date().toISOString();
 
-export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[]; desktopSecret?: string } = {}) {
+export async function startServer(options: { dataDir?: string; host?: string; port?: number; serveStatic?: boolean; dev?: boolean; github?: GithubConfig | null; registrationOpen?: boolean; appVersion?: string; buildId?: string; update?: Pick<UpdateConfig, "apiBase" | "runnerPath">; backupRetryDelays?: number[]; authRequestTtlMs?: number; cimdFetcher?: CimdFetcher; webhooks?: WebhookManagerOptions; cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>; publicUrl?: string | null; lanAddresses?: LanAddress[]; desktopSecret?: string; trustProxy?: boolean | number | string } = {}) {
   const githubConfig = options.github === undefined ? githubConfigFromEnvironment() : options.github;
   const publicUrl = options.publicUrl !== undefined ? (options.publicUrl ?? undefined) : (githubConfig?.publicUrl ?? process.env.PUBLIC_URL);
   const startedAt = new Date();
@@ -178,6 +179,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     dataDir, apiBase: options.update?.apiBase, runnerPath: options.update?.runnerPath,
   };
   const app = express();
+  const trustProxy = parseTrustProxy(options.trustProxy ?? process.env.TRUST_PROXY);
+  if (trustProxy !== false) app.set("trust proxy", trustProxy);
   let collaborationSocket: ReturnType<typeof attachCollaborationSocket> | undefined;
   // ISS-12: record payloads are tens of MB of JSON; gzip them in-app so
   // compression doesn't depend on the reverse proxy's gzip_types. Skip SSE
@@ -203,12 +206,25 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   };
   const registrationAllowed = () => isRegistrationOpen() || !store.one("SELECT id FROM users LIMIT 1");
   const tracker = new ActivityTracker(store);
-  const attempts = new Map<string, { count: number; until: number }>();
+  const loginHandleLimiter = new BoundedRateLimiter({ windowMs: 10 * 60_000, max: 15 });
+  const loginIpLimiter = new BoundedRateLimiter({ windowMs: 10 * 60_000, max: 60 });
+  const registerLimitPer10Min = Math.max(1, Number(process.env.REGISTER_RATE_LIMIT_PER_10MIN ?? 15) || 15);
+  const registerIpLimiter = new BoundedRateLimiter({ windowMs: 10 * 60_000, max: registerLimitPer10Min });
+  const registerHourlyLimiter = new BoundedRateLimiter({ windowMs: 60 * 60_000, max: Math.max(registerLimitPer10Min * 2, 30) });
+  const passwordChangeLimiter = new BoundedRateLimiter({ windowMs: 10 * 60_000, max: 10 });
+  const userSearchLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 60 });
+  const publicReadLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 240 });
+  const activeExportsByUser = new Map<string, number>();
+  let activeExportsGlobal = 0;
+  const MAX_TOKENS_PER_USER = 50;
   const presenceHub = new PresenceHub();
   const embed = createEmbed(store);
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "same-origin");
+    // Keep microphone usable on same-origin for Memos voice recording.
+    res.setHeader("Permissions-Policy", "camera=(), geolocation=()");
+    if (secure) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     /* UC-58: only a frameable response carrying a valid embed session drops
        the frame blockade, and then only for the origin the ticket declared.
        Everything else — api, assets, anonymous, plain sessions — stays DENY. */
@@ -243,8 +259,27 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     }
     next();
   });
-  const jsonParser = express.json({ limit: "16mb" });
-  app.use((req, res, next) => req.path.startsWith("/api/files/") || req.path.startsWith("/api/v1/files/") || /^\/api\/v1\/imports\/[^/]+\/parts\/\d+\/?$/i.test(req.path) || /^\/api\/account\/import\/(obsidian|notion)\/?$/i.test(req.path) || /^\/api\/account\/avatar\/?$/i.test(req.path) ? next() : jsonParser(req, res, next));
+  const largeJsonParser = express.json({ limit: "16mb" });
+  const defaultJsonParser = express.json({ limit: "1mb" });
+  const isRawBodyPath = (path: string) =>
+    path.startsWith("/api/files/")
+    || path.startsWith("/api/v1/files/")
+    || /^\/api\/v1\/imports\/[^/]+\/parts\/\d+\/?$/i.test(path)
+    || /^\/api\/account\/import\/(obsidian|notion)\/?$/i.test(path)
+    || /^\/api\/account\/avatar\/?$/i.test(path)
+    || /^\/api\/tokens\/[^/]+\/avatar\/?$/i.test(path);
+  const isLargeJsonPath = (path: string) =>
+    path.startsWith("/api/records/")
+    || path.startsWith("/api/v1/pages")
+    || path.startsWith("/api/v1/databases")
+    || path.startsWith("/api/v1/memos")
+    || path.startsWith("/api/v1/todos")
+    || path.startsWith("/api/v1/operations")
+    || path === "/mcp";
+  app.use((req, res, next) => {
+    if (isRawBodyPath(req.path)) return next();
+    return (isLargeJsonPath(req.path) ? largeJsonParser : defaultJsonParser)(req, res, next);
+  });
   /* UC-58: embed sessions act with token identity — account, auth, member
      and token management are closed to them even on routes that never call
      actor() (login, register). req.path is mount-relative here. */
@@ -367,12 +402,16 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (store.one("SELECT id FROM users LIMIT 1")) return false;
     return req ? desktopAuth.isFirstUserAllowed(req) : !desktopAuth.enabled;
   };
-  const throttle = (req: Request) => {
-    const key = `${req.socket.remoteAddress}:${text(req.body?.handle).toLowerCase()}`;
-    const previous = attempts.get(key);
-    if (previous && previous.until > Date.now() && previous.count >= 15) fail(429, "尝试次数过多，请稍后重试。");
-    attempts.set(key, { count: previous && previous.until > Date.now() ? previous.count + 1 : 1, until: Date.now() + 10 * 60000 });
-    if (attempts.size > 10000) for (const [key, value] of attempts) if (value.until < Date.now()) attempts.delete(key);
+  const throttleLogin = (req: Request) => {
+    const ip = clientIpFromRequest(req);
+    const handleKey = `${ip}:${text(req.body?.handle).toLowerCase()}`;
+    loginIpLimiter.consume(ip, "尝试次数过多，请稍后重试。");
+    loginHandleLimiter.consume(handleKey, "尝试次数过多，请稍后重试。");
+  };
+  const throttleRegister = (req: Request) => {
+    const ip = clientIpFromRequest(req);
+    registerIpLimiter.consume(ip, "注册过于频繁，请稍后重试。");
+    registerHourlyLimiter.consume(ip, "注册过于频繁，请稍后重试。");
   };
   const github = attachGithubAuth(app, {
     store, config: githubConfig, secure, establish, registrationAllowed,
@@ -420,6 +459,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const user = sessionUser(req) ?? null;
     const hasPassword = user ? Boolean(store.one("SELECT password FROM users WHERE id=?", user.id)?.password) : undefined;
     const desktopSetup = !user && desktopAuth.hasSetupGrant(req);
+    const exposedNetwork = !user && publicUrl
+      ? { ...shareNetwork, lanOrigins: [] }
+      : shareNetwork;
     res.json({
       user,
       ...(hasPassword !== undefined ? { hasPassword } : {}),
@@ -428,7 +470,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       registrationOpen: canRegister(req),
       githubEnabled: github.enabled,
       limits,
-      ...shareNetwork,
+      ...exposedNetwork,
     });
   });
   app.patch("/api/account/profile", (req, res) => {
@@ -438,6 +480,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   });
   app.put("/api/account/password", async (req, res) => {
     const who = actor(req);
+    passwordChangeLimiter.consume(who.user.id, "修改密码尝试过于频繁，请稍后再试。");
     const input = parse(z.object({
       currentPassword: z.string().max(256).optional(),
       newPassword: z.string().min(10, "新密码至少需要 10 位。").max(256),
@@ -471,7 +514,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json({ ok: true, hasPassword: true });
   });
   app.post("/api/auth/register", async (req, res) => {
-    throttle(req);
+    throttleRegister(req);
     const input = parse(z.object({ handle, displayName: z.string().trim().min(1).max(100), password: z.string().min(10).max(256) }), req.body);
     if (!canRegister(req)) fail(403, "注册已关闭。");
     if (store.one("SELECT id FROM users WHERE handle=?", input.handle)) fail(409, "此用户名已注册。");
@@ -491,7 +534,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     establish(req, res, userId, "register"); res.status(201).json({ user: store.userById(userId) });
   });
   app.post("/api/auth/login", async (req, res) => {
-    throttle(req);
+    throttleLogin(req);
     const input = parse(z.object({ handle, password: z.string().min(1).max(256) }), req.body);
     const row = store.one("SELECT * FROM users WHERE handle=?", input.handle);
     if (!row || !await passwordMatches(input.password, String(row.password))) fail(401, "用户名或密码错误。");
@@ -557,7 +600,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json({ storage: { used: storage.used, limit: storage.limit, source: storage.source, over: storage.over }, teams, managed });
   });
   app.get("/api/users", (req, res) => {
-    actor(req); const query = text(req.query.query).trim().replace(/^@/, "").toLowerCase();
+    const who = actor(req);
+    userSearchLimiter.consume(who.user.id, "搜索用户过于频繁，请稍后再试。");
+    const query = text(req.query.query).trim().replace(/^@/, "").toLowerCase();
     res.json(query.length < 2 ? [] : store.all("SELECT * FROM users WHERE instr(handle,?)>0 OR instr(lower(display_name),?)>0 ORDER BY handle LIMIT 20", query, query).map((row) => { const { siteRole: _siteRole, createdAt: _createdAt, ...person } = store.user(row); return person; }));
   });
   app.get("/api/spaces", (req, res) => { const who = actor(req); res.json(store.all("SELECT s.*,m.role FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=? ORDER BY s.id", who.user.id).map((row) => spaceSummary(store, row))); });
@@ -819,6 +864,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.get("/api/files/:scope", (req, res) => { const { scope, path } = fileInput(req); sendFile(req, res, scope, path); });
   app.get("/api/account/export", async (req, res) => {
     const who = actor(req);
+    const userExports = activeExportsByUser.get(who.user.id) ?? 0;
+    if (userExports >= 1) fail(429, "你已有一个导出任务正在进行，请等待完成后重试。", "export_busy");
+    if (activeExportsGlobal >= 2) fail(503, "当前站点导出任务较忙，请稍后再试。", "export_busy");
+    req.setTimeout(0);
+    activeExportsByUser.set(who.user.id, userExports + 1);
+    activeExportsGlobal += 1;
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="notes-export-${new Date().toISOString().slice(0, 10)}.zip"`);
     try {
@@ -826,16 +877,26 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       res.end();
     } catch (error) {
       res.destroy(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      activeExportsGlobal = Math.max(0, activeExportsGlobal - 1);
+      const remaining = (activeExportsByUser.get(who.user.id) ?? 1) - 1;
+      if (remaining <= 0) activeExportsByUser.delete(who.user.id);
+      else activeExportsByUser.set(who.user.id, remaining);
     }
   });
-  app.post("/api/account/import/:source", express.raw({ type: () => true, limit: "1gb" }), (req, res) => {
-    const who = actor(req);
-    const source = req.params.source === "notion" ? "notion" : req.params.source === "obsidian" ? "obsidian" : null;
-    if (!source) fail(404, "不支持的导入来源。", "not_found");
-    if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, "需要 zip 内容。");
-    const job = startImport(store, who, source, req.body);
-    res.status(202).json({ id: job.id, status: job.status });
-  });
+  app.post(
+    "/api/account/import/:source",
+    (req, _res, next) => { actor(req); req.setTimeout(0); next(); },
+    express.raw({ type: () => true, limit: "256mb" }),
+    (req, res) => {
+      const who = actor(req);
+      const source = req.params.source === "notion" ? "notion" : req.params.source === "obsidian" ? "obsidian" : null;
+      if (!source) fail(404, "不支持的导入来源。", "not_found");
+      if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, "需要 zip 内容。");
+      const job = startImport(store, who, source, req.body);
+      res.status(202).json({ id: job.id, status: job.status });
+    },
+  );
   app.get("/api/account/import/:id", (req, res) => {
     const who = actor(req);
     const job = importJob(who.user.id, req.params.id);
@@ -851,6 +912,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.get("/api/tokens", (req, res) => { const who = actor(req); res.json(store.all("SELECT * FROM tokens WHERE user_id=? ORDER BY created_at", who.user.id).map(tokenDto)); });
   app.post("/api/tokens", (req, res) => {
     const who = actor(req);
+    const tokenCount = Number(store.one("SELECT COUNT(*) AS n FROM tokens WHERE user_id=?", who.user.id)?.n ?? 0);
+    if (tokenCount >= MAX_TOKENS_PER_USER) {
+      fail(429, `单个账号最多创建 ${MAX_TOKENS_PER_USER} 个 Agent 令牌，请先撤销不再使用的令牌。`, "token_limit");
+    }
     const input = parse(z.object({
       name: z.string().trim().min(1).max(100),
       access: z.enum(["read", "write"]),
@@ -1114,6 +1179,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json({ ok: true });
   });
   app.get("/api/public/:token", (req, res) => {
+    publicReadLimiter.consume(clientIpFromRequest(req));
     const token = text(req.params.token);
     const published = store.published(token);
     const share = store.one("SELECT * FROM shares WHERE token=?", token);
@@ -1144,6 +1210,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     });
   });
   app.get("/api/public/:token/files", (req, res) => {
+    publicReadLimiter.consume(clientIpFromRequest(req));
     const token = text(req.params.token);
     const { pages, scope: publishedScope } = store.published(token); const path = text(req.query.path);
     const refs: StoredFile[] = [];
@@ -1397,6 +1464,10 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     console.error(error); res.status(500).json({ error: "服务暂时无法完成请求。", code: "internal_error" });
   });
   const server = app.listen(options.port ?? Number(process.env.PORT ?? 3000), options.host ?? process.env.HOST ?? "0.0.0.0");
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 65_000;
+  server.requestTimeout = 120_000;
+  server.maxConnections = 512;
   collaborationSocket = attachCollaborationSocket(
     server,
     store,
@@ -1436,6 +1507,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     },
     presenceHub,
     currentServerVersion,
+    publicUrl,
   );
   setImportUpdateListener((targetScope, userId) => {
     collaborationSocket?.notifyImportUpdate(targetScope, userId);
@@ -1475,6 +1547,9 @@ if (isDirectRun) {
     stopping = true;
     void server.close().then(() => process.exit(0), () => process.exit(1));
   };
+  process.on("unhandledRejection", (reason) => {
+    console.error("[HeiNote] Unhandled promise rejection:", reason);
+  });
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   // Desktop launcher keeps stdin open and closes it to request a clean

@@ -1,4 +1,8 @@
 import { Readable } from "node:stream";
+import { readTextWithLimit } from "./rate-limit.ts";
+
+const MAX_WEBDAV_REDIRECTS = 5;
+const MAX_WEBDAV_XML_BYTES = 10 * 1024 * 1024;
 
 /* WebDAV target for UC-31 site backups. Native fetch only — MKCOL, PUT,
    PROPFIND Depth:1 and DELETE with Basic auth. Two constraints the
@@ -73,7 +77,7 @@ class Webdav implements WebdavTarget {
     return `${this.base}/${parts.join("/")}`;
   }
 
-  private async call(method: string, url: string, init: RequestInit = {}, put = false): Promise<Response> {
+  private async call(method: string, url: string, init: RequestInit = {}, put = false, depth = 0): Promise<Response> {
     let response: Response;
     try {
       const headers = new Headers(init.headers);
@@ -101,8 +105,8 @@ class Webdav implements WebdavTarget {
       if (!put && location) {
         let target: URL;
         try { target = new URL(location, url); } catch { throw new WebdavError(`WebDAV ${method} 重定向地址无效 (${response.status})。`, "network", response.status); }
-        if (target.origin === new URL(this.base).origin) {
-          return await this.call(method, target.toString(), init, put);
+        if (target.origin === new URL(this.base).origin && depth < MAX_WEBDAV_REDIRECTS) {
+          return await this.call(method, target.toString(), init, put, depth + 1);
         }
       }
       throw new WebdavError(`WebDAV ${method} 被重定向 (${response.status})，请检查目标地址。`, "network", response.status);
@@ -142,7 +146,7 @@ class Webdav implements WebdavTarget {
       await response.arrayBuffer().catch(() => undefined);
       throw new WebdavError(`WebDAV PROPFIND 返回 ${response.status}。`, "network", response.status);
     }
-    const xml = await response.text();
+    const xml = await readTextWithLimit(response, MAX_WEBDAV_XML_BYTES, { throwOnExceed: true });
     return parseMultistatus(xml, decodeURIComponent(new URL(this.base).pathname));
   }
 

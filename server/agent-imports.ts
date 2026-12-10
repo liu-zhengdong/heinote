@@ -32,7 +32,7 @@ export function attachAgentImports(app: Express, store: Store, actor: (req: Requ
     res.status(201).json(toImportDto(job));
   });
 
-  app.put("/api/v1/imports/:id/parts/:index", express.raw({ type: () => true, limit: "16mb" }), async (req, res, next) => {
+  app.put("/api/v1/imports/:id/parts/:index", (req, _res, next) => { actor(req); next(); }, express.raw({ type: () => true, limit: "16mb" }), async (req, res, next) => {
     try {
       const who = actor(req);
       const rawIndex = String(req.params.index);

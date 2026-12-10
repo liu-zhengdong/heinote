@@ -92,9 +92,10 @@ export class Store {
     this.dataDir = resolve(dataDir);
     this.db = new DatabaseSync(join(dataDir, "notes.sqlite"));
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`);
-    // -2MB default leaves bulk commits walking btree pages from cold disk;
-    // 512MB is an upper bound, actual use scales with touched pages.
-    this.db.exec(`PRAGMA cache_size=-524288;`);
+    // Default 64 MiB page cache keeps bulk commits fast while staying safe on
+    // 2 GB VMs; override via SQLITE_CACHE_KB (positive KiB) when needed.
+    const cacheKb = Math.max(2048, Math.min(524288, Number(process.env.SQLITE_CACHE_KB ?? 65536) || 65536));
+    this.db.exec(`PRAGMA cache_size=-${cacheKb};`);
     const hadUsersTable = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get());
     this.db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password TEXT NOT NULL, site_role TEXT NOT NULL, created_at TEXT, storage_limit INTEGER, team_creation_limit INTEGER, disabled INTEGER NOT NULL DEFAULT 0, disabled_at TEXT, last_login_at TEXT, last_active_at TEXT);
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL, token_id TEXT, embed_origin TEXT, created_at TEXT, last_seen_at TEXT, user_agent TEXT);

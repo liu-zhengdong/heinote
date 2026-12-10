@@ -31,9 +31,13 @@ import { externalScope } from "./mutation.ts";
 import { fail, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 
-export const UPLOAD_SESSION_TTL_MS = 24 * 3600_000;
+export const UPLOAD_SESSION_TTL_MS = 6 * 3600_000;
 const STALE_TEMP_AGE_MS = 2 * 3600_000;
+const UPLOAD_DISK_RESERVE_BYTES = 32 * 1024 * 1024;
+const MAX_OPEN_UPLOAD_SESSIONS_PER_USER = 10;
+const MAX_OPEN_UPLOAD_SESSIONS_GLOBAL = 40;
 const UPLOAD_ID_RE = /^[a-f0-9-]{8,64}$/i;
+const FORCE_DOWNLOAD_MIME = new Set(["text/html", "application/xhtml+xml", "image/svg+xml"]);
 
 const pathSchema = z.string().min(1).max(320)
   .refine(
@@ -128,7 +132,8 @@ export function serveStoredFile(
   if (!meta) fail(404, "附件不存在。", "not_found");
 
   const downloadQuery = typeof req.query.download === "string" ? req.query.download.toLowerCase() : "";
-  const forceDownload = downloadQuery === "1" || downloadQuery === "true";
+  const mimeLower = meta.type.split(";", 1)[0]!.trim().toLowerCase();
+  const forceDownload = downloadQuery === "1" || downloadQuery === "true" || FORCE_DOWNLOAD_MIME.has(mimeLower);
   const requestedName = typeof req.query.name === "string"
     ? req.query.name.replace(/[\r\n\u0000-\u001f]/g, "").trim().slice(0, 255)
     : "";
@@ -185,6 +190,46 @@ export function serveStoredFile(
   pipeline(file.stream, res, (error) => { if (error) res.destroy(error); });
 }
 
+function quotaSubjectForScope(store: Store, who: Actor, scope: string): string {
+  if (store.knowledgeBases.get(scope)) return `kb:${scope}`;
+  if (scope.startsWith("user:")) return scope;
+  const row = store.one("SELECT owner_id FROM spaces WHERE id=?", scope);
+  return row ? `user:${String(row.owner_id)}` : `user:${who.user.id}`;
+}
+
+function summarizeOpenUploadSessions(
+  store: Store,
+  who: Actor,
+  targetSubject: string,
+): { userOpen: number; globalOpen: number; reservedForSubject: number } {
+  const now = Date.now();
+  let userOpen = 0;
+  let globalOpen = 0;
+  let reservedForSubject = 0;
+  let entries;
+  try {
+    entries = readdirSync(store.files.uploadsDirectory, { withFileTypes: true });
+  } catch {
+    return { userOpen, globalOpen, reservedForSubject };
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dir = join(store.files.uploadsDirectory, entry.name);
+    const meta = readSessionMeta(store, entry.name);
+    if (!meta || meta.expiresAt <= now) {
+      if (meta && meta.expiresAt <= now) {
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+      continue;
+    }
+    globalOpen += 1;
+    if (meta.userId === who.user.id) userOpen += 1;
+    const subject = quotaSubjectForScope(store, who, meta.scope);
+    if (subject === targetSubject) reservedForSubject += meta.size;
+  }
+  return { userOpen, globalOpen, reservedForSubject };
+}
+
 /** Streams a direct PUT body directly to disk, then commits metadata & quota
  *  inside a short SQLite transaction. Cleans up any unreferenced blob if the
  *  transaction fails (e.g. quota exceeded or 409 path conflict). */
@@ -197,11 +242,25 @@ export async function streamDirectFileUpload(
   type: string,
   options: { allowEmpty?: boolean; name?: string; auditToken?: boolean } = {},
 ): Promise<StoredFile> {
+  req.setTimeout(0);
   const limit = maxAttachmentBytes();
   const declaredLength = Number(req.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > limit) {
     req.resume();
     fail(413, `附件不能超过 ${formatLimitLabel(limit)}。`, "too_large");
+  }
+  if (store.quotas && Number.isFinite(declaredLength) && declaredLength > 0) {
+    const subject = quotaSubjectForScope(store, who, scope);
+    const effective = store.quotas.effectiveLimit(subject);
+    if (declaredLength > effective.limit) {
+      req.resume();
+      fail(413, `超出存储限额：单个文件大小已超过空间总限额。`, "quota_exceeded");
+    }
+    const { freeBytes } = store.quotas.diskUsage();
+    if (freeBytes !== null && freeBytes < declaredLength + UPLOAD_DISK_RESERVE_BYTES) {
+      req.resume();
+      fail(507, "磁盘可用空间不足，无法完成上传。", "insufficient_storage");
+    }
   }
 
   let prepared: PreparedBlob;
@@ -329,6 +388,25 @@ export function createFileUploadSession(
   const limit = maxAttachmentBytes();
   if (input.size > limit) {
     fail(413, `附件不能超过 ${formatLimitLabel(limit)}。`, "too_large");
+  }
+
+  const subject = quotaSubjectForScope(store, who, scope);
+  const open = summarizeOpenUploadSessions(store, who, subject);
+  if (open.userOpen >= MAX_OPEN_UPLOAD_SESSIONS_PER_USER) {
+    fail(429, `同时进行的上传会话过多（上限 ${MAX_OPEN_UPLOAD_SESSIONS_PER_USER} 个），请先完成或取消旧会话。`, "too_many_uploads");
+  }
+  if (open.globalOpen >= MAX_OPEN_UPLOAD_SESSIONS_GLOBAL) {
+    fail(503, "当前站点上传会话已满，请稍后再试。", "too_many_uploads");
+  }
+  if (store.quotas) {
+    const quota = store.quotas.quota(subject);
+    if (quota.used + open.reservedForSubject + input.size > quota.limit) {
+      fail(413, `超出存储限额：${store.quotas.describe(subject)} 剩余空间不足。`, "quota_exceeded");
+    }
+    const { freeBytes } = store.quotas.diskUsage();
+    if (freeBytes !== null && freeBytes < input.size + UPLOAD_DISK_RESERVE_BYTES) {
+      fail(507, "磁盘可用空间不足，无法接纳本次上传。", "insufficient_storage");
+    }
   }
 
   const limits = fileUploadLimits();

@@ -4,6 +4,7 @@ import { normalizeBindings, type AppBinding } from "../src/core/artifact.ts";
 import type { DatabaseView, NotePage } from "../src/core/types.ts";
 import { viewRows } from "../src/features/database/database-model.ts";
 import { fail, type Actor, type Store } from "./store.ts";
+import { BoundedRateLimiter, clientIpFromRequest } from "./rate-limit.ts";
 import { activePage, mutation } from "./mutation.ts";
 import {
   checkFilter, checkFilters, checkRevision, checkSorts, commit, createPage, createRowSchema, database, pagePatch,
@@ -44,9 +45,13 @@ function boundDb(store: Store, who: Actor, bindings: AppBinding[], args: Record<
 }
 
 export function attachPublicApp(app: Express, store: Store): void {
+  const readLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 120 });
+  const writeLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 20 });
+
   /* The bridge's open handshake: the app's bound databases, titles and
    *  flags only — the binding list itself stays off the share payload. */
   app.get("/api/public/:token/apps/:appId", (req: Request, res: Response) => {
+    readLimiter.consume(clientIpFromRequest(req));
     const { owner, app, bindings } = sharedApp(store, String(req.params.token), String(req.params.appId));
     if (!app.app?.enabled) fail(404, "小应用尚未启用。", "not_found");
     res.json({ databases: bindings.map((binding) => ({
@@ -57,12 +62,15 @@ export function attachPublicApp(app: Express, store: Store): void {
 
   app.post("/api/public/:token/apps/:appId/data", (req: Request, res: Response) => {
     const call = dataCall.parse(req.body ?? {});
+    const wantsWrite = call.op === "rows.create" || call.op === "rows.update";
+    const ip = clientIpFromRequest(req);
+    if (wantsWrite) writeLimiter.consume(ip, "写入请求过于频繁，请稍后再试。");
+    else readLimiter.consume(ip);
     const token = String(req.params.token);
     const appPageId = String(req.params.appId);
     const { owner, app: appPage, bindings } = sharedApp(store, token, appPageId);
     if (!appPage.app?.enabled) fail(404, "小应用尚未启用。", "not_found");
     const args = call.args ?? {};
-    const wantsWrite = call.op === "rows.create" || call.op === "rows.update";
     const wantsRead = call.op === "schema" || call.op === "rows.list" || call.op === "rows.query" || wantsWrite;
     const { db, binding } = boundDb(store, owner, bindings, args);
     if (wantsRead && !binding.read && !binding.write) fail(403, "该数据源未授予读取权限。", "forbidden");

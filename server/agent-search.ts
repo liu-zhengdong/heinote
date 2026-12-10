@@ -1,4 +1,5 @@
 import type { Express, Request } from "express";
+import { BoundedRateLimiter } from "./rate-limit.ts";
 import type { Actor, Store } from "./store.ts";
 import { fail } from "./store.ts";
 import type { NotePage } from "../src/core/types.ts";
@@ -243,9 +244,11 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
  *  scope ("personal" or a space id); without it every scope the actor's token
  *  account can read is searched. */
 export function attachAgentSearch(app: Express, store: Store, actor: (req: Request) => Actor): void {
+  const searchLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 120 });
   app.get("/api/v1/search", (req, res) => {
     const who = actor(req);
-    const q = typeof req.query.q === "string" ? req.query.q : "";
+    searchLimiter.consume(who.user.id, "搜索请求过于频繁，请稍后再试。");
+    const q = typeof req.query.q === "string" ? req.query.q.slice(0, 500) : "";
     const space = typeof req.query.space === "string" ? req.query.space : undefined;
     const includeArchived = typeof req.query.include_archived === "string" ? req.query.include_archived : undefined;
     const limit = Number(req.query.limit) || undefined;

@@ -995,6 +995,10 @@ export function attachMcp(app: Express, options: AttachMcpOptions): void {
         res.status(400).json(rpcError(null, -32600, "Batch cannot be empty"));
         return;
       }
+      if (payload.length > 20) {
+        res.status(400).json(rpcError(null, -32600, "Batch size exceeds maximum of 20"));
+        return;
+      }
       const replies = payload.map((item) => handleRequest(who, item)).filter((reply): reply is Record<string, unknown> => reply !== null);
       if (!replies.length) {
         res.status(202).end();

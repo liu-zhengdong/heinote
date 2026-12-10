@@ -9,6 +9,7 @@ import type { ChatMessageDto, ChatMessageSource } from "../src/core/page-chat.ts
 import { contentOfRuns } from "../src/core/stored-runs.ts";
 import { fail, id, secret, type Actor, type PageMutationEvent, type Row, type Store } from "./store.ts";
 import { parseAllowedScopes, recordTokenEvent } from "./token-identity.ts";
+import { readTextWithLimit } from "./rate-limit.ts";
 
 export const WEBHOOK_EVENTS = [
   "chat.mention",
@@ -32,6 +33,8 @@ const MAX_DELIVERIES_PER_TOKEN = 50;
 const MAX_RESPONSE_EXCERPT = 500;
 const MAX_WEBHOOK_URL_LEN = 2048;
 const MAX_SSE_STREAMS_PER_TOKEN = 8;
+const MAX_GLOBAL_SSE_STREAMS = 200;
+const MAX_WEBHOOK_RESPONSE_READ_BYTES = 8192;
 const MAX_SSE_REPLAY_EVENTS = 200;
 const DEFAULT_SSE_HEARTBEAT_MS = 25_000;
 export const DEFAULT_MAX_AGENT_HOP = 4;
@@ -332,6 +335,11 @@ export function classifyIpAddress(rawIp: string): IpClass {
     if ((groups[0] & 0xff00) === 0xff00) return "forbidden"; // ff00::/8 multicast
     if ((groups[0] & 0xfe00) === 0xfc00) return "private"; // fc00::/7 ULA
     if ((groups[0] & 0xffc0) === 0xfec0) return "private"; // fec0::/10 deprecated site-local
+    if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) {
+      return "forbidden"; // 64:ff9b::/96 NAT64 well-known prefix
+    }
+    if (groups[0] === 0x2002) return "forbidden"; // 2002::/16 6to4
+    if (groups[0] === 0x2001 && groups[1] === 0x0000) return "forbidden"; // 2001::/32 Teredo
     return "public";
   }
   return "forbidden";
@@ -706,6 +714,11 @@ export class WebhookManager {
     subscriber: SseSubscriber,
     lastEventId = 0,
   ): { unsubscribe: () => void; closedImmediately: boolean } {
+    let totalStreams = 0;
+    for (const group of this.sseSubscribers.values()) totalStreams += group.size;
+    if (totalStreams >= MAX_GLOBAL_SSE_STREAMS) {
+      fail(503, "当前站点实时事件流连接数已达上限，请稍后再试。", "too_many_streams");
+    }
     let set = this.sseSubscribers.get(subscriber.tokenId);
     if (!set) {
       set = new Set();
@@ -1886,7 +1899,7 @@ export class WebhookManager {
       const durationMs = Date.now() - started;
       let excerpt: string | null = null;
       try {
-        const text = await response.text();
+        const text = await readTextWithLimit(response, MAX_WEBHOOK_RESPONSE_READ_BYTES);
         excerpt = text ? text.slice(0, MAX_RESPONSE_EXCERPT) : null;
       } catch {
         excerpt = null;
@@ -2071,6 +2084,8 @@ export function attachAgentWebhooks(
    *  LAN HTTP, and public HTTPS without requiring a callback URL or open port). */
   app.get("/api/v1/events", (req, res) => {
     const { who, tokenId, row } = requireTokenActor(req);
+    req.setTimeout(0);
+    res.setTimeout(0);
 
     const rawSpace = typeof req.query.space === "string" ? req.query.space.trim() : "";
     const rawDatabase = typeof req.query.database === "string" ? req.query.database.trim() : "";

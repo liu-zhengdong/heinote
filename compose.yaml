@@ -6,6 +6,8 @@ services:
     environment:
       REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
       PUBLIC_URL: "${PUBLIC_URL:-}"
+      TRUST_PROXY: "${TRUST_PROXY:-}"
+      SQLITE_CACHE_KB: "${SQLITE_CACHE_KB:-}"
       GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID:-}"
       GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET:-}"
     volumes:

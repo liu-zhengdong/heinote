@@ -114,6 +114,24 @@ export type AppOp = "schema" | "rows.list" | "rows.query" | "rows.create" | "row
  *  `<head>`, the tags go inside it; otherwise they lead the document.
  *  `<!--%SHIM%-->` etc. in the source itself are no risk — the sandbox's
  *  first script defines `window.notes` before anything else runs. */
+/** Find a tag match outside HTML comments (`<!-- ... -->`) and raw-text
+ *  elements (`<script>`, `<style>`) so crafted comments cannot hijack where
+ *  CSP/shim tags are injected. */
+function findSafeHtmlTag(source: string, tagName: "html" | "head"): RegExpExecArray | null {
+  const token = new RegExp(
+    `<!--([\\s\\S]*?)(?:-->|$)|<\\s*(script|style)(?:\\s[^>]*)?>[\\s\\S]*?(?:<\\/\\s*\\2\\s*>|$)|<\\s*${tagName}(?:\\s[^>]*)?>`,
+    "gi",
+  );
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(source)) !== null) {
+    const text = match[0];
+    if (text.startsWith("<!--")) continue;
+    if (match[2]) continue;
+    return match;
+  }
+  return null;
+}
+
 export function appDocument(source: string, theme?: "light" | "dark"): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${APP_CSP.replace(/"/g, "&quot;")}">`;
   /* The app's own colors follow the member's theme unless it declares a
@@ -124,15 +142,15 @@ export function appDocument(source: string, theme?: "light" | "dark"): string {
   const themeAttr = theme ? ` data-theme="${theme}"` : "";
   const shim = `<script>${APP_SHIM}</script>`;
   /* Mirror the theme onto <html> first, wherever it is. */
-  const html = /<\s*html(?:\s[^>]*)?>/i.exec(source);
+  const html = findSafeHtmlTag(source, "html");
   const themed = html && themeAttr && !/data-theme\s*=/i.test(html[0])
     ? `${source.slice(0, html.index)}${html[0].replace(/<\s*html/i, `<html${themeAttr}`)}${source.slice(html.index + html[0].length)}`
     : source;
-  const head = /<\s*head(?:\s[^>]*)?>/i.exec(themed);
+  const head = findSafeHtmlTag(themed, "head");
   if (head) return `${themed.slice(0, head.index + head[0].length)}${meta}${scheme}${shim}${themed.slice(head.index + head[0].length)}`;
   /* Re-locate <html> in `themed`: the added attribute moved its end,
    *  so `html`'s offsets no longer point after the tag. */
-  const tag = /<\s*html(?:\s[^>]*)?>/i.exec(themed);
+  const tag = findSafeHtmlTag(themed, "html");
   if (tag) return `${themed.slice(0, tag.index + tag[0].length)}<head>${meta}${scheme}${shim}</head>${themed.slice(tag.index + tag[0].length)}`;
   return `${meta}${scheme}${shim}${themed}`;
 }

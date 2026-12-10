@@ -24,6 +24,10 @@ interface ZipSource {
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const UINT32_MAX = 0xffffffff;
 const UINT16_MAX = 0xffff;
+const MAX_ZIP_ENTRIES = 50_000;
+const MAX_ZIP_CD_BYTES = 32 * 1024 * 1024;
+const MAX_ZIP_ENTRY_BYTES = 256 * 1024 * 1024;
+const MAX_ZIP_TOTAL_INFLATED_BYTES = 2 * 1024 * 1024 * 1024;
 
 function toSafeNumber(value: bigint, label: string): number {
   if (value < 0n || value > MAX_SAFE) throw new Error(`zip ${label} 超出安全整数范围。`);
@@ -112,9 +116,16 @@ function parseFromSource(source: ZipSource): ZipEntryRead[] {
     }
   }
 
+  if (entryCount > MAX_ZIP_ENTRIES) {
+    throw new Error(`zip 条目数过多（上限 ${MAX_ZIP_ENTRIES}）。`);
+  }
+  if (cdSize > MAX_ZIP_CD_BYTES) {
+    throw new Error("zip 中央目录过大。");
+  }
   if (cdOffset + cdSize > source.size) throw new Error("zip 中央目录超出文件范围。");
   const cd = source.readAt(cdOffset, cdSize);
   const entries: ZipEntryRead[] = [];
+  let totalInflatedBytes = 0;
   let at = 0;
 
   for (let i = 0; i < entryCount && at + 46 <= cd.length; i += 1) {
@@ -173,11 +184,37 @@ function parseFromSource(source: ZipSource): ZipEntryRead[] {
         const headName = local.readUInt16LE(26);
         const headExtra = local.readUInt16LE(28);
         const dataStart = entryOffset + 30 + headName + headExtra;
+        if (entryCompressedSize > source.size || dataStart + entryCompressedSize > source.size) {
+          throw new Error(`zip 条目数据超出文件范围：${name}`);
+        }
         const body = source.readAt(dataStart, entryCompressedSize);
         if (body.length < entryCompressedSize) throw new Error(`zip 条目数据截断：${name}`);
-        if (entryMethod === 0) return body;
-        if (entryMethod === 8) return inflateRawSync(body);
-        throw new Error(`zip 条目使用了不支持的压缩方式（${entryMethod}）：${name}`);
+        const remainingBudget = MAX_ZIP_TOTAL_INFLATED_BYTES - totalInflatedBytes;
+        const maxOutputLength = Math.min(MAX_ZIP_ENTRY_BYTES, remainingBudget);
+        if (maxOutputLength < 0) {
+          throw new Error("zip 解压总大小超出安全上限。");
+        }
+        let output: Buffer;
+        if (entryMethod === 0) {
+          if (body.length > maxOutputLength) {
+            throw new Error(`zip 条目过大或总大小超出安全上限：${name}`);
+          }
+          output = body;
+        } else if (entryMethod === 8) {
+          try {
+            output = inflateRawSync(body, { maxOutputLength });
+          } catch (error) {
+            const code = (error as { code?: string })?.code;
+            if (code === "ERR_BUFFER_TOO_LARGE") {
+              throw new Error(`zip 条目解压大小超出安全上限：${name}`);
+            }
+            throw error;
+          }
+        } else {
+          throw new Error(`zip 条目使用了不支持的压缩方式（${entryMethod}）：${name}`);
+        }
+        totalInflatedBytes += output.length;
+        return output;
       },
     });
   }

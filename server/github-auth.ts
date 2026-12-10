@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Store, HttpError, hash, id, secret, type User } from "./store.ts";
+import { BoundedRateLimiter, clientIpFromRequest } from "./rate-limit.ts";
 import { githubMessages, type GithubResult, type GithubStatus } from "../src/core/github-auth.ts";
 
 export interface GithubConfig {
@@ -190,7 +191,11 @@ export function attachGithubAuth(app: Express, ctx: Context) {
     return { enabled, identity: linked ? { id: String(linked.provider_user_id), login: String(linked.login) } : null, hasPassword, canUnlink: Boolean(linked) && hasPassword };
   };
 
-  app.get("/api/auth/github", (req, res) => res.redirect(start(req, res, "login")));
+  const startLimiter = new BoundedRateLimiter({ windowMs: lifetime, max: 30 });
+  app.get("/api/auth/github", (req, res) => {
+    startLimiter.consume(clientIpFromRequest(req), "登录请求过于频繁，请稍后重试。");
+    res.redirect(start(req, res, "login"));
+  });
   app.post("/api/auth/github/link", (req, res) => res.json({ url: start(req, res, "bind") }));
   app.get("/api/auth/github/status", (req, res) => res.json(status(requireUser(req).id)));
   app.delete("/api/auth/github/link", (req, res) => {

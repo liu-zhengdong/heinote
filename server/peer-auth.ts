@@ -4,6 +4,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { prepareAvatarAsset } from "./avatars.ts";
 import type { LoginMethod } from "./desktop-auth.ts";
+import { BoundedRateLimiter, clientIpFromRequest } from "./rate-limit.ts";
 import { fail, hash, id, secret, type Store, type User } from "./store.ts";
 
 /** ITEM-86: Cross-instance "Browser Messenger" Ed25519 identity handoff.
@@ -210,9 +211,13 @@ export function attachPeerAuth(app: Express, ctx: PeerAuthContext): void {
     });
   });
 
+  const peerStartLimiter = new BoundedRateLimiter({ windowMs: FLOW_TTL_MS, max: 30 });
+  const peerCompleteLimiter = new BoundedRateLimiter({ windowMs: FLOW_TTL_MS, max: 30 });
+
   /** Instance B: start a cross-instance login flow by issuing a browser-bound
    *  one-time nonce and returning the redirect URL to Instance A. */
   app.post("/api/auth/peer/start", (req, res) => {
+    peerStartLimiter.consume(clientIpFromRequest(req), "跨实例登录请求过于频繁，请稍后重试。");
     const parsed = startSchema.safeParse(req.body ?? {});
     if (!parsed.success) fail(400, parsed.error.issues[0]?.message ?? "请求参数无效。", "bad_request");
     const input = parsed.data;
@@ -315,6 +320,7 @@ export function attachPeerAuth(app: Express, ctx: PeerAuthContext): void {
    *  embedded public key + single-use browser-bound nonce, then log in or
    *  auto-provision the account according to B's registration/share policy. */
   app.post("/api/auth/peer/complete", async (req, res) => {
+    peerCompleteLimiter.consume(clientIpFromRequest(req), "跨实例登录请求过于频繁，请稍后重试。");
     const parsed = completeSchema.safeParse(req.body ?? {});
     if (!parsed.success) fail(400, "身份凭证格式无效。", "bad_request");
 

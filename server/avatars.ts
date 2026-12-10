@@ -29,6 +29,11 @@ async function loadSharp(): Promise<SharpModule | null> {
     const spec = "sharp";
     const mod = await import(spec);
     cachedSharp = (mod.default ?? mod) as SharpModule;
+    // Keep libvips threads and native cache lean on small-memory VMs.
+    try {
+      cachedSharp.concurrency(1);
+      cachedSharp.cache(false);
+    } catch { /* ignore if mocked */ }
   } catch {
     cachedSharp = null;
   }

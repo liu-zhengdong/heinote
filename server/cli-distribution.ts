@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pipeline } from "node:stream";
 import type { Express, Request } from "express";
+import { readBufferWithLimit } from "./rate-limit.ts";
 import { fail } from "./store.ts";
+
+const MAX_CLI_BINARY_BYTES = 50 * 1024 * 1024;
+const SAFE_HOST_RE = /^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:]+\](?::\d{1,5})?$/i;
 
 export const CLI_PLATFORMS = [
   "darwin-arm64",
@@ -62,8 +67,12 @@ function validatePlatform(osRaw: unknown, archRaw: unknown): { os: string; arch:
 
 function requestOrigin(req: Request, publicUrl?: string): string {
   if (publicUrl) return publicUrl.replace(/\/+$/, "");
-  const host = req.get("host");
-  return host ? `${req.protocol}://${host}` : "http://localhost:3000";
+  const host = (req.get("host") ?? "").trim();
+  const proto = req.protocol === "https" ? "https" : "http";
+  if (host && SAFE_HOST_RE.test(host)) {
+    return `${proto}://${host}`;
+  }
+  return "http://localhost:3000";
 }
 
 function renderInstallSh(siteOrigin: string): string {
@@ -325,7 +334,12 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
         if (!res.ok) {
           fail(502, `上游返回 HTTP ${res.status}，无法下载 CLI 二进制。`, "cli_upstream_failed");
         }
-        const buf = Buffer.from(await res.arrayBuffer());
+        let buf: Buffer;
+        try {
+          buf = await readBufferWithLimit(res, MAX_CLI_BINARY_BYTES);
+        } catch (err) {
+          fail(502, `上游 CLI 二进制下载异常：${err instanceof Error ? err.message : String(err)}`, "cli_upstream_failed");
+        }
         const actualSha = sha256OfBuffer(buf);
         if (actualSha !== expectedSha) {
           fail(502, `上游 CLI 二进制 SHA-256 校验不匹配（期望 ${expectedSha}，实际 ${actualSha}）。`, "cli_checksum_mismatch");
@@ -402,7 +416,9 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
         res.status(304).end();
         return;
       }
-      createReadStream(cached.binPath).pipe(res);
+      pipeline(createReadStream(cached.binPath), res, (err) => {
+        if (err) res.destroy(err);
+      });
     } catch (err) {
       next(err);
     }

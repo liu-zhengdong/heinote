@@ -1,5 +1,4 @@
-import { execSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, statfsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { fail, HttpError, type Store } from "./store.ts";
@@ -261,9 +260,9 @@ export class Quotas {
     walk(join(this.dataDir, "attachments"));
     let freeBytes: number | null = null;
     try {
-      const out = execSync(`df -k "${this.dataDir.replace(/"/g, '\\"')}"`, { encoding: "utf8" }).trim().split("\n").at(-1) ?? "";
-      const available = Number(out.trim().split(/\s+/)[3]);
-      if (Number.isFinite(available)) freeBytes = available * 1024;
+      const stats = statfsSync(this.dataDir);
+      const available = Number(stats.bavail) * Number(stats.bsize);
+      if (Number.isFinite(available) && available >= 0) freeBytes = available;
     } catch { freeBytes = null; }
     return { databaseBytes, attachmentsBytes, freeBytes };
   }

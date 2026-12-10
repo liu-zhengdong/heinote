@@ -90,7 +90,30 @@ export async function writeExport(out: NodeJS.WritableStream, store: Store, who:
     scopes: [] as unknown[],
     missing,
   };
-  const zip = new ZipStream({ write: (chunk) => { out.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)); } });
+  let closed = false;
+  out.once("close", () => { closed = true; });
+  out.once("error", () => { closed = true; });
+  const writeChunk = (chunk: Uint8Array): void | Promise<void> => {
+    if (closed || (out as { destroyed?: boolean }).destroyed) {
+      throw new Error("客户端已断开导出连接。");
+    }
+    const ok = out.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+    if (ok) return;
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        out.off("drain", onDrain);
+        out.off("close", onAbort);
+        out.off("error", onError);
+      };
+      const onDrain = () => { cleanup(); resolve(); };
+      const onAbort = () => { cleanup(); reject(new Error("客户端已断开导出连接。")); };
+      const onError = (err: Error) => { cleanup(); reject(err); };
+      out.once("drain", onDrain);
+      out.once("close", onAbort);
+      out.once("error", onError);
+    });
+  };
+  const zip = new ZipStream({ write: writeChunk });
   await zip.add("README.md", readme(scopeExports));
 
   for (const part of scopeExports) {

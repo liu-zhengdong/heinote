@@ -30,6 +30,8 @@ export const MAX_PART_SIZE = 16 * 1024 * 1024;
 export const IMPORT_SESSION_TTL_MS = 24 * 3600_000;
 export const COMPLETED_JOB_WINDOW_MS = 10 * 60_000;
 const DISK_RESERVE_BYTES = 32 * 1024 * 1024;
+const MAX_OPEN_IMPORT_SESSIONS_PER_USER = 3;
+const MAX_OPEN_IMPORT_SESSIONS_GLOBAL = 12;
 const WORKER_MAX_HEAP_MB = Math.max(128, Number(process.env.IMPORT_WORKER_MAX_HEAP_MB ?? 512) || 512);
 
 export type ImportSource = "obsidian" | "notion";
@@ -755,10 +757,44 @@ export function resolveImportTarget(
   };
 }
 
+function reservedImportBytes(store: Store, quotaSubject: string): number {
+  let reserved = 0;
+  for (const state of states.values()) {
+    if (state.job.status !== "uploading") continue;
+    const scope = state.job.targetScope;
+    const subject = store.knowledgeBases.get(scope)
+      ? `kb:${scope}`
+      : scope.startsWith("user:")
+        ? scope
+        : `user:${state.job.userId}`;
+    if (subject === quotaSubject) reserved += state.job.totalBytes;
+  }
+  return reserved;
+}
+
+function assertUploadSessionCapacity(userId: string): void {
+  const nowMs = Date.now();
+  let userOpen = 0;
+  let globalOpen = 0;
+  for (const state of states.values()) {
+    if (state.job.status !== "uploading") continue;
+    if (state.job.expiresAt && state.job.expiresAt <= nowMs) continue;
+    globalOpen += 1;
+    if (state.job.userId === userId) userOpen += 1;
+  }
+  if (userOpen >= MAX_OPEN_IMPORT_SESSIONS_PER_USER) {
+    fail(429, `同时进行的导入上传会话过多（上限 ${MAX_OPEN_IMPORT_SESSIONS_PER_USER} 个），请先完成或取消旧会话。`, "too_many_uploads");
+  }
+  if (globalOpen >= MAX_OPEN_IMPORT_SESSIONS_GLOBAL) {
+    fail(503, "当前站点导入上传会话已满，请稍后重试。", "too_many_uploads");
+  }
+}
+
 function assertQuotaAndDisk(store: Store, quotaSubject: string, totalBytes: number): void {
   if (store.quotas) {
+    const reserved = reservedImportBytes(store, quotaSubject);
     const quota = store.quotas.quota(quotaSubject);
-    if (quota.used + totalBytes > quota.limit) {
+    if (quota.used + reserved + totalBytes > quota.limit) {
       const label = store.quotas.describe(quotaSubject);
       const error = new Error(`超出存储限额：${label} 剩余空间不足以容纳 ${Math.ceil(totalBytes / 1_000_000)} MB 导入包。`) as Error & { status?: number; code?: string };
       fail(413, error.message, "quota_exceeded");
@@ -798,6 +834,7 @@ export function createImportSession(store: Store, actor: Actor, input: CreateImp
   if (!Number.isInteger(input.totalBytes) || input.totalBytes < 22) {
     fail(400, "导入包大小无效。", "bad_request");
   }
+  assertUploadSessionCapacity(actor.user.id);
   assertQuotaAndDisk(store, target.quotaSubject, input.totalBytes);
 
   const partCount = Math.ceil(input.totalBytes / partSize);
@@ -976,6 +1013,7 @@ export async function completeImportSession(store: Store, actor: Actor, jobId: s
 export function startImport(store: Store, actor: Actor, source: ImportSource, zip: Buffer): ImportJob {
   if (zip.length > 1024 * 1024 * 1024) throw new Error("导入文件超过 1 GiB 上限。");
   assertNoActivePipelineForUser(actor.user.id);
+  assertQuotaAndDisk(store, `user:${actor.user.id}`, zip.length);
 
   const jobId = `import_${createId("x")}`;
   const dir = jobDir(store.dataDir, jobId);

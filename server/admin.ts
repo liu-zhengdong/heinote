@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
+import { clientIpFromRequest } from "./rate-limit.ts";
 import { fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { LIMIT_BYTES, TEAM_LIMIT } from "./quotas.ts";
 import { fileUploadLimits } from "./files.ts";
@@ -68,11 +69,7 @@ function buildRecentDays(days: number, timezone: string, now = Date.now()): stri
 }
 
 export function clientIp(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0]!.trim().slice(0, 128);
-  }
-  return (req.socket?.remoteAddress ?? "").slice(0, 128);
+  return clientIpFromRequest(req);
 }
 
 export function clientUserAgent(req: Request): string {

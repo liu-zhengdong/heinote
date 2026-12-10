@@ -7,7 +7,7 @@ const ZIP_LIMIT_BYTES = 0xffff_ff00;
 const ZIP_LIMIT_ENTRIES = 0xfffe;
 
 export type ZipEntry = { name: Uint8Array; crc: number; size: number; offset: number };
-export type ZipSink = { write(chunk: Uint8Array): void };
+export type ZipSink = { write(chunk: Uint8Array): unknown };
 
 const encoder = new TextEncoder();
 
@@ -27,9 +27,9 @@ export class ZipStream {
 
   constructor(private readonly out: ZipSink) {}
 
-  private emit(chunk: Uint8Array): void {
+  private emit(chunk: Uint8Array): unknown {
     this.written += chunk.length;
-    this.out.write(chunk);
+    return this.out.write(chunk);
   }
 
   async add(name: string, body: Uint8Array | string | AsyncIterable<Uint8Array>): Promise<{ crc: number; size: number }> {
@@ -44,8 +44,8 @@ export class ZipStream {
     headView.setUint16(10, this.stamp.time, true);
     headView.setUint16(12, this.stamp.date, true);
     headView.setUint16(26, nameBytes.length, true);
-    this.emit(head);
-    this.emit(nameBytes);
+    await this.emit(head);
+    await this.emit(nameBytes);
 
     let crc = 0;
     let size = 0;
@@ -53,12 +53,12 @@ export class ZipStream {
     if (body instanceof Uint8Array) {
       crc = crc32(body);
       size = body.length;
-      this.emit(body);
+      await this.emit(body);
     } else {
       for await (const chunk of body) {
         crc = crc32(chunk, crc);
         size += chunk.length;
-        this.emit(chunk);
+        await this.emit(chunk);
       }
     }
     const tail = new Uint8Array(16);
@@ -67,7 +67,7 @@ export class ZipStream {
     tailView.setUint32(4, crc, true);
     tailView.setUint32(8, size, true);
     tailView.setUint32(12, size, true);
-    this.emit(tail);
+    await this.emit(tail);
     this.entries.push({ name: nameBytes, crc, size, offset });
     if (size > ZIP_LIMIT_BYTES || this.entries.length > ZIP_LIMIT_ENTRIES) {
       throw new Error("导出内容超过 zip 格式上限。");

@@ -21,6 +21,16 @@ export interface PresenceRecord {
   socketId?: string;
 }
 
+const MAX_PRESENCE_STATE_BYTES = 4096;
+const MAX_PRESENCE_CLIENTS_PER_USER_SPACE = 10;
+const MAX_PRESENCE_ENTRIES = 5000;
+const MAX_WS_CONNECTIONS_PER_USER = 25;
+const MAX_WS_CONNECTIONS_GLOBAL = 500;
+const MAX_WS_SUBSCRIPTIONS_PER_SOCKET = 100;
+const MAX_WS_SPACES_PER_SOCKET = 100;
+const WS_MSG_WINDOW_MS = 2_000;
+const WS_MSG_LIMIT = 60;
+
 /** Shared presence store bridging WebSocket real-time presence and HTTP compatibility routes. */
 export class PresenceHub {
   private readonly entries = new Map<string, PresenceRecord>();
@@ -38,13 +48,50 @@ export class PresenceHub {
     }
   }
 
+  private pruneExpired(now = Date.now()): void {
+    const cutoff = now - 45_000;
+    for (const [key, item] of this.entries) {
+      if (item.time < cutoff) this.entries.delete(key);
+    }
+  }
+
   set(spaceId: string, userId: string, clientId: string, state: Record<string, unknown> | null, socketId?: string): void {
     const key = `${spaceId}:${userId}:${clientId}`;
     if (!state) {
       if (this.entries.delete(key)) this.emit(spaceId);
       return;
     }
-    this.entries.set(key, { userId, clientId, state, time: Date.now(), socketId });
+    const serialized = JSON.stringify(state);
+    if (serialized.length > MAX_PRESENCE_STATE_BYTES) {
+      throw new Error("在线状态数据过大。");
+    }
+    const now = Date.now();
+    if (this.entries.size >= MAX_PRESENCE_ENTRIES) {
+      this.pruneExpired(now);
+      while (this.entries.size >= MAX_PRESENCE_ENTRIES) {
+        const oldest = this.entries.keys().next().value;
+        if (oldest === undefined) break;
+        this.entries.delete(oldest);
+      }
+    }
+    if (!this.entries.has(key)) {
+      const prefix = `${spaceId}:${userId}:`;
+      let oldestKey: string | undefined;
+      let oldestTime = Infinity;
+      let count = 0;
+      for (const [entryKey, entry] of this.entries) {
+        if (!entryKey.startsWith(prefix)) continue;
+        count += 1;
+        if (entry.time < oldestTime) {
+          oldestTime = entry.time;
+          oldestKey = entryKey;
+        }
+      }
+      if (count >= MAX_PRESENCE_CLIENTS_PER_USER_SPACE && oldestKey) {
+        this.entries.delete(oldestKey);
+      }
+    }
+    this.entries.set(key, { userId, clientId, state, time: now, socketId });
     this.emit(spaceId);
   }
 
@@ -107,6 +154,8 @@ interface Client {
   subscriptions: Map<string, Subscription>;
   spaces: Set<string>;
   authRequestsUser?: string;
+  msgWindowStart: number;
+  msgCount: number;
 }
 
 const messageSchema = z.discriminatedUnion("type", [
@@ -133,6 +182,7 @@ export function attachCollaborationSocket(
   resolveActor: (creds: SocketCredentials) => Actor,
   presenceHub: PresenceHub,
   getServerVersion?: () => { version: string; buildId: string },
+  publicUrl?: string,
 ) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 32_768 });
   const clients = new Set<Client>();
@@ -320,15 +370,31 @@ export function attachCollaborationSocket(
   safetyTimer.unref();
 
   server.on("upgrade", (request, socket, head) => {
-    if (request.url?.split("?", 1)[0] !== "/api/collaboration") return;
+    if (request.url?.split("?", 1)[0] !== "/api/collaboration") {
+      socket.destroy();
+      return;
+    }
     let creds: SocketCredentials;
     try {
-      const expected = process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : `http://${request.headers.host}`;
+      const configuredPublicUrl = publicUrl ?? process.env.PUBLIC_URL;
+      const expected = configuredPublicUrl ? new URL(configuredPublicUrl).origin : `http://${request.headers.host}`;
       if (request.headers.origin && request.headers.origin !== expected) throw new Error("Origin rejected");
       creds = extractCredentials(request);
       resolveActor(creds);
     } catch {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    if (clients.size >= MAX_WS_CONNECTIONS_GLOBAL) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    let userConnections = 0;
+    for (const existing of clients) {
+      if (existing.creds.userId === creds.userId) userConnections += 1;
+    }
+    if (userConnections >= MAX_WS_CONNECTIONS_PER_USER) {
+      socket.end("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
       return;
     }
     sockets.handleUpgrade(request, socket, head, (websocket) => sockets.emit("connection", websocket, creds));
@@ -342,6 +408,8 @@ export function attachCollaborationSocket(
       alive: true,
       subscriptions: new Map(),
       spaces: new Set(),
+      msgWindowStart: Date.now(),
+      msgCount: 0,
     };
     clients.add(client);
     const versionInfo = getServerVersion?.();
@@ -353,6 +421,16 @@ export function attachCollaborationSocket(
 
     socket.on("message", (raw) => {
       client.alive = true;
+      const nowMs = Date.now();
+      if (nowMs - client.msgWindowStart >= WS_MSG_WINDOW_MS) {
+        client.msgWindowStart = nowMs;
+        client.msgCount = 0;
+      }
+      client.msgCount += 1;
+      if (client.msgCount > WS_MSG_LIMIT) {
+        send(client, { type: "error", error: "消息过于频繁，请稍后再试。" });
+        return;
+      }
       try {
         const input = messageSchema.parse(JSON.parse(raw.toString()));
         const who = resolveActor(client.creds);
@@ -365,8 +443,12 @@ export function attachCollaborationSocket(
         }
 
         if (input.type === "subscribe") {
+          const key = documentKey(input);
+          if (!client.subscriptions.has(key) && client.subscriptions.size >= MAX_WS_SUBSCRIPTIONS_PER_SOCKET) {
+            throw new Error(`单连接最多同时订阅 ${MAX_WS_SUBSCRIPTIONS_PER_SOCKET} 个页面。`);
+          }
           const current = store.collaboration.snapshot(who, input.scope, input.pageId);
-          client.subscriptions.set(documentKey(input), { scope: input.scope, pageId: input.pageId, canEdit: current.canEdit });
+          client.subscriptions.set(key, { scope: input.scope, pageId: input.pageId, canEdit: current.canEdit });
           send(client, { type: "document", snapshot: current });
           return;
         }
@@ -377,6 +459,9 @@ export function attachCollaborationSocket(
         }
 
         if (input.type === "subscribe_space") {
+          if (!client.spaces.has(input.scope) && client.spaces.size >= MAX_WS_SPACES_PER_SOCKET) {
+            throw new Error(`单连接最多同时订阅 ${MAX_WS_SPACES_PER_SOCKET} 个空间。`);
+          }
           store.scope(who, input.scope, false);
           client.spaces.add(input.scope);
           if (input.scope !== "personal") {

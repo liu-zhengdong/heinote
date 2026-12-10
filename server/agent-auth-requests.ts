@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Express, Request } from "express";
 import { z } from "zod";
 import { prepareAvatarAsset } from "./avatars.ts";
+import { BoundedRateLimiter, clientIpFromRequest } from "./rate-limit.ts";
 import type { Actor, Row, Store } from "./store.ts";
 import { fail, hash, id, secret } from "./store.ts";
 import {
@@ -52,13 +53,7 @@ const approveBodySchema = z.object({
   webhookSharedTrigger: z.boolean().optional(),
 }).strict();
 
-const windowFor = (log: Map<string, number[]>, ip: string, now: number): number[] => {
-  const kept = (log.get(ip) ?? []).filter((at) => now - at < CREATE_WINDOW_MS);
-  log.set(ip, kept);
-  return kept;
-};
-
-const sourceIp = (req: Request): string => String(req.ip ?? req.socket.remoteAddress ?? "");
+const sourceIp = (req: Request): string => clientIpFromRequest(req);
 
 const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
   const result = schema.safeParse(value);
@@ -194,8 +189,17 @@ export function attachAgentAuthRequests(
 ): void {
 
   /** Agent-facing. Anonymous: the requester holds no credentials by design. */
-  const createLog = new Map<string, number[]>();
+  const createLimiter = new BoundedRateLimiter({ windowMs: CREATE_WINDOW_MS, max: CREATE_PER_IP });
   app.post("/api/v1/auth/requests", async (req, res) => {
+    const ip = sourceIp(req);
+    if (!createLimiter.allowed(ip)) fail(429, "请求过于频繁，请稍后再试。", "rate_limited");
+
+    const row = store.one(
+      "SELECT COUNT(*) AS n FROM agent_auth_requests WHERE status='pending' AND expires>?",
+      Date.now(),
+    );
+    if (Number(row?.n ?? 0) >= MAX_PENDING) fail(429, "待处理的请求过多，请稍后再试。", "rate_limited");
+
     const input = parse(requestBodySchema, req.body);
     const avatarRef = validateRequestAvatarRef(input.avatar);
     const normalizedAvatarData = input.avatarData ? await parseAndNormalizeAvatarData(input.avatarData) : null;
@@ -208,15 +212,6 @@ export function attachAgentAuthRequests(
     const webhookEventsJson = normalizedWebhookUrl
       ? JSON.stringify(input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS)
       : null;
-
-    const ip = sourceIp(req);
-    if (windowFor(createLog, ip, Date.now()).length >= CREATE_PER_IP) fail(429, "请求过于频繁，请稍后再试。", "rate_limited");
-
-    const row = store.one(
-      "SELECT COUNT(*) AS n FROM agent_auth_requests WHERE status='pending' AND expires>?",
-      Date.now(),
-    );
-    if (Number(row?.n ?? 0) >= MAX_PENDING) fail(429, "待处理的请求过多，请稍后再试。", "rate_limited");
 
     const requestId = id();
     const expires = Date.now() + ttlMs;
@@ -239,7 +234,7 @@ export function attachAgentAuthRequests(
       now(),
       expires,
     );
-    windowFor(createLog, ip, Date.now()).push(Date.now());
+    createLimiter.record(ip);
     const desktopOwner = getDesktopOwnerId?.();
     if (desktopOwner) broadcastPending(desktopOwner);
     const base = `${req.protocol}://${req.get("host")}`;

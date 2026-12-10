@@ -5,6 +5,7 @@ import express, { type Express, type Request, type Response } from "express";
 import { z } from "zod";
 import { fail, hash, id, secret, type Actor, type Row, type Store, type User } from "./store.ts";
 import { parseAllowedScopes, presetForName, tokenAvatarUrl } from "./token-identity.ts";
+import { BoundedRateLimiter, clientIpFromRequest, readTextWithLimit } from "./rate-limit.ts";
 
 const ACCESS_TTL_MS = 24 * 60 * 60_000;
 const REFRESH_TTL_MS = 90 * 86_400_000;
@@ -16,6 +17,10 @@ const MAX_CLIENTS = 2000;
 const CIMD_TIMEOUT_MS = 5000;
 const CIMD_MAX_BYTES = 64 * 1024;
 const CIMD_CACHE_TTL_MS = 5 * 60_000;
+const CIMD_CACHE_MAX_ENTRIES = 500;
+const MAX_PENDING_AUTH_REQUESTS = 500;
+const OAUTH_AUTHORIZE_PER_IP = 60;
+const OAUTH_TOKEN_PER_IP = 120;
 
 export type OAuthClientRecord = {
   id: string;
@@ -223,7 +228,7 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
     if (!response.ok) throw new Error("无法获取客户端元数据文档。");
     const contentLength = Number(response.headers.get("content-length") ?? "0");
     if (contentLength > CIMD_MAX_BYTES) throw new Error("客户端元数据文档过大。");
-    const text = await response.text();
+    const text = await readTextWithLimit(response, CIMD_MAX_BYTES, { throwOnExceed: true });
     if (Buffer.byteLength(text, "utf8") > CIMD_MAX_BYTES) throw new Error("客户端元数据文档过大。");
     return JSON.parse(text) as unknown;
   };
@@ -256,6 +261,15 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
         tokenEndpointAuthMethod: "none",
         secretHash: null,
       };
+      if (cimdCache.size >= CIMD_CACHE_MAX_ENTRIES) {
+        const nowTs = Date.now();
+        for (const [k, v] of cimdCache) if (v.expiresAt <= nowTs) cimdCache.delete(k);
+        while (cimdCache.size >= CIMD_CACHE_MAX_ENTRIES) {
+          const oldest = cimdCache.keys().next().value;
+          if (oldest === undefined) break;
+          cimdCache.delete(oldest);
+        }
+      }
       cimdCache.set(clientId, { client, expiresAt: Date.now() + CIMD_CACHE_TTL_MS });
       return client;
     } catch {
@@ -264,13 +278,13 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
   };
 
   // RFC 7591 Dynamic Client Registration
-  const dcrLog = new Map<string, number[]>();
+  const dcrLimiter = new BoundedRateLimiter({ windowMs: DCR_WINDOW_MS, max: DCR_PER_IP });
+  const authorizeLimiter = new BoundedRateLimiter({ windowMs: DCR_WINDOW_MS, max: OAUTH_AUTHORIZE_PER_IP });
+  const tokenLimiter = new BoundedRateLimiter({ windowMs: DCR_WINDOW_MS, max: OAUTH_TOKEN_PER_IP });
   app.post("/oauth/register", (req, res) => {
-    const ip = String(req.ip ?? req.socket.remoteAddress ?? "");
+    const ip = clientIpFromRequest(req);
     const now = Date.now();
-    const recent = (dcrLog.get(ip) ?? []).filter((at) => now - at < DCR_WINDOW_MS);
-    dcrLog.set(ip, recent);
-    if (recent.length >= DCR_PER_IP) {
+    if (!dcrLimiter.allowed(ip, now)) {
       res.status(429).json({ error: "too_many_requests", error_description: "注册请求过于频繁，请稍后再试。" });
       return;
     }
@@ -289,7 +303,7 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
       res.status(429).json({ error: "too_many_requests", error_description: "已注册客户端数量达到上限。" });
       return;
     }
-    recent.push(now);
+    dcrLimiter.record(ip, now);
 
     const clientId = `mcp_${secret().slice(0, 18)}`;
     const clientName = input.client_name ?? new URL(input.redirect_uris[0]).hostname;
@@ -315,6 +329,12 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
 
   // OAuth 2.1 Authorization Endpoint (browser entry)
   app.get("/oauth/authorize", async (req, res) => {
+    const ip = clientIpFromRequest(req);
+    if (!authorizeLimiter.hit(ip)) {
+      res.status(429).setHeader("Content-Type", "text/html; charset=utf-8")
+        .send(errorPageHtml("请求过于频繁", "授权请求过于频繁，请稍后再试。"));
+      return;
+    }
     const q = (key: string) => (typeof req.query[key] === "string" ? String(req.query[key]) : "");
     const clientId = q("client_id");
     const redirectUri = q("redirect_uri");
@@ -359,6 +379,13 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
 
     const requestId = id();
     const now = Date.now();
+    store.db.prepare("DELETE FROM oauth_auth_requests WHERE expires <= ?").run(now);
+    const pendingCount = Number(store.one("SELECT COUNT(*) AS n FROM oauth_auth_requests WHERE status='pending' AND expires > ?", now)?.n ?? 0);
+    if (pendingCount >= MAX_PENDING_AUTH_REQUESTS) {
+      res.status(429).setHeader("Content-Type", "text/html; charset=utf-8")
+        .send(errorPageHtml("请求过多", "当前待处理的授权请求过多，请稍后再试。"));
+      return;
+    }
     store.db.prepare(
       `INSERT INTO oauth_auth_requests(id,client_id,client_name,redirect_uri,state,scope,resource,code_challenge,code_challenge_method,status,created_at,expires)
        VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?)`,
@@ -517,6 +544,9 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
     const oauthErr = (status: number, error: string, error_description: string) => {
       res.status(status).json({ error, error_description });
     };
+    if (!tokenLimiter.hit(clientIpFromRequest(req))) {
+      return oauthErr(429, "too_many_requests", "令牌请求过于频繁，请稍后再试。");
+    }
 
     const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
     const grantType = typeof body.grant_type === "string" ? body.grant_type : "";
