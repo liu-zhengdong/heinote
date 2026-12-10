@@ -73,7 +73,7 @@ function runGit(args) {
   }
 }
 
-function fallbackReleaseFromGit(targetVersion) {
+function fallbackReleaseFromGit(targetVersion, { allowHeadFallback = false } = {}) {
   const normTarget = normalizeVersion(targetVersion);
   if (!normTarget) return null;
   const tagsRaw = runGit(["tag", "--sort=-v:refname"]);
@@ -86,10 +86,12 @@ function fallbackReleaseFromGit(targetVersion) {
     const prevTag = tags[idx + 1];
     range = prevTag ? `${prevTag}..${exactTag}` : exactTag;
     date = runGit(["log", "-1", "--format=%cs", exactTag]);
-  } else {
+  } else if (allowHeadFallback) {
     const latestTag = tags[0];
     range = latestTag ? `${latestTag}..HEAD` : "HEAD";
     date = runGit(["log", "-1", "--format=%cs", "HEAD"]);
+  } else {
+    return null;
   }
   const logRaw = runGit(["log", "--no-merges", "--format=%s", range]);
   if (!logRaw) return null;
@@ -140,7 +142,7 @@ function loadReleases() {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const currentVersion = normalizeVersion(pkg.version);
   if (currentVersion && !byVersion.has(currentVersion)) {
-    const derived = fallbackReleaseFromGit(currentVersion);
+    const derived = fallbackReleaseFromGit(currentVersion, { allowHeadFallback: true });
     if (derived) byVersion.set(derived.version, derived);
   }
 
