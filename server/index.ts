@@ -100,7 +100,7 @@ const roleSchema = z.enum(["admin", "editor", "viewer"]);
 // values like "github:owner/repo" or "git+https://..." normalize to an https
 // URL the console can link directly.
 const packageMeta = (() => {
-  const fallback = { name: "heinote", version: "", repository: "" };
+  const fallback = { name: "heinote", version: "", repository: "", contact: "" };
   try {
     const manifest = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
     const raw = manifest.repository;
@@ -108,10 +108,18 @@ const packageMeta = (() => {
     repository = repository.replace(/^git\+/, "").replace(/^git:\/\//, "https://").replace(/\.git$/, "");
     const shorthand = /^github:(.+)$/.exec(repository);
     if (shorthand) repository = `https://github.com/${shorthand[1]}`;
+    const rawAuthor = manifest.author;
+    let contact = "";
+    if (typeof rawAuthor === "string") {
+      contact = /<([^>\s]+@[^>\s]+)>/.exec(rawAuthor)?.[1]?.trim() ?? "";
+    } else if (rawAuthor && typeof rawAuthor.email === "string") {
+      contact = rawAuthor.email.trim();
+    }
     return {
       name: typeof manifest.name === "string" ? manifest.name : fallback.name,
       version: typeof manifest.version === "string" ? manifest.version : "",
       repository,
+      contact,
     };
   } catch {
     return fallback;
@@ -568,7 +576,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     isWebhookPrivateNetAllowed,
     setWebhookPrivateNetAllowed,
     getOnlineStats: () => collaborationSocket?.stats() ?? { connections: 0, onlineUsers: 0 },
-    aboutMeta: { name: packageMeta.name, version: appVersion, repository: packageMeta.repository, startedAt },
+    aboutMeta: { name: packageMeta.name, version: appVersion, repository: packageMeta.repository, contact: packageMeta.contact, startedAt },
   });
   // UC-32: one-click update. The runner reports progress through state.json,
   // which update-status reads even while this process is restarting.

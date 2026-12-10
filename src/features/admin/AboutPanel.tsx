@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, Code2, ExternalLink, Info, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, Code2, ExternalLink, Info, Mail, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useUi } from "../../app/ui-context";
 import { checkForAppUpdate } from "../../platform/app-update";
@@ -45,6 +45,14 @@ export function AboutPanel() {
             {data.repository ? <a className="ac-about__link" href={data.repository} target="_blank" rel="noreferrer"><Code2 size={15} /> {data.repository.replace(/^https?:\/\//, "")} <ExternalLink size={13} /></a> : <span className="ac-muted">未在 package.json 中声明。</span>}
           </dd>
         </div>
+        {data.contact ? (
+          <div className="ac-field">
+            <dt>联系邮箱</dt>
+            <dd>
+              <a className="ac-about__link" href={`mailto:${data.contact}`}><Mail size={15} /> {data.contact}</a>
+            </dd>
+          </div>
+        ) : null}
         <div className="ac-field">
           <dt>运行环境</dt>
           <dd><span className="ac-muted">Node.js {data.node} · 站点时区 {data.timezone}</span></dd>
@@ -55,7 +63,7 @@ export function AboutPanel() {
         </div>
         <UpdateCard data={data} />
       </dl>
-      <p className="ac-muted ac-about__foot">包标识 {data.name} · 反馈问题请前往仓库提交 Issue。</p>
+      <p className="ac-muted ac-about__foot">包标识 {data.name} · 反馈问题请前往仓库提交 Issue{data.contact ? "，或通过上方邮箱联系。" : "。"}</p>
       <ChangelogModal
         open={changelogOpen}
         mode="history"

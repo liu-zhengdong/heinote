@@ -136,6 +136,12 @@ npm start
 
 更多配置说明见 [.env.example](.env.example)。
 
+## 反馈与联系
+
+- **功能建议与问题反馈**：欢迎前往 [GitHub Issues](https://github.com/liu-zhengdong/heinote/issues) 提交。
+- **安全漏洞上报**：请通过邮件联系，详见 [SECURITY.md](SECURITY.md)。
+- **直接联系与合作**：[liuzhengdong666@gmail.com](mailto:liuzhengdong666@gmail.com)
+
 ## 许可证
 
 [MIT](LICENSE)

@@ -328,6 +328,7 @@ test("UC-29: about endpoint reports package metadata to admins only", async (t) 
   assert.equal(about.name, manifest.name);
   assert.equal(about.version, manifest.version);
   assert.equal(about.repository, manifest.repository);
+  assert.equal(about.contact, manifest.author.email);
   assert.ok(/^https:\/\//.test(about.repository), "repository normalizes to an https URL");
   assert.equal(typeof about.node, "string");
   assert.ok(about.timezone.length > 0);

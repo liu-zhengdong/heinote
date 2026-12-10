@@ -219,7 +219,7 @@ export interface AdminRoutesOptions {
   isWebhookPrivateNetAllowed?: () => boolean;
   setWebhookPrivateNetAllowed?: (allow: boolean) => void;
   getOnlineStats: () => { connections: number; onlineUsers: number };
-  aboutMeta: { name: string; version: string; repository: string; startedAt: Date };
+  aboutMeta: { name: string; version: string; repository: string; contact?: string; startedAt: Date };
 }
 
 interface PageMetaRow {
@@ -1471,6 +1471,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
       name: aboutMeta.name,
       version: aboutMeta.version,
       repository: aboutMeta.repository,
+      contact: aboutMeta.contact ?? "",
       node: process.versions.node,
       timezone: store.quotas.timezone,
       startedAt: aboutMeta.startedAt.toISOString(),

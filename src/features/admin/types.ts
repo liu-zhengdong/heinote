@@ -284,6 +284,7 @@ export interface About {
   name: string;
   version: string;
   repository: string;
+  contact?: string;
   node: string;
   timezone: string;
   startedAt: string;
