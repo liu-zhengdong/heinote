@@ -127,12 +127,23 @@ export function attachAgentCopy(app: Express, { store, actor }: { store: Store; 
           copy.id = idsBySource.get(page.id)!;
           copy.parent_id = isRoot ? destination?.id ?? null
             : idsBySource.get(page.parent_id ?? "") ?? null;
+          const blockIdsBySource = new Map(Object.keys(copy.block_tree.by_id).map((oldId) => [oldId, id()]));
           copy.block_tree = {
             by_id: Object.fromEntries(Object.values(copy.block_tree.by_id).map((block) => {
+              const nextId = blockIdsBySource.get(block.id)!;
               const renamed = {
                 ...block,
-                id: id(),
-                parent_id: block.parent_id ? idsBySource.get(block.parent_id) ?? null : null,
+                id: nextId,
+                parent_id: block.parent_id ? blockIdsBySource.get(block.parent_id) ?? null : null,
+                ...(block.edge
+                  ? {
+                      edge: {
+                        ...block.edge,
+                        from: blockIdsBySource.get(block.edge.from) ?? block.edge.from,
+                        to: blockIdsBySource.get(block.edge.to) ?? block.edge.to,
+                      },
+                    }
+                  : {}),
                 content: relinkContent(block.content, idsBySource),
               };
               return [renamed.id, renamed];

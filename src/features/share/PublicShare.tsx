@@ -57,6 +57,7 @@ import { usePublicPageChat } from "../chat/usePageChat";
 import "./public-reader.css";
 
 const DatabaseSheet = lazy(() => import("../database/DatabasePage").then((module) => ({ default: module.DatabaseSheet })));
+const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
 
 interface PublicDocument {
   title: string;
@@ -189,6 +190,7 @@ function PublicShareShell({
   }, [shellEl]);
 
   const isApp = active.kind === "app";
+  const isCanvas = active.kind === "canvas";
   const isDatabase = active.kind === "database";
   const isDatabaseRow = Boolean(active.parent_id && pagesMap.get(active.parent_id)?.kind === "database");
   const hasNav = Boolean(tree && listedCount > 1);
@@ -320,6 +322,7 @@ function PublicShareShell({
       className={[
         "public-reader",
         isApp ? "public-reader--app" : "",
+        isCanvas ? "public-reader--canvas" : "",
         isDatabase ? "public-reader--db" : "",
         fullscreen ? "public-reader--fullscreen" : "",
         peekDocked ? "public-reader--peek" : "",
@@ -327,7 +330,7 @@ function PublicShareShell({
     >
       <header className="public-reader__head">
         <a href="/" className="public-reader__brand">HeiNote</a>
-        {isApp ? (
+        {isApp || isCanvas ? (
           <h1 className="public-reader__head-title">
             {pageIcon(active) ? <ReaderPageIcon page={active} context={context} size={18} /> : null}
             <span>{active.title_content?.length ? <ReaderInline content={active.title_content} context={context} /> : titleOf(active)}</span>
@@ -425,6 +428,20 @@ function PublicShareShell({
               {active.app?.enabled
                 ? <AppSurface page={active} shareToken={token} fill />
                 : <p className="public-reader__app-empty account-muted">小应用尚未启用。</p>}
+            </article>
+          ) : isCanvas ? (
+            <article
+              key={active.id}
+              className={`public-reader__document public-reader__document--canvas${mobile && hasNav ? " public-reader__document--with-mobile-pill" : ""}`}
+              aria-label={titleOf(active)}
+            >
+              <Suspense fallback={<p className="public-reader__status account-muted" role="status">正在加载画布…</p>}>
+                <CanvasPage
+                  page={{ ...active, block_tree: active.block_tree ?? { by_id: {} } }}
+                  readOnly
+                  shareToken={token}
+                />
+              </Suspense>
             </article>
           ) : isDatabase ? (
             <div

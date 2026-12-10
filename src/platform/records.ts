@@ -463,8 +463,8 @@ export class Projector {
         kept.add(id);
         continue;
       }
-      // A page with no paragraph yet shows one to write in.
-      if (!blocks.length) {
+      // A page with no paragraph yet shows one to write in (empty canvases remain empty).
+      if (!blocks.length && fields.kind !== "canvas") {
         let blank = this.blankBlocks.get(id);
         if (!blank) this.blankBlocks.set(id, blank = createBlock(`block_${id}_root`));
         blocks.push(blank);

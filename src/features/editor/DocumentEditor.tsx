@@ -1,4 +1,4 @@
-import { AppWindow, ArrowUpRight, ImageIcon, Link2, ListTodo, MessageSquareQuote, MoreHorizontal, RefreshCw, Smile, X } from "lucide-react";
+import { AppWindow, ArrowUpRight, Frame, ImageIcon, Link2, ListTodo, MessageSquareQuote, MoreHorizontal, RefreshCw, Smile, X } from "lucide-react";
 import "./editor.css";
 import "./picker.css";
 import {
@@ -242,6 +242,7 @@ import { RemoteCarets } from "./RemoteCarets";
 
 /* The icon and cover pickers are loaded the first time one opens. */
 const IconPicker = lazy(() => import("./IconPicker").then((module) => ({ default: module.IconPicker })));
+const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
 
 /* Long documents mount the first ~2 screens immediately so switching pages
    paints without blocking, then append remaining top-level items in chunks. */
@@ -315,6 +316,12 @@ export interface StandaloneEditorOptions {
   onUploadingChange?(uploading: boolean): void;
 }
 
+export interface SubtreeEditorOptions {
+  rootId: string;
+  autoFocus?: boolean;
+  onExit?(): void;
+}
+
 export function DocumentEditor({
   page,
   readOnly = false,
@@ -322,6 +329,7 @@ export function DocumentEditor({
   properties,
   embed,
   standalone,
+  subtree,
   surfaceContainer = "main",
   chatVisible,
   chatOpen: chatOpenProp,
@@ -346,6 +354,9 @@ export function DocumentEditor({
   /** Runs the full block editor over a caller-owned `BlockTree` (used by Memos)
    *  without chrome, title fields, or workspace OT side effects. */
   standalone?: StandaloneEditorOptions;
+  /** Edits a live child-block subtree (e.g. a `canvas_card`) directly on the
+   *  owning page via OT semantic ops without document chrome or standalone forks. */
+  subtree?: SubtreeEditorOptions;
   surfaceContainer?: "main" | "peek";
   /** Whether page chat is visible for this surface (defaults true in workspace). */
   chatVisible?: boolean;
@@ -405,8 +416,11 @@ export function DocumentEditor({
      its blocks — a page of its own — shown in place among them as itself,
      holding its own (see composite.ts). A block this reader may not write in
      keeps the read-only frame it is shown in. */
-  const showInPlace = useCallback((_row: Block, target: NotePage) => readOnly || canEdit(target.id), [canEdit, readOnly]);
-  const composite = useMemo(() => composeTree(pages, activePage, showInPlace), [activePage, pages, showInPlace]);
+  const subtreeRootId = subtree?.rootId;
+  const subtreeRef = useRef(subtree);
+  subtreeRef.current = subtree;
+  const showInPlace = useCallback((_row: Block, target: NotePage) => !subtreeRootId && (readOnly || canEdit(target.id)), [canEdit, readOnly, subtreeRootId]);
+  const composite = useMemo(() => composeTree(pages, activePage, showInPlace, subtreeRootId), [activePage, pages, showInPlace, subtreeRootId]);
   const tree = composite.tree;
   const latestTree = useRef(tree);
   latestTree.current = tree;
@@ -510,12 +524,12 @@ export function DocumentEditor({
   const { rows, items } = useMemo(() => layout(tree), [tree]);
   const [renderWindow, setRenderWindow] = useState<{ pageId: string; count: number }>(() => ({
     pageId: page.id,
-    count: !embed && !standalone && items.length > PROGRESSIVE_INITIAL ? PROGRESSIVE_INITIAL : Number.POSITIVE_INFINITY,
+    count: !embed && !standalone && !subtreeRootId && items.length > PROGRESSIVE_INITIAL ? PROGRESSIVE_INITIAL : Number.POSITIVE_INFINITY,
   }));
   const effectiveLimit = renderWindow.pageId === page.id
     ? renderWindow.count
-    : (!embed && !standalone && items.length > PROGRESSIVE_INITIAL ? PROGRESSIVE_INITIAL : Number.POSITIVE_INFINITY);
-  const visibleCount = embed || standalone ? items.length : Math.min(items.length, effectiveLimit);
+    : (!embed && !standalone && !subtreeRootId && items.length > PROGRESSIVE_INITIAL ? PROGRESSIVE_INITIAL : Number.POSITIVE_INFINITY);
+  const visibleCount = embed || standalone || subtreeRootId ? items.length : Math.min(items.length, effectiveLimit);
   const hasMoreItems = visibleCount < items.length;
   const tailSentinelRef = useRef<HTMLDivElement | null>(null);
   const progressiveRef = useRef({ pageId: page.id, hasMore: hasMoreItems });
@@ -698,7 +712,7 @@ export function DocumentEditor({
      notes does not immediately raise the soft keyboard. */
   const caretClaimed = useRef(false);
   useEffect(() => {
-    if (readOnly || embed || standalone || page.title || sharePageId || !page.block_tree) return;
+    if (readOnly || embed || standalone || subtreeRootId || page.title || sharePageId || !page.block_tree) return;
     if (caretClaimed.current) return;
     if (mobile && !consumeFresh(page.id)) return;
     const blocks = Object.values(page.block_tree.by_id);
@@ -727,7 +741,7 @@ export function DocumentEditor({
   }, [page.id]);
 
   useEffect(() => {
-    if (!standalone?.autoFocus || readOnly) return;
+    if (!(standalone?.autoFocus || subtree?.autoFocus) || readOnly) return;
     const frame = requestAnimationFrame(() => {
       const first = orderedBlocks(latestTree.current)[0];
       if (!first) return;
@@ -735,7 +749,7 @@ export function DocumentEditor({
       if (element) focusAtEnd(element);
     });
     return () => cancelAnimationFrame(frame);
-  }, [page.id, readOnly, standalone?.autoFocus]);
+  }, [page.id, readOnly, standalone?.autoFocus, subtree?.autoFocus, subtreeRootId]);
 
   const effectiveCanUndo = useCallback(
     () => (standaloneRef.current ? standaloneUndoRef.current.length > 0 : canUndo()),
@@ -794,7 +808,7 @@ export function DocumentEditor({
     }
     if (!platform) return null;
     const live = workspace?.state.pages ?? pages;
-    const current = composeTree(live, live[page.id] ?? page, showInPlace);
+    const current = composeTree(live, live[page.id] ?? page, showInPlace, subtreeRootId);
     const transaction = withoutEmptyPages(current.tree, change, () => createId("block"));
     if (!options.extra?.length) {
       const semantic = extractSinglePageOps(current, transaction, options.cut);
@@ -809,7 +823,7 @@ export function DocumentEditor({
       cut: options.cut,
     })], options.record ?? true);
     return transaction;
-  }, [commitPageOps, commitWrites, page, pages, platform, showInPlace, workspace]);
+  }, [commitPageOps, commitWrites, page, pages, platform, showInPlace, subtreeRootId, workspace]);
 
   const execute = useCallback((change: EditorTransaction | null, focus?: PendingFocus, options: { cut?: readonly string[]; fold?: boolean } = {}) => {
     if (!change) return;
@@ -1686,7 +1700,7 @@ export function DocumentEditor({
   /* The editor as its parts read it — typing, keys, selected blocks' keys,
      pictures and files — and act through it. */
   const editor: Editor = {
-    page, pages, pagesRef, tree, rows, embed, readOnly, platform, workspace, blocksRef, caretX,
+    page, pages, pagesRef, tree, rows, embed, subtreeRootId, readOnly, platform, workspace, blocksRef, caretX,
     slash, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
     mention, mentionRef, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions,
     setFormat, resume, pendingTextSelection, latestTree, undo: effectiveUndo, redo: effectiveRedo, canUndo: effectiveCanUndo, canRedo: effectiveCanRedo, blockSelection, setBlockSelection, selectedIds, setBlockMenu,
@@ -2296,11 +2310,12 @@ export function DocumentEditor({
     return () => window.removeEventListener(LAND_EVENT, land);
   }, [composite.rows, embed, page.id, tree]);
 
-  const canQuoteChat = Boolean(!standalone && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
+  const canQuoteChat = Boolean(!standalone && !subtreeRootId && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
   const [readOnlyQuote, setReadOnlyQuote] = useState<{ blockId: string; preview: string; anchor: AnchorRect } | null>(null);
 
   const showQuotesFeature = Boolean(
     !standalone
+    && !subtreeRootId
     && !historical
     && !embed
     && supportsPageChat(page.kind)
@@ -2906,7 +2921,7 @@ export function DocumentEditor({
         void readEmbedDetails(embed).then((found) => {
           const live = workspace?.state.pages;
           if (!found || !live) return;
-          const current = composeTree(live, live[page.id] ?? page, showInPlace).tree.by_id[block.id];
+          const current = composeTree(live, live[page.id] ?? page, showInPlace, subtreeRootId).tree.by_id[block.id];
           const now = normalizeEmbed(current?.embed);
           if (!current || current.kind !== "embed" || now?.url !== embed.url || now.read) return;
           write({ mutations: [{ action: "put", block: { ...current, embed: found } }] }, { record: false });
@@ -3008,8 +3023,8 @@ export function DocumentEditor({
   // A cover or icon uploaded before the page was shared moves to where its
   // readers can reach it — the page's own editor sees to it, never a page
   // shown here.
-  useHomedCovers(embed || readOnly || standalone ? [] : [page], spaceOfPage(pages, page.id));
-  useHomedIcons(embed || readOnly || standalone ? [] : [page], spaceOfPage(pages, page.id));
+  useHomedCovers(embed || readOnly || standalone || subtreeRootId ? [] : [page], spaceOfPage(pages, page.id));
+  useHomedIcons(embed || readOnly || standalone || subtreeRootId ? [] : [page], spaceOfPage(pages, page.id));
 
   // What the words here are set in: this page's font — or, shown inside
   // another page, that page's, which sets the font for everything it shows.
@@ -3174,11 +3189,44 @@ export function DocumentEditor({
     </div>
   );
 
+  const renderCanvas = (key: string, target: NotePage, handle: MountHandle): ReactNode => (
+    <div key={key} className="db-frame">
+      <PageFrame
+        pageId={target.id}
+        name={pageName(target)}
+        depth={0}
+        readOnly={!handle.movable}
+        locked={handle.locked}
+        menuOpen={false}
+        dragging={false}
+        references={linksOf(target.id).length}
+        onMenu={(anchor) => setPageMenu({ from: "app", key, pageId: target.id, anchor, mount: handle })}
+        onDragStart={handle.dragStart}
+        onDragEnd={handle.dragEnd}
+        onReferences={(anchor) => setBacklinksFor({ id: target.id, anchor })}
+        mark={target.icon ? <span className="page-frame__mark-emoji">{target.icon}</span> : <Frame size={16} />}
+        headKind="canvas"
+        onToggle={handle.showAsLink}
+      >
+        <div style={{ height: 420, display: "flex", borderRadius: 8, overflow: "hidden", border: "1px solid var(--hairline)" }}>
+          {target.block_tree ? (
+            <Suspense fallback={null}>
+              <CanvasPage page={target as typeof target & { block_tree: NonNullable<typeof target.block_tree> }} readOnly shareToken={shareToken} />
+            </Suspense>
+          ) : (
+            <div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /></div>
+          )}
+        </div>
+      </PageFrame>
+    </div>
+  );
+
   const renderPage = (key: string, target: NotePage, handle: MountHandle, pinnedViewId?: string): ReactNode => {
     if (target.id === here) return null;
     // A database is drawn as the database it is, never as a page's words.
     if (target.kind === "database") return renderDatabase(key, target, handle, pinnedViewId);
     if (target.kind === "app") return renderApp(key, target, handle);
+    if (target.kind === "canvas") return renderCanvas(key, target, handle);
     if (shownPages.includes(target.id)) return <p key={key} className="mount-note" role="note">This page is shown above.</p>;
     return mountFrame(key, (
       <DocumentEditor
@@ -3242,7 +3290,7 @@ export function DocumentEditor({
     return {
       target,
       label: view.label,
-      mark: view.icon || (view.glyph === "database" ? <DatabaseIcon size={16} /> : view.glyph === "app" ? <AppWindow size={16} /> : <PageIcon size={16} />),
+      mark: view.icon || (view.glyph === "database" ? <DatabaseIcon size={16} /> : view.glyph === "app" ? <AppWindow size={16} /> : view.glyph === "canvas" ? <Frame size={16} /> : <PageIcon size={16} />),
       count: view.state === "missing" ? 0 : linksOf(target).length,
       still: Boolean(view.state),
     };
@@ -3382,7 +3430,7 @@ export function DocumentEditor({
   });
 
   const renderDocumentItems = (): ReactNode[] => {
-    if (embed || standalone || items.length <= PROGRESSIVE_INITIAL) {
+    if (embed || standalone || subtreeRootId || items.length <= PROGRESSIVE_INITIAL) {
       return renderItems(items, embed && !page.title ? 1 : 0);
     }
     const firstEnd = Math.min(PROGRESSIVE_INITIAL, visibleCount);
@@ -4209,6 +4257,68 @@ export function DocumentEditor({
           if (slash || mention || cardOffer || blockMenu || pageMenu || linkedPick || equationEdit) return;
           if (standalone.onShortcut?.(event)) {
             event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onBlurCapture={handleContainerBlur}
+      >
+        {blocksContainer}
+        {overlays}
+      </div>
+    );
+  }
+
+  if (subtree) {
+    return (
+      <div
+        ref={mountDocRef}
+        className="canvas-card-editor"
+        data-page-id={page.id}
+        data-card-id={subtree.rootId}
+        onPointerDown={(event) => {
+          event.stopPropagation();
+        }}
+        onMouseDown={(event) => {
+          event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+        }}
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+        }}
+        onKeyDownCapture={(event) => {
+          if (imeComposing(event)) return;
+          if (
+            event.key === "Escape" &&
+            !slash &&
+            !mention &&
+            !cardOffer &&
+            !blockMenu &&
+            !pageMenu &&
+            !linkedPick &&
+            !equationEdit &&
+            !format &&
+            !blockSelection
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            subtreeRef.current?.onExit?.();
+            return;
+          }
+          const lower = event.key.toLowerCase();
+          if (event.metaKey || event.ctrlKey) {
+            if (["z", "y", "a", "c", "x", "v"].includes(lower)) {
+              event.stopPropagation();
+            }
+          } else if (
+            event.key.startsWith("Arrow") ||
+            event.key === "Backspace" ||
+            event.key === "Delete" ||
+            event.key === "Enter" ||
+            event.key === " " ||
+            event.key === "Tab"
+          ) {
             event.stopPropagation();
           }
         }}

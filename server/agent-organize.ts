@@ -472,7 +472,7 @@ export function attachAgentOrganize(
             (child) => child.parent_id === pageId && !inTrash(scopePages, child.id) && !isPurging(scopePages, child.id),
           );
           if (activeDirectChildren.some((child) => child.kind !== "document")) {
-            bad("请先将子数据库或应用页面移出后再转为数据库。");
+            bad("请先将子数据库、应用或画布页面移出后再转为数据库。");
           }
 
           const directChildren = activeDirectChildren

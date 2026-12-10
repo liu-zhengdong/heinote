@@ -652,3 +652,27 @@ func TestDesktopRuntimeAutoDiscoveryAndPrecedence(t *testing.T) {
 		t.Fatalf("expected non-heinote server to be rejected, got url=%q source=%q", u, src)
 	}
 }
+
+func TestBuildCreatePageBodyForCanvas(t *testing.T) {
+	body, _, _, err := buildCreatePageBody(nil, []string{"建筑蓝图", "--kind", "canvas", "--canvas", `{"background":"grid"}`})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if body["kind"] != "canvas" || body["title"] != "建筑蓝图" {
+		t.Fatalf("unexpected kind/title: %#v", body)
+	}
+	if _, hasText := body["text"]; hasText {
+		t.Fatalf("canvas create-page must not inject default text field: %#v", body)
+	}
+	canvasCfg, ok := body["canvas"].(map[string]any)
+	if !ok || canvasCfg["background"] != "grid" {
+		t.Fatalf("expected canvas background grid, got %#v", body["canvas"])
+	}
+
+	if _, _, _, err := buildCreatePageBody(nil, []string{"错", "--kind", "canvas", "--markdown", "# hi"}); err == nil {
+		t.Fatalf("expected error when passing --markdown with --kind canvas")
+	}
+	if _, _, _, err := buildCreatePageBody(nil, []string{"Doc", "--canvas", `{"background":"dot"}`}); err == nil {
+		t.Fatalf("expected error when passing --canvas without --kind canvas")
+	}
+}

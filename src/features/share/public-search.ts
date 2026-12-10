@@ -1,4 +1,4 @@
-import { isLoadedPage, orderedBlocks, pageName } from "../../core/block-tree";
+import { blocksInOrder, isLoadedPage, pageName } from "../../core/block-tree";
 import { inlinePlainText, inlineReadableText } from "../../core/inline-content";
 import { pageAncestry } from "../../core/page-tree";
 import { tableCells, tableGrid } from "../../core/simple-table";
@@ -113,7 +113,7 @@ export function searchPublicPages(
     let firstBodyExcerpt: string | undefined;
 
     if (isLoadedPage(page)) {
-      for (const block of orderedBlocks(page.block_tree)) {
+      for (const block of blocksInOrder(page.block_tree)) {
         const text = block.kind === "table"
           ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
           : inlineReadableText(block.content, readable);

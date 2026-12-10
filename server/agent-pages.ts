@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { APP_SOURCE_BUDGET_BYTES, normalizeBindings } from "../src/core/artifact.ts";
 import { newPage } from "../src/core/block-tree.ts";
-import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
+import { normalizeCanvasConfig } from "../src/core/canvas.ts";
+import { blockTreeToMarkdown, canvasTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
 import { inTrash, isPurging, isShelved } from "../src/core/page-tree.ts";
 import type { NotePage, StoredFile } from "../src/core/types.ts";
 import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
@@ -11,12 +12,18 @@ import { recordTokenEvent } from "./token-identity.ts";
 
 const currentTime = () => new Date().toISOString();
 
+const canvasConfigSchema = z.object({
+  background: z.enum(["dot", "grid", "blank"]).optional(),
+  locked: z.boolean().optional(),
+}).strict();
+
 export const createPageInputSchema = z.object({
   requestId: z.string().min(1).max(256).optional(),
   title: z.string().max(500).default(""),
   text: z.string().max(100000).optional(),
   markdown: z.string().max(100000).optional(),
-  kind: z.enum(["document", "app"]).default("document"),
+  kind: z.enum(["document", "app", "canvas"]).default("document"),
+  canvas: canvasConfigSchema.optional(),
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
   scope: z.string().min(1).max(256).optional(),
@@ -39,6 +46,7 @@ export const patchPageInputSchema = z.object({
     draft: z.string().max(APP_SOURCE_BUDGET_BYTES).optional(),
     databases: z.array(z.object({ id: z.string().min(1).max(256), read: z.boolean(), write: z.boolean() }).strict()).max(50).optional(),
   }).strict().optional(),
+  canvas: canvasConfigSchema.optional(),
 }).strict();
 
 export function resolveTargetScopeForCreate(
@@ -67,6 +75,8 @@ export function createDocumentPageWithScope(
 ): { dto: ReturnType<Store["pageDto"]>; scope: string; pageId: string } {
   const input = createPageInputSchema.parse(rawInput);
   if (input.kind === "app" && (input.text || input.markdown)) fail(400, "应用页面没有正文。", "bad_request");
+  if (input.kind === "canvas" && (input.text || input.markdown)) fail(400, "画布页面请通过 operations 写入元素，不支持 text 或 markdown。", "bad_request");
+  if (input.kind !== "canvas" && input.canvas) fail(400, "只有画布页面接受 canvas 配置。", "bad_request");
   if (input.text !== undefined && input.markdown !== undefined) fail(400, "text 与 markdown 只能提供一个。", "bad_request");
   const created = store.transaction(() => {
     const parent = input.parentId ? store.page(who, input.parentId) : undefined;
@@ -83,7 +93,10 @@ export function createDocumentPageWithScope(
     }
     const page = newPage(id(), input.kind, input.parentId ?? knowledgeBase?.homePageId ?? null, { author: who.user.id, now: currentTime() }, id());
     page.title = input.title;
-    if (input.markdown !== undefined) {
+    if (input.kind === "canvas") {
+      page.block_tree = { by_id: {} };
+      page.canvas = normalizeCanvasConfig(input.canvas) ?? { background: "dot" };
+    } else if (input.markdown !== undefined) {
       page.block_tree = agentMarkdownToBlockTree(store, who, scope, input.markdown, id);
       if (!Object.keys(page.block_tree.by_id).length) {
         const blockId = id(); page.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [] } } };
@@ -229,7 +242,7 @@ export function listAgentPages(store: Store, who: Actor, rawQuery: unknown) {
 
 export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
   const { page, scope } = store.page(who, pageId);
-  if (page.kind !== "document") fail(400, "只有文档页面导出正文 Markdown。", "bad_request");
+  if (page.kind !== "document" && page.kind !== "canvas") fail(400, "只有文档或画布页面支持导出 Markdown。", "bad_request");
   // Page mentions read as their titles; look each referenced page up by
   // record (the projection only holds this page's ancestors).
   const titles = new Map<string, string>([[page.id, page.title]]);
@@ -244,9 +257,10 @@ export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
   }
   const titleOf = (id: string) => titles.get(id) ?? "";
   const fileScope = scope.startsWith("user:") ? "personal" : scope;
-  const markdown = blockTreeToMarkdown(page.block_tree, titleOf,
-    (file: StoredFile) => `/api/v1/files/${fileScope}?path=${encodeURIComponent(file.path)}`,
-    readableDescriber(titleOf));
+  const href = (file: StoredFile) => `/api/v1/files/${fileScope}?path=${encodeURIComponent(file.path)}`;
+  const markdown = page.kind === "canvas"
+    ? canvasTreeToMarkdown(page.block_tree, titleOf, href, readableDescriber(titleOf))
+    : blockTreeToMarkdown(page.block_tree, titleOf, href, readableDescriber(titleOf));
   return { id: page.id, title: page.title, revision: store.revision(scope, pageId), scope, markdown };
 }
 
@@ -257,7 +271,11 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     const { page, scope } = store.page(who, pageId); store.scope(who, scope.startsWith("user:") ? "personal" : scope, true);
     if (input.baseRevision !== store.revision(scope, pageId)) fail(409, "页面已被修改。请重新读取。", "conflict");
     if (input.text !== undefined && input.markdown !== undefined) fail(400, "text 与 markdown 只能提供一个。", "bad_request");
+    if ((input.text !== undefined || input.markdown !== undefined) && page.kind !== "document") {
+      fail(400, "只有文档页面支持直接覆盖 text 或 markdown。", "bad_request");
+    }
     if (input.app && page.kind !== "app") fail(400, "只有应用页面接受 app 字段。", "bad_request");
+    if (input.canvas && page.kind !== "canvas") fail(400, "只有画布页面接受 canvas 配置。", "bad_request");
     if (input.app?.draft !== undefined && Buffer.byteLength(input.app.draft, "utf8") > APP_SOURCE_BUDGET_BYTES) fail(400, "源码超过 2MB 上限。", "bad_request");
     const bindings = input.app?.databases ? normalizeBindings(input.app.databases) : undefined;
     if (bindings) {
@@ -288,6 +306,12 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
         ...(bindings !== undefined ? { databases: bindings } : {}),
       };
       if (input.app.draft === "") delete next.app.draft;
+    }
+    if (input.canvas) {
+      next.canvas = normalizeCanvasConfig({
+        ...(next.canvas ?? {}),
+        ...input.canvas,
+      });
     }
     store.savePage(scope, next, who, input.title !== undefined ? "修改了标题" : "修改了页面属性");
     recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId, pageTitle: next.title });

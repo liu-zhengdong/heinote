@@ -128,6 +128,7 @@ const listMemosArgsSchema = z.object({
 
 const createPageArgsSchema = z.object({
   title: z.string().max(500),
+  kind: z.enum(["document", "canvas"]).optional(),
   markdown: z.string().max(100000).optional(),
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
@@ -347,7 +348,7 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "read_page",
-    description: "读取指定页面内容：文档页返回 Markdown 正文、修订号与直接子页面；数据库页返回字段定义与视图结构；闪念返回正文与批注。",
+    description: "读取指定页面内容：文档页返回 Markdown 正文、修订号与直接子页面；画布页返回 canvas 配置、块列表与线性化 Markdown；数据库页返回字段定义与视图结构；闪念返回正文与批注。",
     readOnly: true,
     annotations: readOnlyAnnotations,
     inputSchema: {
@@ -398,6 +399,7 @@ const TOOLS: ToolDefinition[] = [
       return {
         ...md,
         kind: page.kind,
+        ...(page.kind === "canvas" ? { canvas: page.canvas ?? { background: "dot" }, blocks: Object.values(page.block_tree.by_id) } : {}),
         spaceId: externalScope(scope),
         parentId: page.parent_id ?? null,
         children,
@@ -507,14 +509,15 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "create_page",
-    description: "在个人空间、指定父页面或团队知识库中用 Markdown 创建一篇新文档页面。",
+    description: "在个人空间、指定父页面或团队知识库中创建文档页面（默认）或画布页面（kind: \"canvas\"）。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string", description: "页面标题" },
-        markdown: { type: "string", description: "可选：Markdown 格式正文" },
+        kind: { type: "string", enum: ["document", "canvas"], description: "可选：页面类型（默认 document，传 canvas 创建无限画布页）" },
+        markdown: { type: "string", description: "可选：Markdown 格式正文（仅 document）" },
         parentId: { type: "string", description: "可选：父文档页面 ID（新页面将挂在其下并在末尾插入链接块）" },
         spaceId: { type: "string", description: "可选：目标团队知识库或空间 ID" },
       },
@@ -524,6 +527,7 @@ const TOOLS: ToolDefinition[] = [
       const input = createPageArgsSchema.parse(rawArgs);
       const dto = createDocumentPage(store, who, {
         title: input.title,
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
         ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
         ...(input.spaceId !== undefined ? { spaceId: input.spaceId } : {}),
@@ -531,6 +535,7 @@ const TOOLS: ToolDefinition[] = [
       return {
         id: dto.id,
         title: dto.title,
+        kind: dto.page.kind,
         scope: dto.collaboration?.scope ?? "personal",
         parentId: dto.page.parent_id ?? null,
         revision: dto.revision,
@@ -582,6 +587,7 @@ const TOOLS: ToolDefinition[] = [
       const baseRevision = input.baseRevision ?? currentRev;
 
       if (input.action === "replace") {
+        if (found.page.kind !== "document") fail(400, "只有文档页面支持整页 Markdown 替换。", "bad_request");
         if (input.markdown === undefined) fail(400, "replace 操作必须提供 markdown。", "bad_request");
         const dto = patchDocumentPage(store, who, input.pageId, {
           baseRevision,

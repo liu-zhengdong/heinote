@@ -47,6 +47,7 @@ const FUNCTIONAL_SPECS = [
   "item81-agent-webhooks-browser.test.ts",
   "item83-files-browser.test.ts",
   "item84-admin-governance-browser.test.ts",
+  "item87-canvas-browser.test.ts",
   "page-find-browser.test.ts",
   "context-menus-browser.test.ts",
   "outline-browser.test.ts",

@@ -31,6 +31,8 @@ import { applyEditorTransaction, duplicateBlocks, topLevelBlocks, type EditorTra
 export interface Composite {
   /** The page the tree is drawn for. */
   pageId: string;
+  /** Optional subtree container block id (e.g. a `canvas_card` on a canvas page). */
+  subtreeRootId?: string;
   tree: BlockTree;
   /** Each block shown in place: the id of its row in the page it is shown
    *  in. */
@@ -62,6 +64,16 @@ function liftedInto(block: Block, pageId: string): Block {
   if (cached?.parent_id === pageId) return cached;
   const moved = { ...block, parent_id: pageId };
   lifted.set(block, moved);
+  return moved;
+}
+
+const liftedSubtreeRoots = new WeakMap<Block, Block>();
+function liftedToSubtreeRoot(block: Block): Block {
+  if (block.parent_id === null) return block;
+  const cached = liftedSubtreeRoots.get(block);
+  if (cached?.parent_id === null && cached.order === block.order && cached.content === block.content && cached.kind === block.kind) return cached;
+  const moved = { ...block, parent_id: null };
+  liftedSubtreeRoots.set(block, moved);
   return moved;
 }
 
@@ -122,7 +134,12 @@ export function applyLocalExpanded(
  *  its own blocks, with every block of it shown in place drawn as itself,
  *  holding its own. Cycle-safe; a block whose paragraphs share ids with ones
  *  already drawn stays a row. */
-export function composeTree(pages: Record<string, NotePage>, top: NotePage, showInPlace: ShowInPlace): Composite {
+export function composeTree(
+  pages: Record<string, NotePage>,
+  top: NotePage,
+  showInPlace: ShowInPlace,
+  subtreeRootId?: string,
+): Composite {
   const pageId = top.id;
   const byId: Record<string, Block> = {};
   const rows = new Map<string, string>();
@@ -130,6 +147,16 @@ export function composeTree(pages: Record<string, NotePage>, top: NotePage, show
   const sources = new Map<string, NotePage>();
   const taken = new Set<string>([pageId, ...Object.keys(top.block_tree?.by_id ?? {})]);
   const unloaded = new Set<string>();
+  if (subtreeRootId) {
+    sources.set(top.id, top);
+    if (top.block_tree) {
+      for (const block of descendantsOf(top.block_tree, subtreeRootId)) {
+        byId[block.id] = block.parent_id === subtreeRootId ? liftedToSubtreeRoot(block) : block;
+        owner.set(block.id, pageId);
+      }
+    }
+    return { pageId, subtreeRootId, tree: { by_id: byId }, rows, owner, sources, unloaded };
+  }
   const inPlace = (row: Block, holder: NotePage): NotePage | undefined => {
     const link = lineLink(row);
     if (!link?.expanded || link.locked) return undefined;
@@ -204,7 +231,7 @@ export function extractSinglePageOps(
     if (parentId === null) {
       if (owner !== null && owner !== composite.pageId) return { ok: false };
       if (owner === null) owner = composite.pageId;
-      return { ok: true, value: null };
+      return { ok: true, value: composite.subtreeRootId ?? null };
     }
     if (composite.rows.has(parentId)) {
       // Top-level inside an expanded inline sub-page: stored parent_id is null inside that sub-page.
@@ -376,7 +403,13 @@ export function routeTransaction(
     }
     return composite.pageId;
   };
-  const stored = (block: Block, holder: string): Block => (block.parent_id === holder ? { ...block, parent_id: null } : block);
+  const stored = (block: Block, holder: string): Block => {
+    if (block.parent_id === holder) return { ...block, parent_id: null };
+    if (composite.subtreeRootId && holder === composite.pageId && block.parent_id === null) {
+      return { ...block, parent_id: composite.subtreeRootId };
+    }
+    return block;
+  };
   const cutRoots = new Set(options.cut ?? []);
   const taken = (id: string): boolean => {
     const seen = new Set<string>();

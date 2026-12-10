@@ -5,7 +5,7 @@ import { imeComposing } from "../../core/keyboard";
 import { inlinePlainText, inlineReadableText } from "../../core/inline-content";
 import { tableCells, tableGrid } from "../../core/simple-table";
 import { readableDescriber } from "../editor/mentions";
-import { isLoadedPage, orderedBlocks, pageName } from "../../core/block-tree";
+import { blocksInOrder, isLoadedPage, pageName } from "../../core/block-tree";
 import type { NotePage } from "../../core/types";
 import { useWorkspace } from "../../app/workspace-context";
 import { inTrash, isShelved, pageAncestry } from "../../core/page-tree";
@@ -126,7 +126,7 @@ export function quickFindBuckets(
     } else if (title.includes(normalized)) {
       rank = 1;
     } else if (isLoadedPage(page)) {
-      const match = orderedBlocks(page.block_tree)
+      const match = [...blocksInOrder(page.block_tree)]
         // A table's words are its cells'.
         .map((block) => ({
           blockId: block.id,

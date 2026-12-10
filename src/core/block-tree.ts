@@ -10,6 +10,13 @@ import {
   type ShownLink,
   type DescribeMention,
 } from "./inline-content";
+import {
+  normalizeCanvasConfig,
+  normalizeCanvasEdge,
+  normalizeCanvasFrame,
+  normalizeCanvasInk,
+  normalizeCanvasShape,
+} from "./canvas";
 import { normalizeEmbed } from "./embeds";
 import { normalizeSimpleTable } from "./simple-table";
 import type { Block, BlockKind, BlockTree, InlineContent, LoadedNotePage, NotePage } from "./types";
@@ -59,6 +66,10 @@ export function createBlock(
     ...(kind === "table" ? { table: normalizeSimpleTable(options.table) } : {}),
     // A card is what its address says it is (core/embeds.ts).
     ...(kind === "embed" ? embedField(options.embed) : {}),
+    ...(normalizeCanvasFrame(options.frame) ? { frame: normalizeCanvasFrame(options.frame) } : {}),
+    ...(kind === "canvas_shape" && normalizeCanvasShape(options.shape) ? { shape: normalizeCanvasShape(options.shape) } : {}),
+    ...(kind === "canvas_edge" && normalizeCanvasEdge(options.edge) ? { edge: normalizeCanvasEdge(options.edge) } : {}),
+    ...(kind === "canvas_ink" && normalizeCanvasInk(options.ink) ? { ink: normalizeCanvasInk(options.ink) } : {}),
   };
 }
 
@@ -122,7 +133,8 @@ export function newPage(
     icon: "",
     kind,
     parent_id: parentId,
-    block_tree: { by_id: { [blockId]: createBlock(blockId) } },
+    block_tree: kind === "canvas" ? { by_id: {} } : { by_id: { [blockId]: createBlock(blockId) } },
+    ...(kind === "canvas" ? { canvas: { background: "dot" } } : {}),
     created_at: stamp.now,
     updated_at: stamp.now,
     created_by: stamp.author,
@@ -285,6 +297,10 @@ function normalizeStoredBlock(value: unknown): Block | null {
     ...(typeof candidate.name === "string" ? { name: candidate.name } : {}),
     ...(candidate.table === undefined ? {} : { table: candidate.table as Block["table"] }),
     ...(candidate.embed === undefined ? {} : { embed: candidate.embed as Block["embed"] }),
+    ...(candidate.frame === undefined ? {} : { frame: candidate.frame as Block["frame"] }),
+    ...(candidate.shape === undefined ? {} : { shape: candidate.shape as Block["shape"] }),
+    ...(candidate.edge === undefined ? {} : { edge: candidate.edge as Block["edge"] }),
+    ...(candidate.ink === undefined ? {} : { ink: candidate.ink as Block["ink"] }),
   });
 }
 
@@ -330,20 +346,23 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   if (typeof candidate.id !== "string") return null;
-  const blockTree = normalizeBlockTree(candidate.block_tree);
-  if (ensureParagraph && !Object.keys(blockTree.by_id).length) {
-    const block = createBlock(`block_${candidate.id}_root`);
-    blockTree.by_id[block.id] = block;
-  }
   const kind = candidate.kind === "database"
     ? "database"
     : candidate.kind === "app"
       ? "app"
-      : candidate.kind === "memo"
-        ? "memo"
-        : candidate.kind === "todo"
-          ? "todo"
-          : "document";
+      : candidate.kind === "canvas"
+        ? "canvas"
+        : candidate.kind === "memo"
+          ? "memo"
+          : candidate.kind === "todo"
+            ? "todo"
+            : "document";
+  const blockTree = normalizeBlockTree(candidate.block_tree);
+  if (ensureParagraph && kind !== "canvas" && !Object.keys(blockTree.by_id).length) {
+    const block = createBlock(`block_${candidate.id}_root`);
+    blockTree.by_id[block.id] = block;
+  }
+  const canvas = kind === "canvas" ? normalizeCanvasConfig(candidate.canvas) : undefined;
   const pinned = typeof candidate.pinned === "boolean" ? candidate.pinned : undefined;
   const tags = Array.isArray(candidate.tags)
     ? candidate.tags.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
@@ -360,6 +379,7 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
   return {
     ...candidate,
     kind,
+    ...(canvas !== undefined ? { canvas } : {}),
     ...(pinned !== undefined ? { pinned } : {}),
     ...(tags !== undefined ? { tags } : {}),
     ...(completed_at !== undefined ? { completed_at } : {}),

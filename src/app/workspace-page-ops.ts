@@ -78,6 +78,8 @@ function blankPage(id: string, kind: NotePage["kind"], parentId: string | null, 
     ...(kind === "database" ? { database: newDatabaseConfig("table", createId("view"), () => createId("property")) } : {}),
     // An app starts unconfigured: no source, no bindings.
     ...(kind === "app" ? { app: {} } : {}),
+    // A canvas starts with dotted background preference.
+    ...(kind === "canvas" ? { canvas: { background: "dot" as const } } : {}),
   };
 }
 

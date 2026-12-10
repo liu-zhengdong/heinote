@@ -306,6 +306,11 @@ describe("exportPages + buildExport", () => {
       },
       embed: { id: "ks_embed", kind: "embed", parent_id: null, order: nextOrder(), embed: { provider: "youtube", video_id: "dQw4w9WgXcQ", url: "https://example.com/watch", title: "示例视频" }, content: [] },
       page: { id: "ks_page", kind: "page", parent_id: null, order: nextOrder(), name: "子页引用", content: [{ text: "", mention: { kind: "page", page_id: targetPage.id } }] },
+      canvas_card: { id: "ks_card", kind: "canvas_card", parent_id: null, order: nextOrder(), frame: { x: 0, y: 0, w: 280, h: 160, z: 2 }, content: [{ text: "画布卡片标题" }] },
+      canvas_group: { id: "ks_group", kind: "canvas_group", parent_id: null, order: nextOrder(), frame: { x: 0, y: 0, w: 460, h: 300, z: -10 }, content: [{ text: "画布分组" }] },
+      canvas_shape: { id: "ks_shape", kind: "canvas_shape", parent_id: null, order: nextOrder(), frame: { x: 320, y: 20, w: 200, h: 120, z: 2 }, shape: { kind: "sticky" }, content: [{ text: "便签内容" }] },
+      canvas_edge: { id: "ks_edge", kind: "canvas_edge", parent_id: null, order: nextOrder(), edge: { from: "ks_card", to: "ks_shape", arrow: "end", style: "solid" }, content: [{ text: "关联" }] },
+      canvas_ink: { id: "ks_ink", kind: "canvas_ink", parent_id: null, order: nextOrder(), frame: { x: 40, y: 200, w: 160, h: 60, z: 20 }, ink: { strokes: [{ id: "s1", points: [[0.1, 0.2], [0.9, 0.8]], width: 3, color: "#111110" }] }, content: [] },
     };
 
     const mermaidExtra: Block = {

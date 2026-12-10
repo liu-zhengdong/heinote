@@ -198,3 +198,7 @@ body {
 [data-tone="purple"] { --tag-bg: var(--tag-purple-bg); --tag-ink: var(--tag-purple-ink); --tag-dot: var(--text-purple); }
 [data-tone="pink"] { --tag-bg: var(--tag-pink-bg); --tag-ink: var(--tag-pink-ink); --tag-dot: var(--text-pink); }
 [data-tone="red"] { --tag-bg: var(--tag-red-bg); --tag-ink: var(--tag-red-ink); --tag-dot: var(--text-red); }
+.public-reader__canvas { display: flex; flex-direction: column; gap: 20px; }
+.public-reader__canvas-group { border: 1px dashed rgba(55, 53, 47, 0.22); border-radius: 12px; padding: 16px 20px; }
+.public-reader__canvas-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.public-reader__canvas-card { border: 1px solid rgba(55, 53, 47, 0.14); border-radius: 10px; padding: 14px 16px; background: var(--paper, #fff); }

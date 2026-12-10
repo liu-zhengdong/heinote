@@ -306,17 +306,21 @@
 }
 
 /* Public app share: lock the stage to the viewport so the app fills edge-to-edge. */
-.public-reader--app .public-reader__head {
+.public-reader--app .public-reader__head,
+.public-reader--canvas .public-reader__head {
   gap: 12px;
 }
 
-.public-reader--app .public-reader__surface {
+.public-reader--app .public-reader__surface,
+.public-reader--canvas .public-reader__surface {
   display: flex;
   flex-direction: column;
   overflow: clip;
+  padding: 0;
 }
 
-.public-reader__document--app {
+.public-reader__document--app,
+.public-reader__document--canvas {
   display: flex;
   flex: 1;
   min-width: 0;

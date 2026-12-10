@@ -1,6 +1,6 @@
 import type { CollectionHandle } from "../platform/schema";
 import type app from "../../schema";
-import type { COLOR_NAMES } from "../../schema";
+import type { CANVAS_BLOCK_KINDS, COLOR_NAMES } from "../../schema";
 
 /* What HeiNote holds. Each record's shape is declared once, in schema.ts, and
    read here from its collection's handle: a page, a paragraph, a file, a
@@ -29,6 +29,18 @@ export type SettingsRecord = RecordOf<typeof app.workspace_settings>;
  *  as, holding its paragraphs (see features/editor/composite.ts), and is never
  *  stored: a page's tree holds paragraphs and rows only. */
 export type BlockKind = BlockRecord["kind"] | "page";
+export type CanvasBlockKind = typeof CANVAS_BLOCK_KINDS[number];
+export type CanvasFrame = NonNullable<BlockRecord["frame"]>;
+export type CanvasShape = NonNullable<BlockRecord["shape"]>;
+export type CanvasShapeKind = CanvasShape["kind"];
+export type CanvasEdge = NonNullable<BlockRecord["edge"]>;
+export type CanvasEdgeSide = NonNullable<CanvasEdge["from_side"]>;
+export type CanvasEdgeArrow = NonNullable<CanvasEdge["arrow"]>;
+export type CanvasEdgeStyle = NonNullable<CanvasEdge["style"]>;
+export type CanvasInk = NonNullable<BlockRecord["ink"]>;
+export type CanvasInkStroke = CanvasInk["strokes"][number];
+export type CanvasConfig = NonNullable<PageRecord["canvas"]>;
+export type CanvasBackground = NonNullable<CanvasConfig["background"]>;
 
 /** Notion's nine colours. A block or a run of text takes one as its text
  *  colour, or — with `_background` — as a highlight behind it. They are the

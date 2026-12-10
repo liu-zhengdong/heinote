@@ -145,10 +145,10 @@ heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
 heinote markdown <id> [--out F]               # 读正文 Markdown（块树的可读投影，默认 stdout）
-heinote create-page [--title T] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D] [--parent-id P] [--space-id S]
-                                              # 创建页面（--markdown-file 自动上传本地图片/附件）
-heinote update-page <id> [--title T] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
-                                              # 修改标题或整页替换正文（支持本地带图文件直传）
+heinote create-page [--title T] [--text STR | --markdown STR | --markdown-file F] [--kind document|app|canvas] [--canvas JSON] [--assets-dir D] [--parent-id P] [--space-id S]
+                                              # 创建文档页、应用页或画布页（--markdown-file 自动传图）
+heinote update-page <id> [--title T] [--canvas JSON] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
+                                              # 修改标题、画布配置或整页替换正文（支持本地带图文件直传）
 heinote trash <id...>                         # 将页面（含子树）移入回收站（可撤销）
 heinote untrash <id...>                       # 从回收站恢复页面
 heinote archive <id...> [--undo]              # 收纳（归档）或取消收纳页面树
@@ -227,6 +227,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 追加行内标记 | `heinote append <id> --text "`code` **粗**" --format markdown` |
 | 局部修改 | `heinote ops <id> --ops ops.json`（操作见下） |
 | 创建文档页 | `heinote create-page --title T --text "正文"`（或 `--markdown-file note.md` 一步传图导入） |
+| 创建画布页并排版卡片/连线 | `heinote create-page "架构图" --kind canvas` 后 `heinote ops <id> --ops canvas-ops.json`；配置背景 `heinote update-page <id> --canvas '{"background":"grid"}'` |
 | 整页替换正文 | `heinote update-page <id> --markdown-file note.md`（或 `--markdown`） |
 | 移入回收站/恢复 | `heinote trash <id...>` / `heinote untrash <id...>` |
 | 收纳/取消收纳 | `heinote archive <id...>` / `heinote archive <id...> --undo` |
@@ -304,8 +305,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 无法直接被服务端读取。需要手动指定位置插图时，也可先 `heinote upload pic.png --page <页ID>`
 再用 `insert_image` / `insert_block` 携带 `StoredFile`。
 
-`insert_block` 只接受 `text`、`afterId`、`kind`、`format`、`file` 五个字段。
-它不接受 `index`；写成 `index` 会被拒（400 `Unrecognized key: "index"`）。
+`insert_block` 除 `text`/`afterId`/`kind`/`format`/`file` 外，在画布页也可传 `id`/`parentId`/`color`/`embed`/`frame`/`shape`/`edge`/`ink`；修改画布块几何位置或属性用 `update_block`（传 `blockId` 与 `frame`/`color`/`shape`/`edge`/`ink`）。未知字段（如把 `index` 写进 `insert_block`）会被拒（400）。
 
 ### 嵌入块的形状与摆放
 

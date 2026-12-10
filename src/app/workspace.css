@@ -155,6 +155,17 @@
   display: none;
 }
 
+.workspace-pane--fullscreen.is-canvas .topbar {
+  display: none;
+}
+
+.page-surface--canvas {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
 .app-shell--mobile .workspace-pane,
 .app-shell--mobile .pane-island {
   border-radius: 0;

@@ -1,8 +1,11 @@
 import "./history.css";
+import { lazy, Suspense } from "react";
 import { Code2, Database, Table2 } from "lucide-react";
-import type { NotePage } from "../../core/types";
+import type { LoadedNotePage, NotePage } from "../../core/types";
 import { PageIconMark } from "../editor/PageIcon";
 import { PropertyIcon } from "../database/properties";
+
+const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
 
 /** What a checkpoint of a non-document page holds. A database page's
  *  snapshot is its definition — title, properties and views — never its
@@ -10,6 +13,16 @@ import { PropertyIcon } from "../database/properties";
  *  document would show an empty page. This surface shows the definition
  *  the snapshot actually carries, so "restore" reads as what it does. */
 export function SnapshotPreview({ page }: { page: NotePage }) {
+  if (page.kind === "canvas") {
+    const loaded: LoadedNotePage = { ...page, block_tree: page.block_tree ?? { by_id: {} } };
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: "flex", height: "100%" }} aria-label="Canvas version preview">
+        <Suspense fallback={null}>
+          <CanvasPage page={loaded} readOnly />
+        </Suspense>
+      </div>
+    );
+  }
   return (
     <div className="doc snapshot-doc" aria-label="Version preview">
       <div className="doc__inner">

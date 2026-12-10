@@ -1,7 +1,8 @@
-import { FileText } from "lucide-react";
+import { FileText, Frame } from "lucide-react";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
+import { denormalizeStrokePoints, strokeToSvgPath } from "../../core/canvas";
 import { downloadFileName, fileCategory, filePreviewKind, formatFileSize } from "../../core/files";
 import { alignOf, CELL_FILLS, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
@@ -345,6 +346,36 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
       const title = <>{block.name ? <strong>{block.name}</strong> : null}{text}</>;
       return target ? <a href={href} className="public-reader__page-link">{title}</a> : <div>{title}</div>;
     }
+    case "canvas_card":
+    case "canvas_group":
+    case "canvas_shape":
+    case "canvas_edge":
+      return block.content.length ? <div className="public-reader__paragraph">{text}</div> : null;
+    case "canvas_ink": {
+      if (!block.frame || !block.ink?.strokes.length) return null;
+      const w = Math.max(1, block.frame.w);
+      const h = Math.max(1, block.frame.h);
+      return (
+        <svg className="public-reader__ink" viewBox={`0 0 ${w} ${h}`} width={Math.min(480, w)} style={{ maxWidth: "100%", height: "auto", display: "block" }}>
+          {block.ink.strokes.map((stroke) => {
+            const pts = denormalizeStrokePoints({ x: 0, y: 0, w, h }, stroke);
+            const d = strokeToSvgPath(pts);
+            return d ? (
+              <path
+                key={stroke.id}
+                d={d}
+                fill="none"
+                stroke={stroke.color}
+                strokeWidth={stroke.width}
+                strokeOpacity={stroke.opacity ?? 1}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null;
+          })}
+        </svg>
+      );
+    }
     case "text":
     case "bullet":
     case "numbered":
@@ -401,5 +432,6 @@ export function ReaderPageIcon({ page, context, size = 16 }: { page: NotePage; c
     />;
   }
   if (icon?.kind === "emoji") return <span aria-hidden="true">{icon.emoji}</span>;
+  if (page.kind === "canvas") return <Frame size={size} aria-hidden="true" />;
   return <FileText size={size} aria-hidden="true" />;
 }

@@ -555,6 +555,8 @@ export class CollaborationStore {
             targets.add(parsedId.blockId);
             if (!prevVal) labels.add("新增了段落");
             else if (!isDeepStrictEqual(prevVal.table, nextVal.table)) labels.add("编辑了表格");
+            else if (!isDeepStrictEqual(prevVal.ink, nextVal.ink)) labels.add("编辑了手写墨迹");
+            else if (!isDeepStrictEqual(prevVal.frame, nextVal.frame) && isDeepStrictEqual(prevVal.content, nextVal.content)) labels.add("调整了画布布局");
             else labels.add("编辑了正文");
           }
         }

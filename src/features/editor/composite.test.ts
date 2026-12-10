@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createBlock, pageLine } from "../../core/block-tree";
 import { MENTION_CHAR } from "../../core/inline-content";
 import type { NotePage } from "../../core/types";
-import { applyLocalExpanded, composeTree, localExpandKey } from "./composite";
+import { applyLocalExpanded, composeTree, extractSinglePageOps, localExpandKey, routeTransaction } from "./composite";
 
 function docPage(id: string, title: string, parentId: string | null, blocks: ReturnType<typeof createBlock>[]): NotePage {
   return {
@@ -84,5 +84,56 @@ describe("applyLocalExpanded", () => {
       ]),
     );
     expect(next).toBe(pages);
+  });
+
+  it("composes, extracts semantic ops, and routes writes for subtreeRootId (canvas card editing)", () => {
+    const card = createBlock("card1", "canvas_card", { frame: { x: 0, y: 0, w: 320, h: 200 } });
+    const c1 = createBlock("c1", "text", { parent_id: "card1", order: 1024, content: [{ text: "First" }] });
+    const c1Nested = createBlock("c1n", "bullet", { parent_id: "c1", order: 1024, content: [{ text: "Nested" }] });
+    const unrelated = createBlock("other", "canvas_card", { frame: { x: 400, y: 0, w: 300, h: 180 } });
+    const canvasPage: NotePage = {
+      ...docPage("cv1", "Canvas", null, [card, c1, c1Nested, unrelated]),
+      kind: "canvas",
+    };
+    const pages = { cv1: canvasPage };
+    const composite = composeTree(pages, canvasPage, () => false, "card1");
+
+    expect(composite.subtreeRootId).toBe("card1");
+    expect(Object.keys(composite.tree.by_id).sort()).toEqual(["c1", "c1n"]);
+    expect(composite.tree.by_id.c1.parent_id).toBeNull();
+    expect(composite.tree.by_id.c1n.parent_id).toBe("c1");
+
+    const extracted = extractSinglePageOps(composite, {
+      mutations: [],
+      semantic: [{
+        type: "create_block",
+        block: createBlock("c2", "todo", { parent_id: null, order: 2048, content: [{ text: "Task" }] }),
+        parentId: null,
+        afterId: "c1",
+        beforeId: null,
+      }],
+    });
+    expect(extracted).not.toBeNull();
+    expect(extracted!.pageId).toBe("cv1");
+    expect(extracted!.ops[0]).toMatchObject({
+      op: {
+        type: "create_block",
+        parentId: "card1",
+        afterId: "c1",
+        block: { id: "c2", parent_id: "card1", kind: "todo" },
+      },
+    });
+
+    const routed = routeTransaction(
+      composite,
+      pages,
+      { mutations: [{ action: "put", block: createBlock("c2", "todo", { parent_id: null, order: 2048 }) }] },
+      { author: "u1", now: "2026-12-10T00:00:00.000Z", newId: () => "n1" },
+    );
+    expect(routed).toContainEqual(expect.objectContaining({
+      type: "set",
+      path: ["pages", "cv1", "block_tree", "by_id", "c2"],
+      value: expect.objectContaining({ id: "c2", parent_id: "card1" }),
+    }));
   });
 });

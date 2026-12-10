@@ -166,7 +166,8 @@ export function PageActions({
   const isLibraryHome = library?.homePageId === page.id;
   const shareLabel = library ? "成员" : "Share";
   const mobileShareLabel = library ? "成员…" : "分享…";
-  const hasStyleOrView = (editable && page.kind === "document") || (widthOption && editable) || Boolean(onToggleFullscreen) || page.kind === "document";
+  const showWidthOption = widthOption && editable && page.kind !== "canvas";
+  const hasStyleOrView = (editable && page.kind === "document") || showWidthOption || Boolean(onToggleFullscreen) || page.kind === "document";
   // Where to, the picker asks the one move rule.
   const movable = canMovePage(page.id, undefined);
   const font = pageFont(page);
@@ -348,7 +349,7 @@ export function PageActions({
               ))}
             </div>
           ) : null}
-          {widthOption && editable ? (
+          {showWidthOption ? (
             <MenuItem
               icon={<MoveHorizontal size={16} />}
               label="全宽显示"

@@ -237,6 +237,12 @@ function ShareItemBody({ item, context }: { item: ShareFlowItem; context: Reader
           <br className="public-reader__empty-line" />
         </div>
       );
+    case "canvas_card":
+    case "canvas_group":
+    case "canvas_shape":
+    case "canvas_edge":
+    case "canvas_ink":
+      return null;
     default: {
       const _exhaustive: never = block.kind;
       return _exhaustive;

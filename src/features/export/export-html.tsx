@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { canvasNodeLabel, denormalizeStrokePoints, linearizeCanvasBlocks, strokeToSvgPath } from "../../core/canvas";
 import { inTrash } from "../../core/page-tree";
 import type { NotePage, StoredFile } from "../../core/types";
 import contentRichCss from "../../styles/content-rich.css?raw";
@@ -23,17 +24,84 @@ function escapeAttr(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
+function CanvasStaticView({ page, context }: { page: NotePage; context: ReaderContext }) {
+  const tree = page.block_tree;
+  if (!tree) return null;
+  const { sections, edges } = linearizeCanvasBlocks(tree);
+  return (
+    <div className="public-reader__canvas">
+      {sections.map((section, idx) => (
+        <section key={section.group?.id ?? `loose-${idx}`} className={section.group ? "public-reader__canvas-group" : undefined}>
+          {section.group ? <h2>{canvasNodeLabel(section.group, tree)}</h2> : null}
+          {section.nodes.length ? (
+            <div className="public-reader__canvas-grid">
+              {section.nodes.map((node) => (
+                <div key={node.id} className="public-reader__canvas-card">
+                  {node.kind === "canvas_card" ? (
+                    <>
+                      {node.content.length ? <h3><ReaderInline content={node.content} context={context} /></h3> : null}
+                      <ReaderBlocks tree={tree} parentId={node.id} context={context} />
+                    </>
+                  ) : (
+                    <ReaderBlocks tree={{ by_id: { [node.id]: { ...node, parent_id: null } } }} context={context} />
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {section.inks.map((inkBlock) => {
+            if (!inkBlock.frame || !inkBlock.ink?.strokes.length) return null;
+            const w = Math.max(1, inkBlock.frame.w);
+            const h = Math.max(1, inkBlock.frame.h);
+            return (
+              <svg key={inkBlock.id} viewBox={`0 0 ${w} ${h}`} width={Math.min(480, w)} style={{ maxWidth: "100%", height: "auto", marginTop: 12 }}>
+                {inkBlock.ink.strokes.map((stroke) => {
+                  const pts = denormalizeStrokePoints({ x: 0, y: 0, w, h }, stroke);
+                  const d = strokeToSvgPath(pts);
+                  return d ? (
+                    <path key={stroke.id} d={d} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeOpacity={stroke.opacity ?? 1} strokeLinecap="round" strokeLinejoin="round" />
+                  ) : null;
+                })}
+              </svg>
+            );
+          })}
+        </section>
+      ))}
+      {edges.length ? (
+        <section>
+          <h2>连线关系</h2>
+          <ul>
+            {edges.map((edgeBlock) => {
+              const edge = edgeBlock.edge;
+              if (!edge) return null;
+              const fromBlock = tree.by_id[edge.from];
+              const toBlock = tree.by_id[edge.to];
+              if (!fromBlock || !toBlock) return null;
+              return (
+                <li key={edgeBlock.id}>
+                  {canvasNodeLabel(fromBlock, tree)} {edge.arrow === "both" ? "↔" : edge.arrow === "none" ? "—" : "→"} {canvasNodeLabel(toBlock, tree)}
+                  {edgeBlock.content.length ? <>（<ReaderInline content={edgeBlock.content} context={context} />）</> : null}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 /** The document's own read-only face: cover, icon, title and blocks — the
  *  same surface the public reader's <article> shows. */
 function ReaderArticle({ page, context, children }: { page: NotePage; context: ReaderContext; children?: React.ReactNode }) {
   /* A database's children are its rows: the table already links to every
      one, so the page keeps no children list — as the public reader draws
      it. A document's children, the table cannot show, still get the nav. */
-  const childPages = page.kind === "database" ? []
+  const childPages = page.kind === "database" || page.kind === "canvas" ? []
     : [...context.pages.values()].filter((item) => item.parent_id === page.id && !inTrash(context.pages, item.id));
   const cover = pageCover(page);
   return (
-    <article className={`public-reader__document${page.full_width || page.kind === "database" ? " public-reader__document--wide" : ""}`} aria-label={titleOf(page)}>
+    <article className={`public-reader__document${page.full_width || page.kind === "database" || page.kind === "canvas" ? " public-reader__document--wide" : ""}`} aria-label={titleOf(page)}>
       {cover?.kind === "image" ? (
         <img className="public-reader__cover" src={context.fileHref(cover.file)} alt="" />
       ) : cover?.kind === "gradient" ? (
@@ -50,6 +118,8 @@ function ReaderArticle({ page, context, children }: { page: NotePage; context: R
             fileHref: (path) => context.fileHref({ path, owner: "", name: "", size: 0, type: "" } as StoredFile),
             pageIcon: (item) => <ReaderPageIcon page={item} context={context} size={16} />,
           }} />
+        ) : page.kind === "canvas" ? (
+          <CanvasStaticView page={page} context={context} />
         ) : (
           page.block_tree ? <ReaderBlocks tree={page.block_tree} context={context} /> : null
         )}

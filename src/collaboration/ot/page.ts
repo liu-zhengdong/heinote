@@ -29,7 +29,19 @@ import type {
 export const ORDER_STEP = 1024;
 export const ORDER_MIN_GAP = 1e-6;
 
-const NON_MERGEABLE_KINDS = new Set(["divider", "equation", "table", "embed", "file", "page"]);
+const NON_MERGEABLE_KINDS = new Set([
+  "divider",
+  "equation",
+  "table",
+  "embed",
+  "file",
+  "page",
+  "canvas_card",
+  "canvas_group",
+  "canvas_shape",
+  "canvas_edge",
+  "canvas_ink",
+]);
 
 const isObj = (value: unknown): value is JsonRecord =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -285,6 +297,23 @@ function applyRebalancedOrders(state: PageState, rebalanced?: Record<string, num
     const block = state.blocks.get(id);
     if (block) state.blocks.set(id, { ...block, order });
   }
+}
+
+/** Merge partial `frame` patches (`{ x, y }`, `{ z }`, etc.) onto existing frame without clobbering concurrent geometry edits; replace whole when all four bounds are provided (preserving exact undo). */
+function mergeFramePatch(existing: unknown, patch: unknown): JsonRecord {
+  if (!isObj(existing) || !isObj(patch)) return structuredClone(patch) as JsonRecord;
+  const fullReplacement =
+    typeof patch.x === "number" &&
+    typeof patch.y === "number" &&
+    typeof patch.w === "number" &&
+    typeof patch.h === "number";
+  if (fullReplacement) return structuredClone(patch);
+  const result: JsonRecord = { ...structuredClone(existing) };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete result[key];
+    else result[key] = value;
+  }
+  return result;
 }
 
 /** Merge table patch structurally without clobbering untouched sibling cell text. */
@@ -674,6 +703,8 @@ export function applyPageOp(
         delete block[key];
       } else if (key === "table") {
         block.table = mergeTablePatch(block.table, value);
+      } else if (key === "frame") {
+        block.frame = mergeFramePatch(block.frame, value);
       } else {
         block[key] = value;
       }

@@ -12,7 +12,14 @@ test.use({ colorScheme: "light", deviceScaleFactor: 2 });
 
 test.beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "notes-sidebar-browser-"));
-  server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
+  const prevLimit = process.env.REGISTER_RATE_LIMIT_PER_10MIN;
+  process.env.REGISTER_RATE_LIMIT_PER_10MIN = "100";
+  try {
+    server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
+  } finally {
+    if (prevLimit === undefined) delete process.env.REGISTER_RATE_LIMIT_PER_10MIN;
+    else process.env.REGISTER_RATE_LIMIT_PER_10MIN = prevLimit;
+  }
 });
 
 test.afterAll(async () => {
@@ -250,7 +257,7 @@ test("files toolbar opens one dark creation menu and dismisses without creating"
   await create.click();
   await expect(create).toHaveAttribute("aria-expanded", "true");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "数据库", "小应用"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用", "导入 Markdown (.md)"]);
   expect(await savedPages(page)).toEqual(baseline);
   await attachLayout(page, testInfo, "dark-creation-menu");
 
@@ -301,6 +308,7 @@ test("both creation choices save the correct page kind and title across reload",
     await createButton(page).click();
     if (choice.kind === "database") {
       await newMenu(page).press("ArrowDown");
+      await newMenu(page).press("ArrowDown");
       await newMenu(page).press("Enter");
     } else {
       await newMenu(page).getByRole("menuitem", { name: choice.item, exact: true }).click();
@@ -350,7 +358,7 @@ test("toolbar fits a 168px sidebar and a 390px light mobile drawer", async ({ pa
   await createButton(page).click();
   const menu = newMenu(page);
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "数据库", "小应用"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用", "导入 Markdown (.md)"]);
   const sheet = page.locator(".bottom-sheet.pop--sheet.is-shown");
   await expect(sheet).toBeVisible();
   await sheet.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {}))));

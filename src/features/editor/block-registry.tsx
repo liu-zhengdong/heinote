@@ -1,4 +1,5 @@
 import {
+  Frame,
   Group,
   Code2,
   FileText,
@@ -154,6 +155,31 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     icon: Minus, editable: false, shortcuts: ["---", "___", "***"],
     canHaveChildren: false,
   },
+  {
+    kind: "canvas_card", label: "Canvas card",
+    icon: Group, editable: false, shortcuts: [],
+    canHaveChildren: true,
+  },
+  {
+    kind: "canvas_group", label: "Canvas group",
+    icon: Frame, editable: false, shortcuts: [],
+    canHaveChildren: false,
+  },
+  {
+    kind: "canvas_shape", label: "Canvas shape",
+    icon: SquareCheck, editable: false, shortcuts: [],
+    canHaveChildren: false,
+  },
+  {
+    kind: "canvas_edge", label: "Canvas connector",
+    icon: Minus, editable: false, shortcuts: [],
+    canHaveChildren: false,
+  },
+  {
+    kind: "canvas_ink", label: "Canvas ink",
+    icon: Minus, editable: false, shortcuts: [],
+    canHaveChildren: false,
+  },
 ] as const;
 
 const DEFINITIONS_BY_KIND = new Map(BLOCK_DEFINITIONS.map((definition) => [definition.kind, definition]));
@@ -185,6 +211,11 @@ export const BLOCK_MENU_LABELS: Record<BlockKind, string> = {
   page: "内容块组",
   table: "表格",
   divider: "分割线",
+  canvas_card: "画布卡片",
+  canvas_group: "画布分组",
+  canvas_shape: "画布形状",
+  canvas_edge: "画布连线",
+  canvas_ink: "手写墨迹",
 };
 
 /** Normalizes Chinese/fullwidth IME punctuation in a block-shortcut trigger so

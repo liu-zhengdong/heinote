@@ -942,9 +942,16 @@ export class Store {
                 : (write.patch && "title_content" in write.patch ? "修改了标题" : "修改了页面属性"));
             } else {
               const parsed = parseBlockRecordId(write.id)!;
-              const isCell = "table" in (write.patch ?? write.value ?? {});
+              const touchedFields = write.patch ?? write.value ?? {};
+              const isCell = "table" in touchedFields;
+              const isInk = "ink" in touchedFields;
+              const isFrame = "frame" in touchedFields && !("content" in touchedFields);
               touch(scope, eventPage, parsed.blockId,
-                !current ? "新增了段落" : isCell ? "编辑了表格" : "编辑了段落");
+                !current ? "新增了段落"
+                : isCell ? "编辑了表格"
+                : isInk ? "编辑了手写墨迹"
+                : isFrame ? "调整了画布布局"
+                : "编辑了段落");
             }
           } else if (write.collection === "blocks" && current) {
             const parsed = parseBlockRecordId(write.id)!;

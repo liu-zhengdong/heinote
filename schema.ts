@@ -31,7 +31,8 @@ import { schema, t } from "./src/platform/schema";
  *  its own: it stands among a line's words, and a line that holds nothing
  *  else is it on a line of its own. A page lives in its parent, as a file in
  *  a folder (`parent_id`); its words only link to pages. */
-export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered", "quote", "callout", "divider", "code", "equation", "file", "table", "embed"] as const;
+export const CANVAS_BLOCK_KINDS = ["canvas_card", "canvas_group", "canvas_shape", "canvas_edge", "canvas_ink"] as const;
+export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered", "quote", "callout", "divider", "code", "equation", "file", "table", "embed", ...CANVAS_BLOCK_KINDS] as const;
 
 /** Notion's nine colours, in the order Notion lists them. A block or a run of
  *  text takes one as its text colour, or — with `_background` — as a
@@ -89,8 +90,9 @@ const pageId = t.id().optional().describe("The page: its id (find_pages, list_pa
 const databaseId = t.id().optional().describe("The database page: its id. Left out, the page open in the window.");
 const paragraphs = t.list(t.id(), 100).describe("The paragraphs.");
 const COLORS = ["", ...CONTENT_COLORS];
-/** What an agent may make a paragraph: every kind but a table. */
-const PARAGRAPH_KINDS = BLOCK_KINDS.filter((kind) => kind !== "table");
+const CANVAS_BLOCK_KIND_SET = new Set<string>(CANVAS_BLOCK_KINDS);
+/** What an agent may make a paragraph: every kind but a table or canvas node. */
+const PARAGRAPH_KINDS = BLOCK_KINDS.filter((kind) => kind !== "table" && !CANVAS_BLOCK_KIND_SET.has(kind));
 const options = t.list(t.name(), 100).optional().describe("A Select's or Multi-select's options.");
 
 /** A run of words with its marks, or a mention. */
@@ -147,6 +149,41 @@ const storedFile = t.object({
   width: t.number().optional(), height: t.number().optional(), duration: t.number().optional(), preview: t.string().optional(),
 });
 
+const canvasFrame = t.object({
+  x: t.number(),
+  y: t.number(),
+  w: t.number(1, 100000),
+  h: t.number(1, 100000),
+  z: t.number().optional(),
+});
+
+const canvasShape = t.object({
+  kind: t.choice("rect", "ellipse", "diamond", "sticky"),
+});
+
+const canvasEdgeSide = t.choice("auto", "top", "right", "bottom", "left");
+
+const canvasEdge = t.object({
+  from: t.string(),
+  to: t.string(),
+  from_side: canvasEdgeSide.optional(),
+  to_side: canvasEdgeSide.optional(),
+  arrow: t.choice("end", "both", "none").optional(),
+  style: t.choice("solid", "dashed").optional(),
+});
+
+const canvasInkStroke = t.object({
+  id: t.string(),
+  points: t.list(t.list(t.number(), 2), 500),
+  width: t.number(0.5, 64),
+  color: t.string(64),
+  opacity: t.number(0.05, 1).optional(),
+});
+
+const canvasInk = t.object({
+  strokes: t.list(canvasInkStroke, 64),
+});
+
 /** A paragraph's own fields, but its words. */
 const paragraphFields = {
   id: t.string(),
@@ -177,6 +214,14 @@ const paragraphFields = {
     colors: object().optional().describe("Cell background fill by 'rowId:columnId': a colour name (gray|brown|orange|yellow|green|blue|purple|pink|red) — unset means no fill."),
   }).optional(),
   embed: object().optional().describe("A card: the YouTube video or the post on X its address names."),
+  /** 2D geometry on a canvas page (`x`, `y`, `w`, `h`, optional stacking `z`). */
+  frame: canvasFrame.optional(),
+  /** Shape style metadata for `canvas_shape` nodes. */
+  shape: canvasShape.optional(),
+  /** Dynamic connector metadata for `canvas_edge` nodes. */
+  edge: canvasEdge.optional(),
+  /** Normalized vector strokes inside `frame` for `canvas_ink` blocks. */
+  ink: canvasInk.optional(),
 };
 
 /** A database's properties, as the pages it holds keep their values. */
@@ -300,7 +345,7 @@ export default schema({
         id: t.string(),
         title_content: t.richText().describe("Its name: the only place it is kept."),
         icon: t.string(),
-        kind: t.choice("document", "database", "app", "memo", "todo"),
+        kind: t.choice("document", "database", "app", "canvas", "memo", "todo"),
         /** Whether a memo card or todo item is pinned at the top. */
         pinned: t.bool().optional(),
         /** Extracted #tag paths for memo cards (personal scope only). */
@@ -333,6 +378,12 @@ export default schema({
           enabled: t.string().optional(),
           draft: t.string().optional(),
           databases: t.list(t.object({ id: t.string(), read: t.bool(), write: t.bool() })).optional(),
+        }).optional(),
+        /** Shared canvas surface preferences (`background`, optional `locked`).
+         *  Pan and zoom viewport remain strictly client-local. */
+        canvas: t.object({
+          background: t.choice("dot", "grid", "blank").optional(),
+          locked: t.bool().optional(),
         }).optional(),
         created_at: t.string(),
         updated_at: t.string(),
@@ -484,7 +535,7 @@ export default schema({
         icon: t.string(64).optional().describe("An emoji."),
         text: t.string(32000).optional().describe("Its first paragraph."),
         parent_id: t.id().optional().describe("The page or database it goes in; left out, the top level."),
-        kind: t.choice("document", "database", "app").default("document").describe("A page of words, a database, or an HTML app."),
+        kind: t.choice("document", "database", "app", "canvas").default("document").describe("A page of words, a database, an HTML app, or an infinite canvas."),
         view: t.choice(...VIEW_KINDS).optional().describe("A database's first view."),
         expanded: t.bool().optional().describe("Its link in its parent page shows it in place, as a block."),
         locked: t.bool().optional().describe("Its link in its parent page keeps it read only there; with expanded, on a database, the link pins its first view — a linked view."),

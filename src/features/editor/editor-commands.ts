@@ -796,7 +796,15 @@ export function reidentify(fragment: BlockTree, idFactory: () => string, keep: (
   const byId: Record<string, Block> = {};
   for (const block of Object.values(fragment.by_id)) {
     const id = ids.get(block.id) as string;
-    byId[id] = { ...structuredClone(block), id, parent_id: block.parent_id ? ids.get(block.parent_id) ?? null : null };
+    const copy = structuredClone(block);
+    if (copy.edge) {
+      copy.edge = {
+        ...copy.edge,
+        from: ids.get(copy.edge.from) ?? copy.edge.from,
+        to: ids.get(copy.edge.to) ?? copy.edge.to,
+      };
+    }
+    byId[id] = { ...copy, id, parent_id: block.parent_id ? ids.get(block.parent_id) ?? null : null };
   }
   return { by_id: byId };
 }

@@ -122,7 +122,7 @@ func cmdMarkdown(c *Client, rawArgs []string) {
 	}
 }
 
-func cmdCreatePage(c *Client, rawArgs []string) {
+func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, bool, error) {
 	specs := append([]flagSpec{
 		{name: "title"},
 		{name: "text"},
@@ -130,15 +130,16 @@ func cmdCreatePage(c *Client, rawArgs []string) {
 		{name: "markdown-file"},
 		{name: "assets-dir"},
 		{name: "kind"},
+		{name: "canvas"},
 		{name: "parent-id"},
 		{name: "space-id"},
 		{name: "scope"},
 	}, ridSpecs(true)...)
 	a, err := parseFlags(rawArgs, specs)
 	if err != nil {
-		die(err.Error(), 2)
+		return nil, "", false, err
 	}
-	a.checkChoice("kind", "document", "app")
+	a.checkChoice("kind", "document", "app", "canvas")
 
 	cnt := 0
 	for _, k := range []string{"text", "markdown", "markdown-file"} {
@@ -147,10 +148,17 @@ func cmdCreatePage(c *Client, rawArgs []string) {
 		}
 	}
 	if cnt > 1 {
-		die("--text、--markdown 与 --markdown-file 只能提供一个。", 2)
+		return nil, "", false, fmt.Errorf("--text、--markdown 与 --markdown-file 只能提供一个。")
 	}
-	if a.str("kind") == "app" && cnt > 0 {
-		die("应用页面没有正文。", 2)
+	kind := a.str("kind")
+	if kind == "app" && cnt > 0 {
+		return nil, "", false, fmt.Errorf("应用页面没有正文。")
+	}
+	if kind == "canvas" && cnt > 0 {
+		return nil, "", false, fmt.Errorf("画布页面请通过 ops 写入元素，不支持 --text / --markdown。")
+	}
+	if a.has("canvas") && kind != "canvas" {
+		return nil, "", false, fmt.Errorf("--canvas 仅适用于 --kind canvas。")
 	}
 
 	title := a.str("title")
@@ -174,12 +182,19 @@ func cmdCreatePage(c *Client, rawArgs []string) {
 		body["markdown"] = prepareMarkdownFile(c, a.str("markdown-file"), targetScope, a.str("assets-dir"))
 	} else if a.has("markdown") {
 		body["markdown"] = readValue(a.str("markdown"))
-	} else if a.str("kind") != "app" {
+	} else if kind != "app" && kind != "canvas" {
 		if a.has("text") {
 			body["text"] = readValue(a.str("text"))
 		} else {
 			body["text"] = ""
 		}
+	}
+	if a.has("canvas") {
+		canvasVal, ok := readJSON(a.str("canvas")).(map[string]any)
+		if !ok {
+			return nil, "", false, fmt.Errorf("--canvas 需要 JSON 对象，例如 '{\"background\":\"grid\"}'。")
+		}
+		body["canvas"] = canvasVal
 	}
 	if a.str("parent-id") != "" {
 		body["parentId"] = a.str("parent-id")
@@ -190,10 +205,18 @@ func cmdCreatePage(c *Client, rawArgs []string) {
 	if a.str("scope") != "" {
 		body["scope"] = a.str("scope")
 	}
-	if a.str("kind") != "" {
-		body["kind"] = a.str("kind")
+	if kind != "" {
+		body["kind"] = kind
 	}
-	mutate(c, "POST", "/api/v1/pages", body, []any{"create-page", body}, a.str("request-id"), a.flag("force"))
+	return body, a.str("request-id"), a.flag("force"), nil
+}
+
+func cmdCreatePage(c *Client, rawArgs []string) {
+	body, rid, force, err := buildCreatePageBody(c, rawArgs)
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	mutate(c, "POST", "/api/v1/pages", body, []any{"create-page", body}, rid, force)
 }
 
 func cmdUpdatePage(c *Client, rawArgs []string) {
@@ -203,6 +226,7 @@ func cmdUpdatePage(c *Client, rawArgs []string) {
 		{name: "markdown"},
 		{name: "markdown-file"},
 		{name: "assets-dir"},
+		{name: "canvas"},
 	})
 	if err != nil {
 		die(err.Error(), 2)
@@ -217,13 +241,20 @@ func cmdUpdatePage(c *Client, rawArgs []string) {
 	if cnt > 1 {
 		die("--text、--markdown 与 --markdown-file 只能提供一个。", 2)
 	}
-	if !a.has("title") && cnt == 0 {
-		die("update-page 至少需要 --title / --text / --markdown / --markdown-file 之一。", 2)
+	if !a.has("title") && !a.has("canvas") && cnt == 0 {
+		die("update-page 至少需要 --title / --canvas / --text / --markdown / --markdown-file 之一。", 2)
 	}
 	page := pageState(c, id)
 	body := map[string]any{"baseRevision": page["revision"]}
 	if a.has("title") {
 		body["title"] = a.str("title")
+	}
+	if a.has("canvas") {
+		canvasVal, ok := readJSON(a.str("canvas")).(map[string]any)
+		if !ok {
+			die("--canvas 需要 JSON 对象，例如 '{\"background\":\"grid\"}'。", 2)
+		}
+		body["canvas"] = canvasVal
 	}
 	if a.has("markdown-file") {
 		rawScope, _ := page["scope"].(string)

@@ -50,7 +50,7 @@ const skillMd = [
 const llmsTxt = [
   "# 小黑笔记 (HeiNote)",
   "",
-  "> 自托管笔记应用：文档页面、页面聊天室、个人闪念与极简待办、Database、附件与实时共编。Agent 可通过 HTTP",
+  "> 自托管笔记应用：文档页面、无限画布、页面聊天室、个人闪念与极简待办、Database、附件与实时共编。Agent 可通过 HTTP",
   "> REST API 完整读写页面、页面聊天室、闪念、待办与数据库、上传附件、管理检查点与配置 Webhook。",
   "",
   "## Agent 接入",

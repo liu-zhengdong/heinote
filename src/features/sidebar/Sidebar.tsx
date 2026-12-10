@@ -11,6 +11,7 @@ import {
   FileText,
   FileUp,
   Files,
+  Frame,
   Link,
   FolderInput,
   MessageSquare,
@@ -2155,6 +2156,7 @@ export function Sidebar() {
       >
         <MenuList label="新建" autoFocus>
           <MenuItem icon={<FileText size={16} />} label="页面" disabled={!writable} onSelect={() => createIn(null, "document")} />
+          <MenuItem icon={<Frame size={16} />} label="画布" disabled={!writable} onSelect={() => createIn(null, "canvas")} />
           <MenuItem icon={<Table2 size={16} />} label="数据库" disabled={!writable} onSelect={() => createIn(null, "database")} />
           <MenuItem icon={<AppWindow size={16} />} label="小应用" disabled={!writable} onSelect={() => createIn(null, "app")} />
           <MenuDivider />

@@ -239,4 +239,63 @@ describe("page semantic OT", () => {
     for (const op of transformedUndo) applyPageOp(s0, op, "materialize");
     expect(blockText(s0, "b1")).toBe("Bob base");
   });
+
+  it("converges concurrent card frame drag + child text edit and supports partial frame patch merge & undo", () => {
+    const base = makePage([
+      { id: "card1", kind: "canvas_card", text: "" },
+      { id: "child1", parent_id: "card1", text: "Hello" },
+    ]);
+    base.blocks.get("card1")!.frame = { x: 100, y: 100, w: 320, h: 220 };
+
+    const moveCard: PageOp = {
+      type: "set_block_fields",
+      blockId: "card1",
+      patch: { frame: { x: 260, y: 180 } },
+    };
+    const raiseCardZ: PageOp = {
+      type: "set_block_fields",
+      blockId: "card1",
+      patch: { frame: { z: 30 } },
+    };
+    const editChild: PageOp = {
+      type: "text",
+      field: blockFieldKey("p1", "child1"),
+      ops: [{ retain: 5 }, { insert: " Canvas" }],
+    };
+
+    const server = clonePageState(base);
+    const { applied: cMove } = applyPageOp(server, moveCard, "materialize");
+    const invMove = invertPageOp(base, cMove!);
+    const { applied: cZ } = applyPageOp(server, transformPageOps([raiseCardZ], [cMove!])[0], "materialize");
+    const { applied: cEdit } = applyPageOp(server, transformPageOps([editChild], [cMove!, cZ!])[0], "materialize");
+    expect(cEdit).not.toBeNull();
+    expect(server.blocks.get("card1")!.frame).toEqual({ x: 260, y: 180, w: 320, h: 220, z: 30 });
+    expect(blockText(server, "child1")).toBe("Hello Canvas");
+
+    // Undo move replaces frame cleanly back to base while preserving child text edit.
+    const undoMove = transformPageOps(invMove, [cZ!, cEdit!]);
+    for (const op of undoMove) applyPageOp(server, op, "materialize");
+    expect(server.blocks.get("card1")!.frame).toEqual({ x: 100, y: 100, w: 320, h: 220 });
+    expect(blockText(server, "child1")).toBe("Hello Canvas");
+  });
+
+  it("refuses split_block/merge_block on canvas structural blocks and surfaces orphaned child typing when card is deleted", () => {
+    const base = makePage([
+      { id: "card1", kind: "canvas_card", text: "Title" },
+      { id: "child1", parent_id: "card1", text: "Note" },
+    ]);
+    const splitCard: PageOp = { type: "split_block", blockId: "card1", offset: 2, newBlockId: "card2", newKind: "canvas_card" };
+    expect(applyPageOp(clonePageState(base), splitCard, "materialize").applied).toBeNull();
+
+    const server = clonePageState(base);
+    const delCard: PageOp = { type: "delete_blocks", blockIds: ["card1", "child1"] };
+    const typeChild: PageOp = { type: "text", field: blockFieldKey("p1", "child1"), ops: [{ retain: 4 }, { insert: "!" }] };
+    const { applied: cDel } = applyPageOp(server, delCard, "materialize");
+    const transformed = transformPageOps([typeChild], [cDel!]);
+    const res = applyPageOp(server, transformed[0], "materialize");
+    expect(res.applied).toBeNull();
+    expect(res.orphaned).toHaveLength(1);
+    expect(richTextPlain(res.orphaned[0].content)).toBe("!");
+    assertValidBlockTree(server);
+  });
 });

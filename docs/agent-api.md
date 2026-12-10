@@ -22,7 +22,7 @@ Authorization: Bearer notes_...
 | --- | --- | --- |
 | GET | `/spaces` | 列出账号可见的个人空间、共享空间与团队知识库 |
 | GET | `/pages` | 列出账号可见页面（支持 `summary`、`space`、`parentId`、`includeTrashed`、`includeArchived`） |
-| POST | `/pages` | 创建文档或应用页面（支持可选 `requestId` 幂等） |
+| POST | `/pages` | 创建文档、画布或应用页面（支持可选 `requestId` 幂等） |
 | GET | `/pages/:id` | 读取正文、块树及修订值 |
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
 | POST | `/pages/trash` | 批量将页面及其子树移入回收站 |
@@ -31,7 +31,7 @@ Authorization: Bearer notes_...
 | POST | `/pages/:id/move` | 移动页面（含子树）到指定父页面、数据库或个人顶层 |
 | POST | `/pages/:id/convert` | 原地转换页面类型（`database` ↔ `document`） |
 | POST | `/pages/:id/copy` | 把页面及其子树拷贝到个人空间或指定空间 |
-| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown）；应用页面改 `app` 字段 |
+| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown）；应用页面改 `app` 字段；画布页面改 `canvas` 配置 |
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
 | POST | `/pages/:id/operations` | 幂等结构化修改 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
@@ -103,7 +103,7 @@ Authorization: Bearer notes_...
 - 独立附件块：独占一行的 `[名称](/api/v1/files/<scope>?path=...) 附言` 或非图片 `![名称](...)` 保持兼容解析为附件块（`kind: "file"`）。
 - `GET /pages/:id/markdown` 导出的附件链接可直接按此格式写回。引用跨空间或未索引的附件返回 400；反引号代码与代码块内的语法按原样保留；外部 `http(s)` 图片地址保持原文。
 
-`parentId` 存在时，页面继承父页面的空间。没有父页面和空间时，页面属于令牌账号的私有空间。标题最多 500 个字符。正文最多 100000 个字符。父页面是文档时，新页面同时以展开链接块（`expanded` 页面提及）出现在父页面正文末尾，与窗口「新建页面」一致；父页面是应用或数据库时无正文可承载，不插入链接。
+`parentId` 存在时，页面继承父页面的空间。没有父页面和空间时，页面属于令牌账号的私有空间。标题最多 500 个字符。正文最多 100000 个字符。父页面是文档时，新页面同时以展开链接块（`expanded` 页面提及）出现在父页面正文末尾，与窗口「新建页面」一致；父页面是应用、画布或数据库时无正文可承载，不插入链接。
 
 创建团队库页面时，传入该库的 `spaceId`。也可使用等价字段 `scope`；同时提供时必须一致。省略 `parentId` 会使用固定首页。提供父页面时，父页面必须属于该库。库内数据库、正文操作、附件和版本沿用原接口及成员权限。不能通过这些接口把原有页面迁出知识库，或把其他空间页面移入。
 
@@ -133,7 +133,7 @@ Authorization: Bearer notes_...
 
 示例省略了页面的其他字段。`page.block_tree` 返回实际编辑器数据。`text` 是按顺序提取的纯文本，不能表达所有块类型。
 
-`GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构，行内标记与行内公式（`$...$`）保留。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、提及身份或不可序列化的结构（如 linked view 的视图固定）；写回请使用 `PATCH` 的 `markdown` 或 `insert_blocks`。仅文档页面可用，应用与数据库页面返回 400。
+`GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
 
 更新输入：
 
@@ -177,7 +177,7 @@ POST /api/v1/pages/:id/move
 { "requestId": "uuid", "parentId": "目标父页面 ID 或 null", "sidebarOrder": 1000 }
 ```
 
-把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
+把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` / `canvas` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
 
 #### 页面与数据库原地互转（`POST /pages/:id/convert`）
 
@@ -186,7 +186,7 @@ POST /api/v1/pages/:id/convert
 { "requestId": "uuid", "targetKind": "database" }
 ```
 
-- `targetKind: "database"`：把普通 `document` 页面原地转为 `database`。若原页面保留有除“指向直接子页面的独立行链接”外的正文内容，服务端自动将其保留为新数据库的第一条行（原文档有直接子页时标题加「（原正文）」后缀，块生成新 ID，否则沿用原标题）；已有活跃直接 `document` 子页面成为后续有序行。位于数据库内的行页面、知识库首页或含直接子数据库/应用页面的页面返回 `400`。
+- `targetKind: "database"`：把普通 `document` 页面原地转为 `database`。若原页面保留有除“指向直接子页面的独立行链接”外的正文内容，服务端自动将其保留为新数据库的第一条行（原文档有直接子页时标题加「（原正文）」后缀，块生成新 ID，否则沿用原标题）；已有活跃直接 `document` 子页面成为后续有序行。位于数据库内的行页面、知识库首页或含直接子数据库/应用/画布页面的页面返回 `400`。
 - `targetKind: "document"`：把 `database` 原地转回普通 `document` 页面，所有条目保留为有序直接子页并按原行序写入 `sidebar_order`，条目已有的 `properties` 与 `property_files` 保留不丢失。
 
 返回 `200`，包含 `{ ok, id, kind, rowCount, preservedBodyRowId?, page }`；相同 `requestId` 支持幂等重放。
@@ -232,6 +232,26 @@ POST /api/v1/pages/:id/copy
 ```
 
 空白草稿与旧修订分别返回 400 与 409。`requestId` 必填；相同请求体重放返回首次结果。应用经 `window.notes` 桥接读取绑定数据源，接口形状与小应用源码一致。
+
+### 画布页面
+
+`kind: "canvas"` 表示原生无限画布页面：不预建空白文字块，通过可选 `canvas` 字段保存背景偏好与锁屏标记（平移与缩放视口留在客户端本地）：
+
+```json
+{
+  "kind": "canvas",
+  "title": "架构白板",
+  "canvas": { "background": "dot" }
+}
+```
+
+可通过 `PATCH /pages/:id` 更新 `title` 或 `canvas`（`background`: `"dot" | "grid" | "blank"`，`locked`: boolean）；不支持直接用 `text`/`markdown` 整页覆盖（返回 400）。画布上的所有元素均为 `blocks` 记录，通过 `POST /pages/:id/operations` 增量读写：
+
+- `canvas_card`：富文本容器卡片，携带 `frame: { x, y, w, h, z? }` 与可选 `color`，卡片内部正文为常规子块树（`parentId: "<cardId>"`，支持标题/列表/待办/表格/图片/附件/公式/代码块）。
+- 独立媒体节点：顶层 `text`（含行内图片）、`file`、`embed` 携带 `frame` 直接浮于画布。
+- `canvas_group` / `canvas_shape`：区域分组与形状（`shape.kind`: `"rect" | "ellipse" | "diamond" | "sticky"`），携带 `frame`、`content` 文本与可选 `color`。
+- `canvas_edge`：动态连线，携带 `edge: { from, to, from_side?, to_side?, arrow?, style? }`（侧边为 `auto | top | right | bottom | left`，箭头为 `end | both | none`，样式为 `solid | dashed`）。删除节点时服务端自动级联清理其关联连线。
+- `canvas_ink`：矢量手写墨迹，携带包围盒 `frame` 与相对归一化笔画集合 `ink: { strokes: [{ id, points: [[nx, ny], ...], width, color, opacity? }] }`；每笔最多 500 点，单块最多 64 笔且序列化不超过 64 KiB。
 
 ## 搜索接口
 
@@ -546,7 +566,7 @@ Relation 的筛选运算符为 `contains`、`not_contains`、`is_empty`、`is_no
 
 重放仍检查当前内容权限。原结果可能早于当前内容。继续修改前先读取最新对象。结果在事务提交后返回；失败请求不缓存成功结果。每个请求原子执行，多请求任务保留先前已完成内容。
 
-数据库接口以及普通页面创建、更新严格拒绝未知字段。无效类型、属性、选项、日期和视图配置返回 `400`。`POST /pages` 只创建普通文档，不能通过额外字段创建 Database。
+数据库接口以及普通页面创建、更新严格拒绝未知字段。无效类型、属性、选项、日期和视图配置返回 `400`。`POST /pages` 可创建 `document`、`app` 或 `canvas`，不能通过额外字段创建 `database`。
 
 ## 结构化修改
 
@@ -585,8 +605,9 @@ Content-Type: application/json
 | `insert_text` | `blockId, index, text, format?` | 在起点、终点或数值位置插入；`format: "markdown"` 时按行内 Markdown 解析标记（code、粗斜体、链接），不产生新块 |
 | `delete_text` | `blockId, index, length` | 删除指定文字范围 |
 | `format_text` | `blockId, index, length, marks` | 修改指定范围的格式 |
-| `insert_block` | `text, afterId?, kind?, format?, file?` | 插入同级块；默认 `kind` 为 `text`；`format: "markdown"` 时 `text` 按行内 Markdown 解析；提供 `file`（`StoredFile`）时插入附件块，`kind` 强制为 `file`，`text` 为说明文字 |
-| `insert_blocks` | `markdown, afterId?` | 把 Markdown 展开为块树插入（标题、列表、表格、代码块等）；`afterId` 省略时追加到末尾 |
+| `insert_block` | `id?, parentId?, afterId?, text?, kind?, color?, format?, file?, embed?, frame?, shape?, edge?, ink?` | 插入块（支持画布原语及卡片子块）；`id` 可选用于单批内先建节点再连线；`format: "markdown"` 解析行内标记；提供 `file`（`StoredFile`）时 `kind` 强制为 `file` |
+| `update_block` | `blockId, kind?, color?, embed?, frame?, shape?, edge?, ink?` | 原位更新块字段（如画布拖拽/缩放 `frame`、配色 `color`、形态 `shape`、连线 `edge` 或墨迹 `ink`，支持部分 `frame` 补丁）；传 `null` 清除对应可选字段 |
+| `insert_blocks` | `markdown, parentId?, afterId?` | 把 Markdown 展开为块树插入（标题、列表、表格、代码块等）；画布页面须传 `parentId` 指定目标 `canvas_card` |
 | `insert_image` | `blockId, index, file, width?` | 在文字段落内插入行内图片提及，`file` 必须是图片 `StoredFile`，`width` 取 16–10000 |
 | `insert_page_link` | `blockId, index, pageId, expanded?, locked?` | 在段落内插入页面链接提及；`expanded: true` 把目标页就地展开渲染（小应用即显示为运行中的 iframe），`locked: true` 使其在展开态只读 |
 | `delete_block` | `blockId` | 删除块及其子树 |
@@ -733,7 +754,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | `list_todos` | 只读 | 列出或筛选个人空间极简待办与完成日志日期树 |
 | `list_page_chat` | 只读 | 读取页面聊天室历史消息或全局未读讨论汇总 |
 | `list_agents` | 只读 | 发现当前实例或指定空间中可 `@` 协作的 Agent 列表（含归属人、头像与共享触发状态） |
-| `create_page` | 读写 | 使用 Markdown 新建文档页面 |
+| `create_page` | 读写 | 新建文档页面（默认）或无限画布页面（`kind: "canvas"`） |
 | `edit_page` | 读写 | 追加 Markdown、整页替换（自动检查点）或重命名 |
 | `save_memo` | 读写 | 新建闪念、写批注（`parentId`）或更新已有闪念 |
 | `save_todo` | 读写 | 新建极简待办，或更新待办标题、备注、关联页、置顶、排序与完成时间 |
@@ -742,7 +763,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 ## 页面聊天室（ITEM-80）
 
-每个普通文档（`document`）、数据库（`database`，含数据库行）与内嵌 HTML 小应用（`app`）均拥有独立聊天室（`memo` 与 `todo` 不支持）。已发送的消息正文不可修改。Agent 发言自动携带令牌配置的独立名称与头像。
+每个普通文档（`document`）、无限画布（`canvas`）、数据库（`database`，含数据库行）与内嵌 HTML 小应用（`app`）均拥有独立聊天室（`memo` 与 `todo` 不支持）。已发送的消息正文不可修改。Agent 发言自动携带令牌配置的独立名称与头像。
 
 当用户右键复制聊天消息并粘贴 `[HeiNote 讨论消息]`（含 `page_id` 与 `msg_id`）给 Agent 时，Agent 可直接调用 `GET /api/v1/pages/:id/messages?around=<msg_id>`（或 MCP `list_page_chat` / CLI `heinote chat-list <page_id> --around <msg_id>`）获取该条消息及前后完整讨论上下文，再结合 `GET /api/v1/pages/:id/markdown` 读取页面正文处理任务。
 

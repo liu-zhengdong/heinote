@@ -38,6 +38,7 @@ export function mentionDescriber(
       ...(iconFile && isImageType(iconFile.type) && !page.icon ? { iconFile } : {}),
       ...(page.kind === "database" ? { glyph: "database" as const } : {}),
       ...(page.kind === "app" ? { glyph: "app" as const } : {}),
+      ...(page.kind === "canvas" ? { glyph: "canvas" as const } : {}),
       ...(state ? { state } : {}),
     };
   };

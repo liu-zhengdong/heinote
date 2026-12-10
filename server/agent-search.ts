@@ -4,7 +4,7 @@ import type { Actor, Store } from "./store.ts";
 import { fail } from "./store.ts";
 import type { NotePage } from "../src/core/types.ts";
 import { pageAncestry, inTrash, isShelved } from "../src/core/page-tree.ts";
-import { orderedBlocks, pageName } from "../src/core/block-tree.ts";
+import { blocksInOrder, orderedBlocks, pageName } from "../src/core/block-tree.ts";
 import { inlinePlainText, inlineReadableText } from "../src/core/inline-content.ts";
 import { memoSummaryTitle } from "../src/core/memos.ts";
 import { tableCells, tableGrid } from "../src/core/simple-table.ts";
@@ -176,7 +176,7 @@ export function searchPages(store: Store, who: Actor, options: SearchPagesOption
     else if (title.includes(q)) rank = 1;
     else {
       rank = 2;
-      const match = orderedBlocks(page.block_tree)
+      const match = [...blocksInOrder(page.block_tree)]
         .map((block) => ({
           blockId: block.id,
           line: block.kind === "table"

@@ -364,6 +364,9 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       if (targetParent.kind === "app") {
         fail(400, "不能将页面移入应用页面。", "bad_request");
       }
+      if (targetParent.kind === "canvas") {
+        fail(400, "不能将页面移入画布页面。", "bad_request");
+      }
       if (targetParent.kind === "database" && sourceRoot.kind !== "document") {
         fail(400, "只有普通页面可以移入数据库。", "bad_request");
       }

@@ -12,6 +12,7 @@
    unknown kinds become text and only safe links survive. */
 
 import { normalizeBlockTree, orderedBlocks } from "../../core/block-tree";
+import { isCanvasBlockKind } from "../../core/canvas";
 import { blobToDataUrl, canCopyImage, copyImageBlob } from "../../core/clipboard";
 import { normalizeEmbed } from "../../core/embeds";
 import { escapeHtml, inlinePlainText, inlineToHtml, soleImage } from "../../core/inline-content";
@@ -38,7 +39,7 @@ interface Payload {
   blocks: Block[];
 }
 
-const KINDS = new Set<BlockKind>(BLOCK_DEFINITIONS.map((definition) => definition.kind));
+const KINDS = new Set<BlockKind>(BLOCK_DEFINITIONS.map((definition) => definition.kind).filter((kind) => !isCanvasBlockKind(kind)));
 const LIST_TAG: Partial<Record<BlockKind, "ul" | "ol">> = { bullet: "ul", todo: "ul", numbered: "ol" };
 
 function blocksHtml(tree: BlockTree, parentId: string | null): string {

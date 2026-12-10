@@ -1,3 +1,4 @@
+import { canvasNodeLabel, linearizeCanvasBlocks } from "./canvas";
 import { normalizeEmbed } from "./embeds";
 import { type DescribeMention, dateLabel, inlinePlainText, inlineReadable } from "./inline-content";
 import { tableGrid, tableToMarkdown } from "./simple-table";
@@ -82,6 +83,11 @@ function markdownLine(block: Block, number: number, describe: DescribeMention, h
     case "text":
     case "callout":
     case "page":
+    case "canvas_card":
+    case "canvas_group":
+    case "canvas_shape":
+    case "canvas_edge":
+    case "canvas_ink":
       return text;
     default: {
       const _exhaustive: never = block.kind;
@@ -143,4 +149,81 @@ export function blockTreeToMarkdown(source: BlockTree, titleOf: (pageId: string)
   return layout(source).rows
     .map(({ block, depth, index }) => `${"  ".repeat(depth)}${markdownLine(block.kind === "code" ? readable.by_id[block.id] ?? block : block, index, describe, href)}`)
     .join("\n");
+}
+
+function subtreeForCard(tree: BlockTree, cardId: string): BlockTree {
+  const byId: Record<string, Block> = {};
+  const keep = new Set<string>();
+  const queue = [cardId];
+  while (queue.length) {
+    const parentId = queue.shift()!;
+    for (const block of Object.values(tree.by_id)) {
+      if (block.parent_id !== parentId || keep.has(block.id)) continue;
+      keep.add(block.id);
+      byId[block.id] = parentId === cardId ? { ...block, parent_id: null } : block;
+      queue.push(block.id);
+    }
+  }
+  return { by_id: byId };
+}
+
+/** Linearizes a canvas page into Markdown sections sorted by reading order `(y, x)`. */
+export function canvasTreeToMarkdown(
+  source: BlockTree,
+  titleOf: (pageId: string) => string,
+  href: FileHref = fileHref,
+  describe: DescribeMention = readableDescriber(titleOf),
+): string {
+  const { sections, edges } = linearizeCanvasBlocks(source);
+  const parts: string[] = [];
+
+  for (const section of sections) {
+    const sectionBlocks: string[] = [];
+    if (section.group) {
+      const heading = inlineContentToMarkdown(section.group.content, describe, href).trim() || "分组";
+      sectionBlocks.push(`## ${heading}`);
+    }
+    for (const node of section.nodes) {
+      if (node.kind === "canvas_card") {
+        const cardTitle = inlineContentToMarkdown(node.content, describe, href).trim();
+        const bodyMd = blockTreeToMarkdown(subtreeForCard(source, node.id), titleOf, href, describe).trim();
+        const lines: string[] = [];
+        if (cardTitle) lines.push(`### ${cardTitle}`);
+        if (bodyMd) lines.push(bodyMd);
+        if (lines.length) sectionBlocks.push(lines.join("\n\n"));
+      } else if (node.kind === "canvas_shape") {
+        const text = inlineContentToMarkdown(node.content, describe, href).trim();
+        if (text) {
+          const shapePrefix = node.shape?.kind === "sticky" ? "> " : "";
+          sectionBlocks.push(shapePrefix ? text.split("\n").map((line) => `> ${line}`).join("\n") : text);
+        }
+      } else {
+        const line = markdownLine(node, 1, describe, href).trim();
+        if (line) sectionBlocks.push(line);
+      }
+    }
+    const strokeCount = section.inks.reduce((sum, block) => sum + (block.ink?.strokes.length ?? 0), 0);
+    if (strokeCount > 0) {
+      sectionBlocks.push(`_[手写墨迹：${strokeCount} 笔]_`);
+    }
+    if (sectionBlocks.length) parts.push(sectionBlocks.join("\n\n"));
+  }
+
+  if (edges.length) {
+    const edgeLines = edges
+      .map((block) => {
+        const edge = block.edge;
+        if (!edge) return "";
+        const fromBlock = source.by_id[edge.from];
+        const toBlock = source.by_id[edge.to];
+        if (!fromBlock || !toBlock) return "";
+        const label = inlineContentToMarkdown(block.content, describe, href).trim();
+        const arrow = edge.arrow === "both" ? "↔" : edge.arrow === "none" ? "—" : "→";
+        return `- ${canvasNodeLabel(fromBlock, source)} ${arrow} ${canvasNodeLabel(toBlock, source)}${label ? `（${label}）` : ""}`;
+      })
+      .filter(Boolean);
+    if (edgeLines.length) parts.push(`## 连线关系\n\n${edgeLines.join("\n")}`);
+  }
+
+  return parts.join("\n\n");
 }

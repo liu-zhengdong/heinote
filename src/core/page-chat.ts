@@ -194,7 +194,7 @@ export interface ChatRealtimeEvent {
   replyToAuthorId?: string | null;
 }
 
-export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app"]);
+export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app", "canvas"]);
 
 export function supportsPageChat(kind: NotePage["kind"] | string | undefined): boolean {
   return typeof kind === "string" && CHAT_SUPPORTED_KINDS.has(kind as NotePage["kind"]);
@@ -311,7 +311,7 @@ export interface ChatBlockCandidate {
   snapshot: ChatQuoteSnapshot;
 }
 
-const SKIP_QUOTE_KINDS = new Set<BlockKind>(["divider", "page", "embed"]);
+const SKIP_QUOTE_KINDS = new Set<BlockKind>(["divider", "page", "embed", "canvas_edge", "canvas_ink"]);
 const HEADING_KINDS = new Set<BlockKind>(["heading1", "heading2", "heading3", "heading4", "heading5"]);
 
 function blockPlainText(block: Block): string {

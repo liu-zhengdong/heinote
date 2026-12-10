@@ -1,6 +1,6 @@
 import type { Actor, Row, Store } from "./store.ts";
 import { pageName } from "../src/core/block-tree.ts";
-import { blockTreeToMarkdown, wikilinkDescriber } from "../src/core/export-markdown.ts";
+import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "../src/core/export-markdown.ts";
 import { cleanAttachmentPath, Namer, safeName } from "../src/core/export-names.ts";
 import { isPurging, purgingPageIds } from "../src/core/page-tree.ts";
 import type { LoadedNotePage, NotePage, StoredFile } from "../src/core/types.ts";
@@ -211,9 +211,10 @@ export async function writeExport(out: NodeJS.WritableStream, store: Store, who:
 function pageMarkdown(pages: Record<string, LoadedNotePage>, page: LoadedNotePage, depth: number): string {
   const titleOf = (id: string) => pages[id] && !isPurging(pages, id) ? pageName(pages[id]) : "";
   const prefix = "../".repeat(depth);
-  const markdown = blockTreeToMarkdown(page.block_tree, titleOf,
-    (file: StoredFile) => `${prefix}attachments/${encodeURI(cleanAttachmentPath(file.path) ?? file.path)}`,
-    wikilinkDescriber(titleOf));
+  const href = (file: StoredFile) => `${prefix}attachments/${encodeURI(cleanAttachmentPath(file.path) ?? file.path)}`;
+  const markdown = page.kind === "canvas"
+    ? canvasTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf))
+    : blockTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf));
   const name = pageName(page);
   if (page.kind === "database" && page.database) {
     const columns = page.database.properties.map((property) =>

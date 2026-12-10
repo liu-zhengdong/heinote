@@ -84,6 +84,7 @@ export interface Editor {
   tree: BlockTree;
   rows: readonly Rendered[];
   embed: EmbedOptions | undefined;
+  subtreeRootId?: string;
   readOnly: boolean;
   platform: PlatformClient | null;
   workspace: WorkspaceDocument | null;

@@ -12,6 +12,8 @@ import {
 } from "../src/collaboration/ot/page.ts";
 import { isValidTextBoundary, normalizeRichText, richTextLength } from "../src/collaboration/ot/text.ts";
 import type { PageOp, TextStep } from "../src/collaboration/protocol.ts";
+import { CANVAS_INK_MAX_BYTES, CANVAS_INK_MAX_POINTS_PER_STROKE, CANVAS_INK_MAX_STROKES_PER_BLOCK } from "../src/core/canvas.ts";
+import { normalizeEmbed } from "../src/core/embeds.ts";
 import { markdownInlineToContent } from "../src/core/inline-markdown.ts";
 import { isKeptLink } from "../src/core/inline-content.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
@@ -30,14 +32,72 @@ const marks = z.object({
   color: z.enum(CONTENT_COLORS).nullable().optional(),
 }).strict();
 const inlineFormat = z.enum(["markdown"]).optional();
+const canvasFrameSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite().min(1).max(100000),
+  h: z.number().finite().min(1).max(100000),
+  z: z.number().finite().optional(),
+}).strict();
+const canvasShapeSchema = z.object({
+  kind: z.enum(["rect", "ellipse", "diamond", "sticky"]),
+}).strict();
+const canvasEdgeSideSchema = z.enum(["auto", "top", "right", "bottom", "left"]);
+const canvasEdgeSchema = z.object({
+  from: identifier,
+  to: identifier,
+  from_side: canvasEdgeSideSchema.optional(),
+  to_side: canvasEdgeSideSchema.optional(),
+  arrow: z.enum(["end", "both", "none"]).optional(),
+  style: z.enum(["solid", "dashed"]).optional(),
+}).strict();
+const canvasInkStrokeSchema = z.object({
+  id: identifier,
+  points: z.array(z.tuple([z.number().finite().min(0).max(1), z.number().finite().min(0).max(1)])).min(1).max(CANVAS_INK_MAX_POINTS_PER_STROKE),
+  width: z.number().finite().min(0.5).max(64),
+  color: z.string().min(1).max(64),
+  opacity: z.number().finite().min(0.05).max(1).optional(),
+}).strict();
+const canvasInkSchema = z.object({
+  strokes: z.array(canvasInkStrokeSchema).max(CANVAS_INK_MAX_STROKES_PER_BLOCK),
+}).strict().refine(
+  (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= CANVAS_INK_MAX_BYTES,
+  "手写墨迹单块字节大小超出 64KB 上限。",
+);
 const operationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("insert_text"), blockId: identifier, index: z.union([z.literal("start"), z.literal("end"), position]), text: z.string().max(100000), format: inlineFormat }).strict(),
   z.object({ type: z.literal("delete_text"), blockId: identifier, index: position, length: position }).strict(),
   z.object({ type: z.literal("format_text"), blockId: identifier, index: position, length: position, marks }).strict(),
-  z.object({ type: z.literal("insert_block"), afterId: identifier.optional(), text: z.string().max(100000), kind: z.enum(BLOCK_KINDS).optional(), file: storedFileSchema.optional(), format: inlineFormat }).strict(),
+  z.object({
+    type: z.literal("insert_block"),
+    id: identifier.optional(),
+    parentId: identifier.nullable().optional(),
+    afterId: identifier.optional(),
+    text: z.string().max(100000).default(""),
+    kind: z.enum(BLOCK_KINDS).optional(),
+    color: z.enum(CONTENT_COLORS).optional(),
+    file: storedFileSchema.optional(),
+    embed: z.record(z.string(), z.unknown()).optional(),
+    frame: canvasFrameSchema.optional(),
+    shape: canvasShapeSchema.optional(),
+    edge: canvasEdgeSchema.optional(),
+    ink: canvasInkSchema.optional(),
+    format: inlineFormat,
+  }).strict(),
+  z.object({
+    type: z.literal("update_block"),
+    blockId: identifier,
+    kind: z.enum(BLOCK_KINDS).optional(),
+    color: z.enum(CONTENT_COLORS).nullable().optional(),
+    embed: z.record(z.string(), z.unknown()).nullable().optional(),
+    frame: canvasFrameSchema.partial().nullable().optional(),
+    shape: canvasShapeSchema.nullable().optional(),
+    edge: canvasEdgeSchema.nullable().optional(),
+    ink: canvasInkSchema.nullable().optional(),
+  }).strict(),
   z.object({ type: z.literal("insert_image"), blockId: identifier, index: z.union([z.literal("start"), z.literal("end"), position]), file: storedFileSchema, width: z.number().int().min(16).max(10000).optional() }).strict(),
   z.object({ type: z.literal("insert_page_link"), blockId: identifier, index: z.union([z.literal("start"), z.literal("end"), position]), pageId: identifier, expanded: z.boolean().optional(), locked: z.boolean().optional() }).strict(),
-  z.object({ type: z.literal("insert_blocks"), afterId: identifier.optional(), markdown: z.string().max(100000) }).strict(),
+  z.object({ type: z.literal("insert_blocks"), parentId: identifier.optional(), afterId: identifier.optional(), markdown: z.string().max(100000) }).strict(),
   z.object({ type: z.literal("delete_block"), blockId: identifier }).strict(),
   z.object({ type: z.literal("move_block"), blockId: identifier, parentId: identifier.nullable().optional(), order: z.number().finite() }).strict(),
 ]);
@@ -62,7 +122,11 @@ type Reply = { status: number; body: object };
 
 const externalScope = (actual: string) => actual.startsWith("user:") ? "personal" : actual;
 const structural = (operation: Operation) =>
-  operation.type === "insert_block" || operation.type === "insert_blocks" || operation.type === "delete_block" || operation.type === "move_block";
+  operation.type === "insert_block" ||
+  operation.type === "update_block" ||
+  operation.type === "insert_blocks" ||
+  operation.type === "delete_block" ||
+  operation.type === "move_block";
 const needsRevision = (operations: Operation[]) =>
   operations.some((operation) => structural(operation) || operation.type !== "insert_text" || typeof operation.index === "number");
 
@@ -114,6 +178,13 @@ function translateOperations(
     if (!block) fail(404, "段落不存在或不属于当前页面。", "not_found");
     return block;
   };
+  const requireContainerParent = (parentId: string) => {
+    const parent = requireBlock(parentId);
+    if (["canvas_group", "canvas_shape", "canvas_edge", "canvas_ink", "divider", "table", "file", "embed"].includes(String(parent.kind))) {
+      fail(400, `${String(parent.kind)} 不能包含子段落。`, "bad_request");
+    }
+    return parent;
+  };
 
   const readBlockText = (blockId: string): RichText => {
     requireBlock(blockId);
@@ -123,10 +194,23 @@ function translateOperations(
   for (const operation of operations) {
     if (operation.type === "insert_block") {
       const after = operation.afterId ? requireBlock(operation.afterId) : undefined;
-      const parentId = after ? parentOf(after) : null;
+      const parentId = operation.parentId !== undefined ? operation.parentId : (after ? parentOf(after) : null);
+      if (parentId !== null) requireContainerParent(parentId);
       const kind = operation.file !== undefined ? "file" : operation.kind ?? "text";
+      if (kind === "canvas_edge" && !operation.edge) fail(400, "canvas_edge 必须提供 edge 字段。", "bad_request");
+      if ((kind === "canvas_card" || kind === "canvas_group" || kind === "canvas_shape" || kind === "canvas_ink") && !operation.frame) {
+        fail(400, `${kind} 必须提供 frame 坐标框。`, "bad_request");
+      }
+      if (kind === "canvas_ink" && !operation.ink) fail(400, "canvas_ink 必须提供 ink 笔画数据。", "bad_request");
+      if (operation.id !== undefined && working.blocks.has(operation.id)) {
+        fail(409, "指定段落 ID 已存在。", "conflict");
+      }
       const file = operation.file === undefined ? undefined : checkedStoredFile(store, who, actualScope, operation.file);
-      const blockId = id();
+      const normalizedEmbed = operation.embed !== undefined ? normalizeEmbed(operation.embed) : undefined;
+      if (operation.embed !== undefined && !normalizedEmbed) {
+        fail(400, "embed 仅支持受支持的 YouTube 或 X 链接格式。", "bad_request");
+      }
+      const blockId = operation.id ?? id();
       const content: RichText = operation.format === "markdown"
         ? normalizeRichText(storedRuns(markdownInlineToContent(operation.text)) as RichText)
         : operation.text ? [{ text: operation.text }] : [];
@@ -137,18 +221,67 @@ function translateOperations(
           page: pageId,
           kind,
           ...(file ? { file } : {}),
+          ...(normalizedEmbed ? { embed: normalizedEmbed } : {}),
+          ...(operation.color ? { color: operation.color } : {}),
+          ...(operation.frame ? { frame: operation.frame } : {}),
+          ...(operation.shape ? { shape: operation.shape } : {}),
+          ...(operation.edge ? { edge: operation.edge } : {}),
+          ...(operation.ink ? { ink: operation.ink } : {}),
           ...(parentId ? { parent_id: parentId } : {}),
           content,
         },
         parentId,
-        ...(after ? { afterId: String(after.id) } : {}),
+        ...(after && parentOf(after) === parentId ? { afterId: String(after.id) } : {}),
       });
+      continue;
+    }
+
+    if (operation.type === "update_block") {
+      const existing = requireBlock(operation.blockId);
+      const patch: Record<string, unknown> = {};
+      if (operation.kind !== undefined) patch.kind = operation.kind;
+      if (operation.color !== undefined) patch.color = operation.color;
+      if (operation.embed !== undefined) {
+        if (operation.embed === null) {
+          patch.embed = null;
+        } else {
+          const normalizedEmbed = normalizeEmbed(operation.embed);
+          if (!normalizedEmbed) fail(400, "embed 仅支持受支持的 YouTube 或 X 链接格式。", "bad_request");
+          patch.embed = normalizedEmbed;
+        }
+      }
+      if (operation.frame !== undefined) {
+        if (operation.frame === null) {
+          patch.frame = null;
+        } else if (!existing.frame && (
+          operation.frame.x === undefined ||
+          operation.frame.y === undefined ||
+          operation.frame.w === undefined ||
+          operation.frame.h === undefined
+        )) {
+          fail(400, "首次设置 frame 必须提供完整的 x、y、w、h。", "bad_request");
+        } else {
+          patch.frame = operation.frame;
+        }
+      }
+      if (operation.shape !== undefined) patch.shape = operation.shape;
+      if (operation.edge !== undefined) patch.edge = operation.edge;
+      if (operation.ink !== undefined) patch.ink = operation.ink;
+      if (Object.keys(patch).length) {
+        emit({ type: "set_block_fields", blockId: operation.blockId, patch });
+      }
       continue;
     }
 
     if (operation.type === "insert_blocks") {
       const after = operation.afterId ? requireBlock(operation.afterId) : undefined;
-      const rootParent = after ? parentOf(after) : null;
+      const rootParent = operation.parentId !== undefined
+        ? (requireContainerParent(operation.parentId), operation.parentId)
+        : (after ? parentOf(after) : null);
+      if (bundle.page.kind === "canvas" && rootParent === null) {
+        fail(400, "画布顶层不能直接批量插入 Markdown 段落，请指定目标 canvas_card 的 parentId。", "bad_request");
+      }
+      if (rootParent !== null) requireContainerParent(rootParent);
       const tree = agentMarkdownToBlockTree(store, who, actualScope, operation.markdown, id);
       const ordered = Object.values(tree.by_id).sort((a, b) => {
         const depth = (block: typeof a): number => block.parent_id ? depth(tree.by_id[block.parent_id]) + 1 : 0;
@@ -193,7 +326,7 @@ function translateOperations(
 
     if (operation.type === "insert_image") {
       const row = requireBlock(operation.blockId);
-      if (["file", "table", "divider", "embed"].includes(String(row.kind))) {
+      if (["file", "table", "divider", "embed", "canvas_card", "canvas_group", "canvas_shape", "canvas_edge", "canvas_ink"].includes(String(row.kind))) {
         fail(400, "图片只能放进文字段落。", "bad_request");
       }
       const file = checkedStoredFile(store, who, actualScope, operation.file, true);
@@ -216,6 +349,13 @@ function translateOperations(
             remove.add(blockId);
             changed = true;
           }
+          if (!remove.has(blockId) && row.kind === "canvas_edge" && row.edge && typeof row.edge === "object") {
+            const edge = row.edge as { from?: unknown; to?: unknown };
+            if ((typeof edge.from === "string" && remove.has(edge.from)) || (typeof edge.to === "string" && remove.has(edge.to))) {
+              remove.add(blockId);
+              changed = true;
+            }
+          }
         }
       }
       emit({ type: "delete_blocks", blockIds: [...remove] });
@@ -225,7 +365,7 @@ function translateOperations(
     if (operation.type === "move_block") {
       const row = requireBlock(operation.blockId);
       const parent = operation.parentId === undefined ? parentOf(row) : operation.parentId;
-      if (parent !== null) requireBlock(parent);
+      if (parent !== null) requireContainerParent(parent);
       if (parent === operation.blockId) fail(400, "段落不能成为自身的父段落。", "bad_request");
       if (wouldCreateCycle(working, operation.blockId, parent)) fail(400, "段落不能形成循环。", "bad_request");
       // Explicit numeric order: resolve nearest sibling anchors so semantic move lands at requested order.
