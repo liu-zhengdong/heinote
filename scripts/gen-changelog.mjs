@@ -147,6 +147,46 @@ function loadReleases() {
   return Array.from(byVersion.values()).sort((a, b) => compareVersionsDesc(a.version, b.version));
 }
 
+function cleanRepoUrl(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^git\+/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "")
+    .replace(/\/+$/, "");
+}
+
+function resolveRepoUrl(override) {
+  const custom = cleanRepoUrl(override);
+  if (custom) return custom;
+  try {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    const rawRepo = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url;
+    const fromPkg = cleanRepoUrl(rawRepo);
+    if (fromPkg) return fromPkg;
+  } catch {
+    /* fallback below */
+  }
+  return "https://github.com/liu-zhengdong/heinote";
+}
+
+function formatDesktopDownloadSection(version, repoUrl) {
+  const tag = `v${normalizeVersion(version)}`;
+  const base = `${repoUrl}/releases/download/${tag}`;
+  return [
+    "### 桌面客户端下载",
+    "",
+    "| 平台 | 安装包 | 说明 |",
+    "| --- | --- | --- |",
+    `| **Windows**（推荐） | [HeiNote-Setup-${tag}-win-x64.exe](${base}/HeiNote-Setup-${tag}-win-x64.exe) | 安装器（自动配置内网防火墙放行） |`,
+    `| **Windows 便携版** | [HeiNote-${tag}-win-x64.zip](${base}/HeiNote-${tag}-win-x64.zip) | 解压即用，无需管理员权限 |`,
+    `| **macOS（Apple Silicon）** | [HeiNote-${tag}-macos-arm64.dmg](${base}/HeiNote-${tag}-macos-arm64.dmg) | M1 / M2 / M3 / M4 芯片 |`,
+    `| **macOS（Intel）** | [HeiNote-${tag}-macos-x64.dmg](${base}/HeiNote-${tag}-macos-x64.dmg) | Intel 芯片 |`,
+    "",
+    "> 下方 Assets 中的 `heinote-desktop-app-*.tar.gz`、`heinote-runtime-*.tar.gz` 与 `.sha256` 为应用内自动更新与服务端部署使用，普通用户无需手动下载。命令行工具 `heinote` CLI 请通过已部署站点的一键脚本安装（`/api/v1/cli/install.sh` 或 `/api/v1/cli/install.ps1`）。",
+  ].join("\n");
+}
+
 function formatReleaseMarkdown(release) {
   const labels = { feature: "新功能", improvement: "改进", fix: "修复" };
   const groups = { feature: [], improvement: [], fix: [] };
@@ -192,11 +232,22 @@ const releases = loadReleases();
 
 const notesIdx = args.indexOf("--release-notes");
 if (notesIdx !== -1) {
-  const requested = normalizeVersion(args[notesIdx + 1] ?? "");
+  const repoIdx = args.indexOf("--repo");
+  const repoOverride = repoIdx !== -1 && args[repoIdx + 1] && !args[repoIdx + 1].startsWith("--")
+    ? args[repoIdx + 1]
+    : "";
+  const rawTagArg = args[notesIdx + 1] && !args[notesIdx + 1].startsWith("--") ? args[notesIdx + 1] : "";
+  const requested = normalizeVersion(rawTagArg);
+  if (!parseSemver(requested)) {
+    process.exit(0);
+  }
+  const repoUrl = resolveRepoUrl(repoOverride);
+  const sections = [formatDesktopDownloadSection(requested, repoUrl)];
   const match = releases.find((r) => r.version === requested) ?? fallbackReleaseFromGit(requested);
   if (match && match.items.length > 0) {
-    process.stdout.write(formatReleaseMarkdown(match));
+    sections.push(formatReleaseMarkdown(match).trim());
   }
+  process.stdout.write(`${sections.join("\n\n")}\n`);
   process.exit(0);
 }
 

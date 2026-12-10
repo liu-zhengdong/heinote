@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { cliAssetName, pruneOldCliCache } from "../server/cli-distribution.ts";
+import { CLI_ASSETS_RELEASE_TAG, cliAssetName, pruneOldCliCache, resolveCliUpstreamBases } from "../server/cli-distribution.ts";
 import { startServer } from "../server/index.ts";
 import { buildCliBinaryTo, hostGoPlatform } from "./helpers/cli-bin.ts";
 import { Browser } from "./helpers/github.ts";
@@ -19,19 +19,27 @@ function sha256Hex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
-async function startUpstreamReleaseStub(t: TestContext, assets: Record<string, Buffer>) {
+async function startUpstreamReleaseStub(
+  t: TestContext,
+  assets: Record<string, Buffer | { status: number; body?: Buffer | string }>,
+) {
   const hits: Record<string, number> = {};
   const server = createServer((req, res) => {
     const name = decodeURIComponent((req.url ?? "/").replace(/^\/+/, ""));
     hits[name] = (hits[name] ?? 0) + 1;
-    const data = assets[name];
-    if (!data) {
+    const entry = assets[name];
+    if (!entry) {
       res.writeHead(404);
       res.end("not found");
       return;
     }
+    if (!Buffer.isBuffer(entry)) {
+      res.writeHead(entry.status);
+      res.end(entry.body ?? "");
+      return;
+    }
     res.writeHead(200, { "Content-Type": "application/octet-stream" });
-    res.end(data);
+    res.end(entry);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
@@ -270,4 +278,107 @@ test("ITEM-82 AC-03 & AC-04: explicit self-update and default silent background 
     env: { ...process.env, HOME: manualHome },
   })).stdout);
   assert.ok(Array.isArray(helpJson.commands) && helpJson.commands.length >= 73);
+});
+
+test("CLI distribution resolves cli-assets first, falls back to version tag only on 404, and propagates non-404 errors", async (t) => {
+  assert.deepEqual(
+    resolveCliUpstreamBases({ releaseBaseUrl: "https://mirror.example/cli/", repository: "https://github.com/o/r" }, "v0.1.90", "https://env.example/cli"),
+    ["https://mirror.example/cli"],
+  );
+  assert.deepEqual(
+    resolveCliUpstreamBases({ releaseBaseUrl: "", repository: "https://github.com/o/r/" }, "v0.1.90", "https://env.example/cli"),
+    [
+      `https://github.com/o/r/releases/download/${CLI_ASSETS_RELEASE_TAG}`,
+      "https://github.com/o/r/releases/download/v0.1.90",
+    ],
+  );
+  assert.deepEqual(
+    resolveCliUpstreamBases({ repository: "https://github.com/o/r" }, "v0.1.90", "https://env.example/cli/"),
+    ["https://env.example/cli"],
+  );
+  assert.deepEqual(
+    resolveCliUpstreamBases({}, "v0.1.90", ""),
+    [],
+  );
+
+  const dataDir = await mkdtemp(join(tmpdir(), "heinote-cli-upstream-"));
+  t.after(async () => {
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const targetVersion = "0.1.90";
+  const tag = `v${targetVersion}`;
+  const linuxAsset = cliAssetName(tag, "linux", "amd64");
+  const linuxBin = Buffer.from("cli-assets-linux-bin", "utf8");
+  const linuxSha = sha256Hex(linuxBin);
+
+  const darwinAsset = cliAssetName(tag, "darwin", "amd64");
+  const darwinBin = Buffer.from("legacy-tag-darwin-bin", "utf8");
+  const darwinSha = sha256Hex(darwinBin);
+
+  const winAsset = cliAssetName(tag, "windows", "amd64");
+  const winLegacyBin = Buffer.from("legacy-win-bin", "utf8");
+  const winLegacySha = sha256Hex(winLegacyBin);
+
+  const winArmAsset = cliAssetName(tag, "windows", "arm64");
+
+  const prefixCliAssets = `owner/repo/releases/download/${CLI_ASSETS_RELEASE_TAG}`;
+  const prefixLegacyTag = `owner/repo/releases/download/${tag}`;
+
+  const upstream = await startUpstreamReleaseStub(t, {
+    [`${prefixCliAssets}/${linuxAsset}`]: linuxBin,
+    [`${prefixCliAssets}/${linuxAsset}.sha256`]: Buffer.from(`${linuxSha}  ${linuxAsset}\n`, "utf8"),
+    [`${prefixLegacyTag}/${darwinAsset}`]: darwinBin,
+    [`${prefixLegacyTag}/${darwinAsset}.sha256`]: Buffer.from(`${darwinSha}  ${darwinAsset}\n`, "utf8"),
+    [`${prefixCliAssets}/${winAsset}.sha256`]: { status: 500, body: "upstream boom" },
+    [`${prefixLegacyTag}/${winAsset}`]: winLegacyBin,
+    [`${prefixLegacyTag}/${winAsset}.sha256`]: Buffer.from(`${winLegacySha}  ${winAsset}\n`, "utf8"),
+  });
+
+  const server = await startServer({
+    dataDir,
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    appVersion: targetVersion,
+    cliDistribution: {
+      repository: `${upstream.baseUrl}/owner/repo`,
+      releaseBaseUrl: "",
+    },
+  });
+  t.after(() => server.close());
+
+  // 1. Primary path: served from cli-assets with zero hits on legacy tag
+  const linuxDl = await fetch(`${server.url}/api/v1/cli/download?os=linux&arch=amd64`);
+  assert.equal(linuxDl.status, 200);
+  assert.deepEqual(Buffer.from(await linuxDl.arrayBuffer()), linuxBin);
+  assert.equal(upstream.hits[`${prefixCliAssets}/${linuxAsset}.sha256`], 1);
+  assert.equal(upstream.hits[`${prefixCliAssets}/${linuxAsset}`], 1);
+  assert.equal(upstream.hits[`${prefixLegacyTag}/${linuxAsset}.sha256`], undefined);
+  assert.equal(upstream.hits[`${prefixLegacyTag}/${linuxAsset}`], undefined);
+
+  // 2. Fallback path: 404 on cli-assets transparently falls back to legacy version tag
+  const darwinDl = await fetch(`${server.url}/api/v1/cli/download?os=darwin&arch=amd64`);
+  assert.equal(darwinDl.status, 200);
+  assert.deepEqual(Buffer.from(await darwinDl.arrayBuffer()), darwinBin);
+  assert.equal(upstream.hits[`${prefixCliAssets}/${darwinAsset}.sha256`], 1);
+  assert.equal(upstream.hits[`${prefixLegacyTag}/${darwinAsset}.sha256`], 1);
+  assert.equal(upstream.hits[`${prefixCliAssets}/${darwinAsset}`], 1);
+  assert.equal(upstream.hits[`${prefixLegacyTag}/${darwinAsset}`], 1);
+
+  // 3. Non-404 error on cli-assets fails immediately with 502 without falling back
+  const winManifest = await fetch(`${server.url}/api/v1/cli/manifest?os=windows&arch=amd64`);
+  assert.equal(winManifest.status, 502);
+  const winJson = await winManifest.json() as { code: string };
+  assert.equal(winJson.code, "cli_upstream_failed");
+  assert.equal(upstream.hits[`${prefixCliAssets}/${winAsset}.sha256`], 1);
+  assert.equal(upstream.hits[`${prefixLegacyTag}/${winAsset}.sha256`], undefined);
+
+  // 4. Missing on both cli-assets and legacy tag returns 404 cli_asset_not_found
+  const missingManifest = await fetch(`${server.url}/api/v1/cli/manifest?os=windows&arch=arm64`);
+  assert.equal(missingManifest.status, 404);
+  const missingJson = await missingManifest.json() as { code: string };
+  assert.equal(missingJson.code, "cli_asset_not_found");
+  assert.equal(upstream.hits[`${prefixCliAssets}/${winArmAsset}.sha256`], 1);
+  assert.equal(upstream.hits[`${prefixLegacyTag}/${winArmAsset}.sha256`], 1);
 });

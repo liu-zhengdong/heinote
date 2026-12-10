@@ -202,10 +202,30 @@ export function pruneOldCliCache(dataDir: string, currentVersion: string): numbe
   return removed;
 }
 
+export const CLI_ASSETS_RELEASE_TAG = "cli-assets";
+
+export function resolveCliUpstreamBases(
+  options: Pick<CliDistributionOptions, "releaseBaseUrl" | "repository">,
+  tag: string,
+  envBaseUrl = process.env.CLI_RELEASE_BASE_URL,
+): string[] {
+  const rawExplicit = options.releaseBaseUrl !== undefined ? options.releaseBaseUrl : (envBaseUrl ?? "");
+  const explicit = rawExplicit.trim().replace(/\/+$/, "");
+  if (explicit) return [explicit];
+  const repo = options.repository?.trim().replace(/\/+$/, "") ?? "";
+  if (!repo) return [];
+  return [
+    `${repo}/releases/download/${CLI_ASSETS_RELEASE_TAG}`,
+    `${repo}/releases/download/${tag}`,
+  ];
+}
+
 /** ITEM-82: Server-cached proxy distribution for cross-platform Go `heinote` CLI
- *  binaries. Binaries live as GitHub Release assets (keeping `heinote-runtime`
- *  archives slim) and are fetched on-demand with single-flight deduplication +
- *  strict SHA-256 verification into `DATA_DIR/cli-cache/<tag>/`. */
+ *  binaries. Binaries live on the dedicated `cli-assets` GitHub Release (falling
+ *  back to versioned `<tag>` releases for older tags) so `heinote-runtime` and
+ *  user-facing desktop releases stay uncluttered; assets are fetched on-demand
+ *  with single-flight deduplication + strict SHA-256 verification into
+ *  `DATA_DIR/cli-cache/<tag>/`. */
 export function attachCliDistribution(app: Express, options: CliDistributionOptions): void {
   const version = normalizeVersion(options.appVersion);
   const tag = normalizeTag(version);
@@ -213,11 +233,37 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const localBinDir = options.localBinDir ?? process.env.CLI_LOCAL_BIN_DIR?.trim() ?? "";
-  const upstreamBase = (
-    options.releaseBaseUrl
-    ?? process.env.CLI_RELEASE_BASE_URL?.trim()
-    ?? (options.repository ? `${options.repository.replace(/\/+$/, "")}/releases/download/${tag}` : "")
-  ).replace(/\/+$/, "");
+  const upstreamBases = resolveCliUpstreamBases(options, tag);
+
+  const fetchUpstreamAsset = async (
+    filename: string,
+    timeoutMs: number,
+    kindLabel: string,
+  ): Promise<globalThis.Response> => {
+    if (upstreamBases.length === 0) {
+      fail(503, "服务端未配置 CLI 发布源（CLI_RELEASE_BASE_URL 或 repository）。", "cli_unavailable");
+    }
+    const missingAsset = filename.replace(/\.sha256$/, "");
+    for (const base of upstreamBases) {
+      const url = `${base}/${encodeURIComponent(filename)}`;
+      let res: globalThis.Response;
+      try {
+        res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+      } catch (err) {
+        fail(502, `无法从上游获取${kindLabel}：${err instanceof Error ? err.message : String(err)}`, "cli_upstream_failed");
+      }
+      if (res.status === 404) {
+        await res.body?.cancel?.().catch(() => {});
+        continue;
+      }
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => {});
+        fail(502, `上游返回 HTTP ${res.status}，无法获取${kindLabel}。`, "cli_upstream_failed");
+      }
+      return res;
+    }
+    fail(404, `当前版本 ${tag} 尚未发布该平台的 CLI 二进制（${missingAsset}）。`, "cli_asset_not_found");
+  };
 
   const inFlightSha = new Map<string, Promise<string>>();
   const inFlightBin = new Map<string, Promise<{ binPath: string; sha256: string; size: number }>>();
@@ -257,22 +303,7 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
     let inflight = inFlightSha.get(asset);
     if (!inflight) {
       inflight = (async () => {
-        if (!upstreamBase) {
-          fail(503, "服务端未配置 CLI 发布源（CLI_RELEASE_BASE_URL 或 repository）。", "cli_unavailable");
-        }
-        const shaUrl = `${upstreamBase}/${encodeURIComponent(asset)}.sha256`;
-        let res: globalThis.Response;
-        try {
-          res = await fetchImpl(shaUrl, { signal: AbortSignal.timeout(20_000) });
-        } catch (err) {
-          fail(502, `无法从上游获取 CLI 校验文件：${err instanceof Error ? err.message : String(err)}`, "cli_upstream_failed");
-        }
-        if (res.status === 404) {
-          fail(404, `当前版本 ${tag} 尚未发布该平台的 CLI 二进制（${asset}）。`, "cli_asset_not_found");
-        }
-        if (!res.ok) {
-          fail(502, `上游返回 HTTP ${res.status}，无法获取 CLI 校验文件。`, "cli_upstream_failed");
-        }
+        const res = await fetchUpstreamAsset(`${asset}.sha256`, 20_000, "CLI 校验文件");
         const parsed = parseSha256Text(await res.text());
         mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
         const tmp = `${cachedSha}.tmp-${Date.now()}`;
@@ -318,22 +349,7 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
     if (!inflight) {
       inflight = (async () => {
         const expectedSha = await resolveSha256(asset);
-        if (!upstreamBase) {
-          fail(503, "服务端未配置 CLI 发布源。", "cli_unavailable");
-        }
-        const binUrl = `${upstreamBase}/${encodeURIComponent(asset)}`;
-        let res: globalThis.Response;
-        try {
-          res = await fetchImpl(binUrl, { signal: AbortSignal.timeout(120_000) });
-        } catch (err) {
-          fail(502, `无法从上游下载 CLI 二进制：${err instanceof Error ? err.message : String(err)}`, "cli_upstream_failed");
-        }
-        if (res.status === 404) {
-          fail(404, `当前版本 ${tag} 尚未发布该平台的 CLI 二进制（${asset}）。`, "cli_asset_not_found");
-        }
-        if (!res.ok) {
-          fail(502, `上游返回 HTTP ${res.status}，无法下载 CLI 二进制。`, "cli_upstream_failed");
-        }
+        const res = await fetchUpstreamAsset(asset, 120_000, "CLI 二进制");
         let buf: Buffer;
         try {
           buf = await readBufferWithLimit(res, MAX_CLI_BINARY_BYTES);
