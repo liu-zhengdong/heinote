@@ -1480,9 +1480,11 @@ export function CanvasPage({
       />
 
       {!rootNodes.length && !inkBlocks.length && !readOnly ? (
-        <div className="canvas-empty-hint">
-          <strong>空白画布已就绪</strong>
-          <span>选择底部工具或按 C 新建卡片、S 添加形状、P 自由手写，拖入图片直接落盘。</span>
+        <div className="canvas-empty-hint" aria-hidden="true">
+          <span className="canvas-empty-hint__title">空白画布</span>
+          <span className="canvas-empty-hint__tips">
+            <kbd>C</kbd> 卡片 · <kbd>S</kbd> 形状 · <kbd>P</kbd> 手写 · 或直接拖入图片
+          </span>
         </div>
       ) : null}
 
