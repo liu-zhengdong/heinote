@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.104",
+    "date": "2026-12-10",
+    "items": [
+      {
+        "category": "feature",
+        "text": "极简待办新增全 9 色条目背景着色与轻类型管理：支持为任意待办设置 9 种内容背景色并在浅/深色主题下柔和呈现，选色菜单内可直接为各颜色自定义类型名称；标题栏自动按已用色生成筛选胶囊，按色筛选时顶部速记框自动继承该颜色，网页端、/api/v1/todos、MCP 与 heinote CLI（含 todo-color-label）全端同步支持。"
+      },
+      {
+        "category": "fix",
+        "text": "修复移动端底部抽屉（BottomSheet）顶部把手无法手势拖拽展开/收起及数据库筛选与浮层抽屉显示异常的问题。"
+      }
+    ]
+  },
+  {
     "version": "0.1.103",
     "date": "2026-12-10",
     "items": [
