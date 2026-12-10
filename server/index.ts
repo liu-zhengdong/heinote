@@ -77,7 +77,7 @@ import { cancelImport, importActive, importCommitting, importJob, initializeImpo
 import { migrateDatabase } from "./migrations/index.ts";
 import { applyUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, type UpdateConfig } from "./update.ts";
 import { attachAdminBackupRoutes, Backups } from "./backups.ts";
-import { resolveShareOrigin, type LanAddress } from "./network.ts";
+import { isLoopbackHost, resolveShareOrigin, type LanAddress } from "./network.ts";
 import { attachChangelogRoute } from "./changelog.ts";
 import { BoundedRateLimiter, clientIpFromRequest, parseTrustProxy } from "./rate-limit.ts";
 
@@ -470,6 +470,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     getExtraReleases: desktopUpdate.enabled ? () => desktopUpdate.getStagedChangelog() : undefined,
   });
   let listenPort = options.port ?? Number(process.env.PORT ?? 3000);
+  const boundHost = options.host ?? process.env.HOST ?? "0.0.0.0";
+  const boundLoopbackOnly = boundHost !== "0.0.0.0" && boundHost !== "::" && isLoopbackHost(boundHost);
+  const resolvedLanAddresses = options.lanAddresses ?? (boundLoopbackOnly ? [] : undefined);
   const shareOriginForRequest = (req: Request) => {
     const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",", 1)[0]?.trim().toLowerCase();
     const requestProtocol = forwardedProto === "https" || forwardedProto === "http"
@@ -481,7 +484,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       requestHost,
       requestProtocol,
       listenPort,
-      lanAddresses: options.lanAddresses,
+      lanAddresses: resolvedLanAddresses,
     });
   };
   app.get("/api/session", (req, res) => {
@@ -1555,7 +1558,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (error instanceof SyntaxError) { res.status(400).json({ error: "JSON 格式无效。", code: "bad_request" }); return; }
     console.error(error); res.status(500).json({ error: "服务暂时无法完成请求。", code: "internal_error" });
   });
-  const server = app.listen(options.port ?? Number(process.env.PORT ?? 3000), options.host ?? process.env.HOST ?? "0.0.0.0");
+  const server = app.listen(options.port ?? Number(process.env.PORT ?? 3000), boundHost);
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 65_000;
   server.requestTimeout = 120_000;
@@ -1608,9 +1611,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   reconcileUpdateOnBoot(updateConfig);
   const address = server.address();
   listenPort = typeof address === "object" && address ? address.port : listenPort;
-  const boundHost = options.host ?? process.env.HOST ?? "0.0.0.0";
   const url = `http://${boundHost && boundHost !== "0.0.0.0" ? boundHost : "127.0.0.1"}:${listenPort}`;
-  const defaultShare = resolveShareOrigin({ publicUrl, listenPort, lanAddresses: options.lanAddresses });
+  const defaultShare = resolveShareOrigin({ publicUrl, listenPort, lanAddresses: resolvedLanAddresses });
   webhooks.setDefaultSiteUrl(defaultShare.shareOrigin ?? url);
   webhooks.start();
   return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };

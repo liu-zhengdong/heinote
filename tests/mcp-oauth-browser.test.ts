@@ -134,7 +134,7 @@ test("AC-06: 浏览器完整走通 OAuth 2.1 授权（含未登录跳转、切�
   });
   expect(listRes1.status()).toBe(200);
   const listJson1 = await listRes1.json();
-  expect(listJson1.result.tools).toHaveLength(6);
+  expect(listJson1.result.tools).toHaveLength(8);
 
   const searchRes = await page.request.post(`${heinote.url}/mcp`, {
     headers: { Authorization: `Bearer ${tokens1.access_token}` },

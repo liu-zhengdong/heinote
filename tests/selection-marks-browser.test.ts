@@ -10,7 +10,14 @@ const password = "Selection-marks-password-2026";
 
 test.beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "notes-selection-marks-"));
-  server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
+  const prevLimit = process.env.REGISTER_RATE_LIMIT_PER_10MIN;
+  process.env.REGISTER_RATE_LIMIT_PER_10MIN = "100";
+  try {
+    server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
+  } finally {
+    if (prevLimit === undefined) delete process.env.REGISTER_RATE_LIMIT_PER_10MIN;
+    else process.env.REGISTER_RATE_LIMIT_PER_10MIN = prevLimit;
+  }
 });
 test.afterAll(async () => {
   await server?.close();

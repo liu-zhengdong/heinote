@@ -120,7 +120,7 @@ test("UC-16 console: overview, users, teams and quota settings render", async ({
   await page.getByRole("tab", { name: "关于", exact: true }).click();
   await expect(page.locator(".ac-about")).toContainText("v");
   await expect(page.locator(".ac-about")).toContainText("Node.js");
-  const repo = page.locator(".ac-about__link");
+  const repo = page.locator('.ac-about__link[href^="https://"]');
   await expect(repo).toHaveAttribute("href", /^https:\/\//);
   await expect(repo).toHaveAttribute("target", "_blank");
   // UC-32: the update card renders and checking resolves to a release result

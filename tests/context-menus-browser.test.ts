@@ -179,6 +179,7 @@ test("all context menus and adjacent action menus share unified Chinese terminol
   expect(await menuLabels(pageActionsMenu)).toEqual([
     "全宽显示",
     "全屏视图",
+    "正文引用标记",
     "页内查找",
     "复制链接",
     "页面历史",
