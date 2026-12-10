@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.97",
+    "date": "2026-12-10",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "强化公网部署防打爆与抗滥用能力：未登录导入接口改为先鉴权后收包、新增 TRUST_PROXY 反向代理真 IP 识别与统一有界限流（覆盖登录、注册、改密、公开分享与公开小应用读写、OAuth/跨实例登录及授权请求），并对 Zip 解压炸弹、导出流背压/并发、分片上传会话、WebSocket 连接与在线状态、MCP 批处理、外联响应流字节上限与小应用 CSP 注入进行全面加固。"
+      },
+      {
+        "category": "improvement",
+        "text": "优化小内存服务器资源占用：SQLite 页缓存默认调优为 64 MiB（支持 SQLITE_CACHE_KB 环境变量配置）、限制 sharp 并发与缓存，并用原生 statfsSync 替代磁盘空间 shell 轮询。"
+      }
+    ]
+  },
+  {
     "version": "0.1.96",
     "date": "2026-12-09",
     "items": [
