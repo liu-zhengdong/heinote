@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.98",
+    "date": "2026-12-10",
+    "items": [
+      {
+        "category": "feature",
+        "text": "桌面端支持静默预下载与应用内一键更新：后台自动下载校验 8 MB 业务热更包并缓存就绪（不点击也会在下次启动时自动生效且支持失败回滚），应用窗口右下角直接弹出更新提示与新版中文日志，点击即可保存编辑并一键秒切热更或静默覆装新版启动器，无需再手动寻找系统托盘。"
+      },
+      {
+        "category": "improvement",
+        "text": "在 README、安全说明与后台「关于」页面补充联系邮箱信息。"
+      }
+    ]
+  },
+  {
     "version": "0.1.97",
     "date": "2026-12-10",
     "items": [
