@@ -435,3 +435,114 @@ test("ITEM-75: 宽表格桌面破框、首列实底冻结、滚动边线与一�
   await page.keyboard.press(`${mod}+z`);
   await expect.poll(async () => (await stickyCell.boundingBox())!.width).toBeLessThan(120);
 });
+
+test("long-document chunked wide table is not clipped by .blocks__chunk in public share or editor", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const login = await page.request.post(`${server.url}/api/auth/login`, {
+    headers: { Origin: server.url },
+    data: { handle: "wide_table_ux", password },
+  });
+  if (login.status() !== 200) {
+    await register(page, "chunk_wide_table");
+  }
+
+  const filler = Array.from({ length: 65 }, (_, i) => `第 ${i + 1} 段填充正文，确保下方宽表格落入 .blocks__chunk 渐进分片内。`).join("\n\n");
+  const markdown = [
+    filler,
+    "",
+    "## 验收标准与验证",
+    "",
+    "| 编号 | 关联流程 | 条件与操作 | 可观察结果 | 验证入口／证据 | 状态 |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| AC-01 | 主流程 | 调 `tools/list` | 返回 16 个工具，含 7 个感知工具且声明可选 `channelId` | `McpServerControllerImplTest` | 通过 |",
+    "| AC-02 | 主流程 / 4a / 4b | 调 `channel-file-list` 与 `channel-file-read` | 文本正常/截断返回；非文本返回 `readableAsText=false` | `InternalChannelPerceptionControllerTest` | 通过 |",
+  ].join("\n");
+
+  const createdRes = await page.request.post(`${server.url}/api/v1/pages`, {
+    headers: { Origin: server.url },
+    data: { title: "长文档宽表格分片裁剪回归", markdown },
+  });
+  expect(createdRes.status()).toBe(201);
+  const created = await createdRes.json() as { id: string };
+
+  const shareRes = await page.request.post(`${server.url}/api/shares`, {
+    headers: { Origin: server.url },
+    data: { pageId: created.id },
+  });
+  expect(shareRes.status()).toBe(201);
+  const share = await shareRes.json() as { url: string };
+
+  const assertChunkedTableUnclipped = async (surfaceSelector: string) => {
+    const surface = page.locator(surfaceSelector).first();
+    // Scroll down so progressive chunks materialize.
+    await expect.poll(async () => {
+      await surface.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      return page.locator(".blocks__chunk .stbl").count();
+    }, { timeout: 10_000 }).toBeGreaterThan(0);
+
+    const stbl = page.locator(".blocks__chunk .stbl").first();
+    await stbl.scrollIntoViewIfNeeded();
+    await expect(stbl).toHaveAttribute("data-wide", "true");
+
+    const metrics = await stbl.evaluate((el, sel) => {
+      const chunk = el.closest<HTMLElement>(".blocks__chunk")!;
+      const table = el.querySelector<HTMLElement>(".stbl__table")!;
+      const firstCell = table.querySelector<HTMLElement>("td[data-row-index='1'][data-column-index='0']")!;
+      const lastCell = table.querySelector<HTMLElement>("td[data-row-index='1'][data-column-index='5']")!;
+      const doc = el.closest<HTMLElement>(".doc")!;
+      const surf = document.querySelector<HTMLElement>(sel)!;
+      const chunkRect = chunk.getBoundingClientRect();
+      const tableRect = table.getBoundingClientRect();
+      const firstRect = firstCell.getBoundingClientRect();
+      const lastRect = lastCell.getBoundingClientRect();
+      const docRect = doc.getBoundingClientRect();
+      return {
+        chunkLeft: chunkRect.left,
+        chunkRight: chunkRect.right,
+        docLeft: docRect.left,
+        docRight: docRect.right,
+        tableLeft: tableRect.left,
+        tableRight: tableRect.right,
+        tableWidth: tableRect.width,
+        firstLeft: firstRect.left,
+        lastRight: lastRect.right,
+        surfaceClientWidth: surf.clientWidth,
+        surfaceScrollWidth: surf.scrollWidth,
+        chunkPointerEvents: getComputedStyle(chunk).pointerEvents,
+      };
+    }, surfaceSelector);
+
+    expect(metrics.tableWidth).toBeGreaterThan(760);
+    // `.blocks__chunk` paint-containment box spans the full `.doc` width,
+    // so both sides of a breakout wide table stay completely unclipped.
+    expect(metrics.chunkLeft).toBeLessThanOrEqual(metrics.tableLeft);
+    expect(metrics.chunkRight).toBeGreaterThanOrEqual(metrics.tableRight);
+    expect(metrics.chunkLeft).toBeLessThanOrEqual(metrics.firstLeft);
+    expect(metrics.chunkRight).toBeGreaterThanOrEqual(metrics.lastRight);
+    expect(Math.abs(metrics.chunkLeft - metrics.docLeft)).toBeLessThan(2);
+    expect(Math.abs(metrics.chunkRight - metrics.docRight)).toBeLessThan(2);
+    // Expanding `.blocks__chunk` must not introduce horizontal page overflow.
+    expect(metrics.surfaceScrollWidth).toBeLessThanOrEqual(metrics.surfaceClientWidth);
+    expect(metrics.chunkPointerEvents).toBe("none");
+  };
+
+  // 1. Public share view (/s/<token>)
+  await page.goto(new URL(share.url, server.url).toString());
+  await assertChunkedTableUnclipped(".public-reader__surface");
+
+  // 2. Workspace editor view (also verify empty-margin marquee selection beside `.blocks__chunk`)
+  await page.goto(`${server.url}/?page=${encodeURIComponent(created.id)}`);
+  await assertChunkedTableUnclipped(".page-surface");
+
+  const chunkParagraph = page.locator(".blocks__chunk .block--text").first();
+  await chunkParagraph.scrollIntoViewIfNeeded();
+  const paraBox = await chunkParagraph.boundingBox();
+  expect(paraBox).not.toBeNull();
+  // Start dragging in the empty left margin beside the chunked paragraph.
+  const marginX = Math.max(8, paraBox!.x - 140);
+  await page.mouse.move(marginX, paraBox!.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(paraBox!.x + 40, paraBox!.y + 24, { steps: 6 });
+  await expect(page.locator(".marquee")).toBeVisible();
+  await page.mouse.up();
+});

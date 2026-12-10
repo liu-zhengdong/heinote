@@ -270,11 +270,7 @@
 /* ── Reserve right gutter only when pinned on wide screens ─────────────── */
 
 .doc:has(.page-outline--pinned) {
-  padding-right: max(var(--gutter-end), 256px);
-}
-
-.doc:has(.page-outline--pinned) .doc__cover {
-  margin-right: calc(-1 * max(var(--gutter-end), 256px));
+  --doc-pad-end: max(var(--gutter-end), 256px);
 }
 
 @media (prefers-reduced-motion: reduce) {

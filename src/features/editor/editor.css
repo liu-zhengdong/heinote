@@ -26,7 +26,8 @@
   --head-top: 80px;
   position: relative;
   display: block;
-  padding: 0 var(--gutter-end) 0 var(--gutter-start);
+  container: doc / inline-size;
+  padding: 0 var(--doc-pad-end) 0 var(--gutter-start);
   line-break: strict;
   text-autospace: normal;
   text-spacing-trim: normal;
@@ -46,6 +47,7 @@
 .history-banner {
   --gutter-start: max(var(--gutter), 40px);
   --gutter-end: var(--gutter);
+  --doc-pad-end: var(--gutter-end);
 }
 
 .doc--full,
@@ -66,7 +68,7 @@
   /* The page's whole width, as Notion's cover is: the page's margins are the
      cover's too, so the icon — in the words' column — stands in from its
      edge rather than sitting in its corner. */
-  margin: 0 calc(-1 * var(--gutter-end)) 0 calc(-1 * var(--gutter-start));
+  margin: 0 calc(-1 * var(--doc-pad-end)) 0 calc(-1 * var(--gutter-start));
   background-position: center;
   background-size: cover;
   animation: cover-in var(--t-slow) var(--e-out);
@@ -414,15 +416,25 @@
 }
 
 /* Below-the-fold progressive chunks: skip off-screen layout/paint while
-   preserving gutter room so negative-positioned "+" and "⋮⋮" controls are
-   never clipped by paint containment. */
+   expanding the paint-containment box to the full `.doc` width so wide-table
+   breakout, gutter controls, and right-margin badges are never clipped.
+   `pointer-events: none` lets empty-margin drags fall through to `.doc` for
+   marquee selection, matching unchunked blocks. */
 .blocks__chunk {
+  --chunk-slack: max(0px, (100cqi - 100%) / 2);
+  --chunk-start: calc(var(--gutter-start) + var(--chunk-slack));
+  --chunk-end: calc(var(--doc-pad-end) + var(--chunk-slack));
   display: flex;
   flex-direction: column;
-  margin-inline: calc(-1 * var(--gutter-start)) calc(-1 * var(--gutter-end));
-  padding-inline: var(--gutter-start) var(--gutter-end);
+  margin-inline: calc(-1 * var(--chunk-start)) calc(-1 * var(--chunk-end));
+  padding-inline: var(--chunk-start) var(--chunk-end);
+  pointer-events: none;
   content-visibility: auto;
   contain-intrinsic-size: auto none auto var(--chunk-height, 1800px);
+}
+
+.blocks__chunk > * {
+  pointer-events: auto;
 }
 
 .blocks__tail {
