@@ -10,6 +10,7 @@ import { TAB_DRAG, TabBar } from "../features/tabs/TabBar";
 import { TopBar } from "../features/topbar/TopBar";
 import { PAGE_DRAG } from "../features/sidebar/TreeRow";
 import { CachedDocumentPages, OpenPage } from "./CachedDocumentPages";
+import { LinkSurfaceContext, type LinkSurface } from "./link-surface";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
 import { usePage, useWorkspaceState } from "./workspace-store";
@@ -122,6 +123,7 @@ export function WorkspacePane({
   const [rightDropVisible, setRightDropVisible] = useState(false);
 
   const pageId = paneState.activePageId;
+  const linkSurface = useMemo<LinkSurface>(() => ({ kind: "pane", paneId }), [paneId]);
   const pinnedIds = useMemo(
     () => paneState.tabs.filter((tab) => tab.pinned).map((tab) => tab.pageId),
     [paneState.tabs],
@@ -212,6 +214,7 @@ export function WorkspacePane({
       ) : null}
 
       <div className="pane-island">
+        <LinkSurfaceContext.Provider value={linkSurface}>
         <div className="pane-island__body">
           <TopBar
             pageId={pageId}
@@ -329,6 +332,7 @@ export function WorkspacePane({
           )}
           </div>
         </div>
+        </LinkSurfaceContext.Provider>
         {sidePanel}
       </div>
 

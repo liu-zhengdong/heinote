@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactN
 import { CornerStack, ToastStack, type ToastMessage, type ToastTone } from "../../components/Toast";
 import { DelegatedTooltip } from "../../components/Tooltip";
 import { createId } from "../../core/ids";
+import { createPaneNavHistory } from "../../core/nav-history";
 import { emptySpaceTabLayout } from "../../core/tab-layout";
 import type { NotePage, WorkspacePreferences } from "../../core/types";
 import { DEFAULT_PREFERENCES } from "../../core/workspace-state";
@@ -182,6 +183,8 @@ export function PublicWorkspaceHost({
     selectPage: (pageId) => { navigate(pageId); },
     openInNewTab: (pageId) => { navigate(pageId); },
     openInRightSplit: (pageId) => { navigate(pageId); },
+    goBack: () => false,
+    goForward: () => false,
     activateTab: (_pane, pageId) => { navigate(pageId); },
     togglePinTab: () => null,
     closeTab: () => ({}),
@@ -246,6 +249,7 @@ export function PublicWorkspaceHost({
   }), [navigate, pagesMap, platform.knowledgeBases, setPreference]);
 
   const tabLayout = useMemo(() => emptySpaceTabLayout(selectedPageId), [selectedPageId]);
+  const navHistory = useMemo(() => createPaneNavHistory(), []);
 
   const workspaceValue = useMemo<WorkspaceContextValue>(() => ({
     ...actions,
@@ -253,6 +257,7 @@ export function PublicWorkspaceHost({
     platform,
     selectedPageId,
     tabLayout,
+    navHistory,
     loading: false,
     directoryLoading: false,
     error: null,
@@ -264,7 +269,7 @@ export function PublicWorkspaceHost({
     spaces: {},
     rosters: {},
     shareToken: token,
-  }), [actions, platform, preferences, selectedPageId, tabLayout, token]);
+  }), [actions, navHistory, platform, preferences, selectedPageId, tabLayout, token]);
 
   const uiValue = useMemo<UiContextValue>(() => ({
     toast,

@@ -36,6 +36,8 @@ export const WORKSPACE_CAPABILITIES = {
   selectPage: { status: "ui_only", reason: "UI active route/pane selection" },
   openInNewTab: { status: "ui_only", reason: "Browser multi-tab layout action" },
   openInRightSplit: { status: "ui_only", reason: "Browser split-pane layout action" },
+  goBack: { status: "ui_only", reason: "Browser per-pane back navigation history action" },
+  goForward: { status: "ui_only", reason: "Browser per-pane forward navigation history action" },
   activateTab: { status: "ui_only", reason: "Browser tab focus switch" },
   togglePinTab: { status: "ui_only", reason: "Browser tab pin preference" },
   closeTab: { status: "ui_only", reason: "Browser tab close action" },

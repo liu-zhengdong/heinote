@@ -8,3 +8,7 @@ export function imeComposing(event: { isComposing?: boolean; keyCode?: number; n
   const native = event.nativeEvent ?? event;
   return Boolean(native.isComposing) || native.keyCode === 229;
 }
+
+export function isApplePlatform(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+}

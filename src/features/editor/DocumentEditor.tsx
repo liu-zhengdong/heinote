@@ -34,6 +34,7 @@ import { formatTodoCompletedSpan, formatTodoCreated } from "../../core/todos";
 import { listTodos, type TodoDto } from "../todos/todo-api";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
+import { useLinkSurface } from "../../app/link-surface";
 import { useUi } from "../../app/ui-context";
 import { useFold } from "../../hooks/useFold";
 import { createId } from "../../core/ids";
@@ -399,6 +400,7 @@ export function DocumentEditor({
     shareToken,
   } = useWorkspace();
   const { sharePageId, toast, openPeek, closePeek, requestShare, openTodo, todoRefreshNonce, openChat, chatOpen: uiChatOpen } = useUi();
+  const linkSurface = useLinkSurface();
   const mobile = useFold();
   const surfaceId = useId();
   /* Mentions read the workspace as it is at the moment they are drawn: a
@@ -1746,9 +1748,10 @@ export function DocumentEditor({
   useSelectedBlockKeys({ ...editor, placeFiles });
 
   /** Follows a link — to a page, or to a block where it is now (found by its
-   *  own id, so a block moved since it was linked is still found): beside the
-   *  page, in the side peek, the way Notion opens a link. ⌘-click (Ctrl-click)
-   *  opens it full-page instead — a block as a page of its own. */
+   *  own id, so a block moved since it was linked is still found): directly in
+   *  the current pane (or inside Side Peek when clicked from within one).
+   *  ⌘/Ctrl-click (or middle-click) opens in a new tab; Option/Alt-click opens
+   *  in a right split pane. */
   const followLink = useCallback((pageId: string, full: boolean | "split-right" = false) => {
     if (!pagesRef.current[pageId]) return;
     if (standaloneRef.current?.onFollowLink) {
@@ -1756,9 +1759,10 @@ export function DocumentEditor({
       return;
     }
     if (full === "split-right") openInRightSplit(pageId);
-    else if (full) openInNewTab(pageId);
-    else openPeek(pageId);
-  }, [openInNewTab, openInRightSplit, openPeek]);
+    else if (full) openInNewTab(pageId, linkSurface.kind === "pane" ? linkSurface.paneId : undefined);
+    else if (linkSurface.kind === "peek") openPeek(pageId);
+    else selectPage(pageId, linkSurface.paneId ? { pane: linkSurface.paneId } : undefined);
+  }, [linkSurface, openInNewTab, openInRightSplit, openPeek, selectPage]);
 
   /** Shows a page here, or folds it — on its row (`row`: a row in the tree
    *  drawn here, or a page drawn in place, whose row the drawing stands in
@@ -2114,15 +2118,16 @@ export function DocumentEditor({
   }, [applyBlockMutations, execute, mountsOf, movePage, pages, toast, tree]);
 
   /** Opens a page on one of its paragraphs — where a backlink was written:
-   *  landed on here, when it is on screen here, or beside the page, in the
-   *  side peek, landed on there. */
+   *  landed on here, when it is on screen here, or navigated to in the current
+   *  pane (or inside Side Peek when clicked from within one), landed on there. */
   const openParagraph = useCallback((reference: BlockReference) => {
     // On screen here: the page being read, or a block drawn in it.
     const onScreen = reference.pageId === here || (!embed && composite.sources.has(reference.pageId));
     requestLanding(onScreen ? here : reference.pageId, reference.paragraphId);
     if (onScreen) window.dispatchEvent(new Event(LAND_EVENT));
-    else openPeek(reference.pageId);
-  }, [composite, embed, here, openPeek]);
+    else if (linkSurface.kind === "peek") openPeek(reference.pageId);
+    else selectPage(reference.pageId, linkSurface.paneId ? { pane: linkSurface.paneId } : undefined);
+  }, [composite, embed, here, linkSurface, openPeek, selectPage]);
 
   /* A mention opens what it names, the way a link does — beside the page, in
      the side peek. A block is a page, and opens as one. */
@@ -2209,6 +2214,25 @@ export function DocumentEditor({
     event.preventDefault();
     followLink(pageId, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey));
   }, [followLink, historical, linkAt, retries, toggleShownAt]);
+
+  const openMentionedPageMiddle = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 1) return;
+    const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>(".block__editable a[href]");
+    if (anchor && anchor.closest(".blocks") === event.currentTarget) {
+      const target = linkedPageId(anchor.getAttribute("href") ?? "", pagesRef.current);
+      if (target) {
+        event.preventDefault();
+        followLink(target, true);
+      }
+      return;
+    }
+    const token = (event.target as Element | null)?.closest<HTMLElement>(".mention[data-mention='page']");
+    if (!token || token.closest(".blocks") !== event.currentTarget) return;
+    const pageId = token.dataset.page;
+    if (!pageId || !pagesRef.current[pageId]) return;
+    event.preventDefault();
+    followLink(pageId, true);
+  }, [followLink]);
 
   /* Right-clicking an inline picture opens its dedicated context menu (copy,
      view, download, replace, reset size, align, delete) because inline images
@@ -3416,7 +3440,7 @@ export function DocumentEditor({
           <button
             type="button"
             className="page-frame__title-open"
-            onClick={(event) => { if (!event.shiftKey) followLink(item.page.id, event.metaKey || event.ctrlKey); }}
+            onClick={(event) => { if (!event.shiftKey) followLink(item.page.id, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey)); }}
           >
             <span className="page-frame__title-label">{item.page.name}</span>
           </button>
@@ -3479,6 +3503,7 @@ export function DocumentEditor({
       onContextMenu={onBlocksContextMenu}
       onCopy={onCopySelection}
       onCut={onCutSelection}
+      onAuxClick={openMentionedPageMiddle}
       onClick={(event) => {
         openMentionedPage(event);
         // Never intercept clicks on text in editable mode; in read-only / public
@@ -4362,7 +4387,7 @@ export function DocumentEditor({
               first line its head. */}
           {page.title ? (
             <div className="mount-title">
-              <button type="button" className="mount-title__open" onClick={(event) => followLink(page.id, event.metaKey || event.ctrlKey)}>
+              <button type="button" className="mount-title__open" onClick={(event) => followLink(page.id, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey))}>
                 <span className="mount-title__label">{page.title}</span>
               </button>
             </div>
@@ -4506,7 +4531,7 @@ export function DocumentEditor({
                 <ul className="doc__backlinks-list">
                   {backlinks.map((source) => (
                     <li key={source.id}>
-                      <button type="button" className="doc__backlink" onClick={(event) => followLink(source.id, event.metaKey || event.ctrlKey)}>
+                      <button type="button" className="doc__backlink" onClick={(event) => followLink(source.id, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey))}>
                         <span className="doc__backlink-icon">{pageGlyph(source, 15)}</span>
                         <span className="doc__backlink-title">{pageName(source, describeMention)}</span>
                       </button>

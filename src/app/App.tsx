@@ -15,7 +15,7 @@ import { useVisualViewport } from "../hooks/useVisualViewport";
 import type { NotePage } from "../core/types";
 import { SIDEBAR_RAIL_WIDTH } from "../core/workspace-state";
 import { clampSplitRatio, SPLIT_PANE_MIN, type PaneId } from "../core/tab-layout";
-import { imeComposing } from "../core/keyboard";
+import { imeComposing, isApplePlatform } from "../core/keyboard";
 import { useLayer } from "../components/layer-stack";
 import { useUi } from "./ui-context";
 import { pageName } from "../core/block-tree";
@@ -45,13 +45,14 @@ const TodoWorkspace = lazy(() => import("../features/todos/TodoWorkspace").then(
 
 export function App() {
   const {
-    selectedPageId, tabLayout, loading, error, preferences, activeSpace, switchSpace, createPage, selectPage, openLocatedPage, closeTab, setSplitRatio, setPreference, graphOpen, closeGraph, deletePage, saveNow,
+    selectedPageId, tabLayout, loading, error, preferences, activeSpace, switchSpace, createPage, selectPage, openLocatedPage, goBack, goForward, closeTab, setSplitRatio, setPreference, graphOpen, closeGraph, deletePage, saveNow,
   } = useWorkspace();
   const store = useWorkspaceStore();
   const { user, githubOutcome, clearGithubOutcome } = useSession();
   useJoinRequestNotifications();
   useChatNotifications();
   const {
+    quickFindOpen,
     setQuickFindOpen,
     drawerOpen,
     setDrawerOpen,
@@ -665,6 +666,61 @@ export function App() {
   const inMemos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "memos" && !graphOpen && !adminOpen;
   const inTodos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "todos" && !graphOpen && !adminOpen;
   const inPersonalFeed = inMemos || inTodos;
+
+  /* Per-pane in-app Back/Forward navigation:
+     - macOS: ⌘[ / ⌘] (leaves Option+←/→ free for word cursor navigation)
+     - Windows/Linux: Alt+← / Alt+→ (and Ctrl+[ / Ctrl+])
+     - Mouse side buttons (Back = 3, Forward = 4). */
+  const canNavigateHistory = !mobile && !inPersonalFeed && !quickFindOpen && !adminOpen && !accountSettingsOpen && !sharePageId && !shareImagePageId;
+  useEffect(() => {
+    if (!canNavigateHistory) return;
+    const apple = isApplePlatform();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (imeComposing(event) || event.defaultPrevented || event.shiftKey) return;
+      const bracketBack = event.code === "BracketLeft" || event.key === "[";
+      const bracketForward = event.code === "BracketRight" || event.key === "]";
+      if (apple) {
+        if (!event.metaKey || event.ctrlKey || event.altKey) return;
+        if (bracketBack) {
+          event.preventDefault();
+          goBack();
+        } else if (bracketForward) {
+          event.preventDefault();
+          goForward();
+        }
+        return;
+      }
+      const altArrow = event.altKey && !event.metaKey && !event.ctrlKey;
+      const ctrlBracket = event.ctrlKey && !event.metaKey && !event.altKey;
+      if ((altArrow && event.key === "ArrowLeft") || (ctrlBracket && bracketBack)) {
+        event.preventDefault();
+        goBack();
+      } else if ((altArrow && event.key === "ArrowRight") || (ctrlBracket && bracketForward)) {
+        event.preventDefault();
+        goForward();
+      }
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button === 3 || event.button === 4) event.preventDefault();
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button === 3) {
+        event.preventDefault();
+        goBack();
+      } else if (event.button === 4) {
+        event.preventDefault();
+        goForward();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [canNavigateHistory, goBack, goForward]);
   const canFitSplit = !mobile && (peek.pane === 0 || peek.pane >= SPLIT_PANE_MIN * 2 + 8);
   const splitVisible = !mobile && !inPersonalFeed && tabLayout.split && canFitSplit;
   const activePaneId: PaneId = tabLayout.split ? tabLayout.activePane : "left";

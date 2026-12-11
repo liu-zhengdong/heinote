@@ -10,6 +10,13 @@ import type {
 } from "../core/types";
 import { canDeletePage as canDeletePageIn, canMovePage as canMovePageIn, canOrderPage as canOrderPageIn, canRestorePage as canRestorePageIn, canShelvePage as canShelvePageIn, canTrashPage as canTrashPageIn, inTrash, isPurging, spaceOfPage } from "../core/page-tree";
 import {
+  createPaneNavHistory,
+  emptyNavStack,
+  recordNav,
+  stepNav,
+  type PaneNavHistory,
+} from "../core/nav-history";
+import {
   activePageOfLayout,
   activateTabInLayout,
   closeOtherTabsInLayout,
@@ -76,6 +83,8 @@ export interface WorkspaceActionsValue {
   selectPage(pageId: string, options?: { pane?: PaneId; mode?: OpenPageMode }): { pinProtected?: boolean } | void;
   openInNewTab(pageId: string, pane?: PaneId): void;
   openInRightSplit(pageId: string): void;
+  goBack(pane?: PaneId): boolean;
+  goForward(pane?: PaneId): boolean;
   activateTab(pane: PaneId, pageId: string): void;
   togglePinTab(pane: PaneId, pageId: string): boolean | null;
   closeTab(pane: PaneId, pageId: string, options?: { viaShortcut?: boolean }): { blockedByPin?: boolean; collapsedSplit?: boolean };
@@ -198,6 +207,7 @@ export interface WorkspaceContextValue extends WorkspaceActionsValue {
   platform: PlatformClient | null;
   selectedPageId: string;
   tabLayout: SpaceTabLayout;
+  navHistory: PaneNavHistory;
   loading: boolean;
   directoryLoading: boolean;
   error: string | null;
@@ -306,6 +316,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     () => tabLayouts.spaces[activeSpaceId] ?? emptySpaceTabLayout(selectedPageId),
     [activeSpaceId, selectedPageId, tabLayouts],
   );
+  const [navHistory, setNavHistory] = useState<PaneNavHistory>(() => createPaneNavHistory());
+  const navHistoryRef = useRef<PaneNavHistory>(navHistory);
+  navHistoryRef.current = navHistory;
+  const pendingHistoryStepRef = useRef<Partial<Record<PaneId, string>>>({});
+
+  const leftActivePageId = tabLayout.left.activePageId;
+  const rightActivePageId = tabLayout.split ? tabLayout.right.activePageId : "";
+  useEffect(() => {
+    const skipLeft = Boolean(leftActivePageId && pendingHistoryStepRef.current.left === leftActivePageId);
+    if (skipLeft) delete pendingHistoryStepRef.current.left;
+    const skipRight = Boolean(rightActivePageId && pendingHistoryStepRef.current.right === rightActivePageId);
+    if (skipRight) delete pendingHistoryStepRef.current.right;
+    if (!rightActivePageId) delete pendingHistoryStepRef.current.right;
+
+    setNavHistory((prev) => {
+      const nextLeft = leftActivePageId && !skipLeft ? recordNav(prev.left, leftActivePageId) : prev.left;
+      const nextRight = !rightActivePageId
+        ? (prev.right.entries.length > 0 ? emptyNavStack() : prev.right)
+        : (!skipRight ? recordNav(prev.right, rightActivePageId) : prev.right);
+      if (nextLeft === prev.left && nextRight === prev.right) return prev;
+      const next = { left: nextLeft, right: nextRight };
+      navHistoryRef.current = next;
+      return next;
+    });
+  }, [leftActivePageId, rightActivePageId]);
 
   const applySpaceLayout = useCallback((
     spaceId: string,
@@ -564,7 +599,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const selectPage = useCallback((pageId: string, options?: { pane?: PaneId; mode?: OpenPageMode }) => {
     const pages = store.getState().pages;
-    const keepCurrentSpace = Boolean(options?.pane || options?.mode === "split-right" || options?.mode === "new-tab");
+    const currentLayout = tabLayoutsRef.current.spaces[activeSpaceRef.current];
+    const inSplit = Boolean(currentLayout?.split);
+    const keepCurrentSpace = Boolean((options?.pane && inSplit) || options?.mode === "split-right" || options?.mode === "new-tab");
     const targetSpaceId = !keepCurrentSpace && pages[pageId]
       ? navigationSpaceOf(pages, spacesRef.current, pageId)
       : activeSpaceRef.current;
@@ -599,6 +636,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const openInRightSplit = useCallback((pageId: string) => {
     selectPage(pageId, { mode: "split-right" });
   }, [selectPage]);
+
+  const stepHistory = useCallback((delta: -1 | 1, pane?: PaneId): boolean => {
+    const currentLayout = tabLayoutsRef.current.spaces[activeSpaceRef.current]
+      ?? emptySpaceTabLayout(selectedRef.current);
+    const targetPane: PaneId = pane ?? (currentLayout.split ? currentLayout.activePane : "left");
+    if (targetPane === "right" && !currentLayout.split) return false;
+    const currentPageId = currentLayout[targetPane].activePageId;
+    const pages = store.getState().pages;
+    const isValid = (id: string) => Boolean(pages[id] && !inTrash(pages, id) && !isPurging(pages, id));
+    const stepped = stepNav(navHistoryRef.current[targetPane], delta, currentPageId, isValid);
+    if (!stepped) return false;
+    const nextHistory: PaneNavHistory = {
+      ...navHistoryRef.current,
+      [targetPane]: stepped.stack,
+    };
+    navHistoryRef.current = nextHistory;
+    pendingHistoryStepRef.current[targetPane] = stepped.pageId;
+    setNavHistory(nextHistory);
+    selectPage(stepped.pageId, { pane: targetPane });
+    return true;
+  }, [selectPage, store]);
+
+  const goBack = useCallback((pane?: PaneId) => stepHistory(-1, pane), [stepHistory]);
+  const goForward = useCallback((pane?: PaneId) => stepHistory(1, pane), [stepHistory]);
 
   const activateTab = useCallback((pane: PaneId, pageId: string) => {
     if (!pageId) return;
@@ -978,6 +1039,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     selectPage,
     openInNewTab,
     openInRightSplit,
+    goBack,
+    goForward,
     activateTab,
     togglePinTab,
     closeTab,
@@ -1050,6 +1113,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     selectPage,
     openInNewTab,
     openInRightSplit,
+    goBack,
+    goForward,
     activateTab,
     togglePinTab,
     closeTab,
@@ -1119,6 +1184,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     platform,
     selectedPageId,
     tabLayout,
+    navHistory,
     loading,
     directoryLoading,
     error,
@@ -1135,6 +1201,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     platform,
     selectedPageId,
     tabLayout,
+    navHistory,
     loading,
     directoryLoading,
     error,

@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useActiveEditSurface } from "../../app/edit-surface";
+import { LinkSurfaceContext, type LinkSurface } from "../../app/link-surface";
 import { BottomSheet } from "../../components/BottomSheet";
 import { useLayer } from "../../components/layer-stack";
 import { Tooltip } from "../../components/Tooltip";
@@ -24,6 +25,8 @@ import { useUi } from "../../app/ui-context";
 import { AppSurface } from "../artifact/AppSurface";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { PageActions } from "../topbar/PageActions";
+
+const PEEK_LINK_SURFACE: LinkSurface = { kind: "peek" };
 
 const AppPage = lazy(() => import("../artifact/AppPage").then((module) => ({ default: module.AppPage })));
 const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
@@ -251,33 +254,35 @@ export function SidePeek({
   const title = drawn ? pageName(drawn) : "";
 
   const peekBody = drawn ? (
-    drawn.kind === "database" ? (
-      <Suspense fallback={null}><DatabaseSheet database={drawn} readOnly={Boolean(shareToken)} surfaceContainer={mobile ? "peek" : "main"} /></Suspense>
-    ) : drawn.kind === "app" ? (
-      shareToken ? (
-        drawn.app?.enabled
-          ? <AppSurface page={drawn} shareToken={shareToken} fill />
-          : <p className="public-reader__app-empty account-muted">小应用尚未启用。</p>
+    <LinkSurfaceContext.Provider value={PEEK_LINK_SURFACE}>
+      {drawn.kind === "database" ? (
+        <Suspense fallback={null}><DatabaseSheet database={drawn} readOnly={Boolean(shareToken)} surfaceContainer={mobile ? "peek" : "main"} /></Suspense>
+      ) : drawn.kind === "app" ? (
+        shareToken ? (
+          drawn.app?.enabled
+            ? <AppSurface page={drawn} shareToken={shareToken} fill />
+            : <p className="public-reader__app-empty account-muted">小应用尚未启用。</p>
+        ) : (
+          <Suspense fallback={null}><AppPage page={drawn} /></Suspense>
+        )
+      ) : drawn.block_tree === undefined ? (
+        <div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>
+      ) : drawn.kind === "canvas" ? (
+        <div style={{ flex: 1, minHeight: 360, display: "flex", height: "100%" }}>
+          <Suspense fallback={null}>
+            <CanvasPage page={drawn as typeof drawn & { block_tree: NonNullable<typeof drawn.block_tree> }} readOnly={Boolean(shareToken) || !canEdit(drawn.id)} shareToken={shareToken} />
+          </Suspense>
+        </div>
       ) : (
-        <Suspense fallback={null}><AppPage page={drawn} /></Suspense>
-      )
-    ) : drawn.block_tree === undefined ? (
-      <div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>
-    ) : drawn.kind === "canvas" ? (
-      <div style={{ flex: 1, minHeight: 360, display: "flex", height: "100%" }}>
-        <Suspense fallback={null}>
-          <CanvasPage page={drawn as typeof drawn & { block_tree: NonNullable<typeof drawn.block_tree> }} readOnly={Boolean(shareToken) || !canEdit(drawn.id)} shareToken={shareToken} />
-        </Suspense>
-      </div>
-    ) : (
-      <DocumentEditor
-        key="page"
-        page={drawn}
-        readOnly={!canEdit(drawn.id)}
-        properties={<PageProperties page={drawn} />}
-        surfaceContainer={mobile ? "peek" : "main"}
-      />
-    )
+        <DocumentEditor
+          key="page"
+          page={drawn}
+          readOnly={!canEdit(drawn.id)}
+          properties={<PageProperties page={drawn} />}
+          surfaceContainer={mobile ? "peek" : "main"}
+        />
+      )}
+    </LinkSurfaceContext.Provider>
   ) : null;
 
   if (mobile) {

@@ -1,6 +1,7 @@
 import "./database.css";
 import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import { clearEditSurface, registerEditSurface, updateEditSurface } from "../../app/edit-surface";
+import { useLinkSurface } from "../../app/link-surface";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { titleField } from "../../collaboration/protocol";
@@ -32,7 +33,8 @@ export function DatabaseSheet({ database, readOnly: heldReadOnly = false, surfac
   readOnly?: boolean;
   surfaceContainer?: "main" | "peek";
 }) {
-  const { updatePage, canEdit, selectPage, undo, redo, canUndo, canRedo, shareToken } = useWorkspace();
+  const { updatePage, canEdit, selectPage, openInNewTab, undo, redo, canUndo, canRedo, shareToken } = useWorkspace();
+  const linkSurface = useLinkSurface();
   const store = useWorkspaceStore();
   const { openPeek } = useUi();
   const mobile = useFold();
@@ -135,8 +137,9 @@ export function DatabaseSheet({ database, readOnly: heldReadOnly = false, surfac
           onOpenPage={(href, full) => {
             const target = linkedPageId(href, store.getState().pages);
             if (!target) return;
-            if (full) selectPage(target);
-            else openPeek(target);
+            if (full) openInNewTab(target, linkSurface.kind === "pane" ? linkSurface.paneId : undefined);
+            else if (linkSurface.kind === "peek") openPeek(target);
+            else selectPage(target, linkSurface.paneId ? { pane: linkSurface.paneId } : undefined);
           }}
         />
       </div>

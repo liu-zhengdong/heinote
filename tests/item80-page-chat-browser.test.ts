@@ -851,35 +851,44 @@ test("SidePeek Direction B: docks inside pane-island sharing .island-dock with C
 
   await register(page, app, "peek_dock_owner", "副栏测试");
 
-  const mainRes = await page.request.post(`${app.url}/api/v1/pages`, {
+  const dbRes = await page.request.post(`${app.url}/api/v1/databases`, {
     headers: { Origin: app.url },
-    data: { title: "主文档工作台", markdown: "点击下方链接打开副栏" },
+    data: {
+      requestId: `peek-dock-db-${Date.now()}`,
+      title: "主文档工作台",
+      database: {
+        properties: [{ id: "prop_tag", name: "分类", type: "text" }],
+        views: [{ id: "view_table", name: "全部", kind: "table" }],
+      },
+    },
   });
-  expect(mainRes.status()).toBe(201);
-  const mainDoc = await mainRes.json();
+  expect(dbRes.status()).toBe(201);
+  const mainDoc = await dbRes.json();
 
-  const childRes = await page.request.post(`${app.url}/api/v1/pages`, {
+  const rowRes = await page.request.post(`${app.url}/api/v1/databases/${mainDoc.id}/rows`, {
     headers: { Origin: app.url },
-    data: { title: "伴生子页面", parentId: mainDoc.id, markdown: "这是在岛内副栏中展示的子页面正文。" },
+    data: {
+      requestId: `peek-dock-row-${Date.now()}`,
+      baseRevision: mainDoc.revision,
+      title: "伴生子页面",
+      properties: { prop_tag: "副栏" },
+      markdown: "这是在岛内副栏中展示的子页面正文。",
+    },
   });
-  expect(childRes.status()).toBe(201);
-  const childDoc = await childRes.json();
+  expect(rowRes.status()).toBe(201);
+  const childDoc = (await rowRes.json()).page;
 
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.goto(`${app.url}/?page=${encodeURIComponent(mainDoc.id)}`);
-  await expect(page.getByRole("textbox", { name: "Page title", exact: true })).toContainText("主文档工作台");
+  await expect(page.getByRole("textbox", { name: "Database title", exact: true })).toContainText("主文档工作台");
 
-  // Insert an inline @mention to childDoc so clicking it opens SidePeek.
-  const firstEditable = page.locator(".blocks .block__editable").first();
-  await firstEditable.click();
-  await page.keyboard.press("End");
-  await page.keyboard.type(" @伴生子页面", { delay: 10 });
-  await page.getByRole("listbox", { name: "Mention", exact: true }).getByRole("option", { name: /^伴生子页面/ }).first().click();
-  const mention = page.locator(`.blocks .mention[data-page="${childDoc.id}"]`);
-  await expect(mention).toBeVisible();
-
-  // 1. Open SidePeek and verify Direction B geometry & shared .island-dock appearance.
-  await mention.click();
+  // 1. Open SidePeek from a database row and verify Direction B geometry & shared .island-dock appearance.
+  const openRow = async () => {
+    const rowTr = page.locator(`tbody tr[data-page-id="${childDoc.id}"]`);
+    await expect(rowTr).toBeVisible();
+    await rowTr.locator(".db__row-mark").click();
+  };
+  await openRow();
   const peek = page.locator("aside.side-peek.island-dock.side-peek--docked");
   await expect(peek).toBeVisible();
   await expect(peek).toContainText("这是在岛内副栏中展示的子页面正文。");
@@ -958,7 +967,7 @@ test("SidePeek Direction B: docks inside pane-island sharing .island-dock with C
   }
 
   // 4. Chat -> Peek mutual exclusion returns SidePeek into the same slot.
-  await mention.click();
+  await openRow();
   await expect(drawer).toHaveCount(0);
   await expect(peek).toBeVisible();
 
@@ -975,9 +984,9 @@ test("SidePeek Direction B: docks inside pane-island sharing .island-dock with C
   guestPage.on("pageerror", (error) => errors.push(error.message));
   try {
     await guestPage.goto(`${app.url}${share.url}`);
-    const pubMention = guestPage.locator(`.blocks .mention[data-page="${childDoc.id}"]`);
-    await expect(pubMention).toBeVisible();
-    await pubMention.click();
+    const pubRowMark = guestPage.locator(`tbody tr[data-page-id="${childDoc.id}"] .db__row-mark`);
+    await expect(pubRowMark).toBeVisible();
+    await pubRowMark.click();
     const pubPeek = guestPage.locator("aside.side-peek.island-dock.side-peek--docked");
     await expect(pubPeek).toBeVisible();
     await expect(pubPeek.locator(".side-peek__bar").getByRole("button", { name: "Copy link", exact: true })).toBeVisible();
@@ -987,7 +996,7 @@ test("SidePeek Direction B: docks inside pane-island sharing .island-dock with C
     const pubDrawer = guestPage.getByRole("complementary", { name: /页面讨论：主文档工作台/ });
     await expect(pubDrawer).toBeVisible();
 
-    await pubMention.click();
+    await pubRowMark.click();
     await expect(pubDrawer).toHaveCount(0);
     await expect(pubPeek).toBeVisible();
   } finally {

@@ -348,7 +348,8 @@ test("ISS-24: public share renders embedded interactive demo inline with local f
     expect(docRes.status()).toBe(201);
     const docId = (await docRes.json()).id as string;
 
-    // Creating an app with parentId attaches an expanded: true embed block in the parent document.
+    // Creating an app with parentId attaches a collapsed link block by default;
+    // expand it in place so the author's persisted document embeds the app inline.
     const appRes = await agent("POST", "/api/v1/pages", {
       kind: "app",
       title: "交互演示：Engram 一次查表的全过程",
@@ -357,6 +358,23 @@ test("ISS-24: public share renders embedded interactive demo inline with local f
     expect(appRes.status()).toBe(201);
     const appBody = await appRes.json();
     const appId = appBody.id as string;
+
+    const hostSnap = await (await agent("GET", `/api/v1/pages/${docId}`)).json();
+    const linkBlock = Object.values(hostSnap.page.block_tree.by_id as Record<string, { id: string; content?: Array<{ mention?: { kind: string; page_id?: string } }> }>)
+      .find((b) => (b.content ?? []).some((r) => r.mention?.kind === "page" && r.mention.page_id === appId));
+    expect(linkBlock).toBeTruthy();
+    const embedRes = await agent("POST", `/api/v1/pages/${docId}/operations`, {
+      requestId: "iss24-embed-app",
+      generation: hostSnap.collaboration.generation,
+      baseRevision: hostSnap.collaboration.revision,
+      mode: "apply",
+      operations: [
+        { type: "delete_block", blockId: linkBlock!.id },
+        { type: "insert_block", id: "iss24_app_embed_block", text: "" },
+        { type: "insert_page_link", blockId: "iss24_app_embed_block", index: "start", pageId: appId, expanded: true },
+      ],
+    });
+    expect(embedRes.status()).toBe(200);
 
     const draftRes = await agent("PATCH", `/api/v1/pages/${appId}`, {
       baseRevision: appBody.revision,
@@ -622,6 +640,22 @@ test("ISS-24: workspace space viewer can fold and unfold embedded blocks locally
     });
     expect(appRes.status()).toBe(201);
     const appBody = await appRes.json();
+    const viewerHostSnap = await (await agent("GET", `/api/v1/pages/${docId}`)).json();
+    const viewerLinkBlock = Object.values(viewerHostSnap.page.block_tree.by_id as Record<string, { id: string; content?: Array<{ mention?: { kind: string; page_id?: string } }> }>)
+      .find((b) => (b.content ?? []).some((r) => r.mention?.kind === "page" && r.mention.page_id === appBody.id));
+    expect(viewerLinkBlock).toBeTruthy();
+    const viewerEmbedRes = await agent("POST", `/api/v1/pages/${docId}/operations`, {
+      requestId: "iss24-viewer-embed",
+      generation: viewerHostSnap.collaboration.generation,
+      baseRevision: viewerHostSnap.collaboration.revision,
+      mode: "apply",
+      operations: [
+        { type: "delete_block", blockId: viewerLinkBlock!.id },
+        { type: "insert_block", id: "iss24_viewer_embed_block", text: "" },
+        { type: "insert_page_link", blockId: "iss24_viewer_embed_block", index: "start", pageId: appBody.id, expanded: true },
+      ],
+    });
+    expect(viewerEmbedRes.status()).toBe(200);
     const draftRes = await agent("PATCH", `/api/v1/pages/${appBody.id}`, {
       baseRevision: appBody.revision,
       app: { draft: "<!doctype html><html><body><p id='ok'>Viewer Embedded App</p></body></html>" },

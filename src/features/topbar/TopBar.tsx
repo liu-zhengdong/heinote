@@ -1,5 +1,7 @@
-import { ChevronLeft, Redo2, Settings2, Undo2, Waypoints, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Redo2, Settings2, Undo2, Waypoints, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isApplePlatform } from "../../core/keyboard";
+import { canStepNav } from "../../core/nav-history";
 import type { PaneId } from "../../core/tab-layout";
 import { KnowledgeBaseSettings } from "../knowledge/KnowledgeBaseSettings";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
@@ -8,7 +10,7 @@ import { useFold } from "../../hooks/useFold";
 import { pageName } from "../../core/block-tree";
 import { useActiveEditSurface } from "../../app/edit-surface";
 import { useActivity, useWorkspace } from "../../app/workspace-context";
-import { pageAncestry } from "../../core/page-tree";
+import { inTrash, isPurging, pageAncestry } from "../../core/page-tree";
 import { usePage, useWorkspaceState } from "../../app/workspace-store";
 import type { NotePage } from "../../core/types";
 import { pageIcon, type PageIcon } from "../editor/page-decoration";
@@ -76,11 +78,23 @@ export function TopBar({
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
 }) {
-  const { platform, selectedPageId, selectPage, openInNewTab, rosters, spaceOf, activeSpace, graphOpen, closeGraph } = useWorkspace();
+  const { platform, selectedPageId, tabLayout, navHistory, selectPage, openInNewTab, goBack, goForward, rosters, spaceOf, activeSpace, graphOpen, closeGraph } = useWorkspace();
   const effectivePageId = pageId ?? selectedPageId;
+  const effectivePane: PaneId = paneId ?? (tabLayout.split ? tabLayout.activePane : "left");
+  const navStack = navHistory[effectivePane];
   const mobile = useFold();
+  const apple = isApplePlatform();
   const activeSurface = useActiveEditSurface();
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const navFlags = useWorkspaceState((state) => {
+    const isValid = (id: string) => Boolean(state.pages[id] && !inTrash(state.pages, id) && !isPurging(state.pages, id));
+    const back = canStepNav(navStack, -1, effectivePageId, isValid);
+    const forward = canStepNav(navStack, 1, effectivePageId, isValid);
+    return `${back ? "1" : "0"}|${forward ? "1" : "0"}`;
+  });
+  const canGoBack = navFlags[0] === "1";
+  const canGoForward = navFlags[2] === "1";
 
   const trail = useWorkspaceState((state) => trailTo(state.pages, effectivePageId), sameTrail);
   const opened = trail.length > 0 && !(graphOpen && isFocusedPane);
@@ -218,6 +232,30 @@ export function TopBar({
         )
       ) : (
         <>
+          <div className="topbar__nav" role="group" aria-label="页面导航">
+            <Tooltip label={apple ? "后退 (⌘[)" : "后退 (Alt+←)"}>
+              <button
+                type="button"
+                className="icon-btn topbar__nav-btn"
+                aria-label="后退"
+                disabled={!canGoBack}
+                onClick={() => goBack(effectivePane)}
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+            </Tooltip>
+            <Tooltip label={apple ? "前进 (⌘])" : "前进 (Alt+→)"}>
+              <button
+                type="button"
+                className="icon-btn topbar__nav-btn"
+                aria-label="前进"
+                disabled={!canGoForward}
+                onClick={() => goForward(effectivePane)}
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </div>
           <nav className="topbar__crumbs" aria-label="Breadcrumb">
             {graphOpen && isFocusedPane ? (
               <span className="crumb__slot">

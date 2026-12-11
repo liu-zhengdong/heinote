@@ -28,6 +28,7 @@ const FUNCTIONAL_SPECS = [
   "memo-voice-browser.test.ts",
   "uc65-math-browser.test.ts",
   "uc67-tabs-split-browser.test.ts",
+  "navigation-browser.test.ts",
   "uc68-width-fullscreen-browser.test.ts",
   "uc70-multiselect-browser.test.ts",
   "uc71-page-database-convert-browser.test.ts",

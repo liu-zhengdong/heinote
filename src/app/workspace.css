@@ -365,6 +365,19 @@
   color: var(--ink);
 }
 
+.topbar__nav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  margin-right: 4px;
+}
+
+.topbar__nav-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
 .topbar__crumbs {
   display: flex;
   min-width: 0;
