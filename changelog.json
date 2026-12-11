@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.1.110",
+    "date": "2026-12-11",
+    "items": [
+      { "category": "feature", "text": "heinote CLI 新增小应用 HTML 本地 1:1 沙箱自检与调试能力（app-check / app-dev）：app-check 一键完成静态体检（2MB 体积、外链/fetch/存储等 CSP 与沙箱禁区、data-theme 主题适配、JS 语法与 window.notes 参数校验）并在本机无头浏览器 1:1 沙箱中实跑浅/深色及可选移动端视口，输出精确行号的报错/CSP/数据桥调用报告与渲染截图；app-dev 提供免登录本地调试壳，支持 --app/--db 代理真实数据库（默认只读预览，--allow-write 放开写入）与 --mock 离线模拟；同步补全 docs/agent-api.md 的 window.notes 完整契约并在网页端小应用底部状态栏直接展示运行时与 CSP 报错。" }
+    ]
+  },
+  {
     "version": "0.1.109",
     "date": "2026-12-11",
     "items": [
