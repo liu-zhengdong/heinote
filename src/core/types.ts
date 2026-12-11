@@ -375,6 +375,20 @@ export interface KnowledgeBase {
   storage?: { used: number; limit: number; over: number };
 }
 
+export type RemoteMountKind = "knowledge_base" | "database" | "space";
+export type RemoteMountStatus = "online" | "offline" | "revoked";
+
+export interface RemoteMountInfo {
+  mountId: string;
+  origin: string;
+  remoteSpaceId: string;
+  rootPageId: string | null;
+  spaceKind: RemoteMountKind;
+  remoteUserId: string;
+  allowAgent: boolean;
+  status: RemoteMountStatus;
+}
+
 /** A space this member belongs to, as HeiNote needs it: its name, their role
  *  there, and what that role allows. */
 export interface SpaceSummary {
@@ -387,6 +401,8 @@ export interface SpaceSummary {
   canLeave: boolean;
   /** Absent for ordinary page sharing. */
   knowledgeBase?: KnowledgeBase;
+  /** Present when this space is mounted from another HeiNote instance (ITEM-89). */
+  remote?: RemoteMountInfo;
 }
 
 export interface SpaceMember extends Person {

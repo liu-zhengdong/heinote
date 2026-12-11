@@ -12,6 +12,9 @@ export interface SocketCredentials {
   embedHash?: string;
   userId: string;
   tokenId?: string;
+  mountGrantId?: string;
+  mountSpaceId?: string;
+  mountPeerOrigin?: string;
 }
 
 export interface PresenceRecord {
@@ -400,10 +403,16 @@ export function attachCollaborationSocket(
     }
     let creds: SocketCredentials;
     try {
-      const configuredPublicUrl = publicUrl ?? process.env.PUBLIC_URL;
-      const expected = configuredPublicUrl ? new URL(configuredPublicUrl).origin : `http://${request.headers.host}`;
-      if (request.headers.origin && request.headers.origin !== expected) throw new Error("Origin rejected");
       creds = extractCredentials(request);
+      if (creds.mountGrantId) {
+        if (request.headers.origin && creds.mountPeerOrigin && request.headers.origin !== creds.mountPeerOrigin) {
+          throw new Error("Mount origin rejected");
+        }
+      } else {
+        const configuredPublicUrl = publicUrl ?? process.env.PUBLIC_URL;
+        const expected = configuredPublicUrl ? new URL(configuredPublicUrl).origin : `http://${request.headers.host}`;
+        if (request.headers.origin && request.headers.origin !== expected) throw new Error("Origin rejected");
+      }
       resolveActor(creds);
     } catch {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
@@ -438,7 +447,7 @@ export function attachCollaborationSocket(
       msgCount: 0,
     };
     clients.add(client);
-    const versionInfo = getServerVersion?.();
+    const versionInfo = !creds.mountGrantId ? getServerVersion?.() : undefined;
     if (versionInfo) {
       send(client, { type: "server_version", version: versionInfo.version, buildId: versionInfo.buildId });
     }
@@ -462,6 +471,7 @@ export function attachCollaborationSocket(
         const who = resolveActor(client.creds);
 
         if (input.type === "subscribe_auth_requests") {
+          if (client.creds.mountGrantId) throw new Error("挂载连接不可订阅账号授权事件。");
           // UC-41: opt in to auth-request pushes bound to this logged-in user.
           client.authRequestsUser = who.user.id;
           send(client, { type: "auth_requests_subscribed" });
@@ -533,6 +543,7 @@ export function attachCollaborationSocket(
         if (
           client.socket.readyState === WebSocket.OPEN
           && !client.creds.embedHash
+          && !client.creds.mountGrantId
           && client.creds.userId === userId
           && client.isLocalHost
         ) {
@@ -544,7 +555,7 @@ export function attachCollaborationSocket(
     },
     notifyJoinRequests(userId: string, pending: unknown[], event?: { kind: "created" | "updated"; request?: unknown }) {
       for (const client of clients) {
-        if (!client.creds.embedHash && client.creds.userId === userId) {
+        if (!client.creds.embedHash && !client.creds.mountGrantId && client.creds.userId === userId) {
           send(client, { type: "join_requests", pending, ...(event ? { event } : {}) });
         }
       }
@@ -554,7 +565,7 @@ export function attachCollaborationSocket(
       detail: { requestId: string; decision: "approve" | "reject"; pageId: string; pageTitle: string; spaceId?: string; role?: string },
     ) {
       for (const client of clients) {
-        if (!client.creds.embedHash && client.creds.userId === userId) {
+        if (!client.creds.embedHash && !client.creds.mountGrantId && client.creds.userId === userId) {
           send(client, { type: "join_request_resolved", detail });
         }
       }
@@ -562,6 +573,7 @@ export function attachCollaborationSocket(
     notifyImportUpdate(targetScope: string, userId: string) {
       const external = targetScope.startsWith("user:") ? "personal" : targetScope;
       for (const client of clients) {
+        if (client.creds.mountSpaceId && client.creds.mountSpaceId !== targetScope) continue;
         if (client.creds.userId === userId) {
           send(client, { type: "import_update", scope: external });
           continue;
@@ -580,6 +592,10 @@ export function attachCollaborationSocket(
       const isPersonal = canonicalScope.startsWith("user:");
       const personalOwnerId = isPersonal ? canonicalScope.slice("user:".length) : ownerUserId;
       for (const client of clients) {
+        if (client.creds.mountSpaceId) {
+          if (canonicalScope === client.creds.mountSpaceId) send(client, event);
+          continue;
+        }
         if (isPersonal) {
           if (client.creds.userId === personalOwnerId) send(client, event);
           continue;

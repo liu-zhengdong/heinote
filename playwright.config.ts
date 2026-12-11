@@ -50,6 +50,7 @@ const FUNCTIONAL_SPECS = [
   "item83-files-browser.test.ts",
   "item84-admin-governance-browser.test.ts",
   "item87-canvas-browser.test.ts",
+  "item89-remote-mount-browser.test.ts",
   "page-find-browser.test.ts",
   "context-menus-browser.test.ts",
   "outline-browser.test.ts",

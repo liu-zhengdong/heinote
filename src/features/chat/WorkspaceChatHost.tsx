@@ -11,6 +11,7 @@ import type { StoredFile } from "../../core/types";
 import { LAND_EVENT, requestLanding } from "../editor/landing";
 import { PageChatDrawer, type ChatMemberCandidate, type ChatPageCandidate } from "./PageChatDrawer";
 import { uploadChatAttachment, useWorkspacePageChat } from "./usePageChat";
+import { buildScopeMediaUrl, wireScopeOf } from "../../platform/remote-mounts";
 
 export function WorkspaceChatHost({
   pageId,
@@ -51,7 +52,8 @@ export function WorkspaceChatHost({
       : pageAncestry(state.pages, pageId).some((item) => item.archived)
   ));
 
-  const controller = useWorkspacePageChat(pageId, activeOpen);
+  const currentSpaceId = spaceOf(pageId);
+  const controller = useWorkspacePageChat(pageId, activeOpen, currentSpaceId);
 
   const pageCandidates = useWorkspaceState<ChatPageCandidate[]>((state) => {
     if (!activeOpen) return [];
@@ -73,7 +75,6 @@ export function WorkspaceChatHost({
     return list;
   });
 
-  const currentSpaceId = spaceOf(pageId);
   const members = useMemo<ChatMemberCandidate[]>(() => {
     if (!currentSpaceId) return [];
     const roster = rosters[currentSpaceId]?.members ?? [];
@@ -92,9 +93,9 @@ export function WorkspaceChatHost({
   }, [controller.scope, ownerId]);
 
   const resolveFileUrl = useCallback((file: StoredFile): string => {
-    const scope = file.space ?? (controller.scope || "personal");
-    return `/api/files/${encodeURIComponent(scope)}?path=${encodeURIComponent(file.path)}`;
-  }, [controller.scope]);
+    const scope = file.space ?? (currentSpaceId || controller.scope || "personal");
+    return buildScopeMediaUrl(scope, `/api/files/${encodeURIComponent(wireScopeOf(scope))}?path=${encodeURIComponent(file.path)}`);
+  }, [controller.scope, currentSpaceId]);
 
   const handleNavigatePage = useCallback((targetId: string, newTab?: boolean) => {
     if (newTab) openInNewTab(targetId);

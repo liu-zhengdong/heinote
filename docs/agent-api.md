@@ -890,6 +890,18 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | GET | `/admin/settings` | 读取公开注册开关、本机与内网 Webhook 放行开关（`webhookAllowPrivateNet`）与实时运行状态（在线用户数、协作连接数、待清理队列、单附件上限与数据库版本） |
 | GET | `/admin/audit-logs` | 读取管理员操作审计日志（支持 `?limit=50`、`?action=user.\|team.\|quota.\|site.\|backup.`） |
 
+## 跨实例挂载协作接口（ITEM-89）
+
+支持不同小黑笔记实例之间按「单一事实源 + 浏览器直连」模式挂载共享知识库、协作数据库或页面树。托管方（B 实例）通过挂载链接（`/m/:token`）管理跨实例加入策略；挂载方（A 实例）仅保存轻量的远程挂载指针（`/api/v1/remote-mounts` 绝不回显原始 `hm_` 挂载凭证）。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/mount-links` | 列出本实例作为管理员/所有者已开启的跨实例挂载链接（支持 `?space=<spaceId>` 或 `?page=<pageId>` 查看该空间链接、活跃远程授权与待审批申请） |
+| POST | `/mount-links` | 为指定 `spaceId`（团队知识库或共享空间）或 `pageId`（普通页面或数据库，个人空间页面将自动升格为共享空间）创建或更新跨实例挂载链接（`{ spaceId?, pageId?, defaultRole?, requireApproval?, allowAgent?, enabled?, rotateToken? }`） |
+| DELETE | `/mount-links/:id` | 删除跨实例挂载链接（附加 `?revokeGrants=1` 可同时吊销该空间全部已签发远程挂载凭证） |
+| GET | `/remote-mounts` | 列出当前账号已挂载的外部实例空间元信息（含来源域名、远程空间 ID、空间类型与角色，不返回原始凭证） |
+| DELETE | `/remote-mounts/:id` | 卸载当前账号指定的远程挂载空间 |
+
 ## 客户端直达链接与协议约定（`heinote://` 与 PWA `web+heinote://`）
 
 - **本机桌面端内置服务（`heinote://`）**：Windows 与 macOS 桌面客户端已注册系统级 `heinote://` 协议。支持 `heinote://open?page=<id>`（可选 `&chat=<msg_id>`）、`heinote://page/<id>`、`heinote://memos`、`heinote://todos`、`heinote://new`、`heinote://admin` 与 `heinote://open`；若本地独立应用窗口已打开，客户端会通过本地控制通道原地切页并置顶窗口，不重复弹窗或跳转普通浏览器。

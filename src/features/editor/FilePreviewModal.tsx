@@ -55,9 +55,12 @@ export function FilePreviewModal({
     setTextContent(null);
 
     const load = async () => {
+      const isCrossOrigin = /^https?:\/\//i.test(streamUrl)
+        && typeof window !== "undefined"
+        && !streamUrl.startsWith(window.location.origin);
       const blob = readBlob
         ? await readBlob()
-        : await fetch(streamUrl, { credentials: "same-origin" }).then((res) => {
+        : await fetch(streamUrl, { credentials: isCrossOrigin ? "omit" : "same-origin" }).then((res) => {
           if (!res.ok) throw new Error("无法加载附件内容");
           return res.blob();
         });

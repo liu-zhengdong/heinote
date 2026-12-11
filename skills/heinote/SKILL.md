@@ -100,6 +100,13 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 
 ```sh
 heinote spaces                                # 列出可见空间（个人空间、共享空间、团队知识库）
+heinote mounts                                # 列出当前账号已挂载的外部实例空间元信息
+heinote unmount <mount_id>                    # 卸载指定远程挂载空间
+heinote mount-links [--space S | --page P]    # 查看本实例跨实例挂载链接与远程授权状态
+heinote mount-link-set (--space S | --page P) [--role editor|viewer] [--approval|--no-approval] [--rotate]
+                                              # 为知识库、数据库或页面创建/更新跨实例挂载链接
+heinote mount-link-delete <link_id> [--revoke-grants]
+                                              # 删除跨实例挂载链接（可选同时吊销全部已签发挂载凭证）
 heinote agents [--space S]                    # 发现当前实例或指定空间中可 @ 协作的 Agent
 heinote instance [list|add|use|remove]        # 管理多实例配置
 heinote agent [list|set|use|remove]           # 管理本地 Agent 身份档案

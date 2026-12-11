@@ -1,5 +1,13 @@
 import { uuid } from "../core/ids";
-import { ApiError, request } from "./http";
+import { ApiError } from "./http";
+import {
+  isMountScope,
+  originKeyOfScope,
+  requestForScope,
+  translateIncomingPageRecord,
+  translateOutgoingPageRecord,
+  wireScopeOf,
+} from "./remote-mounts";
 import { isNetworkError } from "./pwa";
 import type { RecordPatch, RichText } from "./schema";
 import { pageOfRecordId, parseBlockRecordId } from "./record-ids";
@@ -446,8 +454,13 @@ async function rebaseBatch(batch: SavedBatch, items: Pending[]): Promise<SavedBa
     const list = [...ids];
     for (let index = 0; index < list.length; index += 100) {
       const query = list.slice(index, index + 100).map(encodeURIComponent).join(",");
-      const rows = await request<Array<{ id: string; value: JsonRecord }>>(`/api/records/${encodeURIComponent(scope)}/${name}?ids=${query}`);
-      for (const row of rows) current.set(row.id, row.value);
+      const rows = await requestForScope<Array<{ id: string; value: JsonRecord }>>(
+        scope,
+        `/api/records/${encodeURIComponent(wireScopeOf(scope))}/${name}?ids=${query}`,
+      );
+      for (const row of rows) {
+        current.set(row.id, name === "pages" ? translateIncomingPageRecord(scope, row.value) : row.value);
+      }
     }
     records.set(key, current);
   }
@@ -538,13 +551,38 @@ function runBatch(owner: AccountQueue, batch: SavedBatch, items: Pending[]): Pro
           let writeResults: Array<Value | null> = [];
           let pageResults: PageOpCommitResult[] = [];
           if (batch.writes.length || batch.pageOps.length) {
+            const batchScope = batch.writes[0]?.scope ?? batch.pageOps[0]?.scope;
+            const wireWrites = batch.writes.map((w) => {
+              if (!isMountScope(w.scope)) return w;
+              return {
+                ...w,
+                scope: wireScopeOf(w.scope),
+                ...(w.collection === "pages" && w.value ? { value: translateOutgoingPageRecord(w.scope, w.value) } : {}),
+                ...(w.collection === "pages" && w.patch ? { patch: translateOutgoingPageRecord(w.scope, w.patch) } : {}),
+                ...(w.collection === "pages" && w.base ? { base: translateOutgoingPageRecord(w.scope, w.base) } : {}),
+              };
+            });
+            const wirePageOps = batch.pageOps.map(({ fallbackFields: _fb, ...rest }) => (
+              isMountScope(rest.scope)
+                ? {
+                    ...rest,
+                    scope: wireScopeOf(rest.scope),
+                    ops: rest.ops.map((op) => (
+                      op.type === "set_page_fields" && op.patch.share_space_id === rest.scope
+                        ? { ...op, patch: { ...op.patch, share_space_id: wireScopeOf(rest.scope) } }
+                        : op
+                    )),
+                  }
+                : rest
+            ));
             const wirePayload = {
               requestId: batch.requestId,
-              writes: batch.writes,
-              pageOps: batch.pageOps.map(({ fallbackFields: _fb, ...rest }) => rest),
+              writes: wireWrites,
+              pageOps: wirePageOps,
               protocol: 2,
             };
-            const raw = await request<Array<Value | null> | { writes: Array<Value | null>; pageResults?: PageOpCommitResult[] }>(
+            const raw = await requestForScope<Array<Value | null> | { writes: Array<Value | null>; pageResults?: PageOpCommitResult[] }>(
+              batchScope,
               "/api/records/batch",
               { method: "POST", body: JSON.stringify(wirePayload) },
             );
@@ -553,6 +591,13 @@ function runBatch(owner: AccountQueue, batch: SavedBatch, items: Pending[]): Pro
             } else {
               writeResults = raw.writes ?? [];
               pageResults = raw.pageResults ?? [];
+            }
+            if (isMountScope(batchScope)) {
+              writeResults = writeResults.map((val, idx) => {
+                const w = batch.writes[idx];
+                return val && w?.collection === "pages" ? translateIncomingPageRecord(w.scope, val) : val;
+              });
+              pageResults = pageResults.map((r) => ({ ...r, scope: batchScope }));
             }
           } else if (liveChanges.length) {
             failPageBatch(liveChanges);
@@ -642,13 +687,17 @@ function drain(owner: AccountQueue): void {
 
   const groups: Pending[][] = [];
   let previous: string | symbol | undefined;
+  let previousOrigin: string | undefined;
   let closed = false;
   for (const item of staged) {
-    const key = item.transaction ?? item.write?.scope ?? item.change?.scope ?? item.restoredSubmission?.scope;
+    const scope = item.write?.scope ?? item.change?.scope ?? item.restoredSubmission?.scope;
+    const originKey = originKeyOfScope(scope);
+    const key = item.transaction ?? scope;
     const solo = item.structural && item.transaction === undefined && !item.change;
-    if (!groups.length || key !== previous || solo || closed) groups.push([]);
+    if (!groups.length || key !== previous || originKey !== previousOrigin || solo || closed) groups.push([]);
     groups.at(-1)!.push(item);
     previous = key;
+    previousOrigin = originKey;
     closed = solo;
   }
 
@@ -966,21 +1015,22 @@ export class LiveCollection<R extends object> {
           return live;
         }
         if (!live.lazy && name === "pages" && options.seedPageId) {
-          const base = `/api/records/${encodeURIComponent(scope)}/${name}`;
-          const fullPromise = request<{ latest: number; epoch?: string; rows: Array<{ id: string; value: R }>; deleted: string[] }>(`${base}?after=0`);
+          const base = `/api/records/${encodeURIComponent(wireScopeOf(scope))}/${name}`;
+          const fullPromise = requestForScope<{ latest: number; epoch?: string; rows: Array<{ id: string; value: R }>; deleted: string[] }>(scope, `${base}?after=0`);
           fullPromise.catch(() => undefined);
-          const fastDelta = await request<{ latest: number; epoch?: string; rows: Array<{ id: string; value: R }>; deleted: string[] }>(
+          const fastDelta = await requestForScope<{ latest: number; epoch?: string; rows: Array<{ id: string; value: R }>; deleted: string[] }>(
+            scope,
             `${base}?ancestors=${encodeURIComponent(options.seedPageId)}`,
           ).catch(() => null);
           if (live.closed) { await fullPromise.catch(() => undefined); throw new Error("closed"); }
           if (fastDelta && fastDelta.rows.length > 0) {
-            live.remote = new Map(fastDelta.rows.map((row) => [row.id, row.value]));
+            live.remote = new Map(fastDelta.rows.map((row) => [row.id, translateIncomingPageRecord(scope, row.value)]));
             live.serverEpoch = fastDelta.epoch ?? "";
             live._directoryLoading = true;
             live._directorySynced = false;
             void fullPromise.then((fullDelta) => {
               if (live.closed) return;
-              live.remote = new Map(fullDelta.rows.map((row) => [row.id, row.value]));
+              live.remote = new Map(fullDelta.rows.map((row) => [row.id, translateIncomingPageRecord(scope, row.value)]));
               live.latest = fullDelta.latest;
               live.serverEpoch = fullDelta.epoch ?? live.serverEpoch;
               live._directoryLoading = false;
@@ -998,7 +1048,7 @@ export class LiveCollection<R extends object> {
           }
           const fullDelta = await fullPromise;
           if (live.closed) throw new Error("closed");
-          live.remote = new Map(fullDelta.rows.map((row) => [row.id, row.value]));
+          live.remote = new Map(fullDelta.rows.map((row) => [row.id, translateIncomingPageRecord(scope, row.value)]));
           live.latest = fullDelta.latest;
           live.serverEpoch = fullDelta.epoch ?? "";
           live.persistMirror();
@@ -1116,8 +1166,9 @@ export class LiveCollection<R extends object> {
       for (let index = 0; index < specs.length; index += 100) chunks.push(specs.slice(index, index + 100));
       let changed = false;
       for (const chunk of chunks) {
-        const delta = await request<{ latest: number; epoch?: string; reset?: boolean; rows: Array<{ id: string; value: R }>; deleted: string[] }>(
-          `/api/records/${encodeURIComponent(this.scope)}/${this.name}?after=0&pages=${chunk.map((spec) => encodeURIComponent(spec)).join(",")}`,
+        const delta = await requestForScope<{ latest: number; epoch?: string; reset?: boolean; rows: Array<{ id: string; value: R }>; deleted: string[] }>(
+          this.scope,
+          `/api/records/${encodeURIComponent(wireScopeOf(this.scope))}/${this.name}?after=0&pages=${chunk.map((spec) => encodeURIComponent(spec)).join(",")}`,
         );
         if (this.closed) return;
         if (epoch !== this.epoch) { this.queuedRefresh = true; return; }
@@ -1138,7 +1189,10 @@ export class LiveCollection<R extends object> {
         }
         const needPersistEpoch = Boolean(delta.epoch && !this.serverEpoch);
         if (delta.epoch) this.serverEpoch = delta.epoch;
-        for (const row of delta.rows) { this.remote.set(row.id, row.value); changed = true; }
+        for (const row of delta.rows) {
+          this.remote.set(row.id, this.name === "pages" ? translateIncomingPageRecord(this.scope, row.value) : row.value);
+          changed = true;
+        }
         for (const id of delta.deleted) { if (this.remote.delete(id)) changed = true; }
         for (const spec of chunk) {
           const pageId = spec.slice(0, spec.lastIndexOf(":"));
@@ -1157,8 +1211,9 @@ export class LiveCollection<R extends object> {
 
     const epoch = this.epoch;
     const cold = this.latest === 0;
-    const delta = await request<{ latest: number; epoch?: string; reset?: boolean; rows: Array<{ id: string; value: R }>; deleted: string[] }>(
-      `/api/records/${encodeURIComponent(this.scope)}/${this.name}?after=${this.latest}`,
+    const delta = await requestForScope<{ latest: number; epoch?: string; reset?: boolean; rows: Array<{ id: string; value: R }>; deleted: string[] }>(
+      this.scope,
+      `/api/records/${encodeURIComponent(wireScopeOf(this.scope))}/${this.name}?after=${this.latest}`,
     );
     if (this.closed) return;
     if (epoch !== this.epoch) { this.queuedRefresh = true; return; }
@@ -1174,7 +1229,9 @@ export class LiveCollection<R extends object> {
     if (delta.epoch) this.serverEpoch = delta.epoch;
     this.latest = delta.latest;
     if (cold) {
-      this.remote = new Map(delta.rows.map((row) => [row.id, row.value]));
+      this.remote = new Map(
+        delta.rows.map((row) => [row.id, this.name === "pages" ? translateIncomingPageRecord(this.scope, row.value) : row.value]),
+      );
       this.persistMirror();
       this.emit();
       return;
@@ -1183,7 +1240,9 @@ export class LiveCollection<R extends object> {
       if (needPersistEpoch) this.persistMirror();
       return;
     }
-    for (const row of delta.rows) this.remote.set(row.id, row.value);
+    for (const row of delta.rows) {
+      this.remote.set(row.id, this.name === "pages" ? translateIncomingPageRecord(this.scope, row.value) : row.value);
+    }
     for (const id of delta.deleted) this.remote.delete(id);
     this.persistMirror();
     this.emit();
@@ -1193,7 +1252,7 @@ export class LiveCollection<R extends object> {
     clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.closed && !this.paused) {
-      const interval = isCollaborationConnected() ? POLL_CONNECTED_MS : POLL_DISCONNECTED_MS;
+      const interval = isCollaborationConnected(this.scope) ? POLL_CONNECTED_MS : POLL_DISCONNECTED_MS;
       this.timer = setTimeout(() => void this.refresh().catch(() => undefined).finally(() => this.schedule()), interval);
     }
   }

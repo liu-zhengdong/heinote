@@ -6,12 +6,25 @@ import { uuid } from "../core/ids";
 import { ApiError, poll, request } from "./http";
 import {
   configureCollaboration,
+  disconnectRemoteCollaboration,
   isCollaborationConnected,
   onCollaborationConnection,
   sendSpacePresence,
   subscribeSpacePresence,
   subscribeSpacesChanged,
 } from "../collaboration/client";
+import {
+  buildScopeMediaUrl,
+  buildScopeUrl,
+  getRemoteMount,
+  isMountScope,
+  loadAndBootstrapRemoteMounts,
+  requestForScope,
+  rewriteRemoteAvatarUrl,
+  subscribeRemoteMounts,
+  unmountRemoteSpace,
+  wireScopeOf,
+} from "./remote-mounts";
 
 const SPACE_POLL_CONNECTED_MS = 30_000;
 const SPACE_POLL_DISCONNECTED_MS = 3_000;
@@ -101,6 +114,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     }, SPACE_PUSH_COALESCE_MS);
   };
   const stopSpacesPush = subscribeSpacesChanged((spaceId) => schedulePushSpaceChange(spaceId));
+  const stopMountsPush = subscribeRemoteMounts(() => schedulePushSpaceChange());
   stops.add(() => {
     if (pushCoalesceTimer !== undefined) {
       clearTimeout(pushCoalesceTimer);
@@ -109,6 +123,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     pendingPushSpaces.clear();
     pendingPushAll = false;
     stopSpacesPush();
+    stopMountsPush();
   });
 
   const watch = <T,>(
@@ -144,7 +159,8 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     const params = new URLSearchParams({ path });
     if (extra?.download) params.set("download", "1");
     if (extra?.name) params.set("name", extra.name);
-    return `/api/files/${encodeURIComponent(spaceId ?? "personal")}?${params.toString()}`;
+    const scope = spaceId ? wireScopeOf(spaceId) : "personal";
+    return `/api/files/${encodeURIComponent(scope)}?${params.toString()}`;
   };
   const xhrPut = (
     url: string,
@@ -152,9 +168,21 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     mediaType: string,
     onProgress?: (loaded: number, total: number) => void,
     signal?: AbortSignal,
+    spaceId?: string,
   ): Promise<void> => {
+    const remote = getRemoteMount(spaceId);
+    const fullUrl = remote ? `${remote.origin}${url}` : url;
     if (typeof XMLHttpRequest === "undefined") {
-      return fetch(url, { method: "PUT", credentials: "same-origin", body, headers: { "Content-Type": mediaType }, signal }).then(async (response) => {
+      return fetch(fullUrl, {
+        method: "PUT",
+        credentials: remote ? "omit" : "same-origin",
+        body,
+        headers: {
+          "Content-Type": mediaType,
+          ...(remote ? { Authorization: `Bearer ${remote.token}` } : {}),
+        },
+        signal,
+      }).then(async (response) => {
         if (!response.ok) {
           let message = "附件上传失败。";
           let code = "upload_failed";
@@ -173,9 +201,10 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
       const xhr = new XMLHttpRequest();
       const onAbort = () => { xhr.abort(); };
       signal?.addEventListener("abort", onAbort, { once: true });
-      xhr.open("PUT", url, true);
-      xhr.withCredentials = true;
+      xhr.open("PUT", fullUrl, true);
+      xhr.withCredentials = !remote;
       xhr.setRequestHeader("Content-Type", mediaType);
+      if (remote) xhr.setRequestHeader("Authorization", `Bearer ${remote.token}`);
       xhr.upload.onprogress = (event) => {
         const total = event.lengthComputable && event.total > 0 ? event.total : body.size;
         onProgress?.(Math.min(event.loaded, total), total);
@@ -225,15 +254,15 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     let session: SessionDto | null = null;
     if (options.resumeUploadId) {
       try {
-        session = await request<SessionDto>(`/api/files/uploads/${encodeURIComponent(options.resumeUploadId)}`, { signal: options.signal });
+        session = await requestForScope<SessionDto>(options.spaceId, `/api/files/uploads/${encodeURIComponent(options.resumeUploadId)}`, { signal: options.signal });
       } catch {
         session = null;
       }
     }
     if (!session) {
-      session = await request<SessionDto>("/api/files/uploads", {
+      session = await requestForScope<SessionDto>(options.spaceId, "/api/files/uploads", {
         ...json("POST", {
-          scope: options.spaceId ?? "personal",
+          scope: options.spaceId ? wireScopeOf(options.spaceId) : "personal",
           path,
           name: options.name ?? path.split("/").at(-1) ?? "file",
           type: options.mediaType,
@@ -279,6 +308,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
             reportProgress();
           },
           options.signal,
+          options.spaceId,
         );
         partLoaded.set(index, slice.size);
         reportProgress();
@@ -286,7 +316,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     };
     try {
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
-      await request(`/api/files/uploads/${encodeURIComponent(uploadId)}/complete`, {
+      await requestForScope(options.spaceId, `/api/files/uploads/${encodeURIComponent(uploadId)}/complete`, {
         ...json("POST", {}),
         signal: options.signal,
       });
@@ -295,13 +325,18 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     } catch (error) {
       if (options.signal?.aborted) {
         options.onUploadId?.(undefined);
-        void request(`/api/files/uploads/${encodeURIComponent(uploadId)}`, { method: "DELETE" }).catch(() => undefined);
+        void requestForScope(options.spaceId, `/api/files/uploads/${encodeURIComponent(uploadId)}`, { method: "DELETE" }).catch(() => undefined);
       }
       throw error;
     }
   };
   const readFile = async (path: string, spaceId?: string): Promise<Blob> => {
-    const response = await fetch(filePath(path, spaceId), { credentials: "same-origin" });
+    const remote = getRemoteMount(spaceId);
+    const targetUrl = buildScopeUrl(spaceId, filePath(path, spaceId));
+    const response = await fetch(targetUrl, {
+      credentials: remote ? "omit" : "same-origin",
+      headers: remote ? { Authorization: `Bearer ${remote.token}` } : undefined,
+    });
     if (!response.ok) throw Object.assign(new Error("无法读取附件。"), { status: response.status, code: response.status === 404 ? "not_found" : "forbidden" });
     return response.blob();
   };
@@ -322,10 +357,30 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
   const heartbeat = setInterval(() => {
     for (const [spaceId, state] of presenceStates) {
       if (!sendSpacePresence(spaceId, presenceId, state)) {
-        void request(`/api/spaces/${encodeURIComponent(spaceId)}/presence`, json("POST", { state, clientId: presenceId })).catch(() => undefined);
+        void requestForScope(spaceId, `/api/spaces/${encodeURIComponent(wireScopeOf(spaceId))}/presence`, json("POST", { state, clientId: presenceId })).catch(() => undefined);
       }
     }
   }, 15_000);
+
+  const loadAllSpaces = async (): Promise<SpaceSummary[]> => {
+    const [local, remote] = await Promise.all([
+      request<SpaceSummary[]>("/api/spaces"),
+      loadAndBootstrapRemoteMounts().catch(() => [] as SpaceSummary[]),
+    ]);
+    return [...local, ...remote];
+  };
+
+  const loadRoster = async (spaceId: string): Promise<SpaceRoster> => {
+    const roster = await requestForScope<SpaceRoster>(spaceId, `/api/spaces/${encodeURIComponent(wireScopeOf(spaceId))}/roster`);
+    if (!isMountScope(spaceId)) return roster;
+    return {
+      members: roster.members.map((m) => ({ ...m, avatarUrl: rewriteRemoteAvatarUrl(spaceId, m.avatarUrl) ?? null })),
+      invitations: roster.invitations.map((inv) => ({
+        ...inv,
+        invitee: { ...inv.invitee, avatarUrl: rewriteRemoteAvatarUrl(spaceId, inv.invitee.avatarUrl) ?? null },
+      })),
+    };
+  };
 
   return {
     bootstrap: { appId: "notes", installationId: "standalone", appName: "HeiNote", user },
@@ -335,15 +390,15 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
         if (state) presenceStates.set(spaceId, state);
         else presenceStates.delete(spaceId);
         if (sendSpacePresence(spaceId, presenceId, state)) return;
-        await request(`/api/spaces/${encodeURIComponent(spaceId)}/presence`, json("POST", { state, clientId: presenceId }));
+        await requestForScope(spaceId, `/api/spaces/${encodeURIComponent(wireScopeOf(spaceId))}/presence`, json("POST", { state, clientId: presenceId }));
       },
       async watch(listener, spaceId) {
         if (!spaceId) { listener([]); return () => {}; }
         // Real-time WebSocket presence push replaces 1.5s HTTP polling.
         const stopWs = subscribeSpacePresence(spaceId, listener);
         // One initial HTTP seed only if WebSocket isn't connected yet.
-        if (!isCollaborationConnected()) {
-          void request<CollaboratorPresence[]>(`/api/spaces/${encodeURIComponent(spaceId)}/presence`)
+        if (!isCollaborationConnected(spaceId)) {
+          void requestForScope<CollaboratorPresence[]>(spaceId, `/api/spaces/${encodeURIComponent(wireScopeOf(spaceId))}/presence`)
             .then((list) => listener(list))
             .catch(() => undefined);
         }
@@ -353,7 +408,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
       async release(spaceId) {
         presenceStates.delete(spaceId);
         if (sendSpacePresence(spaceId, presenceId, null)) return;
-        await request(`/api/spaces/${encodeURIComponent(spaceId)}/presence`, json("POST", { state: null, clientId: presenceId })).catch(() => undefined);
+        await requestForScope(spaceId, `/api/spaces/${encodeURIComponent(wireScopeOf(spaceId))}/presence`, json("POST", { state: null, clientId: presenceId })).catch(() => undefined);
       },
     },
     users: { search: (query) => request(`/api/users?query=${encodeURIComponent(query)}`) },
@@ -364,7 +419,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
           await writeChunked(path, bytes, options);
           return;
         }
-        await xhrPut(filePath(path, options.spaceId), bytes, options.mediaType, options.onProgress, options.signal);
+        await xhrPut(filePath(path, options.spaceId), bytes, options.mediaType, options.onProgress, options.signal, options.spaceId);
       },
       read: (path, { spaceId }) => readFile(path, spaceId),
       url(path, { spaceId }) {
@@ -379,9 +434,24 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
         return { get url() { return url; }, ready, release() { released = true; if (url) URL.revokeObjectURL(url); } };
       },
       href(path, options = {}) {
-        return filePath(path, options.spaceId, { download: options.download, name: options.name });
+        return buildScopeMediaUrl(options.spaceId, filePath(path, options.spaceId, { download: options.download, name: options.name }));
       },
       async clone(fromPath, toPath, { fromSpaceId, toSpaceId }) {
+        if (isMountScope(fromSpaceId) || isMountScope(toSpaceId)) {
+          if (fromSpaceId === toSpaceId) {
+            await requestForScope(fromSpaceId, "/api/files/clone", json("POST", {
+              fromScope: wireScopeOf(fromSpaceId!),
+              fromPath,
+              toScope: wireScopeOf(toSpaceId!),
+              toPath,
+            }));
+            return;
+          }
+          // Cross-instance clone downloads from source and uploads to target.
+          const blob = await readFile(fromPath, fromSpaceId);
+          await xhrPut(filePath(toPath, toSpaceId), blob, blob.type || "application/octet-stream", undefined, undefined, toSpaceId);
+          return;
+        }
         await request("/api/files/clone", json("POST", {
           fromScope: fromSpaceId ?? "personal",
           fromPath,
@@ -422,10 +492,10 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
         notifyLocalSpaceChange(result.spaceId);
         return result;
       },
-      installations: () => request("/api/spaces"),
-      async watchInstallations(listener, options) { return watch(() => request<SpaceSummary[]>("/api/spaces"), listener, options); },
-      async members(spaceId) { return (await request<SpaceRoster>(`/api/spaces/${spaceId}/roster`)).members; },
-      async watchRoster(spaceId, listener) { return watch(() => request<SpaceRoster>(`/api/spaces/${spaceId}/roster`), listener, { spaceId }); },
+      installations: () => loadAllSpaces(),
+      async watchInstallations(listener, options) { return watch(loadAllSpaces, listener, options); },
+      async members(spaceId) { return (await loadRoster(spaceId)).members; },
+      async watchRoster(spaceId, listener) { return watch(() => loadRoster(spaceId), listener, { spaceId }); },
       async invite(id, handle, role) {
         const result = await request<{ created: boolean }>(`/api/spaces/${id}/invitations`, json("POST", { handle, role }));
         notifyLocalSpaceChange(id);
@@ -444,6 +514,12 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
         notifyLocalSpaceChange(id);
       },
       async leave(id) {
+        if (isMountScope(id)) {
+          disconnectRemoteCollaboration(id);
+          await unmountRemoteSpace(id, { leaveRemote: true });
+          notifyLocalSpaceChange(id);
+          return;
+        }
         await request(`/api/spaces/${id}/leave`, json("POST"));
         notifyLocalSpaceChange(id);
       },

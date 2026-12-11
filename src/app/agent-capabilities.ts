@@ -333,6 +333,13 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "GET /api/v1/admin/settings": { cli: "admin-settings", docPath: "/admin/settings" },
   "GET /api/v1/admin/audit-logs": { cli: "admin-audit", docPath: "/admin/audit-logs" },
 
+  // ── Cross-Instance Remote Mounts (ITEM-89) ──
+  "GET /api/v1/mount-links": { cli: "mount-links", docPath: "/mount-links" },
+  "POST /api/v1/mount-links": { cli: "mount-link-set", docPath: "/mount-links" },
+  "DELETE /api/v1/mount-links/:id": { cli: "mount-link-delete", docPath: "/mount-links/:id" },
+  "GET /api/v1/remote-mounts": { cli: "mounts", docPath: "/remote-mounts" },
+  "DELETE /api/v1/remote-mounts/:id": { cli: "unmount", docPath: "/remote-mounts/:id" },
+
   // ── Embedded Workspace Host Session (UC-58) ──
   "POST /api/v1/embed/tickets": {
     cli: null,
@@ -376,6 +383,34 @@ export const BROWSER_CONTENT_ROUTES: Record<string, BrowserRouteSpec> = {
     status: "human_only",
     reason: "Team knowledge-base ownership transfer belongs to human owners",
   },
+  "DELETE /api/mount-links/grants/:grantId": {
+    status: "human_only",
+    reason: "Revoking cross-instance remote mount grants belongs to authenticated human owners/admins",
+  },
+  "GET /api/mount-links/join-requests": {
+    status: "human_only",
+    reason: "Cross-instance mount approval queue belongs to authenticated human owners/admins",
+  },
+  "POST /api/mount-links/join-requests/:id/resolve": {
+    status: "human_only",
+    reason: "Approving or rejecting cross-instance mount join requests belongs to authenticated human owners/admins",
+  },
+  "GET /api/remote-mounts": {
+    status: "exposed",
+    agentApi: "GET /api/v1/remote-mounts",
+  },
+  "POST /api/remote-mounts": {
+    status: "human_only",
+    reason: "Persisting raw cross-instance hm_ mount tokens happens only via Browser Messenger handshake",
+  },
+  "PATCH /api/remote-mounts/:id": {
+    status: "human_only",
+    reason: "Browser-side remote mount metadata cache refresh happens automatically after direct bootstrap",
+  },
+  "DELETE /api/remote-mounts/:id": {
+    status: "exposed",
+    agentApi: "DELETE /api/v1/remote-mounts/:id",
+  },
 };
 
 /** Explicit infrastructure route prefixes exempted from `BROWSER_CONTENT_ROUTES`.
@@ -399,6 +434,7 @@ export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
   "/api/tokens",
   "/api/shares",
   "/api/public/",
+  "/api/mount/",
 ];
 
 /** Frozen zero-growth ratchet: tests fail if any NEW gap is added or removed

@@ -25,6 +25,7 @@ export interface PeerHandoffParams {
   aud: string;
   nonce: string;
   returnTo: string;
+  mode?: "login" | "mount";
 }
 
 /** Instance A confirmation screen (`/?peer_handoff=1&aud=...&nonce=...&return_to=...`).
@@ -69,7 +70,9 @@ export function PeerIdentityHandoff({ params, leave }: { params: PeerHandoffPara
             </div>
           </div>
         ) : null}
-        <h3 className="agent-auth__title">使用你的小黑身份登录到对方实例？</h3>
+        <h3 className="agent-auth__title">
+          {params.mode === "mount" ? "授权你的小黑身份用于挂载外部协作空间？" : "使用你的小黑身份登录到对方实例？"}
+        </h3>
         <p className="agent-auth__body">
           目标站点：<b>{params.aud}</b>。确认后，本实例会用你的 Ed25519 身份密钥签发一次性短时凭证，并将你的账号名、昵称与头像带入对方站点（无需共享密码，也不会建立实例间后端连接）。
         </p>

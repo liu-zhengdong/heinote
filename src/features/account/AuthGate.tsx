@@ -5,6 +5,7 @@ import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, errorMessage } from "./api";
 import "./account.css";
 import { clearPrefetchedSpaces, prefetchSpaces } from "../../platform/http";
+import { clearRemoteMounts, saveRemoteMountGrant } from "../../platform/remote-mounts";
 import {
   clearCachedSpaces,
   clearOfflineSession,
@@ -93,6 +94,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [peerHandoff, setPeerHandoff] = useState<PeerHandoffParams | null>(null);
   const [peerNotice, setPeerNotice] = useState<string>("");
   const [peerBusy, setPeerBusy] = useState(false);
+  const [mountPending, setMountPending] = useState<{ spaceName: string; linkToken: string; peerOrigin: string } | null>(null);
+  const [pendingMountGrant, setPendingMountGrant] = useState<Parameters<typeof saveRemoteMountGrant>[0] | null>(null);
+  const [mountSaving, setMountSaving] = useState(false);
   const parsedQuery = useRef(false);
   const prefetchedShell = useRef(false);
 
@@ -116,8 +120,77 @@ export function AuthGate({ children }: { children: ReactNode }) {
       const aud = params.get("aud") ?? "";
       const nonce = params.get("nonce") ?? "";
       const returnTo = params.get("return_to") ?? "";
+      const handoffMode = params.get("mode") === "mount" ? "mount" : "login";
       if (aud && nonce && returnTo) {
-        setPeerHandoff({ aud, nonce, returnTo });
+        setPeerHandoff({ aud, nonce, returnTo, mode: handoffMode });
+      }
+    }
+    if (params.get("mount_callback") === "1") {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const assertion = hashParams.get("assertion") ?? "";
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("mount_callback");
+      cleanUrl.hash = "";
+      window.history.replaceState(null, "", cleanUrl);
+      if (assertion) {
+        setPeerBusy(true);
+        void api<{ status: "granted" | "pending"; redirectUrl?: string; spaceName?: string; linkToken?: string; peerOrigin?: string }>("/api/mount/complete", {
+          method: "POST",
+          body: JSON.stringify({ assertion }),
+        })
+          .then((reply) => {
+            if (reply?.status === "granted" && reply.redirectUrl) {
+              window.location.replace(reply.redirectUrl);
+              return;
+            }
+            if (reply?.status === "pending" && reply.linkToken) {
+              setMountPending({
+                spaceName: reply.spaceName || "共享空间",
+                linkToken: reply.linkToken,
+                peerOrigin: reply.peerOrigin || "",
+              });
+            }
+          })
+          .catch((reason) => {
+            setPeerNotice(errorMessage(reason));
+          })
+          .finally(() => setPeerBusy(false));
+      } else {
+        setPeerNotice("未收到跨实例挂载身份凭证，请重试。");
+      }
+    }
+    if (params.get("mount_complete") === "1") {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const rawGrant = hashParams.get("grant") ?? "";
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("mount_complete");
+      cleanUrl.hash = "";
+      window.history.replaceState(null, "", cleanUrl);
+      if (rawGrant) {
+        try {
+          const base64 = rawGrant.replace(/-/g, "+").replace(/_/g, "/");
+          const pad = base64.length % 4 ? "=".repeat(4 - (base64.length % 4)) : "";
+          const binary = window.atob(base64 + pad);
+          const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+          const decoded = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+          if (typeof decoded.remoteOrigin === "string" && typeof decoded.remoteSpaceId === "string" && typeof decoded.mountToken === "string") {
+            setPendingMountGrant({
+              remoteOrigin: decoded.remoteOrigin,
+              remoteSpaceId: decoded.remoteSpaceId,
+              remoteRootPageId: typeof decoded.remoteRootPageId === "string" ? decoded.remoteRootPageId : null,
+              spaceName: typeof decoded.spaceName === "string" ? decoded.spaceName : "远程共享空间",
+              spaceKind: decoded.spaceKind === "knowledge_base" || decoded.spaceKind === "database" ? decoded.spaceKind : "space",
+              remoteRole: decoded.remoteRole === "owner" || decoded.remoteRole === "admin" || decoded.remoteRole === "viewer" ? decoded.remoteRole : "editor",
+              remoteUserId: typeof decoded.remoteUserId === "string" ? decoded.remoteUserId : "",
+              mountToken: decoded.mountToken,
+              allowAgent: Boolean(decoded.allowAgent),
+            });
+          } else {
+            setPeerNotice("远程挂载凭证格式不完整，请重新挂载。");
+          }
+        } catch {
+          setPeerNotice("无法解析远程挂载凭证，请重新挂载。");
+        }
       }
     }
     if (params.get("peer_callback") === "1") {
@@ -266,6 +339,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
     clearOfflineSession();
     clearCachedSpaces(userId);
+    clearRemoteMounts();
     setOfflineSession(false);
     await clearPendingShare().catch(() => undefined);
     await import("../../platform/mirror").then((mirror) => mirror.clearUserMirror(userId)).catch(() => undefined);
@@ -365,9 +439,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setOauthRequest(null);
   }, []);
 
+  useEffect(() => {
+    if (!session?.user || !pendingMountGrant || mountSaving) return;
+    setMountSaving(true);
+    void saveRemoteMountGrant(pendingMountGrant)
+      .then((saved) => {
+        try { sessionStorage.setItem("heinote:pending_mount_space", saved.spaceId); } catch { /* ignore */ }
+        clearPrefetchedSpaces();
+        setPendingMountGrant(null);
+        window.location.replace("/");
+      })
+      .catch((reason) => {
+        setPeerNotice(errorMessage(reason));
+        setPendingMountGrant(null);
+      })
+      .finally(() => setMountSaving(false));
+  }, [mountSaving, pendingMountGrant, session?.user]);
+
   const leavePeerHandoff = useCallback(() => {
     const url = new URL(window.location.href);
     url.searchParams.delete("peer_handoff");
+    url.searchParams.delete("mode");
     url.searchParams.delete("aud");
     url.searchParams.delete("nonce");
     url.searchParams.delete("return_to");
@@ -375,9 +467,38 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setPeerHandoff(null);
   }, []);
 
+  if (mountPending) {
+    const retryHref = `/m/${encodeURIComponent(mountPending.linkToken)}${mountPending.peerOrigin ? `?mount_from=${encodeURIComponent(mountPending.peerOrigin)}` : ""}`;
+    return (
+      <SessionContext.Provider value={value}>
+        <main className="agent-auth">
+          <section className="agent-auth__card" aria-label="挂载申请已提交">
+            <div className="agent-auth__brand"><img src="/brand/heinote-icon.png" width="16" height="16" alt="" />小黑笔记 · 跨实例挂载</div>
+            <h3 className="agent-auth__title">已提交挂载申请，等待拥有者审批</h3>
+            <p className="agent-auth__body">
+              你已申请挂载 <b>{mountPending.spaceName}</b>。空间拥有者批准后，点击下方按钮即可完成凭证签发并挂载到你的小黑笔记侧边栏。
+            </p>
+            <div className="agent-auth__act">
+              {mountPending.peerOrigin ? <a className="btn" href={mountPending.peerOrigin}>返回我的小黑笔记</a> : null}
+              <a className="btn btn--primary" href={retryHref}>检查并完成挂载</a>
+            </div>
+          </section>
+        </main>
+      </SessionContext.Provider>
+    );
+  }
+
   if (session?.user) return (
     <SessionContext.Provider value={value}>
-      {peerHandoff ? <PeerIdentityHandoff params={peerHandoff} leave={leavePeerHandoff} />
+      {mountSaving || pendingMountGrant ? (
+        <main className="agent-auth">
+          <section className="agent-auth__card" aria-label="正在完成远程挂载">
+            <div className="agent-auth__brand"><img src="/brand/heinote-icon.png" width="16" height="16" alt="" />小黑笔记</div>
+            <h3 className="agent-auth__title">正在挂载远程协作空间…</h3>
+            <p className="agent-auth__body">正在写入挂载凭证并连接目标实例，请稍候。</p>
+          </section>
+        </main>
+      ) : peerHandoff ? <PeerIdentityHandoff params={peerHandoff} leave={leavePeerHandoff} />
         : authRequest ? <AgentAuthRequest requestId={authRequest} leave={leaveAuthRequest} />
         : oauthRequest ? <OAuthAuthorize requestId={oauthRequest} leave={leaveOAuthRequest} />
         : children}
