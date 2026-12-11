@@ -7,7 +7,7 @@ import type { NotePage } from "../../core/types";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { activeView } from "../database/database-model";
-import { buildExport, exportPages, type ExportFormat } from "./export";
+import { buildExport, createWorkspaceExportSource, exportPages, type ExportFormat } from "./export";
 import { downloadBlob } from "./download";
 import "./export.css";
 
@@ -24,7 +24,7 @@ interface DialogFormatOption {
 
 const FORMATS: DialogFormatOption[] = [
   { id: "markdown", label: "Markdown", hint: "纯文本笔记，子页面与附件随 zip 打包", icon: FileText },
-  { id: "html", label: "HTML", hint: "只读网页文件，可直接在浏览器打开", icon: FileCode },
+  { id: "html", label: "HTML", hint: "单文件离线网页，含目录树、子页面与内嵌附件，可直接打开或托管", icon: FileCode },
 ];
 
 const SHARE_IMAGE_OPTION: DialogFormatOption = {
@@ -37,7 +37,7 @@ const SHARE_IMAGE_OPTION: DialogFormatOption = {
 const DATABASE_FORMATS: DialogFormatOption[] = [
   { id: "csv", label: "CSV", hint: "按当前视图导出行，Excel 直接打开", icon: Table },
   { id: "markdown", label: "Markdown", hint: "表格说明加行页面正文，打包 zip", icon: FileText },
-  { id: "html", label: "HTML", hint: "只读表格与行页面，打包 zip", icon: FileCode },
+  { id: "html", label: "HTML", hint: "单文件离线网页，含多视图、行页面与内嵌附件，可直接打开或托管", icon: FileCode },
 ];
 
 export function ExportDialog({
@@ -65,11 +65,10 @@ export function ExportDialog({
       return;
     }
     if (busy || !platform) return;
-    const pages = document?.state.pages;
-    if (!pages) { toast("工作区还没准备好，稍后再试。", "error"); return; }
+    if (!document?.state.pages) { toast("工作区还没准备好，稍后再试。", "error"); return; }
     setBusy(true);
     try {
-      const source = { pages, files: platform.files, loadPages: (ids: readonly string[]) => document!.loadPages(ids) };
+      const source = createWorkspaceExportSource(document, platform);
       const exportPage = await exportPages(source, page.id);
       const file = await buildExport(source, exportPage, format, { viewId });
       downloadBlob(file.body, file.name);

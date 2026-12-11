@@ -1,8 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { startServer } from "../server/index.ts";
 
 /* UC-54: a member exports a page or a database from the ··· menu — Markdown
@@ -250,6 +251,144 @@ test("HTML export renders Mermaid, math, code highlight, and colors cleanly with
 
     // 4. Zero horizontal page overflow.
     const overflow = await preview.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  } finally {
+    await offlineContext.close();
+  }
+});
+
+test("Share dialog exports a self-contained offline HTML with nested subpages, directory nav, search, and multi-view database", async ({ page, browser }) => {
+  await register(page, "offline_share");
+  const token = await createToken(page);
+
+  const root = await agent(token, "POST", "/api/v1/pages", {
+    title: "离线分享主文档",
+    markdown: "# 欢迎阅读\n\n这是根页面正文。",
+  });
+  expect(root.status).toBe(201);
+
+  const child = await agent(token, "POST", "/api/v1/pages", {
+    title: "架构说明",
+    markdown: "子页面正文内容，含关键字 **量子索引**。",
+    parentId: root.body.id,
+  });
+  expect(child.status).toBe(201);
+
+  const grand = await agent(token, "POST", "/api/v1/pages", {
+    title: "部署细节",
+    markdown: "三级孙页面正文，可直接放静态服务器托管。",
+    parentId: child.body.id,
+  });
+  expect(grand.status).toBe(201);
+
+  const childDb = await agent(token, "POST", "/api/v1/databases", {
+    requestId: "offline-share-db-1",
+    title: "发布清单",
+    parentId: root.body.id,
+    database: {
+      title_name: "事项",
+      properties: [
+        {
+          id: "status",
+          name: "状态",
+          type: "status",
+          status_options: [
+            { id: "todo", name: "待办", group: "todo", color: "gray" },
+            { id: "done", name: "已完成", group: "complete", color: "green" },
+          ],
+        },
+      ],
+      views: [
+        { id: "v_table", name: "表格视图", kind: "table" },
+        { id: "v_board", name: "看板视图", kind: "board", group_by: "status" },
+      ],
+    },
+  });
+  expect(childDb.status).toBe(201);
+
+  const dbRow = await agent(token, "POST", `/api/v1/databases/${childDb.body.id}/rows`, {
+    requestId: "offline-share-row-1",
+    baseRevision: childDb.body.revision,
+    title: "上线验收",
+    text: "行内详细验收记录。",
+    properties: { status: "已完成" },
+  });
+  expect(dbRow.status).toBe(201);
+
+  await page.reload();
+  // Open ONLY the root page (do not click into subpages) to verify lazy subpage hydration works during export.
+  await page.locator(".tree-row__main").filter({ hasText: "离线分享主文档" }).first().click();
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: /Share 离线分享主文档/ });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/导出此页及 4 个子页面为单个离线 HTML 文件/)).toBeVisible();
+
+  const downloaded = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "导出 HTML", exact: true }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe("离线分享主文档.html");
+
+  const html = await readFile((await download.path())!, "utf-8");
+  const savedFile = join(directory, "offline-share.html");
+  await writeFile(savedFile, html, "utf-8");
+
+  // Open the exported single HTML directly via file:// with network blocked.
+  const offlineContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const offline = await offlineContext.newPage();
+  try {
+    await offline.goto(pathToFileURL(savedFile).href);
+
+    // 1. Root page renders immediately with left sidebar directory tree.
+    await expect(offline.locator(".offline-page.is-active")).toContainText("这是根页面正文。");
+    const desktopNav = offline.locator(".offline-nav-pane");
+    await expect(desktopNav).toBeVisible();
+    await expect(desktopNav).toContainText("离线分享主文档");
+    await expect(desktopNav).toContainText("架构说明");
+    await expect(desktopNav).toContainText("部署细节");
+    await expect(desktopNav).toContainText("发布清单");
+
+    // 2. Clicking a nested grandchild page switches views cleanly and shows breadcrumb.
+    await desktopNav.getByRole("link", { name: "部署细节" }).click();
+    await expect(offline.locator(".offline-page.is-active")).toContainText("三级孙页面正文，可直接放静态服务器托管。");
+    await expect(offline.locator(".offline-page.is-active .offline-crumb")).toContainText("架构说明");
+
+    // 3. Full-text search finds content across subpages and jumps on Enter.
+    await offline.getByRole("button", { name: "搜索页面" }).click();
+    const searchInput = offline.locator("#offline-search-input");
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill("量子索引");
+    await expect(offline.locator(".offline-search__hit")).toContainText("架构说明");
+    await searchInput.press("Enter");
+    await expect(offline.locator(".offline-page.is-active")).toContainText("子页面正文内容");
+
+    // 4. Multi-view database switches between Table and Board views offline, and row opens with properties.
+    await desktopNav.getByRole("link", { name: "发布清单" }).click();
+    await expect(offline.locator(".offline-page.is-active .db__table")).toContainText("上线验收");
+    await offline.locator('.offline-page.is-active [data-offline-db-tab="v_board"]').click();
+    await expect(offline.locator('.offline-page.is-active [data-offline-db-panel="v_board"]')).toBeVisible();
+    await offline.locator('.offline-page.is-active [data-offline-db-panel="v_board"]').getByRole("link", { name: "上线验收" }).click();
+    await expect(offline.locator(".offline-page.is-active")).toContainText("行内详细验收记录。");
+    await expect(offline.locator(".offline-page.is-active .offline-props")).toContainText("已完成");
+
+    // 5. Theme toggle and fullscreen toggle work cleanly.
+    await offline.getByRole("button", { name: /切换.*模式/ }).click();
+    expect(await offline.evaluate(() => document.documentElement.getAttribute("data-theme"))).toMatch(/^(dark|light)$/);
+    await offline.getByRole("button", { name: "全屏视图" }).click();
+    await expect(offline.locator(".offline-shell--fullscreen")).toHaveCount(1);
+    await offline.keyboard.press("Escape");
+    await expect(offline.locator(".offline-shell--fullscreen")).toHaveCount(0);
+
+    // 6. Responsive mobile viewport shows directory pill & drawer with zero horizontal overflow.
+    await offline.setViewportSize({ width: 390, height: 844 });
+    await expect(offline.locator(".offline-mobile-pill")).toBeVisible();
+    await offline.locator(".offline-mobile-pill").click();
+    await expect(offline.locator("#offline-drawer")).toBeVisible();
+    await offline.locator("#offline-drawer").getByRole("link", { name: "离线分享主文档" }).click();
+    await expect(offline.locator("#offline-drawer")).toBeHidden();
+    await expect(offline.locator(".offline-page.is-active")).toContainText("这是根页面正文。");
+    const overflow = await offline.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   } finally {
     await offlineContext.close();

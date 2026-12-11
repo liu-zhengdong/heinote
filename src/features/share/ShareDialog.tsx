@@ -5,6 +5,8 @@ import {
   CornerLeftUp,
   Edit3,
   Eye,
+  FileCode,
+  FileDown,
   Lock,
   LogOut,
   Search,
@@ -22,7 +24,7 @@ import { imeComposing } from "../../core/keyboard";
 import { pageName } from "../../core/block-tree";
 import type { NotePage, Person, SpaceInvitation, SpaceMember } from "../../core/types";
 import { useWorkspace } from "../../app/workspace-context";
-import { pageAncestry } from "../../core/page-tree";
+import { descendantPageIds, inTrash, pageAncestry } from "../../core/page-tree";
 import { useUi } from "../../app/ui-context";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { useWorkspaceState } from "../../app/workspace-store";
@@ -70,7 +72,9 @@ function shareRoot(pages: Record<string, NotePage>, pageId: string, spaceId: str
  * Pending invitations stay in the live roster until accepted or revoked. */
 export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void }) {
   const {
+    document,
     platform,
+    preferences,
     spaces,
     rosters,
     ensureShareSpace,
@@ -87,6 +91,7 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
   const [memberMenu, setMemberMenu] = useState<{ member: SpaceMember; anchor: AnchorRect } | null>(null);
   const [roleAnchor, setRoleAnchor] = useState<AnchorRect | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportingHtml, setExportingHtml] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<"leave" | "stop" | null>(null);
@@ -95,6 +100,9 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
   const me = platform?.bootstrap.user;
   const spaceId = spaceOf(page.id);
   const root = useWorkspaceState((state) => (spaceId ? shareRoot(state.pages, page.id, spaceId) : undefined));
+  const subpageCount = useWorkspaceState(
+    (state) => descendantPageIds(state.pages, page.id).filter((id) => !inTrash(state.pages, id)).length,
+  );
   const space = spaceId ? spaces[spaceId] : undefined;
   const library = space?.knowledgeBase;
   const inherited = Boolean(!library && root && root.id !== page.id);
@@ -249,6 +257,36 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
     onClose();
   }, "Could not stop sharing this page");
 
+  const exportOfflineHtml = async () => {
+    if (exportingHtml || !platform || !document?.state.pages) {
+      if (!document?.state.pages) toast("工作区还没准备好，稍后再试。", "error");
+      return;
+    }
+    setExportingHtml(true);
+    setError(null);
+    try {
+      const [{ createWorkspaceExportSource, exportOfflineShareHtml }, { downloadBlob }] = await Promise.all([
+        import("../export/export"),
+        import("../export/download"),
+      ]);
+      const source = createWorkspaceExportSource(document, platform);
+      const viewId = page.kind === "database" ? preferences.database_views[page.id] : undefined;
+      const { file, pageCount } = await exportOfflineShareHtml(source, page.id, { viewId });
+      downloadBlob(file.body, file.name);
+      if (file.missing.length) {
+        toast(`已导出 ${file.name}（${file.missing.length} 个附件缺失）`, "info");
+      } else if (pageCount > 1) {
+        toast(`已导出 ${file.name}（含 ${pageCount - 1} 个子页面）`, "success");
+      } else {
+        toast(`已导出 ${file.name}`, "success");
+      }
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message ? reason.message : "导出离线 HTML 失败，请重试。");
+    } finally {
+      setExportingHtml(false);
+    }
+  };
+
   /* A member's row has a menu only for someone who can do something to them:
      never for the owner, never for yourself (Leave is below), and an admin
      cannot manage another admin. */
@@ -384,6 +422,29 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
         ) : null}
 
         {myRole === "owner" && !library ? <PublicLinks key={page.id} pageId={page.id} /> : null}
+        {!library ? (
+          <section className="offline-share" aria-label="离线 HTML 分享">
+            <div className="offline-share__head">
+              <div>
+                <h2><FileCode size={15} aria-hidden="true" />离线 HTML</h2>
+                <p className="offline-share__description">
+                  {subpageCount > 0
+                    ? `导出此页及 ${subpageCount} 个子页面为单个离线 HTML 文件，含目录树与内嵌附件，可直接发送或托管到其他服务器。`
+                    : "导出此页为单个离线 HTML 文件，含内嵌附件，无需连接当前服务器即可阅读或托管。"}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn offline-share__export"
+                disabled={busy || exportingHtml}
+                onClick={() => void exportOfflineHtml()}
+              >
+                <FileDown size={14} aria-hidden="true" />
+                {exportingHtml ? "导出中…" : "导出 HTML"}
+              </button>
+            </div>
+          </section>
+        ) : null}
         {myRole === "owner" && library ? <p className="share__note">如需退出，请先在知识库设置中移交所有权。</p> : null}
       </div>
 

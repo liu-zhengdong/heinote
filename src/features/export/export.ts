@@ -4,9 +4,11 @@ import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "..
 import { safeName } from "../../core/export-names";
 import { ZipStream } from "../../core/zip";
 import type { NotePage, StoredFile } from "../../core/types";
+import type { PlatformClient } from "../../platform/client";
+import type { WorkspaceDocument } from "../../platform/workspace-document";
 import { databaseRows, multiValues, relationIds, titleName, visibleProperties, viewRows } from "../database/database-model";
-import { buildHtml } from "./export-html";
-import { attachmentZipPath, relative, type ExportFormat, type ExportPage, type ExportSource } from "./export-model";
+import { buildOfflineHtml } from "./export-html";
+import { attachmentZipPath, exportPages, relative, type ExportFormat, type ExportPage, type ExportSource } from "./export-model";
 
 export type { ExportFormat, ExportPage, ExportSource } from "./export-model";
 export { exportPages } from "./export-model";
@@ -104,6 +106,60 @@ function zipSink(): { sink: { write(chunk: Uint8Array): void }; blob(): Blob } {
   };
 }
 
+const EXTENSION_MIMES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  bmp: "image/bmp",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  pdf: "application/pdf",
+  txt: "text/plain;charset=utf-8",
+  md: "text/markdown;charset=utf-8",
+  json: "application/json;charset=utf-8",
+  csv: "text/csv;charset=utf-8",
+};
+
+function mimeFromPath(path: string): string | undefined {
+  const clean = path.split("?")[0]?.split("#")[0] ?? "";
+  const dot = clean.lastIndexOf(".");
+  if (dot < 0) return undefined;
+  return EXTENSION_MIMES[clean.slice(dot + 1).toLowerCase()];
+}
+
+function mimeTypeOf(file: StoredFile, path: string): string {
+  // Preview thumbnails may have a different image format (e.g. .webp) than the source file.
+  if (path !== file.path) {
+    return mimeFromPath(path) || file.type || "application/octet-stream";
+  }
+  return file.type || mimeFromPath(file.name) || mimeFromPath(path) || "application/octet-stream";
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  const parts: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+    const slice = bytes.subarray(offset, offset + CHUNK);
+    let binary = "";
+    for (let index = 0; index < slice.length; index += 1) {
+      binary += String.fromCharCode(slice[index]);
+    }
+    parts.push(binary);
+  }
+  return btoa(parts.join(""));
+}
+
 /** Downloaded bytes for one stored file, or null when it cannot be read. */
 async function fileBytes(files: ExportSource["files"], file: StoredFile, path: string): Promise<Uint8Array | null> {
   try {
@@ -114,8 +170,26 @@ async function fileBytes(files: ExportSource["files"], file: StoredFile, path: s
   }
 }
 
-/** Build the export's download: one bare file when nothing more than text
- *  needs shipping; a zip once attachments or child pages ride along. */
+/** Live export source backed by the window's WorkspaceDocument. Reads
+ *  `document.state.pages` dynamically so subpage bodies hydrated by
+ *  `loadPages` are always visible immediately after awaiting. */
+export function createWorkspaceExportSource(
+  document: WorkspaceDocument,
+  platform: PlatformClient,
+): ExportSource {
+  return {
+    get pages() { return document.state.pages; },
+    files: platform.files,
+    loadPages: (ids) => document.loadPages(ids),
+  };
+}
+
+/** Build the export's download:
+ *  - CSV: single `.csv` of the selected database view.
+ *  - HTML: single self-contained offline `.html` with all subpages, directory
+ *    tree, search index, and inline base64 attachments.
+ *  - Markdown: single `.md` when standalone, or `.zip` once child pages or
+ *    attachments ride along. */
 export async function buildExport(source: ExportSource, exportPage: ExportPage, format: ExportFormat, options: { viewId?: string } = {}): Promise<ExportFile> {
   const { root, entries, pages, files } = exportPage;
   const missing: string[] = [];
@@ -126,22 +200,37 @@ export async function buildExport(source: ExportSource, exportPage: ExportPage, 
     return { name: `${safeName(pageName(root))}.csv`, type: "text/csv", body: new Blob([csv], { type: "text/csv" }), missing };
   }
 
-  const html = format === "html" ? await buildHtml(exportPage) : null;
+  if (format === "html") {
+    const fileDataUrls = new Map<string, string>();
+    for (const [path, file] of files) {
+      const bytes = await fileBytes(source.files, file, path);
+      if (bytes) {
+        fileDataUrls.set(path, `data:${mimeTypeOf(file, path)};base64,${bytesToBase64(bytes)}`);
+      } else {
+        missing.push(attachmentZipPath(path) ?? path);
+      }
+    }
+    const html = await buildOfflineHtml(exportPage, { fileDataUrls, viewId: options.viewId });
+    return {
+      name: `${safeName(pageName(root))}.html`,
+      type: "text/html;charset=utf-8",
+      body: new Blob([html], { type: "text/html;charset=utf-8" }),
+      missing,
+    };
+  }
+
   const needsArchive = files.size > 0 || entries.length > 1;
 
   if (!needsArchive) {
-    const body = format === "markdown"
-      ? new Blob([pageMarkdown(root, "", pages)], { type: "text/markdown" })
-      : new Blob([html!.get(root.id)!], { type: "text/html" });
-    const name = `${safeName(pageName(root))}.${format === "markdown" ? "md" : "html"}`;
-    return { name, type: format === "markdown" ? "text/markdown" : "text/html", body, missing };
+    const body = new Blob([pageMarkdown(root, "", pages)], { type: "text/markdown" });
+    return { name: `${safeName(pageName(root))}.md`, type: "text/markdown", body, missing };
   }
 
   const { sink, blob } = zipSink();
   const zip = new ZipStream(sink);
   for (const entry of entries) {
-    const path = `${entry.dir}${entry.base}.${format === "markdown" ? "md" : "html"}`;
-    await zip.add(path, format === "markdown" ? pageMarkdown(entry.page, entry.dir, pages) : html!.get(entry.page.id)!);
+    const path = `${entry.dir}${entry.base}.md`;
+    await zip.add(path, pageMarkdown(entry.page, entry.dir, pages));
   }
   for (const [path, file] of files) {
     const zipPath = attachmentZipPath(path);
@@ -155,4 +244,15 @@ export async function buildExport(source: ExportSource, exportPage: ExportPage, 
   }
   zip.finish();
   return { name: `${safeName(pageName(root))}.zip`, type: "application/zip", body: blob(), missing };
+}
+
+/** One-shot helper for exporting a page tree as a single offline share HTML. */
+export async function exportOfflineShareHtml(
+  source: ExportSource,
+  rootId: string,
+  options: { viewId?: string } = {},
+): Promise<{ file: ExportFile; pageCount: number }> {
+  const exportPage = await exportPages(source, rootId);
+  const file = await buildExport(source, exportPage, "html", options);
+  return { file, pageCount: exportPage.entries.length };
 }

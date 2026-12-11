@@ -672,17 +672,30 @@ function PublicCalendarLayout({ rows, property, interactive, context }: {
  *  `.db` / `.dbv` layout furniture, column widths, wrap rules and summary
  *  calculations as edit mode, all read-only, row names opening their page
  *  under the share. */
-export function PublicDatabase({ database, pages, context, interactive = true }: {
+export function PublicDatabase({
+  database,
+  pages,
+  context,
+  interactive = true,
+  initialViewId,
+  renderAllViews = false,
+}: {
   database: NotePage;
   /** Every page on the share — the rows come from it. */
   pages: NotePage[];
   context: PublicDbContext;
   /** False in static HTML exports where no client runtime hydrates controls. */
   interactive?: boolean;
+  /** Initial active view id (defaults to the first view). */
+  initialViewId?: string;
+  /** When non-interactive, pre-render every view panel so offline JS can switch tabs. */
+  renderAllViews?: boolean;
 }) {
   const config = database.database;
   const views = config?.views ?? [];
-  const [selectedViewId, setSelectedViewId] = useState<string>(() => views[0]?.id ?? "");
+  const [selectedViewId, setSelectedViewId] = useState<string>(() => (
+    (initialViewId && views.some((item) => item.id === initialViewId) ? initialViewId : views[0]?.id) ?? ""
+  ));
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -696,21 +709,70 @@ export function PublicDatabase({ database, pages, context, interactive = true }:
     activeTab?.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" } as ScrollIntoViewOptions);
   }, [interactive, view?.id]);
 
-  const properties = useMemo(() => (config && view ? visibleProperties(view, config.properties) : []), [config, view]);
-  const rows = useMemo(() => {
-    if (!config || !view) return [];
-    const all = Object.fromEntries(pages.map((page) => [page.id, page]));
-    const own = databaseRows(all, database.id);
-    return viewRows(own, view, config.properties, query, (pageId) => (all[pageId] ? all[pageId].title : undefined));
-  }, [config, view, database.id, pages, query]);
-  const groups = useMemo(() => (view && config ? viewGroups(rows, view, config.properties) : [{ key: "", value: "", seed: null, rows }]), [rows, view, config]);
-  const groupedBy = view && config ? groupProperty(view, config.properties) : undefined;
+  const allPagesById = useMemo(
+    () => Object.fromEntries(pages.map((page) => [page.id, page])),
+    [pages],
+  );
+  const ownRows = useMemo(
+    () => (config ? databaseRows(allPagesById, database.id) : []),
+    [allPagesById, config, database.id],
+  );
+
   if (!config || !view) return null;
 
-  const board = boardProperty(view, config.properties);
-  const dates = calendarProperty(view, config.properties);
+  const renderViewLayout = (targetView: View): ReactNode => {
+    const properties = visibleProperties(targetView, config.properties);
+    const rows = viewRows(ownRows, targetView, config.properties, query, (pageId) => (allPagesById[pageId] ? allPagesById[pageId].title : undefined));
+    const groups = viewGroups(rows, targetView, config.properties);
+    const groupedBy = groupProperty(targetView, config.properties);
+    const board = boardProperty(targetView, config.properties);
+    const dates = calendarProperty(targetView, config.properties);
+
+    if (targetView.kind === "board" && board) {
+      return <PublicBoardLayout rows={rows} properties={properties} property={board} context={context} />;
+    }
+    if (targetView.kind === "list") {
+      return (
+        <PublicListLayout
+          rows={rows}
+          properties={properties}
+          groups={groups}
+          groupedBy={groupedBy}
+          interactive={interactive}
+          context={context}
+        />
+      );
+    }
+    if (targetView.kind === "gallery") {
+      return (
+        <PublicGalleryLayout
+          rows={rows}
+          properties={cardProperties(targetView, config.properties).filter((property) => !targetView.hidden?.includes(property.id))}
+          preview={cardPreview(targetView, config.properties)}
+          context={context}
+        />
+      );
+    }
+    if (targetView.kind === "calendar" && dates) {
+      return <PublicCalendarLayout rows={rows} property={dates} interactive={interactive} context={context} />;
+    }
+    return (
+      <PublicTableLayout
+        database={database}
+        view={targetView}
+        properties={properties}
+        rows={rows}
+        groups={groups}
+        groupedBy={groupedBy}
+        interactive={interactive}
+        context={context}
+      />
+    );
+  };
+
   const showTabs = views.length > 1;
   const showToolbar = showTabs || interactive;
+  const staticMultiView = !interactive && renderAllViews && views.length > 1;
 
   const onTabKeyDown = (index: number) => (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (imeComposing(event)) return;
@@ -724,46 +786,6 @@ export function PublicDatabase({ database, pages, context, interactive = true }:
     setSelectedViewId(views[next].id);
     tabsRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   };
-
-  let layout: ReactNode;
-  if (view.kind === "board" && board) {
-    layout = <PublicBoardLayout rows={rows} properties={properties} property={board} context={context} />;
-  } else if (view.kind === "list") {
-    layout = (
-      <PublicListLayout
-        rows={rows}
-        properties={properties}
-        groups={groups}
-        groupedBy={groupedBy}
-        interactive={interactive}
-        context={context}
-      />
-    );
-  } else if (view.kind === "gallery") {
-    layout = (
-      <PublicGalleryLayout
-        rows={rows}
-        properties={cardProperties(view, config.properties).filter((property) => !view.hidden?.includes(property.id))}
-        preview={cardPreview(view, config.properties)}
-        context={context}
-      />
-    );
-  } else if (view.kind === "calendar" && dates) {
-    layout = <PublicCalendarLayout rows={rows} property={dates} interactive={interactive} context={context} />;
-  } else {
-    layout = (
-      <PublicTableLayout
-        database={database}
-        view={view}
-        properties={properties}
-        rows={rows}
-        groups={groups}
-        groupedBy={groupedBy}
-        interactive={interactive}
-        context={context}
-      />
-    );
-  }
 
   return (
     <div className="db public-reader__db">
@@ -782,6 +804,7 @@ export function PublicDatabase({ database, pages, context, interactive = true }:
                         key={item.id}
                         aria-selected={active}
                         tabIndex={active ? 0 : -1}
+                        data-offline-db-tab={staticMultiView ? item.id : undefined}
                         className={`view-tab ${active ? "is-active" : ""}`}
                         onClick={() => setSelectedViewId(item.id)}
                         onKeyDown={onTabKeyDown(index)}
@@ -827,7 +850,20 @@ export function PublicDatabase({ database, pages, context, interactive = true }:
             ) : null}
           </div>
         ) : null}
-        {layout}
+        {staticMultiView ? (
+          views.map((item) => (
+            <div
+              key={item.id}
+              className="db__view-panel"
+              data-offline-db-panel={item.id}
+              hidden={item.id !== view.id}
+            >
+              {renderViewLayout(item)}
+            </div>
+          ))
+        ) : (
+          renderViewLayout(view)
+        )}
       </div>
     </div>
   );

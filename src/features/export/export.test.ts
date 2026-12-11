@@ -121,15 +121,19 @@ describe("exportPages + buildExport", () => {
     const row = page({ id: "d1", parent_id: "db1", title: "甲项",
       block_tree: blockTree(textBlock("正文")), properties: { status: "In progress" } });
     const dbSource: ExportSource = { ...source, pages: { db1: db, d1: row } };
-    const zipped = await buildExport(dbSource, await exportPages(dbSource, "db1"), "html", { viewId: "v1" });
-    const entries = zipEntries(await zipped.body.arrayBuffer());
-    for (const [name, html] of entries) {
-      expect(html, name).not.toMatch(/Missing getServerSnapshot|revert to client rendering|data-msg=/);
-    }
-    expect(entries.get("清单.html")).toContain("甲项");
-    expect(entries.get("清单/甲项.html")).toContain("正文");
-    // The table already links to every row: no children nav under it.
-    expect(entries.get("清单.html")).not.toContain('<nav class="public-reader__children"');
+    const result = await buildExport(dbSource, await exportPages(dbSource, "db1"), "html", { viewId: "v1" });
+    expect(result.name).toBe("清单.html");
+    const html = await result.body.text();
+    expect(html).not.toMatch(/Missing getServerSnapshot|revert to client rendering|data-msg=/);
+    expect(html).toContain("甲项");
+    expect(html).toContain("正文");
+    expect(html).toContain('data-page-id="db1"');
+    expect(html).toContain('data-page-id="d1"');
+    expect(html).toContain('href="#page=d1"');
+    // The database article itself links to every row in its table: no children nav inside it.
+    const dbSection = html.match(/<section[^>]*data-page-id="db1"[\s\S]*?<\/section>/);
+    expect(dbSection).not.toBeNull();
+    expect(dbSection![0]).not.toContain('<nav class="public-reader__children"');
   });
 
   it("a missing attachment is listed, not fatal", async () => {
@@ -191,12 +195,14 @@ describe("exportPages + buildExport", () => {
       ...source,
       pages: { h_root: htmlRoot, db_rel: htmlDb, row_rel: row, live_t: htmlLive, t_root: htmlTrashedRoot, t_grand: trashedGrand },
     };
-    const htmlZip = await buildExport(htmlSource, await exportPages(htmlSource, "h_root"), "html", { viewId: "v1" });
-    const htmlEntries = zipEntries(await htmlZip.body.arrayBuffer());
-    expect(htmlEntries.get("导出根/关联表.html")).toContain("存活目标页");
-    expect(htmlEntries.get("导出根/关联表.html")).not.toContain("回收站孙子页");
-    expect(htmlEntries.get("导出根.html")).toContain("存活目标页");
-    expect(htmlEntries.get("导出根.html")).not.toContain("回收站孙子页");
+    const htmlFile = await buildExport(htmlSource, await exportPages(htmlSource, "h_root"), "html", { viewId: "v1" });
+    expect(htmlFile.name).toBe("导出根.html");
+    const htmlText = await htmlFile.body.text();
+    expect(htmlText).toContain("存活目标页");
+    expect(htmlText).not.toContain("回收站孙子页");
+    expect(htmlText).toContain('data-page-id="db_rel"');
+    expect(htmlText).not.toContain('data-page-id="t_root"');
+    expect(htmlText).not.toContain('data-page-id="t_grand"');
   });
 
   it("renders Mermaid diagrams as standalone inline SVG in HTML exports and falls back cleanly on invalid syntax", async () => {
@@ -334,9 +340,9 @@ describe("exportPages + buildExport", () => {
       files: { read: async () => new Blob(["stub"]) } as unknown as ExportSource["files"],
       loadPages: async () => {},
     };
-    const zipped = await buildExport(ksSource, await exportPages(ksSource, "ks_root"), "html");
-    const entries = zipEntries(await zipped.body.arrayBuffer());
-    const html = entries.get("全块厨房水槽.html")!;
+    const exported = await buildExport(ksSource, await exportPages(ksSource, "ks_root"), "html");
+    expect(exported.name).toBe("全块厨房水槽.html");
+    const html = await exported.body.text();
     expect(html).toBeTruthy();
 
     // 1. No React SSR error markers.
@@ -352,12 +358,16 @@ describe("exportPages + buildExport", () => {
     // 5. Code syntax highlighted with hljs tokens + styles present.
     expect(html).toContain('class="hljs-keyword"');
     expect(html).toContain(".hljs-keyword");
-    // 6. Audio uses native zero-JS <audio controls>, no broken React <button> inside <main>.
+    // 6. Audio uses native zero-JS <audio controls>, no broken React <button> inside <article>.
     expect(html).toMatch(/<audio\b[^>]*\bcontrols\b/);
-    const mainMatch = html.match(/<main>([\s\S]*?)<\/main>/);
-    expect(mainMatch).not.toBeNull();
-    expect(mainMatch![1]).not.toMatch(/<button\b/);
-    // 7. Every `var(--token)` without a fallback used anywhere in the exported HTML
+    const articleMatch = html.match(/<article\b[\s\S]*?<\/article>/);
+    expect(articleMatch).not.toBeNull();
+    expect(articleMatch![0]).not.toMatch(/<button\b/);
+    // 7. Embedded attachments use inline base64 data URIs.
+    expect(html).toContain("data:image/png;base64,");
+    expect(html).toContain("data:application/pdf;base64,");
+    expect(html).toContain("data:audio/mpeg;base64,");
+    // 8. Every `var(--token)` without a fallback used anywhere in the exported HTML
     //    (inline styles or `<style>`) is defined in `<style>` (prevents CSS drift).
     const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/);
     expect(styleMatch).not.toBeNull();
@@ -366,5 +376,128 @@ describe("exportPages + buildExport", () => {
     const bareUsedVars = new Set([...html.matchAll(/var\(\s*(--[a-z0-9-]+)\s*\)/gi)].map((m) => m[1]));
     const missingVars = [...bareUsedVars].filter((name) => !definedVars.has(name));
     expect(missingVars).toEqual([]);
+  });
+
+  it("packages nested subpages, directory nav, embedded attachments, multi-view databases, and XSS-safe search index into one .html", async () => {
+    const imgFile: StoredFile = { path: "files/sub/pic.png", owner: "u", name: "pic.png", size: 4, type: "image/png" };
+    const rootDoc = page({
+      id: "r_root",
+      title: "主文档",
+      block_tree: blockTree({
+        id: "b_root",
+        kind: "text",
+        parent_id: null,
+        order: 1024,
+        content: [
+          { text: "首页正文 " },
+          { text: "", mention: { kind: "page", page_id: "r_grand" } },
+        ],
+      } as Block),
+    });
+    const childDoc = page({
+      id: "r_child",
+      parent_id: "r_root",
+      title: "一级子页",
+      block_tree: blockTree({
+        id: "b_child",
+        kind: "text",
+        parent_id: null,
+        order: 1024,
+        content: [
+          { text: "内含危险标签 </script><script>alert(1)</script> " },
+          { text: "", mention: { kind: "image", file: imgFile } },
+        ],
+      } as Block),
+    });
+    const grandDoc = page({
+      id: "r_grand",
+      parent_id: "r_child",
+      title: "二级孙页",
+      block_tree: blockTree(textBlock("深层内容")),
+    });
+    const childDb = page({
+      id: "r_db",
+      parent_id: "r_root",
+      kind: "database",
+      title: "子数据库",
+      database: {
+        title_name: "事项",
+        properties: [{ id: "status", name: "状态", type: "status", status_options: [{ id: "s1", name: "进行中", group: "progress", color: "blue" }] }],
+        views: [
+          { id: "v_table", name: "表格", kind: "table", hidden: [] },
+          { id: "v_board", name: "看板", kind: "board", group_by: "status", hidden: [] },
+        ],
+      },
+    });
+    const dbRow = page({
+      id: "r_row",
+      parent_id: "r_db",
+      title: "任务一",
+      properties: { status: "进行中" },
+      block_tree: blockTree(textBlock("任务详情")),
+    });
+    const multiSource: ExportSource = {
+      pages: { r_root: rootDoc, r_child: childDoc, r_grand: grandDoc, r_db: childDb, r_row: dbRow },
+      files: { read: async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }) } as unknown as ExportSource["files"],
+      loadPages: async () => {},
+    };
+
+    const result = await buildExport(multiSource, await exportPages(multiSource, "r_root"), "html");
+    expect(result.name).toBe("主文档.html");
+    expect(result.missing).toEqual([]);
+    const html = await result.body.text();
+
+    // Single HTML contains all 5 pages, root active by default.
+    expect(html).toContain('class="offline-page is-active" data-page-id="r_root"');
+    expect(html).toContain('data-page-id="r_child"');
+    expect(html).toContain('data-page-id="r_grand"');
+    expect(html).toContain('data-page-id="r_db"');
+    expect(html).toContain('data-page-id="r_row"');
+
+    // Directory nav tree includes root, child, grandchild, database, and rich row.
+    expect(html).toContain('data-offline-nav="r_root"');
+    expect(html).toContain('data-offline-nav="r_child"');
+    expect(html).toContain('data-offline-nav="r_grand"');
+    expect(html).toContain('data-offline-nav="r_db"');
+    expect(html).toContain('href="#page=r_grand"');
+
+    // Breadcrumb on grandchild links back to root and child.
+    expect(html).toContain('class="offline-crumb"');
+
+    // Image embedded as base64 data URI.
+    expect(html).toContain("data:image/png;base64,iVBORw==");
+
+    // Multi-view database pre-renders both tab triggers and panels.
+    expect(html).toContain('data-offline-db-tab="v_table"');
+    expect(html).toContain('data-offline-db-tab="v_board"');
+    expect(html).toContain('data-offline-db-panel="v_table"');
+    expect(html).toContain('data-offline-db-panel="v_board"');
+
+    // Embedded search index escapes </script> so user text cannot break out of script tags.
+    const indexMatch = html.match(/<script type="application\/json" id="heinote-offline-index">([\s\S]*?)<\/script>/);
+    expect(indexMatch).not.toBeNull();
+    expect(indexMatch![1]).not.toContain("</script>");
+    expect(indexMatch![1]).toContain("\\u003c/script");
+    const parsedIndex = JSON.parse(indexMatch![1]) as Array<{ id: string; title: string; text: string }>;
+    expect(parsedIndex.map((item) => item.id)).toContain("r_grand");
+  });
+
+  it("reads dynamically hydrated subpage bodies after loadPages replaces the pages object", async () => {
+    const unloadedChild = page({ id: "lazy_c", parent_id: "lazy_r", title: "懒加载子页" });
+    const lazyRoot = page({ id: "lazy_r", title: "懒加载父页", block_tree: blockTree(textBlock("父内容")) });
+    let statePages: Record<string, NotePage> = { lazy_r: lazyRoot, lazy_c: unloadedChild };
+    const dynamicSource: ExportSource = {
+      get pages() { return statePages; },
+      files: { read: async () => { throw new Error("no files"); } } as unknown as ExportSource["files"],
+      loadPages: async () => {
+        statePages = {
+          ...statePages,
+          lazy_c: { ...unloadedChild, block_tree: blockTree(textBlock("加载后的子页正文")) },
+        };
+      },
+    };
+    const exported = await buildExport(dynamicSource, await exportPages(dynamicSource, "lazy_r"), "html");
+    const html = await exported.body.text();
+    expect(html).toContain("加载后的子页正文");
   });
 });
