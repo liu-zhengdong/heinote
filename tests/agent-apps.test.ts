@@ -342,7 +342,7 @@ test("insert_page_link refuses missing, foreign and self targets; batch rolls ba
   assert.equal(after.page.block_tree.by_id[first.id].content.length, 1, "no page mention may survive a failed batch");
 });
 
-test("creating a child page appends an expanded link to the parent's end", async (t) => {
+test("creating a child page appends a collapsed link to the parent's end", async (t) => {
   const { agent } = await fixture(t);
   const host = await agent.createDocument();
   const child = await agent.createApp({ parentId: host.id, title: "子图" });
@@ -352,7 +352,7 @@ test("creating a child page appends an expanded link to the parent's end", async
     .map((run: Json) => run.mention);
   assert.equal(links.length, 1, JSON.stringify(parent.page.block_tree));
   assert.equal(links[0].page_id, child.id);
-  assert.equal(links[0].expanded, true);
+  assert.equal(links[0].expanded, undefined);
   const grandchild = await agent.createDocument({ parentId: child.id, title: "app 的孩子" });
   const appPage = await agent.getPage(child.id);
   const appLinks = Object.values(appPage.page.block_tree?.by_id ?? {})

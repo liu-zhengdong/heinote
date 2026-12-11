@@ -203,7 +203,7 @@ test("UC-71: POST /api/v1/pages/:id/convert handles doc <-> db conversion, body 
     body: { title: "Subtask 1", parentId: parent.id, text: "child text" },
   }), 201);
 
-  // Verify createDocumentPage appended expanded mention of `child` on `parent`, and converting strips that standalone link from the preserved body row!
+  // Verify createDocumentPage appended collapsed mention of `child` on `parent`, and converting strips that standalone link from the preserved body row!
   const beforeConvert = ok(await fx.agent.request(`/pages/${parent.id}`));
   const beforeBlockCount = Object.keys(beforeConvert.page.block_tree.by_id).length;
   assert.ok(beforeBlockCount >= 3);

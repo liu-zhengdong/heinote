@@ -165,9 +165,9 @@ export function createDocumentPageWithScope(
     }
     if (!parent && !scope.startsWith("user:") && !knowledgeBase) page.share_space_id = scope;
     store.savePage(scope, page, who, "创建了页面");
-    // Mirrors the window's create_page: a child page also appears as an
-    // expanded link at the end of its parent's words, when the parent has
-    // a body to carry it (documents do; apps and databases don't).
+    // Mirrors the window's create_page: a child page also appears as a
+    // collapsed page link at the end of its parent's words, when the parent
+    // has a body to carry it (documents do; apps and databases don't).
     if (parent && parent.page.kind === "document") {
       const blockId = id();
       store.collaboration.appendServerOps(who, externalScope(scope), parent.page.id, [{
@@ -176,7 +176,7 @@ export function createDocumentPageWithScope(
           id: blockId,
           page: parent.page.id,
           kind: "text",
-          content: [{ embed: { mention: { kind: "page", page_id: page.id, expanded: true } } }],
+          content: [{ embed: { mention: { kind: "page", page_id: page.id } } }],
         },
         parentId: null,
       }]);

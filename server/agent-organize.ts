@@ -712,7 +712,7 @@ export function attachAgentOrganize(
               id: blockId,
               page: destParentPage.id,
               kind: "text",
-              content: [{ embed: { mention: { kind: "page", page_id: dbId, expanded: true } } }],
+              content: [{ embed: { mention: { kind: "page", page_id: dbId } } }],
             },
             parentId: null,
           }]);

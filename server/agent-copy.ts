@@ -164,7 +164,7 @@ export function attachAgentCopy(app: Express, { store, actor }: { store: Store; 
           store.savePage(targetScope, copy, who, "复制了页面");
         }
 
-        // Same as POST /pages: a child page also appears as an expanded link
+        // Same as POST /pages: a child page also appears as a collapsed link
         // at the end of its parent's body, appended as a semantic create_block op
         // so active editors on the parent receive it without an epoch reset.
         if (destination) {
@@ -175,7 +175,7 @@ export function attachAgentCopy(app: Express, { store, actor }: { store: Store; 
               id: blockId,
               page: destination.id,
               kind: "text",
-              content: [{ embed: { mention: { kind: "page", page_id: newRoot, expanded: true } } }],
+              content: [{ embed: { mention: { kind: "page", page_id: newRoot } } }],
             },
             parentId: null,
           }]);
