@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.107",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "category": "feature",
+        "text": "公开分享升级为可独立建站的「网站模式」：支持为任意公开链接设置自定义语义短链（/s/<slug>，同时保留原随机链接可用）、切换克制清爽的「网站模式」（顶栏改显根页图标与标题、隐藏公开阅读徽标与对外加入共建入口、页面标题去工具后缀），并支持站点管理员一键将公开链接设为未登录访问 / 的站点公开首页（登录随时走 /login，Agent 内容协商不受影响）。"
+      },
+      {
+        "category": "feature",
+        "text": "新增公开页面服务端动态 OG Meta / SEO 注入：访问 /s/<slug>（含 ?page=<id> 子页）或站点公开首页 / 时，服务端自动提取当前页标题、正文摘要与封面图/正文首图注入 <title>、og:*、twitter:card 与 canonical，转发至微信、X、论坛等平台自动生成专属富媒体预览卡片。"
+      }
+    ]
+  },
+  {
     "version": "0.1.106",
     "date": "2026-12-11",
     "items": [
