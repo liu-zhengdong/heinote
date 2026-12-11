@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.109",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "category": "feature",
+        "text": "桌面端支持在后台管理中直接更改数据存储位置：可在「概览 → 存储占用分布」或「关于」查看当前数据目录、一键打开目录或选择新文件夹（目标非空时自动推荐新建 HeiNoteData 子目录）；切换前自动校验权限与目标盘剩余空间，执行时安全停服、全量复制并校验数据库与附件后以新目录热启，确认健康后自动清理原目录释放磁盘空间，异常自动回滚不丢数据。"
+      },
+      {
+        "category": "fix",
+        "text": "修复通过 Agent API 建页、移动或复制子页时，追加到父页正文末尾的子页链接卡片默认展开的问题，改为默认折叠展示。"
+      }
+    ]
+  },
+  {
     "version": "0.1.108",
     "date": "2026-12-11",
     "items": [
