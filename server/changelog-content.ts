@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.108",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "category": "feature",
+        "text": "Agent API（POST/PATCH /api/v1/pages）、MCP（create_page / edit_page）与 heinote CLI（create-page / update-page）全面支持页面图标与封面：支持设置 emoji 图标、8 款预设渐变封面、直接上传本地图片作为 icon/cover（--icon-file / --cover-file）以及一键清除（--clear-icon / --clear-cover），并保持 emoji 与图片图标、预设与图片封面互斥规则与跨空间附件隔离。"
+      }
+    ]
+  },
+  {
     "version": "0.1.107",
     "date": "2026-12-11",
     "items": [
