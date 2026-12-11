@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.111",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "category": "feature",
+        "text": "支持跨实例挂载远程知识库、协作数据库与共享页面树（ITEM-89）：托管方可在分享面板一键生成 /m/<token> 挂载链接（个人页或个人数据库自动升格为共享空间），支持配置默认编辑/只读角色与免审批直加或审批加入；挂载方可在空间切换器「远程挂载」粘贴链接并经 Ed25519 浏览器信使免密完成握手，原地挂入自己实例侧边栏进行实时 OT 共编、填表、上传附件与页面聊天（数据始终留在对方唯一事实源、严格单空间与来源绑定隔离，支持随时吊销与优雅离线/失效卸载）；同步补齐 Agent API（/api/v1/mount-links、/api/v1/remote-mounts）与 heinote CLI 子命令（mount-links / mount-link-set / mount-link-delete / mounts / unmount）。"
+      },
+      {
+        "category": "feature",
+        "text": "优化文档内页链接导航与分屏历史体验：正文内子页卡片、行内页面提及与反向链接默认在当前窗格原地跳转（⌘/Ctrl 或中键新开标签页，Option/Alt 右侧分屏打开，数据库条目与侧边速览内链接仍保持速览体验），并为左右分屏分别提供独立的前进/后退历史栈、顶栏导航按钮与快捷键。"
+      }
+    ]
+  },
+  {
     "version": "0.1.110",
     "date": "2026-12-11",
     "items": [
