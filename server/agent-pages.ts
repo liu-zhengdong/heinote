@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { COVER_IDS } from "../schema.ts";
 import { APP_SOURCE_BUDGET_BYTES, normalizeBindings } from "../src/core/artifact.ts";
 import { newPage } from "../src/core/block-tree.ts";
 import { normalizeCanvasConfig } from "../src/core/canvas.ts";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
 import { inTrash, isPurging, isShelved } from "../src/core/page-tree.ts";
 import type { NotePage, StoredFile } from "../src/core/types.ts";
+import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
 import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { externalScope } from "./mutation.ts";
 import { asAuthor, fail, id, type Actor, type Store } from "./store.ts";
@@ -17,6 +19,60 @@ const canvasConfigSchema = z.object({
   locked: z.boolean().optional(),
 }).strict();
 
+const pageAppearanceFields = {
+  icon: z.string().max(100).nullable().optional(),
+  iconImage: storedFileSchema.nullable().optional(),
+  cover: z.union([z.enum(COVER_IDS), z.literal("")]).nullable().optional(),
+  coverImage: storedFileSchema.nullable().optional(),
+};
+
+type PageAppearanceInput = {
+  icon?: string | null;
+  iconImage?: z.infer<typeof storedFileSchema> | null;
+  cover?: (typeof COVER_IDS)[number] | "" | null;
+  coverImage?: z.infer<typeof storedFileSchema> | null;
+};
+
+function applyPageAppearance(
+  store: Store,
+  who: Actor,
+  scope: string,
+  page: NotePage,
+  input: PageAppearanceInput,
+): void {
+  const settingIconText = typeof input.icon === "string" && input.icon.length > 0;
+  const settingIconImage = input.iconImage !== undefined && input.iconImage !== null;
+  if (settingIconText && settingIconImage) {
+    fail(400, "icon 与 iconImage 不能同时设置。", "bad_request");
+  }
+  const settingCoverPreset = typeof input.cover === "string" && input.cover.length > 0;
+  const settingCoverImage = input.coverImage !== undefined && input.coverImage !== null;
+  if (settingCoverPreset && settingCoverImage) {
+    fail(400, "cover 与 coverImage 不能同时设置。", "bad_request");
+  }
+
+  if (settingIconImage) {
+    page.icon_image = checkedStoredFile(store, who, scope, input.iconImage, true);
+    page.icon = "";
+  } else if (input.icon !== undefined) {
+    page.icon = input.icon ?? "";
+    delete page.icon_image;
+  } else if (input.iconImage === null) {
+    delete page.icon_image;
+  }
+
+  if (settingCoverImage) {
+    page.cover_image = checkedStoredFile(store, who, scope, input.coverImage, true);
+    delete page.cover;
+  } else if (input.cover !== undefined) {
+    if (input.cover) page.cover = input.cover;
+    else delete page.cover;
+    delete page.cover_image;
+  } else if (input.coverImage === null) {
+    delete page.cover_image;
+  }
+}
+
 export const createPageInputSchema = z.object({
   requestId: z.string().min(1).max(256).optional(),
   title: z.string().max(500).default(""),
@@ -24,6 +80,7 @@ export const createPageInputSchema = z.object({
   markdown: z.string().max(100000).optional(),
   kind: z.enum(["document", "app", "canvas"]).default("document"),
   canvas: canvasConfigSchema.optional(),
+  ...pageAppearanceFields,
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
   scope: z.string().min(1).max(256).optional(),
@@ -47,6 +104,7 @@ export const patchPageInputSchema = z.object({
     databases: z.array(z.object({ id: z.string().min(1).max(256), read: z.boolean(), write: z.boolean() }).strict()).max(50).optional(),
   }).strict().optional(),
   canvas: canvasConfigSchema.optional(),
+  ...pageAppearanceFields,
 }).strict();
 
 export function resolveTargetScopeForCreate(
@@ -93,6 +151,7 @@ export function createDocumentPageWithScope(
     }
     const page = newPage(id(), input.kind, input.parentId ?? knowledgeBase?.homePageId ?? null, { author: who.user.id, now: currentTime() }, id());
     page.title = input.title;
+    applyPageAppearance(store, who, scope, page, input);
     if (input.kind === "canvas") {
       page.block_tree = { by_id: {} };
       page.canvas = normalizeCanvasConfig(input.canvas) ?? { background: "dot" };
@@ -287,8 +346,9 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
         if (target!.scope !== scope) fail(400, "数据源必须与应用处于同一权限范围。", "bad_request");
       }
     }
-    store.checkpoint(who, pageId, "Agent 修改前");
     const next = { ...page, updated_at: currentTime(), updated_by: asAuthor(who) };
+    applyPageAppearance(store, who, scope, next, input);
+    store.checkpoint(who, pageId, "Agent 修改前");
     if (input.title !== undefined) { next.title = input.title; delete next.title_content; }
     if (input.text !== undefined) {
       const blockId = id(); next.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [{ text: input.text }] } } };

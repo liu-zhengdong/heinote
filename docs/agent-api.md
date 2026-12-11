@@ -62,7 +62,7 @@ Authorization: Bearer notes_...
 { "path": "files/agent/<随机>/file.png", "owner": "<用户 id>", "name": "file.png", "size": 68, "type": "image/png" }
 ```
 
-共享空间的附件额外携带 `"space": "<空间 ID>"`。返回对象可以直接写进 `insert_block.file`、`insert_image.file` 和 `propertyFiles` —— 三类引用共用同一份校验：字段必须与服务端记录一致，`path` 的 `type`/`size` 必须匹配该空间当前索引，`personal` 附件的 `owner` 必须是令牌账号，共享空间附件的 `space` 必须匹配。
+共享空间的附件额外携带 `"space": "<空间 ID>"`。返回对象可以直接写进 `insert_block.file`、`insert_image.file`、`propertyFiles` 以及页面外观字段 `iconImage`、`coverImage` —— 五类引用共用同一份校验：字段必须与服务端记录一致，`path` 的 `type`/`size` 必须匹配该空间当前索引，`personal` 附件的 `owner` 必须是令牌账号，共享空间附件的 `space` 必须匹配（`iconImage` 与 `coverImage` 另要求为图片 MIME 类型）。
 
 同一路径重复上传相同字节幂等返回成功；不同字节返回 409。上传计入配额。`GET` 仅要求读取权限，`read` 令牌可用，并支持 `Range` 字节区间请求、`If-None-Match` 条件缓存与 `?download=1` 强制 `attachment` 下载；`PUT` 与分片上传接口要求写权限，上传记入令牌活动（`action: "upload"`）。未完成的分片会话保留 24 小时，过期后由后台维护任务自动回收。
 
@@ -87,12 +87,22 @@ Authorization: Bearer notes_...
   "requestId": "可选的幂等键",
   "title": "项目记录",
   "text": "第一段正文",
+  "icon": "可选的 emoji 图标（与 iconImage 互斥）",
+  "iconImage": "可选的已上传图片 StoredFile（与 icon 互斥）",
+  "cover": "可选的预设渐变封面：slate|dawn|moss|tide|orchid|clay|ink|paper（与 coverImage 互斥）",
+  "coverImage": "可选的已上传图片 StoredFile（与 cover 互斥）",
   "parentId": "可选的父页面 ID",
   "spaceId": "可选的共享空间 ID"
 }
 ```
 
 也可以用 `markdown` 代替 `text` 提供正文：服务端按与粘贴、导入相同的规则把 Markdown 解析为块树（标题、列表、todo、引用、代码块、数学公式块 `$$...$$`、分割线、表格及行内标记和行内公式 `$...$`）。`text` 与 `markdown` 互斥，同时提供返回 400。
+
+`icon` / `iconImage` 与 `cover` / `coverImage` 均为可选外观字段，规则与网页端一致：
+
+- `icon`（最多 100 字符）与 `iconImage`（目标空间内已上传的图片 `StoredFile`）互斥，同时传入非空值返回 400；设置其一会自动清空另一项。
+- `cover`（8 个预设渐变 ID：`slate`、`dawn`、`moss`、`tide`、`orchid`、`clay`、`ink`、`paper`）与 `coverImage`（目标空间内已上传的图片 `StoredFile`）互斥，同时传入非空值返回 400；设置其一会自动清空另一项。
+- 非图片附件或跨空间/未索引的 `StoredFile` 返回 400。
 
 传入 `requestId` 时按账号内幂等去重：相同输入重放返回首次结果，同 ID 不同输入返回 409。
 
@@ -141,11 +151,15 @@ Authorization: Bearer notes_...
 {
   "baseRevision": "上一次 GET 返回的 revision",
   "title": "新的标题",
-  "text": "完整的新正文"
+  "text": "完整的新正文",
+  "icon": "🚀",
+  "cover": "tide"
 }
 ```
 
-`title`、`text` 和 `markdown` 均可省略。提供 `text` 会替换整页块树，保存为一个纯文本块。该操作不会保留原正文的富文本、表格或嵌入结构。提供 `markdown` 同样整体替换，但按 Markdown 规则重建块树；两者互斥。只改标题时，应省略 `text` 和 `markdown`。
+`title`、`text`、`markdown`、`icon`、`iconImage`、`cover` 和 `coverImage` 均可省略。提供 `text` 会替换整页块树，保存为一个纯文本块。该操作不会保留原正文的富文本、表格或嵌入结构。提供 `markdown` 同样整体替换，但按 Markdown 规则重建块树；两者互斥。只改标题或图标/封面时，应省略 `text` 和 `markdown`。
+
+清空图标或封面时：传 `icon: ""`（或 `null`）会同时清除 emoji 与图片图标，`iconImage: null` 仅清除图片图标；传 `cover: ""`（或 `null`）会同时清除预设渐变与图片封面，`coverImage: null` 仅清除图片封面。外观字段同样适用于应用、画布、数据库及数据库条目页面。
 
 服务器在修改前保存检查点。旧修订值返回 409。Agent 应重新读取页面，再决定如何处理冲突。
 

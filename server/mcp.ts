@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { COLOR_NAMES } from "../schema.ts";
+import { COLOR_NAMES, COVER_IDS } from "../schema.ts";
 import { pageName } from "../src/core/block-tree.ts";
 import { inTrash, isShelved } from "../src/core/page-tree.ts";
 import type { NotePage } from "../src/core/types.ts";
@@ -127,19 +127,28 @@ const listMemosArgsSchema = z.object({
   includeTags: z.boolean().default(false),
 }).strict();
 
+const pageAppearanceArgs = {
+  icon: z.string().max(100).nullable().optional(),
+  iconImage: storedFileSchema.nullable().optional(),
+  cover: z.union([z.enum(COVER_IDS), z.literal("")]).nullable().optional(),
+  coverImage: storedFileSchema.nullable().optional(),
+};
+
 const createPageArgsSchema = z.object({
   title: z.string().max(500),
   kind: z.enum(["document", "canvas"]).optional(),
   markdown: z.string().max(100000).optional(),
+  ...pageAppearanceArgs,
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
 }).strict();
 
 const editPageArgsSchema = z.object({
   pageId: z.string().min(1).max(256),
-  action: z.enum(["append", "replace", "rename"]),
+  action: z.enum(["append", "replace", "rename", "decorate"]),
   markdown: z.string().max(100000).optional(),
   title: z.string().max(500).optional(),
+  ...pageAppearanceArgs,
   baseRevision: z.string().min(1).max(100).optional(),
 }).strict();
 
@@ -521,6 +530,10 @@ const TOOLS: ToolDefinition[] = [
         title: { type: "string", description: "页面标题" },
         kind: { type: "string", enum: ["document", "canvas"], description: "可选：页面类型（默认 document，传 canvas 创建无限画布页）" },
         markdown: { type: "string", description: "可选：Markdown 格式正文（仅 document）" },
+        icon: { type: ["string", "null"], description: "可选：页面 emoji 图标（与 iconImage 互斥）" },
+        iconImage: { type: ["object", "null"], description: "可选：已上传至目标空间的图片 StoredFile，作为页面图标" },
+        cover: { type: ["string", "null"], enum: [...COVER_IDS, "", null], description: "可选：页面预设渐变封面（slate/dawn/moss/tide/orchid/clay/ink/paper，与 coverImage 互斥）" },
+        coverImage: { type: ["object", "null"], description: "可选：已上传至目标空间的图片 StoredFile，作为页面封面" },
         parentId: { type: "string", description: "可选：父文档页面 ID（新页面将挂在其下并在末尾插入链接块）" },
         spaceId: { type: "string", description: "可选：目标团队知识库或空间 ID" },
       },
@@ -532,6 +545,10 @@ const TOOLS: ToolDefinition[] = [
         title: input.title,
         ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+        ...(input.icon !== undefined ? { icon: input.icon } : {}),
+        ...(input.iconImage !== undefined ? { iconImage: input.iconImage } : {}),
+        ...(input.cover !== undefined ? { cover: input.cover } : {}),
+        ...(input.coverImage !== undefined ? { coverImage: input.coverImage } : {}),
         ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
         ...(input.spaceId !== undefined ? { spaceId: input.spaceId } : {}),
       });
@@ -547,22 +564,32 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "edit_page",
-    description: "编辑已有文档页面：向末尾追加 Markdown、整页替换（自动保存历史检查点）或重命名标题。",
+    description: "编辑已有页面：向末尾追加 Markdown、整页替换（自动保存历史检查点）、重命名标题或设置图标/封面。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
-        pageId: { type: "string", description: "目标文档页面 ID" },
-        action: { type: "string", enum: ["append", "replace", "rename"], description: "编辑方式" },
+        pageId: { type: "string", description: "目标页面 ID" },
+        action: { type: "string", enum: ["append", "replace", "rename", "decorate"], description: "编辑方式（decorate 用于修改图标或封面）" },
         markdown: { type: "string", description: "append 或 replace 时提供的 Markdown 正文" },
-        title: { type: "string", description: "rename 或 replace 时的新标题" },
+        title: { type: "string", description: "rename、replace 或 decorate 时的新标题" },
+        icon: { type: ["string", "null"], description: "可选：页面 emoji 图标，传空串或 null 清空图标" },
+        iconImage: { type: ["object", "null"], description: "可选：图片 StoredFile 作为图标，传 null 清空图片图标" },
+        cover: { type: ["string", "null"], enum: [...COVER_IDS, "", null], description: "可选：预设渐变封面，传空串或 null 清空封面" },
+        coverImage: { type: ["object", "null"], description: "可选：图片 StoredFile 作为封面，传 null 清空图片封面" },
         baseRevision: { type: "string", description: "可选：若提供则用于并发冲突检查" },
       },
       required: ["pageId", "action"],
     },
     execute(store, who, rawArgs) {
       const input = editPageArgsSchema.parse(rawArgs);
+      const appearancePatch = {
+        ...(input.icon !== undefined ? { icon: input.icon } : {}),
+        ...(input.iconImage !== undefined ? { iconImage: input.iconImage } : {}),
+        ...(input.cover !== undefined ? { cover: input.cover } : {}),
+        ...(input.coverImage !== undefined ? { coverImage: input.coverImage } : {}),
+      };
       if (input.action === "append") {
         if (!input.markdown || !input.markdown.trim()) {
           fail(400, "append 操作必须提供非空 markdown。", "bad_request");
@@ -596,8 +623,29 @@ const TOOLS: ToolDefinition[] = [
           baseRevision,
           markdown: input.markdown,
           ...(input.title !== undefined ? { title: input.title } : {}),
+          ...appearancePatch,
         });
         return { id: dto.id, title: dto.title, revision: dto.revision };
+      }
+
+      if (input.action === "decorate") {
+        if (input.title === undefined && Object.keys(appearancePatch).length === 0) {
+          fail(400, "decorate 操作至少需要提供 icon、iconImage、cover、coverImage 或 title 之一。", "bad_request");
+        }
+        const dto = patchDocumentPage(store, who, input.pageId, {
+          baseRevision,
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...appearancePatch,
+        });
+        return {
+          id: dto.id,
+          title: dto.title,
+          icon: dto.page.icon ?? "",
+          iconImage: dto.page.icon_image ?? null,
+          cover: dto.page.cover ?? null,
+          coverImage: dto.page.cover_image ?? null,
+          revision: dto.revision,
+        };
       }
 
       // rename
@@ -605,6 +653,7 @@ const TOOLS: ToolDefinition[] = [
       const dto = patchDocumentPage(store, who, input.pageId, {
         baseRevision,
         title: input.title,
+        ...appearancePatch,
       });
       return { id: dto.id, title: dto.title, revision: dto.revision };
     },

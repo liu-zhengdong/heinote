@@ -125,10 +125,14 @@ func init() {
 	})
 	register("create-page", commandSpec{
 		group: "页面与搜索",
-		usage: "heinote create-page [title] [--title T] [--text S | --markdown S | --markdown-file F] [--assets-dir D] [--kind document|app|canvas] [--canvas JSON|FILE|-] [--parent-id P] [--space-id S]",
-		help:  "创建文档页、应用页或画布页（支持 --markdown-file 自动传图）",
+		usage: "heinote create-page [title] [--title T] [--icon E | --icon-file F] [--cover P | --cover-file F] [--text S | --markdown S | --markdown-file F] [--assets-dir D] [--kind document|app|canvas] [--canvas JSON|FILE|-] [--parent-id P] [--space-id S]",
+		help:  "创建文档页、应用页或画布页（支持图标/封面与 --markdown-file 自动传图）",
 		flags: append([]flagSpec{
 			{name: "title", valueName: "TITLE", help: "页面标题（也可用首个位置参数传入）"},
+			{name: "icon", valueName: "EMOJI", help: "页面 emoji 图标（与 --icon-file 互斥）"},
+			{name: "icon-file", valueName: "FILE", help: "本地图片文件，自动上传并设为页面图标（与 --icon 互斥）"},
+			{name: "cover", valueName: "PRESET", choices: pageCoverPresets, help: "页面预设渐变封面（与 --cover-file 互斥）"},
+			{name: "cover-file", valueName: "FILE", help: "本地图片文件，自动上传并设为页面封面（与 --cover 互斥）"},
 			{name: "text", valueName: "TEXT", help: "纯文本正文；传 - 从 stdin 读取"},
 			{name: "markdown", valueName: "MD", help: "Markdown 正文；传 - 从 stdin 读取（与 --text/--markdown-file 互斥）"},
 			{name: "markdown-file", valueName: "FILE", help: "本地 Markdown 文件，自动上传引用图片/附件；缺省标题取文件名"},
@@ -144,10 +148,16 @@ func init() {
 	})
 	register("update-page", commandSpec{
 		group: "页面与搜索",
-		usage: "heinote update-page <id> [--title T] [--canvas JSON|FILE|-] [--text S | --markdown S | --markdown-file F] [--assets-dir D]",
-		help:  "修改标题、画布配置或整页替换正文（支持 --markdown-file 自动传图）",
+		usage: "heinote update-page <id> [--title T] [--icon E | --icon-file F | --clear-icon] [--cover P | --cover-file F | --clear-cover] [--canvas JSON|FILE|-] [--text S | --markdown S | --markdown-file F] [--assets-dir D]",
+		help:  "修改标题、图标/封面、画布配置或整页替换正文（支持 --markdown-file 自动传图）",
 		flags: []flagSpec{
 			{name: "title", valueName: "TITLE", help: "新标题"},
+			{name: "icon", valueName: "EMOJI", help: "设置页面 emoji 图标（传空串可清除；与 --icon-file/--clear-icon 互斥）"},
+			{name: "icon-file", valueName: "FILE", help: "上传本地图片并设为页面图标（与 --icon/--clear-icon 互斥）"},
+			{name: "clear-icon", isBool: true, help: "清除页面图标（同时清除 emoji 与图片图标）"},
+			{name: "cover", valueName: "PRESET", choices: pageCoverPresets, help: "设置预设渐变封面（传空串可清除；与 --cover-file/--clear-cover 互斥）"},
+			{name: "cover-file", valueName: "FILE", help: "上传本地图片并设为页面封面（与 --cover/--clear-cover 互斥）"},
+			{name: "clear-cover", isBool: true, help: "清除页面封面（同时清除预设与图片封面）"},
 			{name: "canvas", valueName: "JSON|FILE|-", help: "画布配置 JSON（如 '{\"background\":\"grid\"}'）"},
 			{name: "text", valueName: "TEXT", help: "按纯文本替换整页；传 - 从 stdin 读取"},
 			{name: "markdown", valueName: "MD", help: "按 Markdown 整页替换正文；传 - 从 stdin 读取"},

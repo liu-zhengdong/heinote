@@ -490,15 +490,17 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
     return JSON.parse(res.body.result.content[0].text as string) as Json;
   };
 
-  // 1. create_page
+  // 1. create_page (with icon & cover)
   const created = await callTool("create_page", {
     title: "MCP 测试笔记",
     markdown: "# 标题\n\n第一段内容。",
+    icon: "🧪",
+    cover: "dawn",
   });
   assert.ok(created.id);
   const pageId = created.id as string;
 
-  // 2. edit_page (append + replace + rename)
+  // 2. edit_page (append + replace + rename + decorate)
   const appended = await callTool("edit_page", {
     pageId,
     action: "append",
@@ -519,6 +521,24 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
     title: "MCP 测试笔记（已改名）",
   });
   assert.equal(renamed.title, "MCP 测试笔记（已改名）");
+
+  const decorated = await callTool("edit_page", {
+    pageId,
+    action: "decorate",
+    icon: "🚀",
+    cover: "tide",
+  });
+  assert.equal(decorated.icon, "🚀");
+  assert.equal(decorated.cover, "tide");
+
+  const clearedDecoration = await callTool("edit_page", {
+    pageId,
+    action: "decorate",
+    icon: "",
+    cover: "",
+  });
+  assert.equal(clearedDecoration.icon, "");
+  assert.equal(clearedDecoration.cover, null);
 
   // 3. read_page (document)
   const doc = await callTool("read_page", { pageId });

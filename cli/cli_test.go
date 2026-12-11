@@ -1071,3 +1071,126 @@ func TestExportCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestPageIconAndCoverFlags(t *testing.T) {
+	tmpDir := t.TempDir()
+	iconPath := filepath.Join(tmpDir, "icon.png")
+	coverPath := filepath.Join(tmpDir, "cover.png")
+	txtPath := filepath.Join(tmpDir, "notes.txt")
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	if err := os.WriteFile(iconPath, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(coverPath, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtPath, []byte("not an image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var uploadedScopes []string
+	var uploadedNames []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/pages/page-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":       "page-1",
+				"revision": "rev-1",
+				"scope":    "kb-space",
+			})
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/v1/files/"):
+			scope := strings.TrimPrefix(r.URL.Path, "/api/v1/files/")
+			name := r.URL.Query().Get("name")
+			uploadedScopes = append(uploadedScopes, scope)
+			uploadedNames = append(uploadedNames, name)
+			resp := map[string]any{
+				"path":  "files/agent/" + name,
+				"owner": "u1",
+				"name":  name,
+				"size":  len(pngBytes),
+				"type":  "image/png",
+			}
+			if scope != "personal" {
+				resp["space"] = scope
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(resp)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "unexpected " + r.Method + " " + r.URL.Path})
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_tok", AutoUpdate: false, HTTP: srv.Client()}
+
+	// 1. create-page with emoji icon and preset cover (no HTTP calls needed).
+	body, _, _, err := buildCreatePageBody(c, []string{"带外观页面", "--icon", "🚀", "--cover", "tide"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if body["icon"] != "🚀" || body["cover"] != "tide" {
+		t.Fatalf("unexpected create appearance body: %#v", body)
+	}
+
+	// 2. create-page with --icon-file and --cover-file uploads to target scope.
+	body, _, _, err = buildCreatePageBody(c, []string{"--title", "图片外观", "--space-id", "kb-space", "--icon-file", iconPath, "--cover-file", coverPath})
+	if err != nil {
+		t.Fatalf("unexpected error uploading icon/cover: %v", err)
+	}
+	if iconImg, ok := body["iconImage"].(map[string]any); !ok || iconImg["path"] != "files/agent/icon.png" || iconImg["space"] != "kb-space" {
+		t.Fatalf("unexpected iconImage: %#v", body["iconImage"])
+	}
+	if coverImg, ok := body["coverImage"].(map[string]any); !ok || coverImg["path"] != "files/agent/cover.png" || coverImg["space"] != "kb-space" {
+		t.Fatalf("unexpected coverImage: %#v", body["coverImage"])
+	}
+
+	// 3. update-page with --clear-icon / --clear-cover.
+	id, patchBody, err := buildUpdatePageBody(c, []string{"page-1", "--clear-icon", "--clear-cover"})
+	if err != nil {
+		t.Fatalf("unexpected update error: %v", err)
+	}
+	if id != "page-1" || patchBody["baseRevision"] != "rev-1" || patchBody["icon"] != "" || patchBody["cover"] != "" {
+		t.Fatalf("unexpected clear patch body: %#v", patchBody)
+	}
+
+	// 4. update-page with --icon-file uploads to page's own scope.
+	_, patchBody, err = buildUpdatePageBody(c, []string{"page-1", "--icon-file", iconPath, "--cover", "dawn"})
+	if err != nil {
+		t.Fatalf("unexpected update upload error: %v", err)
+	}
+	if patchBody["cover"] != "dawn" {
+		t.Fatalf("expected cover=dawn, got %#v", patchBody["cover"])
+	}
+	if iconImg, ok := patchBody["iconImage"].(map[string]any); !ok || iconImg["space"] != "kb-space" {
+		t.Fatalf("expected iconImage in kb-space, got %#v", patchBody["iconImage"])
+	}
+
+	// 5. Validation errors: conflicting flags, bad preset, non-image file.
+	for _, args := range [][]string{
+		{"--title", "x", "--icon", "🚀", "--icon-file", iconPath},
+		{"--title", "x", "--cover", "tide", "--cover-file", coverPath},
+		{"--title", "x", "--cover", "neon"},
+		{"--title", "x", "--icon-file", txtPath},
+		{"--title", "x", "--cover-file", txtPath},
+	} {
+		if _, _, _, err := buildCreatePageBody(c, args); err == nil {
+			t.Fatalf("expected error for create-page %v, got nil", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"page-1", "--icon", "🚀", "--clear-icon"},
+		{"page-1", "--cover", "tide", "--clear-cover"},
+		{"page-1", "--cover", "invalid"},
+		{"page-1"},
+	} {
+		if _, _, err := buildUpdatePageBody(c, args); err == nil {
+			t.Fatalf("expected error for update-page %v, got nil", args)
+		}
+	}
+
+	if len(uploadedScopes) != 3 || uploadedNames[0] != "icon.png" || uploadedNames[1] != "cover.png" || uploadedNames[2] != "icon.png" {
+		t.Fatalf("unexpected uploads: scopes=%v names=%v", uploadedScopes, uploadedNames)
+	}
+}

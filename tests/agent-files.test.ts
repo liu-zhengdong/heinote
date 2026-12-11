@@ -332,3 +332,111 @@ test("ITEM-83 M1: agent chunked upload API assembles parts into a verifiable Sto
   assert.equal(got.status, 200);
   assert.equal(sha256(got.body as Buffer), sha256(payload));
 });
+
+test("agent pages API supports emoji/image icon and gradient/image cover with full validation", async (t) => {
+  const { agent, owner, user } = await fixture(t);
+
+  // Upload two images and one non-image into personal scope.
+  const iconPng = storedFile(await agent.upload("personal", { name: "icon.png", raw: PNG, contentType: "image/png" }), user);
+  const coverPng = storedFile(await agent.upload("personal", { name: "cover.png", raw: PNG, contentType: "image/png" }), user);
+  const pdf = ok(await agent.upload("personal", { name: "spec.pdf", raw: Buffer.from("%PDF-1.4\n"), contentType: "application/pdf" }), 201);
+
+  // 1. Create page with emoji icon and preset cover.
+  const p1 = ok(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "外观页", text: "hello", icon: "🚀", cover: "tide" },
+  }), 201);
+  assert.equal(p1.page.icon, "🚀");
+  assert.equal(p1.page.icon_image, undefined);
+  assert.equal(p1.page.cover, "tide");
+  assert.equal(p1.page.cover_image, undefined);
+
+  // 2. Patch page to image icon & image cover: clears emoji icon & gradient cover.
+  const p1Img = ok(await agent.request(`/pages/${p1.id}`, {
+    method: "PATCH",
+    body: { baseRevision: p1.revision, iconImage: iconPng, coverImage: coverPng },
+  }), 200);
+  assert.equal(p1Img.page.icon, "");
+  assert.deepEqual(p1Img.page.icon_image, iconPng);
+  assert.equal(p1Img.page.cover, undefined);
+  assert.deepEqual(p1Img.page.cover_image, coverPng);
+
+  // 3. Switching back to emoji icon & gradient cover clears icon_image & cover_image.
+  const p1Preset = ok(await agent.request(`/pages/${p1.id}`, {
+    method: "PATCH",
+    body: { baseRevision: p1Img.revision, icon: "📘", cover: "moss" },
+  }), 200);
+  assert.equal(p1Preset.page.icon, "📘");
+  assert.equal(p1Preset.page.icon_image, undefined);
+  assert.equal(p1Preset.page.cover, "moss");
+  assert.equal(p1Preset.page.cover_image, undefined);
+
+  // 4. Clearing via empty string clears both icon/icon_image and cover/cover_image.
+  const p1Cleared = ok(await agent.request(`/pages/${p1.id}`, {
+    method: "PATCH",
+    body: { baseRevision: p1Preset.revision, icon: "", cover: "" },
+  }), 200);
+  assert.equal(p1Cleared.page.icon, "");
+  assert.equal(p1Cleared.page.icon_image, undefined);
+  assert.equal(p1Cleared.page.cover, undefined);
+  assert.equal(p1Cleared.page.cover_image, undefined);
+
+  // 5. Create page directly with image icon + image cover, then clear via null.
+  const p2 = ok(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "图片外观页", kind: "canvas", iconImage: iconPng, coverImage: coverPng },
+  }), 201);
+  assert.equal(p2.page.icon, "");
+  assert.deepEqual(p2.page.icon_image, iconPng);
+  assert.equal(p2.page.cover, undefined);
+  assert.deepEqual(p2.page.cover_image, coverPng);
+  const p2Cleared = ok(await agent.request(`/pages/${p2.id}`, {
+    method: "PATCH",
+    body: { baseRevision: p2.revision, iconImage: null, coverImage: null },
+  }), 200);
+  assert.equal(p2Cleared.page.icon_image, undefined);
+  assert.equal(p2Cleared.page.cover_image, undefined);
+
+  // 6. Invalid inputs: mutual exclusion, bad cover preset, non-image file, forged/cross-space file.
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "bad", icon: "🚀", iconImage: iconPng },
+  }));
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "bad", cover: "tide", coverImage: coverPng },
+  }));
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "bad", cover: "rainbow" },
+  }));
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "bad", iconImage: pdf },
+  }));
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "bad", coverImage: pdf },
+  }));
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "bad", iconImage: { ...iconPng, path: "files/missing.png" } },
+  }));
+
+  // 7. Cross-space isolation: personal image cannot decorate a shared space page, space image can.
+  const space = ok(await owner.request("/api/spaces", {
+    method: "POST",
+    body: { name: "外观测试空间" },
+  }), 201);
+  invalid(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "跨空间图", spaceId: space.spaceId, coverImage: coverPng },
+  }));
+  const spaceCover = ok(await agent.upload(space.spaceId, { name: "space-cover.png", raw: PNG, contentType: "image/png" }), 201);
+  const spacePage = ok(await agent.request("/pages", {
+    method: "POST",
+    body: { title: "空间外观页", spaceId: space.spaceId, icon: "📚", coverImage: spaceCover },
+  }), 201);
+  assert.equal(spacePage.page.icon, "📚");
+  assert.deepEqual(spacePage.page.cover_image, spaceCover);
+});

@@ -122,6 +122,121 @@ func cmdMarkdown(c *Client, rawArgs []string) {
 	}
 }
 
+var pageCoverPresets = []string{"slate", "dawn", "moss", "tide", "orchid", "clay", "ink", "paper"}
+
+func isValidCoverPreset(v string) bool {
+	for _, p := range pageCoverPresets {
+		if v == p {
+			return true
+		}
+	}
+	return false
+}
+
+func uploadPageImage(c *Client, targetScope, filePath, flagName string) (map[string]any, error) {
+	p := expandHome(filePath)
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() {
+		return nil, fmt.Errorf("%s 指定的文件不存在: %s", flagName, filePath)
+	}
+	media := guessMIME(p, "")
+	if !imageMIMETypes[media] {
+		return nil, fmt.Errorf("%s 仅支持图片文件（检测到 %s）: %s", flagName, media, filePath)
+	}
+	st, payload := uploadFile(c, targetScope, filePath, "", "", "")
+	if st < 200 || st >= 300 {
+		return nil, fmt.Errorf("上传 %s 失败（HTTP %d）: %v", flagName, st, payload)
+	}
+	stored, ok := payload.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("上传 %s 返回格式异常。", flagName)
+	}
+	return stored, nil
+}
+
+func validatePageAppearanceFlags(a *parsedArgs, allowClear bool) error {
+	iconCount := 0
+	if a.has("icon") {
+		iconCount++
+	}
+	if a.has("icon-file") {
+		iconCount++
+	}
+	if allowClear && a.flag("clear-icon") {
+		iconCount++
+	}
+	if iconCount > 1 {
+		if allowClear {
+			return fmt.Errorf("--icon、--icon-file 与 --clear-icon 只能提供一个。")
+		}
+		return fmt.Errorf("--icon 与 --icon-file 只能提供一个。")
+	}
+
+	coverCount := 0
+	if a.has("cover") {
+		coverCount++
+	}
+	if a.has("cover-file") {
+		coverCount++
+	}
+	if allowClear && a.flag("clear-cover") {
+		coverCount++
+	}
+	if coverCount > 1 {
+		if allowClear {
+			return fmt.Errorf("--cover、--cover-file 与 --clear-cover 只能提供一个。")
+		}
+		return fmt.Errorf("--cover 与 --cover-file 只能提供一个。")
+	}
+
+	if a.has("cover") {
+		v := a.str("cover")
+		if v != "" && !isValidCoverPreset(v) {
+			return fmt.Errorf("--cover 仅支持预设值 %s（或传空串清除）。", strings.Join(pageCoverPresets, "|"))
+		}
+	}
+	return nil
+}
+
+func applyPageAppearanceFlags(c *Client, a *parsedArgs, allowClear bool, resolveScope func() string, body map[string]any) (bool, error) {
+	if err := validatePageAppearanceFlags(a, allowClear); err != nil {
+		return false, err
+	}
+
+	changed := false
+	if allowClear && a.flag("clear-icon") {
+		body["icon"] = ""
+		changed = true
+	} else if a.has("icon") {
+		body["icon"] = a.str("icon")
+		changed = true
+	} else if a.has("icon-file") {
+		stored, err := uploadPageImage(c, resolveScope(), a.str("icon-file"), "--icon-file")
+		if err != nil {
+			return false, err
+		}
+		body["iconImage"] = stored
+		changed = true
+	}
+
+	if allowClear && a.flag("clear-cover") {
+		body["cover"] = ""
+		changed = true
+	} else if a.has("cover") {
+		body["cover"] = a.str("cover")
+		changed = true
+	} else if a.has("cover-file") {
+		stored, err := uploadPageImage(c, resolveScope(), a.str("cover-file"), "--cover-file")
+		if err != nil {
+			return false, err
+		}
+		body["coverImage"] = stored
+		changed = true
+	}
+
+	return changed, nil
+}
+
 func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, bool, error) {
 	specs := append([]flagSpec{
 		{name: "title"},
@@ -131,6 +246,10 @@ func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, b
 		{name: "assets-dir"},
 		{name: "kind"},
 		{name: "canvas"},
+		{name: "icon"},
+		{name: "icon-file"},
+		{name: "cover"},
+		{name: "cover-file"},
 		{name: "parent-id"},
 		{name: "space-id"},
 		{name: "scope"},
@@ -161,6 +280,23 @@ func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, b
 		return nil, "", false, fmt.Errorf("--canvas 仅适用于 --kind canvas。")
 	}
 
+	var resolvedScope string
+	resolveScope := func() string {
+		if resolvedScope != "" {
+			return resolvedScope
+		}
+		if a.str("parent-id") != "" {
+			resolvedScope = scopeOfPage(c, a.str("parent-id"))
+		} else if a.str("space-id") != "" {
+			resolvedScope = a.str("space-id")
+		} else if a.str("scope") != "" {
+			resolvedScope = a.str("scope")
+		} else {
+			resolvedScope = "personal"
+		}
+		return resolvedScope
+	}
+
 	title := a.str("title")
 	if !a.has("title") && len(a.pos) > 0 {
 		title = a.pos[0]
@@ -170,16 +306,11 @@ func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, b
 		title = strings.TrimSuffix(base, filepath.Ext(base))
 	}
 	body := map[string]any{"title": title}
+	if _, err := applyPageAppearanceFlags(c, a, false, resolveScope, body); err != nil {
+		return nil, "", false, err
+	}
 	if a.has("markdown-file") {
-		targetScope := "personal"
-		if a.str("parent-id") != "" {
-			targetScope = scopeOfPage(c, a.str("parent-id"))
-		} else if a.str("space-id") != "" {
-			targetScope = a.str("space-id")
-		} else if a.str("scope") != "" {
-			targetScope = a.str("scope")
-		}
-		body["markdown"] = prepareMarkdownFile(c, a.str("markdown-file"), targetScope, a.str("assets-dir"))
+		body["markdown"] = prepareMarkdownFile(c, a.str("markdown-file"), resolveScope(), a.str("assets-dir"))
 	} else if a.has("markdown") {
 		body["markdown"] = readValue(a.str("markdown"))
 	} else if kind != "app" && kind != "canvas" {
@@ -219,7 +350,7 @@ func cmdCreatePage(c *Client, rawArgs []string) {
 	mutate(c, "POST", "/api/v1/pages", body, []any{"create-page", body}, rid, force)
 }
 
-func cmdUpdatePage(c *Client, rawArgs []string) {
+func buildUpdatePageBody(c *Client, rawArgs []string) (string, map[string]any, error) {
 	a, err := parseFlags(rawArgs, []flagSpec{
 		{name: "title"},
 		{name: "text"},
@@ -227,9 +358,15 @@ func cmdUpdatePage(c *Client, rawArgs []string) {
 		{name: "markdown-file"},
 		{name: "assets-dir"},
 		{name: "canvas"},
+		{name: "icon"},
+		{name: "icon-file"},
+		{name: "clear-icon", isBool: true},
+		{name: "cover"},
+		{name: "cover-file"},
+		{name: "clear-cover", isBool: true},
 	})
 	if err != nil {
-		die(err.Error(), 2)
+		return "", nil, err
 	}
 	id := a.requirePos(0, "id")
 	cnt := 0
@@ -239,11 +376,17 @@ func cmdUpdatePage(c *Client, rawArgs []string) {
 		}
 	}
 	if cnt > 1 {
-		die("--text、--markdown 与 --markdown-file 只能提供一个。", 2)
+		return "", nil, fmt.Errorf("--text、--markdown 与 --markdown-file 只能提供一个。")
 	}
-	if !a.has("title") && !a.has("canvas") && cnt == 0 {
-		die("update-page 至少需要 --title / --canvas / --text / --markdown / --markdown-file 之一。", 2)
+	hasAppearance := a.has("icon") || a.has("icon-file") || a.flag("clear-icon") || a.has("cover") || a.has("cover-file") || a.flag("clear-cover")
+	if !a.has("title") && !a.has("canvas") && cnt == 0 && !hasAppearance {
+		return "", nil, fmt.Errorf("update-page 至少需要 --title / --icon / --icon-file / --clear-icon / --cover / --cover-file / --clear-cover / --canvas / --text / --markdown / --markdown-file 之一。")
 	}
+	// Validate appearance flags before fetching page state or uploading files.
+	if err := validatePageAppearanceFlags(a, true); err != nil {
+		return "", nil, err
+	}
+
 	page := pageState(c, id)
 	body := map[string]any{"baseRevision": page["revision"]}
 	if a.has("title") {
@@ -252,21 +395,34 @@ func cmdUpdatePage(c *Client, rawArgs []string) {
 	if a.has("canvas") {
 		canvasVal, ok := readJSON(a.str("canvas")).(map[string]any)
 		if !ok {
-			die("--canvas 需要 JSON 对象，例如 '{\"background\":\"grid\"}'。", 2)
+			return "", nil, fmt.Errorf("--canvas 需要 JSON 对象，例如 '{\"background\":\"grid\"}'。")
 		}
 		body["canvas"] = canvasVal
 	}
-	if a.has("markdown-file") {
+	targetScope := func() string {
 		rawScope, _ := page["scope"].(string)
-		targetScope := rawScope
-		if targetScope == "" || strings.HasPrefix(targetScope, "user:") {
-			targetScope = "personal"
+		if rawScope == "" || strings.HasPrefix(rawScope, "user:") {
+			return "personal"
 		}
-		body["markdown"] = prepareMarkdownFile(c, a.str("markdown-file"), targetScope, a.str("assets-dir"))
+		return rawScope
+	}
+	if _, err := applyPageAppearanceFlags(c, a, true, targetScope, body); err != nil {
+		return "", nil, err
+	}
+	if a.has("markdown-file") {
+		body["markdown"] = prepareMarkdownFile(c, a.str("markdown-file"), targetScope(), a.str("assets-dir"))
 	} else if a.has("markdown") {
 		body["markdown"] = readValue(a.str("markdown"))
 	} else if a.has("text") {
 		body["text"] = readValue(a.str("text"))
+	}
+	return id, body, nil
+}
+
+func cmdUpdatePage(c *Client, rawArgs []string) {
+	id, body, err := buildUpdatePageBody(c, rawArgs)
+	if err != nil {
+		die(err.Error(), 2)
 	}
 	st, payload := c.request("PATCH", "/api/v1/pages/"+id, body)
 	emit(st, payload)
