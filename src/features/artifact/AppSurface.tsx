@@ -102,6 +102,10 @@ export function AppSurface({ page, embedded = false, onOpen, previewSource, grow
     }
   }, [preview]);
 
+  useEffect(() => {
+    setError(null);
+  }, [source]);
+
   const titleOf = (id: string) => pages[id]?.title || undefined;
   const start = () => { setError(null); setRunKey((key) => key + 1); setRunning(true); };
   const stop = () => {
@@ -121,7 +125,12 @@ export function AppSurface({ page, embedded = false, onOpen, previewSource, grow
     }
     /* A public run bridges the share's bindings; a member run bridges the
      *  workspace's — different endpoint, same message shape. */
-    const bridge = shareToken ? new PublicBridge(shareToken, page.id) : new AppBridge(page.id, titleOf, preview);
+    const bridge = shareToken
+      ? new PublicBridge(shareToken, page.id)
+      : new AppBridge(page.id, titleOf, preview, (summary) => {
+          if (bridgeRef.current !== bridge) return;
+          setError(summary);
+        });
     bridge.attach(frame);
     bridgeRef.current = bridge;
     /* The public bridge's start posts init; doing it on the frame's load

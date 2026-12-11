@@ -836,6 +836,9 @@ func cmdSetApp(c *Client, rawArgs []string) {
 		}
 		appPatch["draft"] = source
 		hasSource = true
+		if rep := analyzeAppHTML(source, a.has("databases") || len(a.list("db")) > 0); len(rep.Errors) > 0 {
+			fmt.Fprintf(os.Stderr, "警告: 静态检查发现 %d 项可能被小黑笔记沙箱拦截的问题（首项: %s）。建议先运行 `heinote app-check` 验证。\n", len(rep.Errors), rep.Errors[0].Message)
+		}
 	}
 	if a.has("databases") || len(a.list("db")) > 0 {
 		appPatch["databases"] = parseDBBindings(a.str("databases"), a.list("db"))

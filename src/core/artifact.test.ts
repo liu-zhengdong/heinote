@@ -30,4 +30,11 @@ describe("appDocument", () => {
     expect(doc.startsWith("<meta")).toBe(true);
     expect(doc).toContain("<h1>plain</h1>");
   });
+
+  it("wires runtime error and CSP violation diagnostics in APP_SHIM", () => {
+    const doc = appDocument("<html><body>x</body></html>", "light");
+    expect(doc).toContain('t: "diag"');
+    expect(doc).toContain("securitypolicyviolation");
+    expect(doc).toContain("unhandledrejection");
+  });
 });

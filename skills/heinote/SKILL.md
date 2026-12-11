@@ -265,8 +265,9 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |
 | 删除固定版本 | `heinote version-delete <id> --version-id V` |
 | 恢复版本 | `heinote restore <id> --version-id V` |
-| 嵌 HTML 进正文 | `create-page --kind app --parent-id <宿主>` → `set-app <app> --file f.html`。创建子页时父页末尾已自动生成展开嵌入块，不要再手动插（见下方「嵌入块的形状与摆放」） |
-| 改已嵌 HTML | `get-app <app> --out f.html` → 改文件 → `set-app <app> --file f.html` |
+| 嵌 HTML 进正文 | `create-page --kind app --parent-id <宿主>` → 写本地 `f.html` → `app-check f.html` → `set-app <app> --file f.html`。创建子页时父页末尾已自动生成展开嵌入块，不要再手动插（见下方「嵌入块的形状与摆放」） |
+| 改已嵌 HTML | `get-app <app> --out f.html` → 改文件 → `app-check f.html --app <app>` → `set-app <app> --file f.html` |
+| 本地自检 / 调试小应用 | `heinote app-check f.html [--app <id> \| --db <db>:r \| --mock m.json] [--mobile]`（静态体检 + 1:1 沙箱无头实跑 + 报错/CSP 抓取 + 浅/深色截图）；交互调试用 `heinote app-dev f.html` |
 | 插入页面链接提及 | `ops`：`{"type":"insert_page_link","blockId":...,"index":"end","pageId":"<页>","expanded":true}` |
 | 上传附件 | `heinote upload pic.png --name "截图"`（返回 `StoredFile`） |
 | 整体导出工作区或单空间备份包 | `heinote export [--out backup.zip] [--space personal\|<spaceId>]` |
@@ -358,22 +359,30 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
 `query` 字段搜索条目标题。`sorts` 用 `{"property_id":"status","direction":"asc"}`。
 完整运算符表见 `docs/agent-api.md` 的「视图」一节。
 
-## 编写嵌入应用 HTML 的约束
+## 编写与调试嵌入应用 HTML
 
 嵌入的应用运行在 `sandbox="allow-scripts"` 的 srcdoc iframe 里，CSP 为
 `default-src 'none'` 加内联脚本/样式白名单。写 HTML 时遵守：
 
-- **完全自包含**：一切外链资源（CDN 脚本、网络字体、外链图片）都会被 CSP
-  拦截。脚本样式全部内联，图标和 favicon 用内联 SVG 或 data URI。
+- **完全自包含**：一切外链资源（CDN 脚本、网络字体、外链图片）与 `fetch`/XHR/WebSocket
+  都会被 CSP 拦截；`localStorage`/`sessionStorage`/`document.cookie`/`indexedDB`
+  会因不透明源抛 `SecurityError`。脚本样式全部内联，图标用内联 SVG 或 data URI。
 - **明暗主题读 `data-theme`，不要靠媒体查询**：sandbox srcdoc iframe 不映射
   `prefers-color-scheme`，`window.matchMedia` 在里面不可靠。宿主会在
-  `<html>` 上注入 `data-theme="light|dark"` 并随主题切换重建文档——脚本启动
-  时先读该属性，`matchMedia` 只作无宿主时的兜底。CSS 用
-  `html[data-theme="dark"]` 选择器即可。
-- 需要读写绑定数据源时用宿主预置的 `window.notes` 桥（postMessage 通信，
-  不受 CSP 限制），形状见 `docs/agent-api.md`。
-- 本地浏览器验证时模拟宿主环境：给 `<html>` 手动加 `data-theme` 检查暗色，
-  再查交互、窄屏和键盘焦点，不能只看默认浅色。
+  `<html>` 上注入 `data-theme="light|dark"` 并随主题切换重建文档——CSS 用
+  `html[data-theme="dark"]` 选择器，脚本先读 `document.documentElement.dataset.theme`。
+- **数据读写走 `window.notes` 桥**：必须先 `await window.notes.ready()` 再读
+  `window.notes.databases`；每项提供 `schema()`、`rows.list(args?)`、`rows.query(args?)`、
+  `rows.create({ requestId, title?, properties? })`、`rows.update({ requestId, rowId, baseRevision, ... })`。
+  完整返回结构与错误码见 `docs/agent-api.md`「`window.notes` 沙箱运行时与数据桥」。
+- **推送前必须用 CLI 1:1 沙箱自检（免登录网页端、免开分享）**：
+  1. 跑 `heinote app-check app.html [--app <app_id> | --db <db_id>:r | --mock mock.json] [--mobile]`：
+     自动执行静态体检（外链/网络/存储/JS 语法/主题/`requestId`）+ 启动本地 1:1 沙箱无头跑完浅/深色主题，
+     直接返回 JSON 诊断（JS 异常、CSP 拦截、console 报错、`window.notes` 调用日志、可见文本摘要、横向溢出）及渲染截图路径；
+     默认只读保护（`--allow-write` 可显式放开写入），无浏览器环境自动降级为静态检查（也可 `--static-only`）。
+  2. 需要交互式点击或实时边改边看时，跑 `heinote app-dev app.html [--app <id> | --mock mock.json]`：
+     在 `127.0.0.1` 起免登录本地沙箱壳，实时代理数据源并把报错打印到终端及 `/__debug/report`，改本地文件刷新即生效。
+  3. 确认 `ok: true` 且浅/深色画面正常后，再执行 `heinote set-app <app_id> --file app.html` 上线。
 
 ## 写入规则（curl 兜底时适用）
 

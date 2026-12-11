@@ -57,6 +57,8 @@ export class AppBridge {
     private readonly titleOf: (id: string) => string | undefined,
     /** A preview run may read but never write, whichever draft it runs. */
     private readonly preview = false,
+    /** Optional diagnostic listener for runtime JS/CSP errors emitted by the sandboxed iframe. */
+    private readonly onDiagnostic?: (summary: string) => void,
   ) {}
 
   /** Begin listening; call once the iframe that will run this instance is
@@ -91,10 +93,18 @@ export class AppBridge {
   }
 
   private async onMessage(event: MessageEvent): Promise<void> {
-    const msg = event.data as AppMsg | undefined;
-    if (!msg || typeof msg !== "object" || msg.t !== "call") return;
-    if (!this.instance || msg.instance !== this.instance) return;
     if (event.source !== this.frame?.contentWindow) return;
+    const msg = event.data as AppMsg | undefined;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.t === "diag") {
+      if (this.onDiagnostic && typeof msg.message === "string" && msg.message) {
+        const prefix = msg.kind === "csp" ? "CSP 拦截" : msg.kind === "unhandledrejection" ? "未捕获异步错误" : "运行错误";
+        this.onDiagnostic(`${prefix}：${msg.message}`);
+      }
+      return;
+    }
+    if (msg.t !== "call") return;
+    if (!this.instance || msg.instance !== this.instance) return;
     if (typeof msg.id !== "string" || typeof msg.op !== "string") return;
     try {
       this.reply(msg.id, { ok: true, data: await this.dispatch(msg) });

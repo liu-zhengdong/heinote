@@ -245,7 +245,26 @@ POST /api/v1/pages/:id/copy
 {"requestId": "幂等键", "baseRevision": "页面修订"}
 ```
 
-空白草稿与旧修订分别返回 400 与 409。`requestId` 必填；相同请求体重放返回首次结果。应用经 `window.notes` 桥接读取绑定数据源，接口形状与小应用源码一致。
+空白草稿与旧修订分别返回 400 与 409。`requestId` 必填；相同请求体重放返回首次结果。
+
+#### `window.notes` 沙箱运行时与数据桥
+
+已启用的小应用在 `sandbox="allow-scripts"`（无 `allow-same-origin`）的 `srcdoc` iframe 中运行，宿主在 `<head>` 顶部注入严格 CSP（`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'unsafe-inline' data: blob:; font-src 'unsafe-inline' data:`）、`<html data-theme="light|dark">` 与 `window.notes` 桥接脚本。外链资源、`fetch`/`XMLHttpRequest`/`WebSocket` 与 `localStorage`/`sessionStorage`/`document.cookie`/`indexedDB` 均不可用；所有数据读写均通过 `window.notes` 经 `postMessage` 转发：
+
+| 属性 / 方法 | 返回 / 说明 |
+| --- | --- |
+| `window.notes.ready()` | 返回 `Promise<{ instance, databases, preview?, public? }>`；必须等待其 resolve（或监听 `notes:ready` 事件）后再调用绑定数据库 |
+| `window.notes.databases` | 已绑定数据源数组，每项包含 `{ id, title, read, write, schema(), rows }` |
+| `window.notes.preview` | 布尔值；草稿预览或只读调试时为 `true`，此时所有写入操作会返回 `code: "preview"` |
+| `window.notes.public` | 布尔值；公开分享页面运行时为 `true` |
+| `db.schema()` | 返回 `Promise<{ id, title, revision, properties, views }>` |
+| `db.rows.list(args?)` / `db.rows.query(args?)` | 可选 `{ viewId?, filter?, filters?, sorts?, query?, offset?, limit? }`；返回 `{ databaseId, revision, rows: [{ id, title, revision, values, ... }], total, hasMore, nextOffset }` |
+| `db.rows.create(args)` | 必填 `requestId`，可选 `title`/`text`/`properties`/`propertyFiles`；返回新行 DTO |
+| `db.rows.update(args)` | 必填 `requestId`、`rowId`、`baseRevision`（来自 `rows.list`/`rows.query`），可选 `title`/`properties`/`propertyFiles`；返回更新后行 DTO |
+
+常见桥接错误码（挂载在 `Error.code`）：`not_ready`（尚未收到 `init`）、`bad_request`（缺必填参数）、`forbidden`（未绑定或缺少读/写权限）、`preview`（预览只读禁写）、`restarted`（容器重启）、`409`（`baseRevision` 冲突）。运行时同步错误、未处理 Promise 拒绝与 CSP 拦截会自动通过桥接上报给宿主页面显示。
+
+本地开发与验收优先使用 `heinote app-check <file.html>`（静态体检 + 本机无头浏览器 1:1 沙箱运行、抓报错/CSP/数据桥并输出浅/深色截图）与 `heinote app-dev <file.html>`（免登录本地 1:1 沙箱宿主，支持 `--app`/`--db` 代理真实数据库或 `--mock` 离线模拟）。
 
 ### 画布页面
 

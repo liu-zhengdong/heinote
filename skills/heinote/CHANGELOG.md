@@ -1,5 +1,12 @@
 # 修订记录
 
+## 2026-12-11 · 补齐小应用 HTML 本地 1:1 沙箱自检与 `window.notes` 契约
+
+- 原因：Agent 编写小黑笔记 HTML 小应用缺乏本地沙箱验证手段，必须借助已登录浏览器或临时分享反复折腾，且 `docs/agent-api.md` 缺少 `window.notes` 数据桥详细契约。
+- 修改：
+  - `heinote` CLI 新增 `app-check`（静态体检 + 本机无头浏览器 1:1 沙箱实跑 + 报错/CSP/数据桥/浅深色截图输出）与 `app-dev`（免登录本地沙箱宿主，支持 `--app`/`--db` 代理真实数据源与 `--mock` 离线模拟）；`set-app` 上传前附带非阻塞静态风险提示；
+  - `docs/agent-api.md` 补全 `window.notes` 运行时签名、返回形状与错误码；`SKILL.md` 更新小应用编写与自检闭环。
+
 ## 2026-12-07 · 升级为跨平台单文件 Go 二进制并支持默认自动静默更新（ITEM-82）
 
 - 原因：旧 Python 脚本依赖本机解释器、Windows 需额外 `.cmd` 包装、`/api/v1/skill.md`

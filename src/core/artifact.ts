@@ -80,6 +80,24 @@ export const APP_SHIM = `(() => {
       window.parent.postMessage({ t: "escape" }, "*");
     }
   });
+  const emitDiag = (kind, message, line) => {
+    try {
+      const text = String(message || "").slice(0, 240);
+      window.parent.postMessage({ t: "diag", kind, message: text, ...(line ? { line } : {}) }, "*");
+    } catch {}
+  };
+  window.addEventListener("error", (event) => {
+    emitDiag("error", event.message || (event.error && event.error.message) || "脚本执行错误", event.lineno || 0);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const r = event.reason;
+    emitDiag("unhandledrejection", r instanceof Error ? r.message : String(r || "未处理的异步拒绝"));
+  });
+  document.addEventListener("securitypolicyviolation", (event) => {
+    const dir = event.violatedDirective || event.effectiveDirective || "CSP";
+    const uri = event.blockedURI || "";
+    emitDiag("csp", uri ? dir + ": " + uri : dir, event.lineNumber || 0);
+  });
 })();`;
 
 /** An app's declaration of the databases it may reach. `write` implies
@@ -103,7 +121,8 @@ export type AppMsg =
   | { t: "init"; instance: string; databases: BoundDb[]; preview?: boolean; public?: boolean }
   | { t: "call"; instance: string; id: string; requestId?: string; op: string; args: Record<string, unknown> }
   | { t: "result"; instance: string; id: string; ok: true; data: unknown }
-  | { t: "result"; instance: string; id: string; ok: false; code: string; message: string };
+  | { t: "result"; instance: string; id: string; ok: false; code: string; message: string }
+  | { t: "diag"; kind: "error" | "unhandledrejection" | "csp"; message: string; line?: number };
 
 /** Every message the shim sends is one of these ops. `rows.list` reads all
  *  rows unfiltered; `rows.update` rewrites one row; rows leave by page

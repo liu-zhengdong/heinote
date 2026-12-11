@@ -345,6 +345,43 @@ func init() {
 		requireToken: true,
 		run:          cmdEnable,
 	})
+	register("app-check", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote app-check [file|-] [--app ID] [--db ID[:r|w|rw]] [--mock JSON|FILE] [--themes light,dark] [--viewport WxH] [--mobile] [--wait-ms N] [--screenshots DIR | --no-screenshots] [--static-only] [--allow-write] [--browser PATH]",
+		help:  "静态体检并在本地 1:1 沙箱中无头运行小应用（抓报错/CSP/数据桥/浅深色截图）",
+		flags: []flagSpec{
+			{name: "app", valueName: "ID", help: "绑定已有应用页的数据库（省略 file 时直接拉取线上源码体检）"},
+			{name: "db", valueName: "ID[:MODE]", multi: true, help: "绑定线上数据源（格式 <dbId> 或 <dbId>:r|w|rw）"},
+			{name: "mock", valueName: "JSON|FILE", help: "离线模拟数据源 JSON 对象/数组或文件路径"},
+			{name: "themes", valueName: "LIST", help: "检查的主题列表，默认 light,dark"},
+			{name: "viewport", valueName: "WxH", help: "主视口尺寸，默认 1280x800"},
+			{name: "mobile", isBool: true, help: "额外追加移动端窄屏（390x844）检查"},
+			{name: "wait-ms", valueName: "N", help: "每个主题的虚拟等待毫秒数（300-30000，默认 2500）"},
+			{name: "screenshots", valueName: "DIR", help: "将浅/深色渲染截图保存到指定目录（默认输出临时目录路径）"},
+			{name: "no-screenshots", isBool: true, help: "不保存渲染截图"},
+			{name: "static-only", isBool: true, help: "仅做静态体检，不启动无头浏览器"},
+			{name: "allow-write", isBool: true, help: "放开 window.notes 写入（默认预览只读，防误写线上库）"},
+			{name: "browser", valueName: "PATH", help: "显式指定 Chrome/Chromium/Edge 可执行文件路径"},
+		},
+		requireToken: false,
+		run:          cmdAppCheck,
+	})
+	register("app-dev", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote app-dev [file] [--app ID] [--db ID[:r|w|rw]] [--mock JSON|FILE] [--port N] [--theme light|dark] [--allow-write] [--open]",
+		help:  "启动免登录本地 1:1 沙箱调试宿主（实时代理数据源与错误日志）",
+		flags: []flagSpec{
+			{name: "app", valueName: "ID", help: "继承已有应用页的数据库绑定（省略 file 时拉取线上源码）"},
+			{name: "db", valueName: "ID[:MODE]", multi: true, help: "代理线上数据源（格式 <dbId> 或 <dbId>:r|w|rw）"},
+			{name: "mock", valueName: "JSON|FILE", help: "离线模拟数据源 JSON 对象/数组或文件路径"},
+			{name: "port", valueName: "N", help: "本地监听端口（默认自动分配）"},
+			{name: "theme", valueName: "THEME", choices: []string{"light", "dark"}, help: "初始主题（默认 light）"},
+			{name: "allow-write", isBool: true, help: "允许写入绑定的数据源（默认只读预览）"},
+			{name: "open", isBool: true, help: "启动后自动用默认浏览器打开调试地址"},
+		},
+		requireToken: false,
+		run:          cmdAppDev,
+	})
 
 	// ── 数据库 ──
 	register("db", commandSpec{
