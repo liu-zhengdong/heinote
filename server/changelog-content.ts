@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.112",
+    "date": "2026-12-11",
+    "items": [
+      {
+        "category": "feature",
+        "text": "优化桌面端与本机实例的 heinote CLI 分发与更新体验：macOS 与 Windows 桌面安装包默认内置当前平台 CLI 二进制，离线即可直接完成本机 CLI 更新；桌面端在热更新预下载、版本切换及启动时会自动通过代理通道同步并校验当前平台 CLI 到本地版本目录。"
+      },
+      {
+        "category": "fix",
+        "text": "修复桌面端内嵌 Node 服务在受限网络或系统代理环境下访问 GitHub 拉取 CLI 校验文件失败的问题：启动器现自动解析并透传 desktop.json 代理配置或系统代理（含 macOS scutil 与 Windows IE/WinHTTP）并启用 NODE_USE_ENV_PROXY=1，同时自动为本机回环地址配置 NO_PROXY；Docker 镜像同步开启 NODE_USE_ENV_PROXY=1。"
+      }
+    ]
+  },
+  {
     "version": "0.1.111",
     "date": "2026-12-11",
     "items": [
