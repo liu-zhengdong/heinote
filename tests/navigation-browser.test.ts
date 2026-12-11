@@ -141,7 +141,7 @@ test("subpage & inline mention clicks navigate in-pane with per-pane Back/Forwar
   // Create a subpage inside `detail`, reload or insert a link in right pane, click it -> navigates ONLY right pane.
   const leaf = await createPageApi(page, { title: "叶子页面", parentId: detail.id, markdown: "最深一层" });
   const leafLink = right.locator(`.blocks .mention[data-page="${leaf.id}"]`);
-  await expect(leafLink).toBeVisible();
+  await expect(leafLink).toHaveAttribute("data-label", "叶子页面");
   await leafLink.click();
 
   await expect(right.getByRole("textbox", { name: "Page title", exact: true })).toContainText("叶子页面");
