@@ -26,6 +26,7 @@ type Config struct {
 	OpenOnStartup    bool   `json:"openOnStartup"`
 	UpdateAPIBase    string `json:"updateApiBase,omitempty"`
 	ProxyURL         string `json:"proxyUrl,omitempty"`
+	DataDir          string `json:"dataDir,omitempty"`
 }
 
 type RuntimeState struct {
@@ -74,6 +75,16 @@ func dataDirPath(baseDir string) string {
 	return filepath.Join(baseDir, "data")
 }
 
+// ResolveDataDir returns the active data directory for the desktop backend.
+// When cfg.DataDir is empty or not an absolute path, it falls back to <baseDir>/data.
+func ResolveDataDir(baseDir string, cfg Config) string {
+	custom := strings.TrimSpace(cfg.DataDir)
+	if custom != "" && filepath.IsAbs(custom) {
+		return filepath.Clean(custom)
+	}
+	return dataDirPath(baseDir)
+}
+
 func logDirPath(baseDir string) string {
 	return filepath.Join(baseDir, "logs")
 }
@@ -102,6 +113,10 @@ func NormalizeConfig(cfg Config) Config {
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
 	cfg.UpdateAPIBase = strings.TrimRight(strings.TrimSpace(cfg.UpdateAPIBase), "/")
 	cfg.ProxyURL = strings.TrimSpace(cfg.ProxyURL)
+	cfg.DataDir = strings.TrimSpace(cfg.DataDir)
+	if cfg.DataDir != "" {
+		cfg.DataDir = filepath.Clean(cfg.DataDir)
+	}
 	return cfg
 }
 

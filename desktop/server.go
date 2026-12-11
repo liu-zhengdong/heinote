@@ -178,7 +178,7 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 		m.setError(err)
 		return 0, err
 	}
-	dataDir := dataDirPath(m.baseDir)
+	dataDir := ResolveDataDir(m.baseDir, cfg)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		m.setError(err)
 		return 0, err
@@ -347,7 +347,7 @@ func (m *ServerManager) Restart(cfg Config) (int, error) {
 func (m *ServerManager) SwitchAppAndRestart(cfg Config, nextAppDir, targetVersion string) (int, error) {
 	prevAppDir := m.AppDir()
 	m.Stop()
-	_ = BackupSQLiteBeforeUpdate(m.baseDir, targetVersion)
+	_ = BackupSQLiteFromDir(m.baseDir, ResolveDataDir(m.baseDir, cfg), targetVersion)
 
 	m.SetAppDir(nextAppDir)
 	port, err := m.Start(cfg)

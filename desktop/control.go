@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -28,11 +29,16 @@ type DesktopUpdateStatus struct {
 }
 
 type DesktopControlHandlers struct {
-	GetSecret    func() string
-	GetStatus    func() DesktopUpdateStatus
-	GetStagedDir func() string
-	TriggerCheck func() DesktopUpdateStatus
-	TriggerApply func() (DesktopUpdateStatus, int)
+	GetSecret        func() string
+	GetStatus        func() DesktopUpdateStatus
+	GetStagedDir     func() string
+	TriggerCheck     func() DesktopUpdateStatus
+	TriggerApply     func() (DesktopUpdateStatus, int)
+	GetStorageStatus func() DesktopStorageStatus
+	InspectStorage   func(targetDir string) DesktopStorageInspectResult
+	PickStorageDir   func() DesktopStoragePickResult
+	OpenStorageDir   func() error
+	MigrateStorage   func(targetDir string) (any, int)
 }
 
 type DesktopControlServer struct {
@@ -139,6 +145,97 @@ func StartDesktopControlServer(handlers DesktopControlHandlers) (*DesktopControl
 			code = http.StatusAccepted
 		}
 		writeJSON(w, code, status)
+	})
+
+	mux.HandleFunc("/desktop/storage/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !authorize(w, r) {
+			return
+		}
+		if handlers.GetStorageStatus == nil {
+			http.Error(w, "not supported", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, handlers.GetStorageStatus())
+	})
+
+	mux.HandleFunc("/desktop/storage/inspect", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !authorize(w, r) {
+			return
+		}
+		if handlers.InspectStorage == nil {
+			http.Error(w, "not supported", http.StatusNotFound)
+			return
+		}
+		var body struct {
+			TargetDir string `json:"targetDir"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body)
+		writeJSON(w, http.StatusOK, handlers.InspectStorage(body.TargetDir))
+	})
+
+	mux.HandleFunc("/desktop/storage/pick", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !authorize(w, r) {
+			return
+		}
+		if handlers.PickStorageDir == nil {
+			http.Error(w, "not supported", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, handlers.PickStorageDir())
+	})
+
+	mux.HandleFunc("/desktop/storage/open", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !authorize(w, r) {
+			return
+		}
+		if handlers.OpenStorageDir == nil {
+			http.Error(w, "not supported", http.StatusNotFound)
+			return
+		}
+		if err := handlers.OpenStorageDir(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+
+	mux.HandleFunc("/desktop/storage/migrate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !authorize(w, r) {
+			return
+		}
+		if handlers.MigrateStorage == nil {
+			http.Error(w, "not supported", http.StatusNotFound)
+			return
+		}
+		var body struct {
+			TargetDir string `json:"targetDir"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body)
+		payload, code := handlers.MigrateStorage(body.TargetDir)
+		if code == 0 {
+			code = http.StatusAccepted
+		}
+		writeJSON(w, code, payload)
 	})
 
 	srv := &http.Server{

@@ -1109,6 +1109,207 @@
 .ac-update__actions .btn:not(.btn--primary) { background-color: var(--fill); }
 .ac-update__manual { min-height: 30px; padding: 0 6px; }
 
+/* ── Desktop storage location control ─────────────────────────────────── */
+.ac-storage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.ac-storage-bar__info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.ac-storage-bar__label {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  flex: none;
+}
+
+.ac-storage__path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-1);
+  background: var(--fill);
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ac-storage__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.ac-storage-field {
+  align-items: start;
+}
+
+.ac-storage-field__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ac-storage__path-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.ac-storage__warn {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--warn, #b45309);
+  line-height: 1.5;
+}
+
+.ac-storage__warn--bar {
+  margin-top: 8px;
+}
+
+.ac-storage-modal {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.ac-storage-modal__sub {
+  margin-bottom: 14px !important;
+  font-size: 13px;
+}
+
+.ac-storage-modal__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--hairline);
+  margin-bottom: 14px;
+  font-size: 12.5px;
+}
+
+.ac-storage-modal__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ac-storage-modal__row .ac-storage__path {
+  max-width: 340px;
+}
+
+.ac-storage-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ac-storage-modal__field label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-1);
+}
+
+.ac-storage-modal__input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ac-storage-modal__input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.ac-storage-modal__input-row input:focus {
+  outline: none;
+  border-color: var(--blue);
+}
+
+.ac-storage-modal__input-row .btn {
+  flex: none;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ac-storage-modal__hint {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.ac-storage-modal__check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ac-storage-modal__check--ok {
+  color: var(--green);
+}
+
+.ac-storage-modal__check--err {
+  color: var(--danger);
+}
+
+.ac-storage-modal__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+  font-size: 13px;
+  color: var(--ink-1);
+}
+
+.ac-storage-modal__note {
+  margin-top: 12px !important;
+  font-size: 12px;
+  color: var(--ink-3) !important;
+  line-height: 1.55;
+}
+
 /* ── ITEM-84: Pulse strip, Analytics, Enhanced Users/Teams, Governance ─── */
 .ac-btn-xs {
   display: inline-flex;

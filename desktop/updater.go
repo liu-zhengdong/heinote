@@ -870,10 +870,19 @@ func extractTarGzSafely(archivePath, destDir string) error {
 	return nil
 }
 
-// BackupSQLiteBeforeUpdate copies notes.sqlite after the old server has stopped
-// cleanly, keeping the newest 3 backups.
+// BackupSQLiteBeforeUpdate copies notes.sqlite from the default data directory
+// after the old server has stopped cleanly, keeping the newest 3 backups.
 func BackupSQLiteBeforeUpdate(baseDir, targetVersion string) error {
-	src := filepath.Join(dataDirPath(baseDir), "notes.sqlite")
+	return BackupSQLiteFromDir(baseDir, dataDirPath(baseDir), targetVersion)
+}
+
+// BackupSQLiteFromDir copies notes.sqlite from dataDir into baseDir/updates/backups
+// after the old server has stopped cleanly, keeping the newest 3 backups.
+func BackupSQLiteFromDir(baseDir, dataDir, targetVersion string) error {
+	if strings.TrimSpace(dataDir) == "" {
+		dataDir = dataDirPath(baseDir)
+	}
+	src := filepath.Join(dataDir, "notes.sqlite")
 	if !fileExists(src) {
 		return nil
 	}

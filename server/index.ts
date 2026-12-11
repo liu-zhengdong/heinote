@@ -72,6 +72,7 @@ import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from
 import { attachPeerAuth } from "./peer-auth.ts";
 import { attachDesktopAuth, type LoginMethod } from "./desktop-auth.ts";
 import { createDesktopUpdateBridge } from "./desktop-update.ts";
+import { createDesktopStorageBridge } from "./desktop-storage.ts";
 import { clearEmbedCookie, createEmbed } from "./embed.ts";
 import { writeExport } from "./export.ts";
 import { cancelImport, importActive, importCommitting, importJob, initializeImports, setImportUpdateListener, shutdownImports, startImport, toImportDto } from "./import.ts";
@@ -410,9 +411,15 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     establish,
     navigateLocalClients: (userId, path) => collaborationSocket?.notifyDesktopNavigate(userId, path) ?? 0,
   });
+  const desktopControlUrl = options.desktopControlUrl ?? process.env.HEINOTE_DESKTOP_CONTROL_URL;
   const desktopUpdate = createDesktopUpdateBridge({
-    controlUrl: options.desktopControlUrl ?? process.env.HEINOTE_DESKTOP_CONTROL_URL,
+    controlUrl: desktopControlUrl,
     secret: resolvedDesktopSecret,
+  });
+  const desktopStorage = createDesktopStorageBridge({
+    controlUrl: desktopControlUrl,
+    secret: resolvedDesktopSecret,
+    dataDir,
   });
   const canRegister = (req?: Request) => {
     if (isRegistrationOpen()) return true;
@@ -659,6 +666,48 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       }
       tracker.audit(who, "site.update", "site", "update", "桌面端版本更新", status.latestVersion ? `更新到 v${status.latestVersion}` : "发起桌面端更新");
       res.status(202).json(status);
+    } catch (error) { next(error); }
+  });
+  app.get("/api/admin/desktop-storage/status", async (req, res, next) => {
+    try {
+      admin(req);
+      res.set("Cache-Control", "no-store");
+      res.json(await desktopStorage.getStatus());
+    } catch (error) { next(error); }
+  });
+  app.post("/api/admin/desktop-storage/inspect", async (req, res, next) => {
+    try {
+      admin(req);
+      res.set("Cache-Control", "no-store");
+      const targetDir = text(req.body?.targetDir);
+      res.json(await desktopStorage.inspect(targetDir));
+    } catch (error) { next(error); }
+  });
+  app.post("/api/admin/desktop-storage/pick", async (req, res, next) => {
+    try {
+      admin(req);
+      res.set("Cache-Control", "no-store");
+      res.json(await desktopStorage.pickFolder());
+    } catch (error) { next(error); }
+  });
+  app.post("/api/admin/desktop-storage/open", async (req, res, next) => {
+    try {
+      admin(req);
+      res.set("Cache-Control", "no-store");
+      await desktopStorage.openCurrentDir();
+      res.json({ ok: true });
+    } catch (error) { next(error); }
+  });
+  app.post("/api/admin/desktop-storage/migrate", async (req, res, next) => {
+    try {
+      const who = admin(req);
+      res.set("Cache-Control", "no-store");
+      if (importActive()) fail(409, "当前有导入任务正在运行，请等待完成后再更改存储位置。", "import_running");
+      if (backups.state().running) fail(409, "当前有云端备份任务正在运行，请等待完成后再更改存储位置。", "backup_running");
+      const targetDir = text(req.body?.targetDir);
+      const { status, httpStatus } = await desktopStorage.migrate(targetDir);
+      tracker.audit(who, "site.storage", "site", "storage", "迁移桌面端数据目录", `${dataDir} -> ${status.targetDir || targetDir}`);
+      res.status(httpStatus === 202 ? 202 : 200).json(status);
     } catch (error) { next(error); }
   });
   app.post("/api/admin/update-apply", async (req, res, next) => {

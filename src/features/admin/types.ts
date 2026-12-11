@@ -348,6 +348,45 @@ export interface AccountQuota {
   managed: { spaceId: string; name: string; used: number; limit: number; over: number }[];
 }
 
+export interface DesktopStorageStatus {
+  managed: boolean;
+  supported: boolean;
+  currentDir: string;
+  defaultDir: string;
+  isCustom: boolean;
+  dataBytes: number;
+  freeBytes: number;
+  state: "idle" | "migrating" | "error";
+  phase?: string;
+  targetDir?: string;
+  copiedBytes?: number;
+  totalBytes?: number;
+  copiedFiles?: number;
+  totalFiles?: number;
+  error?: string;
+  warning?: string;
+  lastMigratedFrom?: string;
+}
+
+export interface DesktopStorageInspectResult {
+  valid: boolean;
+  resolvedDir: string;
+  suggestedDir?: string;
+  nonEmpty?: boolean;
+  reason?: string;
+  freeBytes: number;
+  sourceBytes: number;
+  requiredBytes: number;
+}
+
+export interface DesktopStoragePickResult {
+  cancelled: boolean;
+  path?: string;
+  suggestedDir?: string;
+  nonEmpty?: boolean;
+  error?: string;
+}
+
 export function formatBytes(bytes: number): string {
   const GB = 1_000_000_000;
   if (bytes >= GB) return `${Math.round((bytes / GB) * 10) / 10} GB`;

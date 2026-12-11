@@ -1,6 +1,7 @@
 import { AlertTriangle, BarChart3, BookMarked, CheckCircle2, HardDrive, Settings2, Users } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, errorMessage } from "../account/api";
+import { DesktopStorageRow } from "./DesktopStorageControl";
 import { Meter, OverBadge, type Tab } from "./shared";
 import { formatBytes, type Overview } from "./types";
 
@@ -132,6 +133,7 @@ export function OverviewPanel({ onOpen, onNavigate, onLoaded }: {
           <span><i className="ac-legend-dot ac-legend-dot--att" />附件目录 <strong className="ac-num">{formatBytes(data.disk.attachmentsBytes)}</strong></span>
           {data.disk.freeBytes != null ? <span><i className="ac-legend-dot ac-legend-dot--free" />剩余可用 <strong className="ac-num">{formatBytes(data.disk.freeBytes)}</strong></span> : null}
         </div>
+        <DesktopStorageRow variant="panel" onChanged={() => void load()} />
       </section>
 
       <section className="ac-panel ac-queue">

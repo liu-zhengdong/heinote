@@ -4,6 +4,7 @@ import { useUi } from "../../app/ui-context";
 import { checkForAppUpdate } from "../../platform/app-update";
 import { api, errorMessage } from "../account/api";
 import { ChangelogModal } from "../account/ChangelogModal";
+import { DesktopStorageRow } from "./DesktopStorageControl";
 import { formatDateTime, type About, type UpdateCheck, type UpdateStatus, type UpdateStep } from "./types";
 
 export function AboutPanel() {
@@ -61,6 +62,7 @@ export function AboutPanel() {
           <dt>服务启动于</dt>
           <dd><span className="ac-muted">{formatDateTime(data.startedAt)}</span></dd>
         </div>
+        <DesktopStorageRow variant="field" onChanged={() => void load()} />
         <UpdateCard data={data} />
       </dl>
       <p className="ac-muted ac-about__foot">包标识 {data.name} · 反馈问题请前往仓库提交 Issue{data.contact ? "，或通过上方邮箱联系。" : "。"}</p>

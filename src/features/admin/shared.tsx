@@ -137,6 +137,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   "site.registration": "切换公开注册",
   "site.webhook_policy": "切换本机/内网 Webhook",
   "site.update": "触发版本更新",
+  "site.storage": "迁移数据目录",
   "backup.settings": "修改备份配置",
   "backup.run": "手动触发备份",
 };
