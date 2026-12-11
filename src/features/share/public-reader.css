@@ -28,6 +28,21 @@
   text-decoration: none;
 }
 
+.public-reader__brand--site {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 45vw;
+  align-items: center;
+  gap: 8px;
+}
+
+.public-reader__brand--site > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .public-reader__head > span {
   display: flex;
   flex: none;
@@ -37,7 +52,8 @@
   font-size: 12px;
 }
 
-.public-reader__badge {
+.public-reader__badge,
+.public-reader__spacer {
   margin-inline-start: auto;
 }
 

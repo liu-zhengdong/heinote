@@ -748,7 +748,7 @@ export function searchPublicChatMessages(
 ): Array<{ pageId: string; messageId: string; authorName: string; excerpt: string; createdAt: string }> {
   const q = fold(query.trim());
   if (!q) return [];
-  const share = store.one("SELECT * FROM shares WHERE token=?", token);
+  const share = store.shareByKey(token);
   if (!share) fail(404, "分享链接已失效。", "not_found");
   const chatMode = normalizeChatMode(share.chat_mode);
   if (chatMode === "hidden") return [];
@@ -1781,7 +1781,7 @@ export function attachPageChat(
 
   // ── Public Share Chat Routes (/api/public/:token/messages...) ─────────
   const resolvePublicContext = (token: string, requestedPageId?: string) => {
-    const share = store.one("SELECT * FROM shares WHERE token=?", token);
+    const share = store.shareByKey(token);
     if (!share) fail(404, "分享链接已失效。", "not_found");
     const chatMode: ChatMode = normalizeChatMode(share.chat_mode);
     const published = store.published(token);

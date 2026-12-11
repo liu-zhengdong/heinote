@@ -13,7 +13,8 @@ import "./styles/standalone.css";
 initPwaInstallListeners();
 installStandaloneExternalLinkHandler();
 
-const isPublicShare = window.location.pathname.startsWith("/s/");
+const bootPublicShare = document.querySelector<HTMLMetaElement>('meta[name="heinote-public-share"]')?.content?.trim() || "";
+const isPublicShare = window.location.pathname.startsWith("/s/") || Boolean(bootPublicShare);
 const PublicShare = lazy(() => import("./features/share/PublicShare").then((module) => ({ default: module.PublicShare })));
 const AuthGate = lazy(() => import("./features/account/AuthGate").then((module) => ({ default: module.AuthGate })));
 const WorkspaceShell = lazy(() => import("./app/WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
@@ -33,7 +34,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>
       {isPublicShare ? (
-        <Suspense fallback={loadingScreen}><PublicShare /></Suspense>
+        <Suspense fallback={loadingScreen}><PublicShare token={bootPublicShare || undefined} siteRoot={Boolean(bootPublicShare)} /></Suspense>
       ) : (
         <Suspense fallback={loadingScreen}>
           <AuthGate>

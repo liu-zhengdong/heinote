@@ -27,6 +27,7 @@ import { WEBHOOKS_DDL } from "./migrations/014-agent-webhooks.ts";
 import { ADMIN_GOVERNANCE_DDL } from "./migrations/015-admin-analytics-and-governance.ts";
 import { AGENT_EVENTS_DDL } from "./migrations/017-agent-events.ts";
 import { PEER_IDENTITY_DDL } from "./migrations/018-multi-instance-agent.ts";
+import { PUBLIC_SHARE_SITE_INDEX_DDL } from "./migrations/019-public-share-site.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -111,7 +112,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, display_name TEXT, avatar TEXT, access TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, embed INTEGER NOT NULL DEFAULT 0, admin_read INTEGER NOT NULL DEFAULT 0, allowed_scopes TEXT, webhook_url TEXT, webhook_secret TEXT, webhook_events TEXT NOT NULL DEFAULT '["chat.mention"]', webhook_enabled INTEGER NOT NULL DEFAULT 0, webhook_shared_trigger INTEGER NOT NULL DEFAULT 1, webhook_fail_count INTEGER NOT NULL DEFAULT 0, webhook_paused_reason TEXT, webhook_last_status INTEGER, webhook_last_at TEXT);
       CREATE TABLE IF NOT EXISTS token_events(id TEXT PRIMARY KEY, token_id TEXT NOT NULL REFERENCES tokens(id), action TEXT NOT NULL, page_id TEXT NOT NULL, page_title TEXT NOT NULL, version_id TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS token_events_token ON token_events(token_id,created_at);
-      CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL, page_id TEXT NOT NULL, created_at TEXT NOT NULL, allow_join INTEGER NOT NULL DEFAULT 1, chat_mode TEXT NOT NULL DEFAULT 'open');
+      CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, slug TEXT, user_id TEXT NOT NULL REFERENCES users(id), scope TEXT NOT NULL, page_id TEXT NOT NULL, created_at TEXT NOT NULL, allow_join INTEGER NOT NULL DEFAULT 1, chat_mode TEXT NOT NULL DEFAULT 'open', presentation TEXT NOT NULL DEFAULT 'share');
       CREATE TABLE IF NOT EXISTS requests(user_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT, PRIMARY KEY(user_id,request_id));
       CREATE TABLE IF NOT EXISTS agent_auth_requests(id TEXT PRIMARY KEY, name TEXT NOT NULL, display_name TEXT, avatar TEXT, avatar_data TEXT, requested_scopes TEXT, access TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', user_id TEXT REFERENCES users(id), token_id TEXT REFERENCES tokens(id), granted_token TEXT, webhook_url TEXT, webhook_events TEXT, granted_webhook_secret TEXT, created_at TEXT NOT NULL, expires INTEGER NOT NULL, resolved_at TEXT);
       CREATE INDEX IF NOT EXISTS idx_agent_auth_requests_status ON agent_auth_requests(status);
@@ -136,6 +137,7 @@ export class Store {
       ${ADMIN_GOVERNANCE_DDL}
       ${AGENT_EVENTS_DDL}
       ${PEER_IDENTITY_DDL}
+      ${PUBLIC_SHARE_SITE_INDEX_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);
@@ -882,6 +884,7 @@ export class Store {
             this.stmt("DELETE FROM members WHERE space_id=? AND role!='owner'").run(scope);
             this.stmt("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(scope);
             this.stmt("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)").run(now(), scope);
+            this.stmt("DELETE FROM site_settings WHERE key='publicHomeShareId' AND value IN (SELECT id FROM shares WHERE scope=?)").run(scope);
             this.stmt("DELETE FROM shares WHERE scope=?").run(scope);
             this.collaboration.notifyPermissionChange({ scope });
           }
@@ -1336,10 +1339,39 @@ export class Store {
       }
     }
   }
+  /** Resolves a public share by either its immutable random token or its
+   *  optional custom short slug (normalized lowercase). */
+  shareByKey(key: string): Row | undefined {
+    const trimmed = key.trim();
+    if (!trimmed) return undefined;
+    const lowered = trimmed.toLowerCase();
+    return this.one("SELECT * FROM shares WHERE token=? OR slug=? LIMIT 1", trimmed, lowered);
+  }
+
+  siteHomeShareId(): string | null {
+    const row = this.one("SELECT value FROM site_settings WHERE key='publicHomeShareId'");
+    const value = row && typeof row.value === "string" ? row.value.trim() : "";
+    return value || null;
+  }
+
+  siteHomeShare(): Row | undefined {
+    const shareId = this.siteHomeShareId();
+    if (!shareId) return undefined;
+    return this.one("SELECT * FROM shares WHERE id=?", shareId);
+  }
+
+  setSiteHomeShare(shareId: string | null): void {
+    if (!shareId) {
+      this.db.prepare("DELETE FROM site_settings WHERE key='publicHomeShareId'").run();
+      return;
+    }
+    this.db.prepare("INSERT OR REPLACE INTO site_settings(key,value) VALUES('publicHomeShareId',?)").run(shareId);
+  }
+
   /** The share's page subtree with full page records, and the owner actor
    *  reads and writes under it — the public app bridge re-runs this walk. */
   shareTree(token: string): { owner: User; root: NotePage; pages: NotePage[]; scope: string } {
-    const share = this.one("SELECT * FROM shares WHERE token=?", token);
+    const share = this.shareByKey(token);
     if (!share || this.knowledgeBases.get(String(share.scope))) fail(404, "分享链接已失效。", "not_found");
     const owner = this.userById(String(share.user_id));
     if (!owner) fail(404, "分享链接已失效。");

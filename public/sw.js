@@ -21,6 +21,7 @@ function isForbiddenCachePath(pathname) {
     || pathname === "/mcp"
     || pathname === "/llms.txt"
     || pathname.startsWith("/s/")
+    || pathname === "/login"
     || pathname === "/sw.js"
     || pathname === "/manifest.webmanifest"
     || pathname === "/share-target"
@@ -29,6 +30,9 @@ function isForbiddenCachePath(pathname) {
 
 function isHtmlResponse(response) {
   if (!response || !response.ok) return false;
+  if (response.headers.get("x-heinote-public-share") === "1") return false;
+  const cacheControl = (response.headers.get("cache-control") || "").toLowerCase();
+  if (cacheControl.includes("no-store")) return false;
   const contentType = (response.headers.get("content-type") || "").toLowerCase();
   return contentType.includes("text/html");
 }

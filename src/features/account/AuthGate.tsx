@@ -47,7 +47,12 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 /* Fire /api/session as soon as the auth bundle evaluates (before React mounts)
    so network latency overlaps with boot; consumed once by the first refresh. */
 let pendingInitialSession: Promise<SessionResponse> | null = (() => {
-  if (typeof window === "undefined" || typeof fetch !== "function" || window.location.pathname.startsWith("/s/")) return null;
+  if (
+    typeof window === "undefined"
+    || typeof fetch !== "function"
+    || window.location.pathname.startsWith("/s/")
+    || Boolean(typeof document !== "undefined" && document.querySelector('meta[name="heinote-public-share"]'))
+  ) return null;
   const promise = api<SessionResponse>("/api/session");
   promise.then((data) => {
     setFileUploadLimits(data.limits);
@@ -222,6 +227,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
     window.addEventListener("online", revalidate);
     return () => window.removeEventListener("online", revalidate);
   }, [offlineSession, refresh]);
+  useEffect(() => {
+    if (session?.user && window.location.pathname === "/login") {
+      window.history.replaceState(null, "", "/");
+    }
+  }, [session?.user]);
   useEffect(() => {
     if (loading || !session || session.user) return;
     const win = window as Window & {

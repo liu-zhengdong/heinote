@@ -55,6 +55,8 @@ test("AC-01：version=1 旧库按序迁移到最新版本且数据保留", async
   assert.deepEqual(["created_at", "storage_limit", "team_creation_limit"].every((c) => columnsOf(dbPath(dataDir), "users").includes(c)), true);
   assert.deepEqual(["display_name", "avatar"].every((c) => columnsOf(dbPath(dataDir), "tokens").includes(c)), true);
   assert.equal(columnsOf(dbPath(dataDir), "shares").includes("allow_join"), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("slug"), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("presentation"), true);
   const db = new DatabaseSync(dbPath(dataDir));
   try {
     assert.equal((db.prepare("SELECT handle FROM users WHERE id='u1'").get() as { handle: string }).handle, "alice");
@@ -87,6 +89,8 @@ test("遗留库 user_version=0 且已有表：按基线迁移而非误当新库"
   const store = new Store(dataDir);
   assert.ok(store.one("SELECT id FROM users WHERE id='u0'"));
   assert.equal(columnsOf(dbPath(dataDir), "shares").includes("allow_join"), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("slug"), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("presentation"), true);
   assert.equal(snapshots(dataDir).length, 1);
 });
 
@@ -224,6 +228,8 @@ test("ITEM-78 迁移 011：为既有 shares 补齐 allow_join=1 并创建 share_
   assert.equal(LATEST_VERSION >= 11, true);
   assert.equal(versionOf(dbPath(dataDir)), LATEST_VERSION);
   assert.equal(columnsOf(dbPath(dataDir), "shares").includes("allow_join"), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("slug"), true);
+  assert.equal(columnsOf(dbPath(dataDir), "shares").includes("presentation"), true);
   assert.deepEqual(
     ["id", "share_id", "owner_id", "page_id", "requester_id", "note", "status", "granted_role", "resolved_by", "created_at", "expires", "resolved_at"].every(
       (col) => columnsOf(dbPath(dataDir), "share_join_requests").includes(col),

@@ -257,8 +257,21 @@
 .public-links__meta small { color: var(--ink-2); font-size: 11.5px; line-height: 18px; }
 .public-links__toggle { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; padding-left: 1px; color: var(--ink-2); font-size: 12.5px; cursor: pointer; user-select: none; }
 .public-links__toggle input { margin: 0; accent-color: var(--blue); cursor: pointer; }
+.public-links__row,
 .public-links__chat-mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding-left: 1px; font-size: 12.5px; color: var(--ink-2); }
+.public-links__row select,
 .public-links__chat-mode select { height: 28px; padding: 0 8px; border: 1px solid var(--hairline-strong); border-radius: var(--r-sm); background: var(--elevated); color: var(--ink); font-size: 12px; cursor: pointer; }
+.public-links__slug-box { display: flex; min-width: 0; align-items: center; gap: 4px; }
+.public-links__slug-prefix { color: var(--ink-3); font-size: 12px; user-select: none; }
+.public-links__slug-input { width: 132px; height: 28px; padding: 0 8px; border: 1px solid var(--hairline-strong); border-radius: var(--r-sm); background: var(--elevated); color: var(--ink); font-family: inherit; font-size: 12px; }
+.public-links__slug-input:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
+.public-links__slug-save { flex: none; height: 28px; padding-inline: 8px; background: var(--fill); color: var(--ink); font-size: 12px; }
+.public-links__slug-save:hover:not(:disabled) { background: var(--fill-hover); }
+.public-links__slug-save:disabled { opacity: 0.45; cursor: default; }
+.public-links__home-wrap { display: flex; flex-direction: column; }
+.public-links__hint { margin: 4px 0 0 20px; color: var(--ink-3); font-size: 11.5px; line-height: 1.5; }
+.public-links__hint code,
+.public-links__toggle code { font-size: 11px; }
 .public-links__revoke { height: 28px; padding-inline: 6px; color: var(--ink-2); font-size: 12px; }
 .public-links__revoke:hover:not(:disabled) { background: var(--danger-tint); color: var(--danger); }
 .public-links__confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; padding-top: 4px; }

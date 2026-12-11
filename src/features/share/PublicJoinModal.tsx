@@ -9,10 +9,16 @@ import { GithubMark, GithubSignupChoice } from "../account/Github";
 import { PeerLoginBox } from "../account/PeerIdentityHandoff";
 import "../account/account.css";
 
+export type SharePresentation = "share" | "site";
+
 export interface PublicShareMeta {
+  token?: string;
+  slug?: string | null;
   pageId: string;
   allowJoin: boolean;
   chatMode?: ChatMode;
+  presentation?: SharePresentation;
+  isSiteHome?: boolean;
   chatCounts?: Record<string, number>;
   owner: {
     displayName: string;

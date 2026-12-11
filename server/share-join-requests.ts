@@ -241,9 +241,11 @@ export function attachShareJoinRequests(
     const input = parse(createJoinSchema, req.body ?? {});
 
     const { owner, root, scope } = store.shareTree(token);
-    const share = store.one("SELECT * FROM shares WHERE token=?", token);
+    const share = store.shareByKey(token);
     if (!share) fail(404, "分享链接已失效。", "not_found");
-    if (Number(share.allow_join ?? 1) === 0) fail(403, "该公开链接未开放加入共建。", "join_disabled");
+    if (String(share.presentation ?? "share") === "site" || Number(share.allow_join ?? 1) === 0) {
+      fail(403, "该公开链接未开放加入共建。", "join_disabled");
+    }
 
     if (requester.id === owner.id) {
       res.json({ status: "already_member", role: "owner", pageId: root.id });
@@ -368,7 +370,7 @@ export function attachShareJoinRequests(
   app.delete("/api/public/:token/join-requests/mine", (req, res) => {
     const requester = browserUser(req);
     const token = String(req.params.token ?? "");
-    const share = store.one("SELECT * FROM shares WHERE token=?", token);
+    const share = store.shareByKey(token);
     if (!share) fail(404, "分享链接已失效。", "not_found");
     const info = store.db.prepare(
       `UPDATE share_join_requests

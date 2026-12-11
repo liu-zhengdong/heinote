@@ -65,13 +65,22 @@ interface PublicDocument {
   share: PublicShareMeta;
   viewer: PublicViewerState;
 }
-function pageHref(id: string): string { return `#page=${encodeURIComponent(id)}`; }
-function selectedPage(): string { return new URLSearchParams(window.location.hash.slice(1)).get("page") ?? ""; }
+function selectedPage(): string {
+  if (typeof window === "undefined") return "";
+  const queryPage = new URLSearchParams(window.location.search).get("page");
+  if (queryPage) return queryPage;
+  return new URLSearchParams(window.location.hash.slice(1)).get("page") ?? "";
+}
 function selectedChatMessage(): string | null { return new URLSearchParams(window.location.hash.slice(1)).get("chat"); }
 function tokenFromPath(): string {
   const match = window.location.pathname.match(/^\/s\/([^/]+)\/?$/);
   if (!match) return "";
   try { return decodeURIComponent(match[1]); } catch { return ""; }
+}
+function buildPublicPageHref(id: string, rootId: string | undefined, token: string, siteRoot: boolean): string {
+  const base = siteRoot ? "/" : `/s/${encodeURIComponent(token)}`;
+  if (!id || (rootId && id === rootId)) return base;
+  return `${base}?page=${encodeURIComponent(id)}`;
 }
 /** A stored file's bytes on the public route, keyed by its path. */
 function fileHref(file: { path: string }, token: string): string {
@@ -86,19 +95,41 @@ function searchShortcutLabel(): string {
 /** One level of the public page list: each row, then the rows it holds,
  *  nested so their indent says where they live. On a narrow screen the
  *  branch box goes away and the rows read flat, in the same order. */
-function NavBranch({ pages, tree, active, context }: { pages: NotePage[]; tree: PageTree; active: string; context: ReaderContext }) {
+function NavBranch({
+  pages,
+  tree,
+  active,
+  context,
+  onSelectPage,
+}: {
+  pages: NotePage[];
+  tree: PageTree;
+  active: string;
+  context: ReaderContext;
+  onSelectPage(id: string): void;
+}) {
   return <>
     {pages.map((page) => {
       const title = titleOf(page);
+      const href = context.pageHref?.(page.id) ?? `#page=${encodeURIComponent(page.id)}`;
       return (
         <div key={page.id} className="public-reader__nav-item">
-          <a href={pageHref(page.id)} title={title} aria-current={page.id === active ? "page" : undefined}>
+          <a
+            href={href}
+            title={title}
+            aria-current={page.id === active ? "page" : undefined}
+            onClick={(event) => {
+              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onSelectPage(page.id);
+            }}
+          >
             <ReaderPageIcon page={page} context={context} size={15} />
             <span className="public-reader__nav-label">{title}</span>
           </a>
           {(tree.children.get(page.id)?.length ?? 0) > 0 ? (
             <div className="public-reader__nav-branch">
-              <NavBranch pages={tree.children.get(page.id)!} tree={tree} active={active} context={context} />
+              <NavBranch pages={tree.children.get(page.id)!} tree={tree} active={active} context={context} onSelectPage={onSelectPage} />
             </div>
           ) : null}
         </div>
@@ -109,8 +140,10 @@ function NavBranch({ pages, tree, active, context }: { pages: NotePage[]; tree: 
 
 function PublicShareShell({
   token,
+  siteRoot,
   document,
   pagesMap,
+  root,
   active,
   tree,
   listedCount,
@@ -122,6 +155,7 @@ function PublicShareShell({
   navOpen,
   onOpenNav,
   onCloseNav,
+  onSelectPage,
   searchOpen,
   onOpenSearch,
   onCloseSearch,
@@ -138,8 +172,10 @@ function PublicShareShell({
   onOpenChatFromQuote,
 }: {
   token: string;
+  siteRoot: boolean;
   document: PublicDocument;
   pagesMap: Map<string, NotePage>;
+  root: NotePage;
   active: NotePage;
   tree: PageTree | undefined;
   listedCount: number;
@@ -151,6 +187,7 @@ function PublicShareShell({
   navOpen: boolean;
   onOpenNav(): void;
   onCloseNav(): void;
+  onSelectPage(id: string): void;
   searchOpen: boolean;
   onOpenSearch(): void;
   onCloseSearch(): void;
@@ -327,12 +364,17 @@ function PublicShareShell({
     "--public-nav-w": `${navWidth}px`,
   } as CSSProperties;
 
+  const isSiteMode = document.share.presentation === "site";
+  const isRootPage = active.id === root.id;
+  const rootHref = buildPublicPageHref(root.id, root.id, token, siteRoot);
+
   return (
     <main
       ref={setShellEl}
       style={shellStyle}
       className={[
         "public-reader",
+        isSiteMode ? "public-reader--site" : "",
         isApp ? "public-reader--app" : "",
         isCanvas ? "public-reader--canvas" : "",
         isDatabase ? "public-reader--db" : "",
@@ -340,14 +382,33 @@ function PublicShareShell({
       ].filter(Boolean).join(" ")}
     >
       <header className="public-reader__head">
-        <a href="/" className="public-reader__brand">HeiNote</a>
-        {isApp || isCanvas ? (
+        {isSiteMode ? (
+          <a
+            href={rootHref}
+            className="public-reader__brand public-reader__brand--site"
+            onClick={(event) => {
+              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onSelectPage(root.id);
+            }}
+          >
+            {pageIcon(root) ? <ReaderPageIcon page={root} context={context} size={18} /> : null}
+            <span>{titleOf(root)}</span>
+          </a>
+        ) : (
+          <a href="/" className="public-reader__brand">HeiNote</a>
+        )}
+        {(isApp || isCanvas) && (!isSiteMode || !isRootPage) ? (
           <h1 className="public-reader__head-title">
             {pageIcon(active) ? <ReaderPageIcon page={active} context={context} size={18} /> : null}
             <span>{active.title_content?.length ? <ReaderInline content={active.title_content} context={context} /> : titleOf(active)}</span>
           </h1>
         ) : null}
-        <span className="public-reader__badge"><Globe size={14} aria-hidden="true" />公开阅读</span>
+        {!isSiteMode ? (
+          <span className="public-reader__badge"><Globe size={14} aria-hidden="true" />公开阅读</span>
+        ) : (
+          <span className="public-reader__spacer" aria-hidden="true" />
+        )}
         {hasNav ? (
           <button
             type="button"
@@ -388,7 +449,7 @@ function PublicShareShell({
           >
             {document.viewer.membership === "viewer" ? "在工作区打开" : "前往编辑"}
           </a>
-        ) : document.viewer.joinRequest?.status === "pending" ? (
+        ) : !isSiteMode && document.viewer.joinRequest?.status === "pending" ? (
           <button
             type="button"
             className="public-reader__join-btn public-reader__join-btn--pending"
@@ -396,7 +457,7 @@ function PublicShareShell({
           >
             已申请 · 等待批准
           </button>
-        ) : document.share.allowJoin ? (
+        ) : !isSiteMode && document.share.allowJoin ? (
           <button
             type="button"
             className="public-reader__join-btn"
@@ -412,7 +473,7 @@ function PublicShareShell({
         {hasDesktopNav && tree ? (
           <div className={`public-reader__nav-pane${resizingNav ? " is-resizing" : ""}`}>
             <nav ref={setNavEl} className="public-reader__nav" aria-label="公开页面">
-              <NavBranch pages={tree.roots} tree={tree} active={active.id} context={context} />
+              <NavBranch pages={tree.roots} tree={tree} active={active.id} context={context} onSelectPage={onSelectPage} />
             </nav>
             <div
               className={`public-reader__nav-resize${resizingNav ? " is-dragging" : ""}`}
@@ -500,7 +561,7 @@ function PublicShareShell({
             </div>
             <BottomSheet open={navOpen} label="公开页面" title={document.title || "公开页面"} size="tall" onClose={onCloseNav}>
               <nav className="public-reader__nav public-reader__nav--sheet" aria-label="公开页面" onClick={onCloseNav}>
-                <NavBranch pages={tree.roots} tree={tree} active={active.id} context={context} />
+                <NavBranch pages={tree.roots} tree={tree} active={active.id} context={context} onSelectPage={onSelectPage} />
               </nav>
             </BottomSheet>
           </>
@@ -523,7 +584,7 @@ function PublicShareShell({
 }
 
 /** Standalone public route. It does not require a workspace or a session. */
-export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
+export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: string; siteRoot?: boolean } = {}) {
   const token = tokenProp ?? tokenFromPath();
   const [document, setDocument] = useState<PublicDocument | null>(null);
   useThemeAttribute("system");
@@ -598,7 +659,11 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       setSearchOpen(false);
     };
     window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    window.addEventListener("popstate", changed);
+    return () => {
+      window.removeEventListener("hashchange", changed);
+      window.removeEventListener("popstate", changed);
+    };
   }, []);
   useEffect(() => {
     setSearchOpen(false);
@@ -681,13 +746,19 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   const root = document?.pages.find((page) => !page.parent_id || !pagesMap.has(page.parent_id)) ?? document?.pages[0];
   const active = pageId ? pagesMap.get(pageId) ?? root : root;
 
+  const effectiveShareKey = document?.share.slug || token;
+  const pageHrefFor = useCallback(
+    (id: string) => buildPublicPageHref(id, root?.id, effectiveShareKey, siteRoot),
+    [effectiveShareKey, root?.id, siteRoot],
+  );
+
   const context = useMemo<ReaderContext>(() => ({
     pages: pagesMap,
     fileHref: (file) => fileHref(file, token),
-    pageHref: (id) => (pagesMap.has(id) ? pageHref(id) : undefined),
+    pageHref: (id) => (pagesMap.has(id) ? pageHrefFor(id) : undefined),
     unresolvedPageLabel: "未公开页面",
     onFileClick: (file) => setPreviewingFile(file),
-  }), [pagesMap, token]);
+  }), [pageHrefFor, pagesMap, token]);
 
   const tree = useMemo<PageTree | undefined>(() => (document
     ? buildTree(Object.fromEntries(document.pages.map((page) => [page.id, page])), "name")
@@ -709,9 +780,17 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   useEffect(() => {
     if (!document) return;
     const previous = window.document.title;
-    window.document.title = `${active ? titleOf(active) : document.title} · HeiNote`;
+    const rootTitle = root ? titleOf(root) : document.title;
+    const activeTitle = active ? titleOf(active) : rootTitle;
+    if (document.share.presentation === "site") {
+      window.document.title = !active || (root && active.id === root.id)
+        ? rootTitle
+        : `${activeTitle} · ${rootTitle}`;
+    } else {
+      window.document.title = `${activeTitle} · HeiNote`;
+    }
     return () => { window.document.title = previous; };
-  }, [active, document]);
+  }, [active, document, root]);
 
   const [fullscreen, setFullscreen] = useState(
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fullscreen") === "1",
@@ -725,12 +804,15 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
   useLayer(fullscreen, exitFullscreen, { phase: "bubble" });
 
   const navigateToPage = useCallback((targetId: string) => {
-    const nextHash = pageHref(targetId);
-    if (window.location.hash !== nextHash) window.location.hash = nextHash;
+    const nextUrl = pageHrefFor(targetId);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== nextUrl || window.location.hash) {
+      window.history.pushState(null, "", nextUrl);
+    }
     setPageId(targetId);
     setNavOpen(false);
     setSearchOpen(false);
-  }, []);
+  }, [pageHrefFor]);
 
   const handleSelectSearchHit = useCallback((hit: PublicSearchSelection, query: string) => {
     const trimmed = query.trim();
@@ -793,7 +875,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       pageId={active.id}
       pageTitle={titleOf(active)}
       page={active}
-      publicShareUrl={`/s/${encodeURIComponent(token)}#page=${encodeURIComponent(active.id)}`}
+      publicShareUrl={pageHrefFor(active.id)}
       controller={publicChat}
       pages={publicPageCandidates}
       pageBlocks={publicPageBlocks}
@@ -823,8 +905,10 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
       <PublicShareShell
         key={token}
         token={token}
+        siteRoot={siteRoot}
         document={document}
         pagesMap={pagesMap}
+        root={root ?? active}
         active={active}
         tree={tree}
         listedCount={listedCount}
@@ -836,6 +920,7 @@ export function PublicShare({ token: tokenProp }: { token?: string } = {}) {
         navOpen={navOpen}
         onOpenNav={() => setNavOpen(true)}
         onCloseNav={() => setNavOpen(false)}
+        onSelectPage={navigateToPage}
         searchOpen={searchOpen}
         onOpenSearch={() => setSearchOpen(true)}
         onCloseSearch={() => setSearchOpen(false)}

@@ -4,10 +4,14 @@ import { api } from "../account/api";
 /** One public read-only link (`GET /api/shares`). */
 export interface PublicLinkItem {
   id: string;
+  token?: string;
+  slug?: string | null;
   url: string;
   pageId: string;
   createdAt: string;
   allowJoin: boolean;
+  presentation?: "share" | "site";
+  isSiteHome?: boolean;
 }
 
 /** Sidebar listens for this to re-read the list after create/revoke. */
