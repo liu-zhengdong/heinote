@@ -13,7 +13,8 @@ import { renamedTitle } from "../core/title";
 import { pageBasis } from "../collaboration/client";
 import { publishRecovery } from "../collaboration/recovery";
 import type { PlatformClient } from "../platform/client";
-import { ApiError, request } from "../platform/http";
+import { ApiError } from "../platform/http";
+import { isMountScope, requestForScope, wireScopeOf } from "../platform/remote-mounts";
 import type { WorkspaceDocument, WorkspaceMutation } from "../platform/workspace-document";
 import type { OpenPageMode, PaneId } from "../core/tab-layout";
 import { bodyPath, linkIntoParent, trashWrites } from "./page-rows";
@@ -309,20 +310,26 @@ export function useWorkspacePageOps({
 
   const copyPageTo = useCallback(async (pageId: string, parentId: string | null): Promise<string | null> => {
     if (!document || !platform) return null;
+    const sourceSpace = spaceOfPage(document.state.pages, pageId);
     const targetSpace = parentId ? spaceOfPage(document.state.pages, parentId) : undefined;
+    if (isMountScope(sourceSpace) || isMountScope(targetSpace)) {
+      if (sourceSpace !== targetSpace) {
+        throw new Error("暂不支持跨实例直接复制整棵页面树，请在同一空间内复制。");
+      }
+    }
     const body: Record<string, string> = { requestId: `copy-${uuid()}` };
     if (parentId) {
       body.parentId = parentId;
-      if (targetSpace) body.spaceId = targetSpace;
+      if (targetSpace) body.spaceId = wireScopeOf(targetSpace);
     } else {
-      body.spaceId = "personal";
+      body.spaceId = sourceSpace && isMountScope(sourceSpace) ? wireScopeOf(sourceSpace) : "personal";
     }
-    const answer = await request<{ id: string }>(`/api/v1/pages/${encodeURIComponent(pageId)}/copy`, {
+    const answer = await requestForScope<{ id: string }>(sourceSpace, `/api/v1/pages/${encodeURIComponent(pageId)}/copy`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    await document.refreshScope(targetSpace ?? "personal");
+    await document.refreshScope(targetSpace ?? sourceSpace ?? "personal");
     void document.loadPages(parentId ? [answer.id, parentId] : [answer.id]).catch(() => undefined);
     return answer.id;
   }, [document, platform]);
@@ -483,7 +490,7 @@ export function useWorkspacePageOps({
     const spaceId = spaceOfPage(document.state.pages, pageId);
     if (spaceId && (!spaces[spaceId] || spaces[spaceId].role === "viewer" || spaces[spaceId].knowledgeBase?.archived)) return true;
     void document.afterWrites(
-      () => request(`/api/v1/pages/${encodeURIComponent(pageId)}/checkpoint`, { method: "POST", body: JSON.stringify({ summary }) }),
+      () => requestForScope(spaceId, `/api/v1/pages/${encodeURIComponent(pageId)}/checkpoint`, { method: "POST", body: JSON.stringify({ summary }) }),
       { trackRefusal: false },
     ).catch((error) => {
       if (!(error instanceof ApiError)) return;
@@ -682,9 +689,9 @@ export function useWorkspacePageOps({
     for (const id of eligible) {
       const scopeName = spaceOfPage(state.pages, id) ?? "personal";
       try {
-        await request(`/api/pages/${encodeURIComponent(id)}/purge`, {
+        await requestForScope(scopeName, `/api/pages/${encodeURIComponent(id)}/purge`, {
           method: "POST",
-          body: JSON.stringify({ scope: scopeName }),
+          body: JSON.stringify({ scope: wireScopeOf(scopeName) }),
         });
         deletedRoots.push(id);
         scopes.add(scopeName);
@@ -720,12 +727,12 @@ export function useWorkspacePageOps({
     const navigationSpace = navigationSpaceOf(document.state.pages, spacesRef.current, pageId);
     const removed = new Set([pageId, ...descendantPageIds(document.state.pages, pageId)]);
     await document.flush();
-    await request(`/api/pages/${encodeURIComponent(pageId)}/purge`, {
+    await requestForScope(scopeName, `/api/pages/${encodeURIComponent(pageId)}/purge`, {
       method: "POST",
-      body: JSON.stringify({ scope: scopeName }),
+      body: JSON.stringify({ scope: wireScopeOf(scopeName) }),
     });
     await document.refreshScope(scopeName);
-    if (scopeName !== "personal") await document.refreshScope("personal");
+    if (scopeName !== "personal" && !isMountScope(scopeName)) await document.refreshScope("personal");
     if (removed.has(selectedRef.current)) setEmptySpaceId(navigationSpace);
     setSelectedPageId((current) => (removed.has(current) ? "" : current));
   }, [document, selectedRef, spacesRef, setEmptySpaceId, setSelectedPageId]);
@@ -735,14 +742,15 @@ export function useWorkspacePageOps({
     void document.afterWrites(async () => {
       const scope = spaceOfPage(document.state.pages, pageId) ?? "personal";
       const basis = pageBasis(scope, pageId);
-      await request(`/api/v1/pages/${encodeURIComponent(pageId)}/restore`, { method: "POST", body: JSON.stringify({ versionId: version.id, baseRevision: basis?.revision }) });
+      await requestForScope(scope, `/api/v1/pages/${encodeURIComponent(pageId)}/restore`, { method: "POST", body: JSON.stringify({ versionId: version.id, baseRevision: basis?.revision }) });
     }).catch((error) => publishRecovery(platform.bootstrap.user.id, { message: error instanceof Error ? error.message : "版本未恢复。", writes: [] }));
   }, [document, platform]);
 
   const savePinnedVersion = useCallback(async (pageId: string, summary?: string): Promise<PageVersion> => {
     if (!document || !platform) throw new Error("工作区尚未就绪");
+    const spaceId = spaceOfPage(document.state.pages, pageId);
     const created = await document.afterWrites(
-      () => request<PageVersion>(`/api/v1/pages/${encodeURIComponent(pageId)}/checkpoint`, {
+      () => requestForScope<PageVersion>(spaceId, `/api/v1/pages/${encodeURIComponent(pageId)}/checkpoint`, {
         method: "POST",
         body: JSON.stringify({ summary: summary?.trim() ?? "", pinned: true }),
       }),
@@ -754,7 +762,8 @@ export function useWorkspacePageOps({
 
   const deleteVersion = useCallback(async (pageId: string, versionId: string): Promise<void> => {
     if (!document || !platform) throw new Error("工作区尚未就绪");
-    await request(`/api/v1/pages/${encodeURIComponent(pageId)}/versions/${encodeURIComponent(versionId)}`, {
+    const spaceId = spaceOfPage(document.state.pages, pageId);
+    await requestForScope(spaceId, `/api/v1/pages/${encodeURIComponent(pageId)}/versions/${encodeURIComponent(versionId)}`, {
       method: "DELETE",
     });
     await document.refreshHistory([pageId]);

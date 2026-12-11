@@ -92,7 +92,7 @@ const payloadSchema = z.object({
 const cookieValue = (req: Request): string | undefined =>
   /(?:^|;\s*)notes_peer_browser=([A-Za-z0-9_-]{20,128})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
 
-function parseHttpOrigin(raw: string, label: string): string {
+export function parseHttpOrigin(raw: string, label: string): string {
   let u: URL;
   try {
     u = new URL(raw.trim());
@@ -174,6 +174,111 @@ async function decodeAndPrepareAssertionAvatar(raw: string | undefined) {
   } catch {
     return null;
   }
+}
+
+export function verifyPeerAssertion(
+  rawAssertion: string,
+  expectedAud: string,
+  ts: number,
+): { payload: PeerAssertionPayload; pubKeyHash: string } {
+  const parts = rawAssertion.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    fail(400, "身份凭证格式无效。", "invalid_assertion");
+  }
+  const [payloadB64, sigB64] = parts;
+
+  let rawPayload: unknown;
+  try {
+    rawPayload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+  } catch {
+    fail(400, "身份凭证无法解析。", "invalid_assertion");
+  }
+  const payloadResult = payloadSchema.safeParse(rawPayload);
+  if (!payloadResult.success) {
+    fail(400, "身份凭证字段不完整。", "invalid_assertion");
+  }
+  const payload = payloadResult.data;
+
+  if (payload.exp <= ts) fail(400, "身份凭证已过期，请重新发起跨实例操作。", "expired");
+  if (payload.iat > ts + CLOCK_SKEW_MS) fail(400, "身份凭证签发时间异常。", "invalid_assertion");
+  if (payload.aud !== expectedAud) {
+    fail(403, "身份凭证目标站点不匹配。", "audience_mismatch");
+  }
+
+  let verified = false;
+  try {
+    const pubKeyObj = createPublicKey({
+      key: Buffer.from(payload.pub, "base64url"),
+      format: "der",
+      type: "spki",
+    });
+    if (pubKeyObj.asymmetricKeyType === "ed25519") {
+      verified = verify(null, Buffer.from(payloadB64, "ascii"), pubKeyObj, Buffer.from(sigB64, "base64url"));
+    }
+  } catch {
+    verified = false;
+  }
+  if (!verified) {
+    fail(403, "身份签名校验失败。", "invalid_signature");
+  }
+  return { payload, pubKeyHash: hash(payload.pub) };
+}
+
+export async function upsertPeerUser(
+  store: Store,
+  options: {
+    payload: PeerAssertionPayload;
+    pubKeyHash: string;
+    ts: number;
+    allowProvision: boolean;
+    denyProvisionMessage?: string;
+  },
+): Promise<{ userId: string; user: User; created: boolean }> {
+  const { payload, pubKeyHash, ts, allowProvision, denyProvisionMessage } = options;
+  const preparedAvatar = await decodeAndPrepareAssertionAvatar(payload.profile.avatarData);
+  const nowIso = new Date(ts).toISOString();
+
+  let userId: string;
+  let created = false;
+  const existing = store.one("SELECT user_id FROM peer_identities WHERE public_key_hash=?", pubKeyHash);
+  if (existing?.user_id) {
+    userId = String(existing.user_id);
+    if (store.isUserDisabled(userId)) {
+      fail(403, "此账号已被管理员停用。", "account_disabled");
+    }
+    store.transaction(() => {
+      store.db.prepare("UPDATE users SET display_name=? WHERE id=?")
+        .run(payload.profile.displayName, userId);
+      store.db.prepare(
+        "UPDATE peer_identities SET issuer_origin=?, remote_handle=?, last_login_at=? WHERE public_key_hash=?",
+      ).run(payload.iss, payload.profile.handle, nowIso, pubKeyHash);
+      if (preparedAvatar) {
+        store.avatars.put(userId, preparedAvatar.bytes, { ext: preparedAvatar.ext, contentType: preparedAvatar.contentType });
+      }
+    });
+  } else {
+    if (!allowProvision) {
+      fail(403, denyProvisionMessage ?? "当前站点暂未开放公开注册，请通过协作者分享链接加入。", "registration_closed");
+    }
+    created = true;
+    userId = id();
+    const firstUser = !store.one("SELECT id FROM users LIMIT 1");
+    const assignedHandle = pickAvailableHandle(store, payload.profile.handle);
+    store.transaction(() => {
+      store.db.prepare(
+        "INSERT INTO users(id, handle, display_name, password, site_role, created_at) VALUES(?,?,?,?,?,?)",
+      ).run(userId, assignedHandle, payload.profile.displayName, "", firstUser ? "admin" : "user", nowIso);
+      store.db.prepare(
+        `INSERT INTO peer_identities(public_key_hash, public_key, user_id, issuer_origin, remote_handle, created_at, last_login_at)
+         VALUES(?,?,?,?,?,?,?)`,
+      ).run(pubKeyHash, payload.pub, userId, payload.iss, payload.profile.handle, nowIso, nowIso);
+      if (preparedAvatar) {
+        store.avatars.put(userId, preparedAvatar.bytes, { ext: preparedAvatar.ext, contentType: preparedAvatar.contentType });
+      }
+    });
+  }
+  const user = store.userById(userId)!;
+  return { userId, user, created };
 }
 
 export function attachPeerAuth(app: Express, ctx: PeerAuthContext): void {
@@ -324,32 +429,9 @@ export function attachPeerAuth(app: Express, ctx: PeerAuthContext): void {
     const parsed = completeSchema.safeParse(req.body ?? {});
     if (!parsed.success) fail(400, "身份凭证格式无效。", "bad_request");
 
-    const parts = parsed.data.assertion.split(".");
-    if (parts.length !== 2 || !parts[0] || !parts[1]) {
-      fail(400, "身份凭证格式无效。", "invalid_assertion");
-    }
-    const [payloadB64, sigB64] = parts;
-
-    let rawPayload: unknown;
-    try {
-      rawPayload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
-    } catch {
-      fail(400, "身份凭证无法解析。", "invalid_assertion");
-    }
-    const payloadResult = payloadSchema.safeParse(rawPayload);
-    if (!payloadResult.success) {
-      fail(400, "身份凭证字段不完整。", "invalid_assertion");
-    }
-    const payload = payloadResult.data;
-
     const ts = now();
-    if (payload.exp <= ts) fail(400, "身份凭证已过期，请重新发起跨实例登录。", "expired");
-    if (payload.iat > ts + CLOCK_SKEW_MS) fail(400, "身份凭证签发时间异常。", "invalid_assertion");
-
     const expectedAud = selfOrigin(req);
-    if (payload.aud !== expectedAud) {
-      fail(403, "身份凭证目标站点不匹配。", "audience_mismatch");
-    }
+    const { payload, pubKeyHash } = verifyPeerAssertion(parsed.data.assertion, expectedAud, ts);
 
     const browser = cookieValue(req);
     const flowKey = hash(payload.nonce);
@@ -363,85 +445,27 @@ export function attachPeerAuth(app: Express, ctx: PeerAuthContext): void {
       fail(400, "跨实例登录请求已过期，请重新发起。", "expired");
     }
 
-    // Offline Ed25519 signature verification against the embedded SPKI public key.
-    let verified = false;
-    try {
-      const pubKeyObj = createPublicKey({
-        key: Buffer.from(payload.pub, "base64url"),
-        format: "der",
-        type: "spki",
-      });
-      if (pubKeyObj.asymmetricKeyType === "ed25519") {
-        verified = verify(null, Buffer.from(payloadB64, "ascii"), pubKeyObj, Buffer.from(sigB64, "base64url"));
+    // ITEM-86 confirmed policy: when public registration is closed, only
+    // allow auto-provisioning if arriving through a valid share link.
+    let shareAllowsProvision = false;
+    if (flow.shareJoin) {
+      const share = store.one(
+        "SELECT allow_join, chat_mode FROM shares WHERE token=?",
+        flow.shareJoin,
+      );
+      if (share && (Number(share.allow_join ?? 0) === 1 || String(share.chat_mode ?? "open") === "open")) {
+        shareAllowsProvision = true;
       }
-    } catch {
-      verified = false;
     }
-    if (!verified) {
-      fail(403, "身份签名校验失败。", "invalid_signature");
-    }
-
-    const preparedAvatar = await decodeAndPrepareAssertionAvatar(payload.profile.avatarData);
-    const pubKeyHash = hash(payload.pub);
-    const nowIso = new Date(ts).toISOString();
-
-    let userId: string;
-    let created = false;
-    const existing = store.one("SELECT user_id FROM peer_identities WHERE public_key_hash=?", pubKeyHash);
-    if (existing?.user_id) {
-      userId = String(existing.user_id);
-      if (store.isUserDisabled(userId)) {
-        fail(403, "此账号已被管理员停用。", "account_disabled");
-      }
-      store.transaction(() => {
-        store.db.prepare("UPDATE users SET display_name=? WHERE id=?")
-          .run(payload.profile.displayName, userId);
-        store.db.prepare(
-          "UPDATE peer_identities SET issuer_origin=?, remote_handle=?, last_login_at=? WHERE public_key_hash=?",
-        ).run(payload.iss, payload.profile.handle, nowIso, pubKeyHash);
-        if (preparedAvatar) {
-          store.avatars.put(userId, preparedAvatar.bytes, { ext: preparedAvatar.ext, contentType: preparedAvatar.contentType });
-        }
-      });
-    } else {
-      // ITEM-86 confirmed policy: when public registration is closed, only
-      // allow auto-provisioning if arriving through a valid share link.
-      let shareAllowsProvision = false;
-      if (flow.shareJoin) {
-        const share = store.one(
-          "SELECT allow_join, chat_mode FROM shares WHERE token=?",
-          flow.shareJoin,
-        );
-        if (share && (Number(share.allow_join ?? 0) === 1 || String(share.chat_mode ?? "open") === "open")) {
-          shareAllowsProvision = true;
-        }
-      }
-      if (!ctx.registrationAllowed() && !shareAllowsProvision) {
-        fail(403, "当前站点暂未开放公开注册，请通过协作者分享链接加入。", "registration_closed");
-      }
-
-      created = true;
-      userId = id();
-      const firstUser = !store.one("SELECT id FROM users LIMIT 1");
-      const assignedHandle = pickAvailableHandle(store, payload.profile.handle);
-      store.transaction(() => {
-        store.db.prepare(
-          "INSERT INTO users(id, handle, display_name, password, site_role, created_at) VALUES(?,?,?,?,?,?)",
-        ).run(userId, assignedHandle, payload.profile.displayName, "", firstUser ? "admin" : "user", nowIso);
-        store.db.prepare(
-          `INSERT INTO peer_identities(public_key_hash, public_key, user_id, issuer_origin, remote_handle, created_at, last_login_at)
-           VALUES(?,?,?,?,?,?,?)`,
-        ).run(pubKeyHash, payload.pub, userId, payload.iss, payload.profile.handle, nowIso, nowIso);
-        if (preparedAvatar) {
-          store.avatars.put(userId, preparedAvatar.bytes, { ext: preparedAvatar.ext, contentType: preparedAvatar.contentType });
-        }
-      });
-    }
+    const { userId, user, created } = await upsertPeerUser(store, {
+      payload,
+      pubKeyHash,
+      ts,
+      allowProvision: ctx.registrationAllowed() || shareAllowsProvision,
+    });
 
     ctx.establish(req, res, userId, "peer");
     res.clearCookie(PEER_BROWSER_COOKIE, { path: "/api/auth/peer" });
-
-    const user = store.userById(userId)!;
     const redirectTo = flow.shareJoin
       ? `/s/${encodeURIComponent(flow.shareJoin)}?join=1`
       : flow.authRequest

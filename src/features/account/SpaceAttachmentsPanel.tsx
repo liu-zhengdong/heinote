@@ -4,7 +4,8 @@ import { downloadFileName, filePreviewKind, formatFileSize, type FileCategory } 
 import type { StoredFile } from "../../core/types";
 import { FileCategoryIcon } from "../editor/FileIcon";
 import { FilePreviewModal } from "../editor/FilePreviewModal";
-import { api, errorMessage } from "./api";
+import { errorMessage } from "./api";
+import { buildScopeMediaUrl, requestForScope, wireScopeOf } from "../../platform/remote-mounts";
 import "./space-attachments.css";
 
 interface ScopeFilePageRef {
@@ -72,7 +73,7 @@ export function SpaceAttachmentsPanel({
     try {
       const params = new URLSearchParams({ sort, category, limit: "30", offset: String(offset) });
       if (query.trim()) params.set("q", query.trim());
-      const res = await api<ScopeFileListResponse>(`/api/files/${encodeURIComponent(activeScope)}/list?${params.toString()}`);
+      const res = await requestForScope<ScopeFileListResponse>(activeScope, `/api/files/${encodeURIComponent(wireScopeOf(activeScope))}/list?${params.toString()}`);
       setData((current) => (append && current ? { ...res, items: [...current.items, ...res.items] } : res));
     } catch (reason) {
       setError(errorMessage(reason));
@@ -92,7 +93,7 @@ export function SpaceAttachmentsPanel({
       params.set("download", "1");
       params.set("name", downloadFileName(item));
     }
-    return `/api/files/${encodeURIComponent(activeScope)}?${params.toString()}`;
+    return buildScopeMediaUrl(activeScope, `/api/files/${encodeURIComponent(wireScopeOf(activeScope))}?${params.toString()}`);
   }, [activeScope]);
 
   const previewStored = useMemo<StoredFile | null>(() => {

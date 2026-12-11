@@ -70,6 +70,7 @@ import { MAX_AVATAR_BYTES, prepareAvatarAsset } from "./avatars.ts";
 import { AVATAR_PRESETS, eventDto, normalizeAllowedScopesInput, parseAllowedScopes, parseTokenAvatar, recordTokenEvent, tokenAvatarRef, tokenAvatarScope, tokenAvatarUrl, tokenDto } from "./token-identity.ts";
 import { attachGithubAuth, githubConfigFromEnvironment, type GithubConfig } from "./github-auth.ts";
 import { attachPeerAuth } from "./peer-auth.ts";
+import { createRemoteMounts } from "./remote-mounts.ts";
 import { attachDesktopAuth, type LoginMethod } from "./desktop-auth.ts";
 import { createDesktopUpdateBridge } from "./desktop-update.ts";
 import { createDesktopStorageBridge } from "./desktop-storage.ts";
@@ -230,12 +231,48 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const MAX_TOKENS_PER_USER = 50;
   const presenceHub = new PresenceHub();
   const embed = createEmbed(store);
+  const remoteMounts = createRemoteMounts({
+    store,
+    actor: (req) => actor(req),
+    sessionUser: (req) => sessionUser(req),
+    publicUrl,
+    secure,
+  });
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "same-origin");
     // Keep microphone usable on same-origin for Memos voice recording.
     res.setHeader("Permissions-Policy", "camera=(), geolocation=()");
     if (secure) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    const reqOrigin = req.get("origin");
+    if (req.method === "OPTIONS" && reqOrigin && remoteMounts.isAllowedCorsOrigin(reqOrigin)) {
+      const requestedMethod = req.get("access-control-request-method") ?? "GET";
+      if (remoteMounts.isMountAccessiblePath(req.path, requestedMethod)) {
+        res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-File-Name");
+        res.setHeader("Access-Control-Max-Age", "600");
+        res.status(204).end();
+        return;
+      }
+    }
+    const isMountBearer = remoteMounts.isMountTokenHeader(req.headers.authorization);
+    const hasMountTicket = typeof req.query.mount_ticket === "string" && req.query.mount_ticket.trim().length > 0;
+    const mountCors = Boolean(
+      reqOrigin
+      && remoteMounts.isAllowedCorsOrigin(reqOrigin)
+      && (isMountBearer || hasMountTicket)
+      && remoteMounts.isMountAccessiblePath(req.path, req.method),
+    );
+    if (mountCors && reqOrigin) {
+      res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Expose-Headers", "ETag, Content-Disposition, X-HeiNote-Version");
+    }
+    if (hasMountTicket && (req.method === "GET" || req.method === "HEAD")) {
+      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    }
     /* UC-58: only a frameable response carrying a valid embed session drops
        the frame blockade, and then only for the origin the ticket declared.
        Everything else — api, assets, anonymous, plain sessions — stays DENY. */
@@ -255,12 +292,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     } else res.setHeader("X-Frame-Options", "DENY");
     if (req.path.startsWith("/api/") || req.path.startsWith("/oauth/") || req.path === "/mcp") res.setHeader("Cache-Control", "no-store");
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-      const origin = req.get("origin");
+      const origin = reqOrigin;
       const expected = publicUrl ? new URL(publicUrl).origin : `${req.protocol}://${req.get("host")}`;
-      /* UC-58 & UC-69: the embed ticket endpoint and cookie-free OAuth/MCP
-         protocol endpoints intentionally accept cross-site callers and
-         enforce their own origin/token/PKCE checks. */
-      const crossSiteApi = req.path === "/api/v1/embed/tickets"
+      /* UC-58 & UC-69 & ITEM-89: embed tickets, cookie-free OAuth/MCP, and
+         Bearer-authenticated cross-instance mount requests enforce their own
+         origin/token checks instead of ambient cookie CSRF guards. */
+      const crossSiteApi = mountCors
+        || isMountBearer
+        || req.path === "/api/v1/embed/tickets"
         || req.path === "/mcp"
         || req.path === "/oauth/register"
         || req.path === "/oauth/token"
@@ -340,6 +379,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     return user;
   };
   const actor = (req: Request): Actor => {
+    const mounted = remoteMounts.resolveMountActor(req);
+    if (mounted) return mounted;
     if (req.headers.authorization) {
       if (!req.path.startsWith("/api/v1/")) fail(403, "Agent 令牌仅可调用内容 API。");
       const token = /^Bearer (.+)$/.exec(req.headers.authorization)?.[1];
@@ -449,6 +490,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     registrationAllowed,
     session: (req) => ({ user: sessionUser(req), key: cookie(req) ? hash(cookie(req)!) : undefined }),
   });
+  remoteMounts.attach(app);
   app.get("/api/health", (_req, res) => { store.one("SELECT 1"); res.json({ status: "ok" }); });
   /* UC-51: public identity probe. name/version come from the deployed
      package.json (the same packageMeta the admin about page reads); startedAt
@@ -830,12 +872,14 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   app.delete("/api/spaces/:id/members/:userId", (req, res) => {
     const { spaceId } = managedMember(req); const targetUser = text(req.params.userId);
     store.db.prepare("DELETE FROM members WHERE space_id=? AND user_id=?").run(spaceId, targetUser);
+    remoteMounts.revokeGrantsForMember(spaceId, targetUser);
     store.collaboration.notifyPermissionChange({ scope: spaceId, userId: targetUser });
     res.json({ ok: true });
   });
   app.post("/api/spaces/:id/leave", (req, res) => {
     const who = actor(req); const spaceId = text(req.params.id); if (store.role(who, spaceId) === "owner") fail(403, "所有者不能退出自己的空间。");
     store.db.prepare("DELETE FROM members WHERE space_id=? AND user_id=?").run(spaceId, who.user.id);
+    remoteMounts.revokeGrantsForMember(spaceId, who.user.id);
     store.collaboration.notifyPermissionChange({ scope: spaceId, userId: who.user.id });
     res.json({ ok: true });
   });
@@ -1658,6 +1702,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     "oauth_request",
     "peer_handoff",
     "peer_callback",
+    "mount_callback",
+    "mount_complete",
     "github",
     "github_signup",
     "action",
@@ -1772,7 +1818,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     });
   } else if (options.htmlTemplate !== undefined) {
     attachPublicHtmlRoutes(() => options.htmlTemplate!);
-    app.get(["/", "/login", "/s/:key"], (_req, res) => {
+    app.get(["/", "/login", "/s/:key", "/m/:token"], (_req, res) => {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.send(options.htmlTemplate);
@@ -1815,6 +1861,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     server,
     store,
     (req): SocketCredentials => {
+      const mountCreds = remoteMounts.resolveMountSocketCredentials(req);
+      if (mountCreds) return mountCreds;
       if (req.headers.authorization) fail(403, "实时连接使用浏览器会话。");
       const embedHash = embed.cookieHash(req.headers.cookie);
       if (embedHash) {
@@ -1830,6 +1878,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       fail(401, "请重新登录。", "unauthorized");
     },
     (creds): Actor => {
+      if (creds.mountGrantId) {
+        return remoteMounts.resolveMountSocketActor(creds);
+      }
       if (creds.embedHash) {
         const embedded = embed.resolveByHash(creds.embedHash);
         if (!embedded) fail(401, "请重新登录。", "unauthorized");

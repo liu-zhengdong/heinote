@@ -28,6 +28,7 @@ var (
 		"闪念",
 		"待办",
 		"附件与批量导入",
+		"跨实例挂载",
 		"运维只读",
 		"认证、诊断与更新",
 	}
@@ -992,6 +993,62 @@ func init() {
 		},
 		requireToken: true,
 		run:          cmdAdminAudit,
+	})
+
+	// ── 跨实例挂载协作（ITEM-89）──
+	register("mount-links", commandSpec{
+		group: "跨实例挂载",
+		usage: "heinote mount-links [--space ID | --page ID]",
+		help:  "列出本实例已开启的跨实例挂载链接（传 --space 或 --page 查看该空间链接与授权列表）",
+		flags: []flagSpec{
+			{name: "space", valueName: "ID", help: "按空间/知识库 ID 查询"},
+			{name: "page", valueName: "ID", help: "按页面/数据库 ID 查询"},
+		},
+		requireToken: true,
+		run:          cmdMountLinks,
+	})
+	register("mount-link-set", commandSpec{
+		group: "跨实例挂载",
+		usage: "heinote mount-link-set (--space ID | --page ID) [--role editor|viewer] [--approval|--no-approval] [--allow-agent|--no-allow-agent] [--enable|--disable] [--rotate]",
+		help:  "为知识库、数据库或页面创建/更新跨实例挂载链接（个人页/数据库将自动升格为共享空间）",
+		flags: []flagSpec{
+			{name: "space", valueName: "ID", help: "目标空间或知识库 ID"},
+			{name: "page", valueName: "ID", help: "目标页面或数据库 ID"},
+			{name: "role", valueName: "ROLE", choices: []string{"editor", "viewer"}, help: "外部挂载者默认角色"},
+			{name: "approval", isBool: true, help: "需要拥有者审批后才可挂载"},
+			{name: "no-approval", isBool: true, help: "免审批直接加入挂载"},
+			{name: "allow-agent", isBool: true, help: "允许挂载方 Agent 访问"},
+			{name: "no-allow-agent", isBool: true, help: "禁止挂载方 Agent 访问"},
+			{name: "enable", isBool: true, help: "启用该挂载链接"},
+			{name: "disable", isBool: true, help: "停用该挂载链接"},
+			{name: "rotate", isBool: true, help: "重置链接令牌（不影响已挂载成员）"},
+		},
+		requireToken: true,
+		run:          cmdMountLinkSet,
+	})
+	register("mount-link-delete", commandSpec{
+		group: "跨实例挂载",
+		usage: "heinote mount-link-delete <link_id> [--revoke-grants]",
+		help:  "删除跨实例挂载链接（可选 --revoke-grants 同时吊销全部已签发挂载凭证）",
+		flags: []flagSpec{
+			{name: "revoke-grants", isBool: true, help: "同时吊销该空间全部已签发的远程挂载凭证"},
+		},
+		requireToken: true,
+		run:          cmdMountLinkDelete,
+	})
+	register("mounts", commandSpec{
+		group: "跨实例挂载",
+		usage: "heinote mounts",
+		help:  "列出当前账号已挂载的外部实例空间元信息（不回显挂载凭证）",
+		requireToken: true,
+		run:          cmdMounts,
+	})
+	register("unmount", commandSpec{
+		group: "跨实例挂载",
+		usage: "heinote unmount <mount_id>",
+		help:  "卸载当前账号的指定远程挂载空间",
+		requireToken: true,
+		run:          cmdUnmount,
 	})
 
 	// ── 认证、诊断与更新 ──

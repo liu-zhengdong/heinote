@@ -1,7 +1,16 @@
 import type { CollaboratorPresence, PresenceState } from "../core/types";
 import type { ChatRealtimeEvent } from "../core/page-chat";
 import { nextHistoryOrder } from "../core/history-clock";
-import { ApiError, request } from "../platform/http";
+import { ApiError } from "../platform/http";
+import {
+  ensureFreshMountTickets,
+  getRemoteMount,
+  isMountScope,
+  markRemoteMountStatus,
+  requestForScope,
+  translateIncomingPageRecord,
+  wireScopeOf,
+} from "../platform/remote-mounts";
 import { reportServerVersion } from "../platform/app-update";
 import { blockRecordId, parseBlockRecordId } from "../platform/record-ids";
 import type { RichText } from "../platform/schema";
@@ -167,6 +176,17 @@ let submitUndo: (change: LocalPageChange) => Promise<unknown> = async () => {
 let consumeSnapshot: (snapshot: DocumentSnapshot) => void = () => {};
 let refreshScopeRecords: (scope: string) => void = () => {};
 
+interface RemoteSocketEntry {
+  scope: string;
+  socket: WebSocket | null;
+  connected: boolean;
+  connecting: boolean;
+  reconnect?: ReturnType<typeof setTimeout>;
+  reconnectDelay: number;
+}
+
+const remoteSockets = new Map<string, RemoteSocketEntry>();
+
 let socket: WebSocket | null = null;
 let socketConnected = false;
 let hasConnectedOnce = false;
@@ -184,7 +204,10 @@ function isOffline(): boolean {
   return globalThis.navigator?.onLine === false;
 }
 
-export function isCollaborationConnected(): boolean {
+export function isCollaborationConnected(scope?: string): boolean {
+  if (scope && isMountScope(scope)) {
+    return Boolean(remoteSockets.get(scope)?.connected);
+  }
   return socketConnected;
 }
 
@@ -199,7 +222,34 @@ function setSocketConnected(connected: boolean): void {
   for (const listener of [...socketStateListeners]) listener(connected);
 }
 
-function wsSend(payload: unknown): boolean {
+function normalizeIncomingSnapshot(scope: string, snapshot: DocumentSnapshot): DocumentSnapshot {
+  if (!isMountScope(scope)) return snapshot;
+  return {
+    ...snapshot,
+    scope,
+    records: {
+      page: translateIncomingPageRecord(scope, snapshot.records.page),
+      blocks: snapshot.records.blocks,
+    },
+  };
+}
+
+function wsSend(payload: unknown, targetScope?: string): boolean {
+  if (targetScope && isMountScope(targetScope)) {
+    const entry = remoteSockets.get(targetScope);
+    if (entry?.socket?.readyState !== WebSocket.OPEN) return false;
+    try {
+      const wire = wireScopeOf(targetScope);
+      const record = payload as Record<string, unknown>;
+      const translated: Record<string, unknown> = { ...record };
+      if (translated.scope === targetScope) translated.scope = wire;
+      if (translated.spaceId === targetScope) translated.spaceId = wire;
+      entry.socket.send(JSON.stringify(translated));
+      return true;
+    } catch {
+      return false;
+    }
+  }
   if (socket?.readyState !== WebSocket.OPEN) return false;
   try {
     socket.send(JSON.stringify(payload));
@@ -209,10 +259,18 @@ function wsSend(payload: unknown): boolean {
   }
 }
 
+function hasRemoteSocketInterest(scope: string): boolean {
+  if (subscribedSpaces.has(scope)) return true;
+  for (const session of sessions.values()) {
+    if (session.scope === scope) return true;
+  }
+  return false;
+}
+
 function hasAnySocketInterest(): boolean {
   return (
-    sessions.size > 0
-    || subscribedSpaces.size > 0
+    [...sessions.values()].some((s) => !isMountScope(s.scope))
+    || [...subscribedSpaces].some((s) => !isMountScope(s))
     || authRequestListeners.size > 0
     || joinRequestListeners.size > 0
     || joinResolvedListeners.size > 0
@@ -230,17 +288,24 @@ function syncSpaceSubscriptions(): void {
   for (const scope of desired) {
     if (!subscribedSpaces.has(scope)) {
       subscribedSpaces.add(scope);
-      wsSend({ type: "subscribe_space", scope });
+      wsSend({ type: "subscribe_space", scope }, scope);
     }
   }
   for (const scope of [...subscribedSpaces]) {
     if (!desired.has(scope)) {
       subscribedSpaces.delete(scope);
       latestSpacePresence.delete(scope);
-      wsSend({ type: "unsubscribe_space", scope });
+      wsSend({ type: "unsubscribe_space", scope }, scope);
+      if (isMountScope(scope) && !hasRemoteSocketInterest(scope)) {
+        disconnectRemoteCollaboration(scope);
+      }
     }
   }
-  if (desired.size > 0 && accountId && !suspended) connect();
+  if (desired.size > 0 && accountId && !suspended) {
+    for (const scope of desired) {
+      connectScope(scope);
+    }
+  }
 }
 
 function setSession(key: string, session: PageSession): void {
@@ -275,7 +340,7 @@ function evictIdleSessions(keepKey: string): void {
     const [key, victim] = candidates.shift()!;
     // Seed confirmed state into LiveCollection before evicting so closing never flashes stale data.
     consumeSnapshot(snapshotFromSession(victim));
-    wsSend({ type: "unsubscribe", scope: victim.scope, pageId: victim.pageId });
+    wsSend({ type: "unsubscribe", scope: victim.scope, pageId: victim.pageId }, victim.scope);
     deleteSession(key);
   }
 }
@@ -780,8 +845,8 @@ export function syncPageGap(scope: string, pageId: string): Promise<void> {
     const current = sessions.get(key);
     if (!current || runEpoch !== lifecycle || pageEpoch !== pageLifecycles.get(key)) return;
     try {
-      const url = `/api/collaboration/${encodeURIComponent(scope)}/${encodeURIComponent(pageId)}/ops?after=${current.ackSeq}&epoch=${encodeURIComponent(current.epoch)}`;
-      const res = await request<OpsSinceResponse>(url);
+      const url = `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}/ops?after=${current.ackSeq}&epoch=${encodeURIComponent(current.epoch)}`;
+      const res = await requestForScope<OpsSinceResponse>(scope, url);
       if (runEpoch !== lifecycle || pageEpoch !== pageLifecycles.get(key)) return;
       const live = sessions.get(key);
       if (!live) return;
@@ -846,7 +911,177 @@ function receiveCommit(item: CommitEvent, requestId?: string): void {
 }
 
 function subscribePageOnSocket(address: DocumentAddress): void {
-  wsSend({ type: "subscribe", scope: address.scope, pageId: address.pageId });
+  wsSend({ type: "subscribe", scope: address.scope, pageId: address.pageId }, address.scope);
+}
+
+export function disconnectRemoteCollaboration(scope: string): void {
+  const entry = remoteSockets.get(scope);
+  if (!entry) return;
+  clearTimeout(entry.reconnect);
+  entry.socket?.close();
+  entry.socket = null;
+  entry.connected = false;
+  entry.connecting = false;
+  remoteSockets.delete(scope);
+}
+
+function connectScope(scope: string): void {
+  if (isMountScope(scope)) {
+    void connectRemote(scope);
+  } else {
+    connect();
+  }
+}
+
+async function connectRemote(scope: string): Promise<void> {
+  if (suspended || !accountId) return;
+  const mount = getRemoteMount(scope);
+  if (!mount || mount.status === "revoked") return;
+  let entry = remoteSockets.get(scope);
+  if (!entry) {
+    entry = { scope, socket: null, connected: false, connecting: false, reconnectDelay: 250 };
+    remoteSockets.set(scope, entry);
+  }
+  if (entry.connecting || (entry.socket && (entry.socket.readyState === WebSocket.OPEN || entry.socket.readyState === WebSocket.CONNECTING))) {
+    return;
+  }
+  clearTimeout(entry.reconnect);
+  entry.connecting = true;
+  const runEpoch = lifecycle;
+  const tickets = await ensureFreshMountTickets(scope, { forceWs: true });
+  entry.connecting = false;
+  if (suspended || runEpoch !== lifecycle || !remoteSockets.has(scope) || !hasRemoteSocketInterest(scope)) return;
+  if (!tickets) {
+    const currentMount = getRemoteMount(scope);
+    if (currentMount && currentMount.status !== "revoked") {
+      entry.reconnect = setTimeout(() => void connectRemote(scope), entry.reconnectDelay);
+      entry.reconnectDelay = Math.min(10_000, entry.reconnectDelay * 2);
+    }
+    return;
+  }
+
+  const wsOrigin = mount.origin.replace(/^http/i, "ws");
+  const wsUrl = `${wsOrigin}/api/collaboration?mount_ticket=${encodeURIComponent(tickets.wsTicket)}`;
+  const wasDisconnected = !entry.connected;
+  const link = entry.socket = new WebSocket(wsUrl);
+  link.onopen = () => {
+    if (entry.socket !== link) return;
+    entry.reconnectDelay = 250;
+    entry.connected = true;
+    markRemoteMountStatus(scope, "online");
+    for (const session of sessions.values()) {
+      if (session.scope !== scope) continue;
+      subscribePageOnSocket(session);
+      if (wasDisconnected && session.ackSeq > 0) void syncPageGap(session.scope, session.pageId);
+    }
+    if (subscribedSpaces.has(scope)) {
+      wsSend({ type: "subscribe_space", scope }, scope);
+    }
+    for (const listener of [...socketStateListeners]) listener(true);
+  };
+  link.onmessage = (event) => {
+    if (entry.socket !== link) return;
+    let message: {
+      type: string;
+      requestId?: string;
+      snapshot?: DocumentSnapshot;
+      documents?: CommitEvent[];
+      scopes?: string[];
+      scope?: string;
+      pageId?: string;
+      spaceId?: string;
+      list?: CollaboratorPresence[];
+    };
+    try {
+      message = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+
+    const wireScope = wireScopeOf(scope);
+    if (message.type === "commit") {
+      for (const item of message.documents ?? []) {
+        if (item.scope !== wireScope) continue;
+        receiveCommit({ ...item, scope }, message.requestId);
+      }
+      const hadReset = (message.documents ?? []).some((d) => d.type === "reset");
+      if (hadReset) refreshScopeRecords(scope);
+      return;
+    }
+
+    if (message.type === "space_delta") {
+      if ((message.scopes ?? []).includes(wireScope)) {
+        for (const listener of [...(spaceDeltaListeners.get(scope) ?? [])]) listener();
+        refreshScopeRecords(scope);
+      }
+      return;
+    }
+
+    if (message.type === "presence" && message.spaceId === wireScope && Array.isArray(message.list)) {
+      latestSpacePresence.set(scope, message.list);
+      for (const listener of [...(spacePresenceListeners.get(scope) ?? [])]) {
+        listener(message.list);
+      }
+      return;
+    }
+
+    if (message.type === "spaces_changed") {
+      for (const listener of [...spacesChangeListeners]) listener(scope);
+      return;
+    }
+
+    if (message.type === "chat_event") {
+      const chatEvent = message as unknown as ChatRealtimeEvent;
+      for (const listener of [...chatEventListeners]) listener(chatEvent);
+      return;
+    }
+
+    if (message.snapshot) {
+      receiveSnapshot(normalizeIncomingSnapshot(scope, message.snapshot), message.type === "reset");
+      return;
+    }
+
+    if (message.type === "revoked" && message.pageId) {
+      const key = documentKey({ scope, pageId: message.pageId });
+      const session = sessions.get(key);
+      pageLifecycles.set(key, (pageLifecycles.get(key) ?? 0) + 1);
+      if (session) {
+        if (session.pending.length) {
+          const recs = recordsFromPageState(session.optimistic);
+          publishRecovery(accountId, {
+            message: "远程挂载访问权限已撤销。未保存的文字已保留为本地草稿。",
+            writes: [],
+            documents: [{
+              scope: session.scope,
+              pageId: session.pageId,
+              generation: session.epoch,
+              fields: fieldsInPage(session.pageId, recs.page, recs.blocks),
+            }],
+          });
+        }
+        deleteSession(key);
+        notify(scope, message.pageId);
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("notes:collaboration-revoked", { detail: { scope, pageId: message.pageId } }));
+      }
+    }
+  };
+  link.onclose = (closeEvent) => {
+    if (entry.socket !== link) return;
+    entry.socket = null;
+    entry.connected = false;
+    if (closeEvent.code === 1008) {
+      markRemoteMountStatus(scope, "revoked");
+      return;
+    }
+    if (suspended || !hasRemoteSocketInterest(scope)) return;
+    const currentMount = getRemoteMount(scope);
+    if (!currentMount || currentMount.status === "revoked") return;
+    entry.reconnect = setTimeout(() => void connectRemote(scope), entry.reconnectDelay);
+    entry.reconnectDelay = Math.min(10_000, entry.reconnectDelay * 2);
+  };
+  link.onerror = () => link.close();
 }
 
 function connect(): void {
@@ -862,10 +1097,12 @@ function connect(): void {
     hasConnectedOnce = true;
     setSocketConnected(true);
     for (const session of sessions.values()) {
+      if (isMountScope(session.scope)) continue;
       subscribePageOnSocket(session);
       if (wasDisconnected && session.ackSeq > 0) void syncPageGap(session.scope, session.pageId);
     }
     for (const scope of subscribedSpaces) {
+      if (isMountScope(scope)) continue;
       wsSend({ type: "subscribe_space", scope });
     }
     if (authRequestListeners.size > 0) {
@@ -1092,7 +1329,7 @@ export function sendSpacePresence(
   clientId: string,
   state: PresenceState | null,
 ): boolean {
-  return wsSend({ type: "presence", spaceId, clientId, state });
+  return wsSend({ type: "presence", spaceId, clientId, state }, spaceId);
 }
 
 /** Subscribe to UC-41 Agent auth-request pushes over the shared WebSocket. */
@@ -1235,16 +1472,17 @@ export async function openCollaborativePage(scope: string, pageId: string): Prom
   if (!pending) {
     const runEpoch = lifecycle;
     const pageEpoch = pageLifecycles.get(key);
-    pending = request<DocumentSnapshot>(`/api/collaboration/${encodeURIComponent(scope)}/${encodeURIComponent(pageId)}`)
-      .then((snapshot) => {
+    pending = requestForScope<DocumentSnapshot>(scope, `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}`)
+      .then((rawSnapshot) => {
         if (runEpoch !== lifecycle || pageEpoch !== pageLifecycles.get(key)) return;
+        const snapshot = normalizeIncomingSnapshot(scope, rawSnapshot);
         if (!sessions.has(key)) {
           // Do not open a brand-new session from a server snapshot that lags uncommitted local pre-session writes.
           if (pendingRawWriteChecker(scope, pageId)) return;
           receiveSnapshot(snapshot);
         }
         subscribePageOnSocket(snapshot);
-        connect();
+        connectScope(scope);
       })
       .finally(() => {
         if (opening.get(key) === pending) opening.delete(key);
@@ -1259,8 +1497,8 @@ export async function refreshCollaborativePage(scope: string, pageId: string): P
   const key = documentKey({ scope, pageId });
   const pageEpoch = pageLifecycles.get(key);
   try {
-    const snapshot = await request<DocumentSnapshot>(`/api/collaboration/${encodeURIComponent(scope)}/${encodeURIComponent(pageId)}`);
-    if (runEpoch === lifecycle && pageEpoch === pageLifecycles.get(key)) receiveSnapshot(snapshot);
+    const rawSnapshot = await requestForScope<DocumentSnapshot>(scope, `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}`);
+    if (runEpoch === lifecycle && pageEpoch === pageLifecycles.get(key)) receiveSnapshot(normalizeIncomingSnapshot(scope, rawSnapshot));
   } catch (error) {
     if (runEpoch !== lifecycle || pageEpoch !== pageLifecycles.get(key)) return;
     const session = sessionFor(scope, pageId);
@@ -1277,7 +1515,7 @@ export function closeCollaborativePage(scope: string, pageId: string, options: {
   const session = sessions.get(key);
   if (!session) return;
   if (options.consume !== false) consumeSnapshot(snapshotFromSession(session));
-  wsSend({ type: "unsubscribe", scope, pageId });
+  wsSend({ type: "unsubscribe", scope, pageId }, scope);
   deleteSession(key);
   notify(scope, pageId);
 }
@@ -1911,10 +2149,11 @@ export async function rebasePendingPageBatch(
   submission: PageOpSubmission,
   changes: readonly LocalPageChange[],
 ): Promise<PageOpSubmission | null> {
-  const snapshot = await request<DocumentSnapshot>(
-    `/api/collaboration/${encodeURIComponent(submission.scope)}/${encodeURIComponent(submission.pageId)}`,
+  const rawSnapshot = await requestForScope<DocumentSnapshot>(
+    submission.scope,
+    `/api/collaboration/${encodeURIComponent(wireScopeOf(submission.scope))}/${encodeURIComponent(submission.pageId)}`,
   );
-  receiveSnapshot(snapshot);
+  receiveSnapshot(normalizeIncomingSnapshot(submission.scope, rawSnapshot));
   const session = sessionFor(submission.scope, submission.pageId);
   if (!session || !session.canEdit) return null;
 
@@ -2101,8 +2340,9 @@ export async function restoreJournalPageBatches(
     if (minBaseSeq < session.ackSeq) {
       let history: OpsSinceResponse;
       try {
-        history = await request<OpsSinceResponse>(
-          `/api/collaboration/${encodeURIComponent(scope)}/${encodeURIComponent(pageId)}/ops?after=${minBaseSeq}&epoch=${encodeURIComponent(session.epoch)}`,
+        history = await requestForScope<OpsSinceResponse>(
+          scope,
+          `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}/ops?after=${minBaseSeq}&epoch=${encodeURIComponent(session.epoch)}`,
         );
       } catch {
         continue;
@@ -2324,6 +2564,7 @@ export function closeCollaboration(): void {
   clearTimeout(reconnect);
   socket?.close();
   socket = null;
+  for (const scope of [...remoteSockets.keys()]) disconnectRemoteCollaboration(scope);
   hasConnectedOnce = false;
   setSocketConnected(false);
   sessions.clear();

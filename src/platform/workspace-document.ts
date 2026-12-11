@@ -5,6 +5,7 @@ import { storedRuns } from "../core/stored-runs";
 import type { SpaceSummary, WorkspaceMutation, WorkspaceState } from "../core/types";
 import type { PlatformClient } from "./client";
 import { request } from "./http";
+import { isMountScope } from "./remote-mounts";
 import { Plane } from "./plane";
 import { deleteScopeMirror, setMirrorUser } from "./mirror";
 import { blockRecordId } from "./record-ids";
@@ -188,9 +189,9 @@ export class WorkspaceDocument {
     for (const space of list) {
       if (!space.spaceId) continue;
       this.desired.add(space.spaceId);
-      if (space.knowledgeBase) this.knowledgeBaseIds.add(space.spaceId);
+      if (space.knowledgeBase || space.remote) this.knowledgeBaseIds.add(space.spaceId);
       else if (space.role === "owner") this.ownedOrdinarySpaces.add(space.spaceId);
-      if (space.role === "viewer" || space.knowledgeBase?.archived) this.readOnly.add(space.spaceId);
+      if (space.role === "viewer" || space.knowledgeBase?.archived || space.remote?.status === "revoked") this.readOnly.add(space.spaceId);
     }
   }
 
@@ -357,7 +358,8 @@ export class WorkspaceDocument {
     if (this.closed) return;
     const personal = this.planes.get(PERSONAL);
     const openPersonal = personal ? personal.ensureFull() : this.watch(PERSONAL);
-    await Promise.all([openPersonal, ...[...this.desired].map((id) => this.watchSpace(id))]);
+    const localSpaces = [...this.desired].filter((id) => !isMountScope(id));
+    await Promise.all([openPersonal, ...localSpaces.map((id) => this.watchSpace(id))]);
     for (const [key, plane] of this.planes) {
       const keepActive = this.activeSpaceId === PERSONAL
         ? (key === PERSONAL || !this.knowledgeBaseIds.has(key))
@@ -641,6 +643,7 @@ export class WorkspaceDocument {
   /** Shares a page tree through a shared space via server-side SQLite transfer
    *  (UC-59), avoiding full-subtree client fetches and the 10k batch write cap. */
   async sharePageTree(pageId: string, spaceId: string): Promise<void> {
+    if (isMountScope(spaceId)) throw new Error("暂不支持将本地页面直接移入远程挂载空间。");
     const page = this.state.pages[pageId];
     if (!page) throw new Error("Page no longer exists");
     await this.flush();
@@ -661,7 +664,7 @@ export class WorkspaceDocument {
    *  in one atomic transaction. */
   async stopSharing(pageId: string): Promise<void> {
     const spaceId = this.state.pages[pageId]?.share_space_id;
-    if (!spaceId) return;
+    if (!spaceId || isMountScope(spaceId)) return;
     await this.flush();
     const moved = [pageId, ...descendantPageIds(this.state.pages, pageId)];
     await request(`/api/pages/${encodeURIComponent(pageId)}/transfer`, {
@@ -679,6 +682,9 @@ export class WorkspaceDocument {
   async transferPage(pageId: string, targetParentId: string | null, options: { sidebarOrder?: number } = {}): Promise<void> {
     const sourceScope = spaceOfPage(this.state.pages, pageId) ?? PERSONAL;
     const targetScope = targetParentId ? (spaceOfPage(this.state.pages, targetParentId) ?? PERSONAL) : PERSONAL;
+    if (isMountScope(sourceScope) || isMountScope(targetScope)) {
+      throw new Error("不能跨实例移动页面，请使用复制功能。");
+    }
     await this.flush();
     const moved = [pageId, ...descendantPageIds(this.state.pages, pageId)];
     await request(`/api/pages/${encodeURIComponent(pageId)}/transfer`, {

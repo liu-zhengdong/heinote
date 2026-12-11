@@ -32,6 +32,7 @@ import { PublicLinks } from "./PublicLinks";
 import { usePublicLinks } from "./usePublicLinks";
 import { JoinRequestList } from "./JoinRequestList";
 import { useJoinRequests } from "./useJoinRequests";
+import { RemoteMountShareSection } from "./RemoteMountShareSection";
 
 type InviteRole = "admin" | "editor" | "viewer";
 
@@ -77,6 +78,7 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
     preferences,
     spaces,
     rosters,
+    refreshSpaces,
     ensureShareSpace,
     spaceOf,
     stopSharing,
@@ -421,7 +423,17 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
           </section>
         ) : null}
 
-        {myRole === "owner" && !library ? <PublicLinks key={page.id} pageId={page.id} /> : null}
+        {!space?.remote && manager && !library?.archived ? (
+          <RemoteMountShareSection
+            key={`mount:${page.id}`}
+            spaceId={spaceId}
+            pageId={spaceId ? undefined : page.id}
+            onSpacePromoted={async () => {
+              await refreshSpaces();
+            }}
+          />
+        ) : null}
+        {myRole === "owner" && !library && !space?.remote ? <PublicLinks key={page.id} pageId={page.id} /> : null}
         {!library ? (
           <section className="offline-share" aria-label="离线 HTML 分享">
             <div className="offline-share__head">

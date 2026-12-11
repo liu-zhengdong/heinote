@@ -28,6 +28,7 @@ import { ADMIN_GOVERNANCE_DDL } from "./migrations/015-admin-analytics-and-gover
 import { AGENT_EVENTS_DDL } from "./migrations/017-agent-events.ts";
 import { PEER_IDENTITY_DDL } from "./migrations/018-multi-instance-agent.ts";
 import { PUBLIC_SHARE_SITE_INDEX_DDL } from "./migrations/019-public-share-site.ts";
+import { REMOTE_MOUNTS_DDL } from "./migrations/020-remote-mounts.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -40,7 +41,7 @@ export const id = () => randomUUID();
 export const secret = () => randomBytes(32).toString("base64url");
 export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 export type User = Person & { siteRole: "admin" | "user"; createdAt: string | null };
-export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; tokenAllowedScopes?: string[] | null; displayName?: string; avatar?: string };
+export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; tokenAllowedScopes?: string[] | null; displayName?: string; avatar?: string; mountGrantId?: string; mountSpaceId?: string; mountPeerOrigin?: string };
 export const asAuthor = (actor: Actor) => actor.displayName ?? actor.user.displayName;
 export type Row = Record<string, unknown>;
 export interface PageMutationEvent {
@@ -138,6 +139,7 @@ export class Store {
       ${AGENT_EVENTS_DDL}
       ${PEER_IDENTITY_DDL}
       ${PUBLIC_SHARE_SITE_INDEX_DDL}
+      ${REMOTE_MOUNTS_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);

@@ -1,4 +1,4 @@
-import { Archive, Clock3, Eye, FileText, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, Clock3, Eye, FileText, Globe, Plus, RotateCcw, Trash2, Unplug } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { FullscreenExitPill } from "../components/FullscreenExitPill";
 import { isPurging, pageAncestry, shelvedRoot } from "../core/page-tree";
@@ -14,6 +14,7 @@ import { LinkSurfaceContext, type LinkSurface } from "./link-surface";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
 import { usePage, useWorkspaceState } from "./workspace-store";
+import { remoteMountHostLabel, retryRemoteMount } from "../platform/remote-mounts";
 
 const DatabasePage = lazy(() => import("../features/database/DatabasePage").then((module) => ({ default: module.DatabasePage })));
 const AppPage = lazy(() => import("../features/artifact/AppPage").then((module) => ({ default: module.AppPage })));
@@ -117,6 +118,8 @@ export function WorkspacePane({
     activeSpace,
     activeSpaceId,
     switchSpace,
+    refreshSpaces,
+    platform,
   } = useWorkspace();
   const { openPeek, toast } = useUi();
   const [surfaceEl, setSurfaceEl] = useState<HTMLElement | null>(null);
@@ -317,9 +320,49 @@ export function WorkspacePane({
                 <OpenPage key="page" pageId={pageId} preview={showHistoryPreview} readOnly={Boolean(showHistoryPreview) || Boolean(trashedAt) || !canEdit(pageId)} />
               ) : selectedKind ? null : (
                 <div className="empty-page">
-                  <FileText size={28} strokeWidth={1.4} />
-                  <h1>{activeSpace?.knowledgeBase ? "知识库首页尚未读取" : "No page open"}</h1>
-                  {activeSpace?.knowledgeBase ? (
+                  {activeSpace?.remote ? <Globe size={28} strokeWidth={1.4} /> : <FileText size={28} strokeWidth={1.4} />}
+                  <h1>
+                    {activeSpace?.remote?.status === "revoked"
+                      ? "远程挂载权限已失效或被撤销"
+                      : activeSpace?.remote?.status === "offline"
+                        ? "远程实例暂时离线或不可达"
+                        : activeSpace?.remote
+                          ? "远程空间内容尚未读取"
+                          : activeSpace?.knowledgeBase
+                            ? "知识库首页尚未读取"
+                            : "No page open"}
+                  </h1>
+                  {activeSpace?.remote ? (
+                    <>
+                      <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--ink-secondary)" }}>
+                        来源：{remoteMountHostLabel(activeSpace.remote.origin)}
+                      </p>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        {activeSpace.remote.status !== "revoked" ? (
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => void retryRemoteMount(activeSpaceId).then(() => { void refreshSpaces(); switchSpace(activeSpaceId); })}
+                          >
+                            重试连接
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            if (!platform) return;
+                            void platform.spaces.leave(activeSpaceId).then(() => {
+                              switchSpace("personal");
+                              return refreshSpaces();
+                            });
+                          }}
+                        >
+                          <Unplug size={14} />卸载挂载
+                        </button>
+                      </div>
+                    </>
+                  ) : activeSpace?.knowledgeBase ? (
                     <button type="button" className="btn" onClick={() => switchSpace(activeSpaceId)}>重试打开</button>
                   ) : (
                     <button type="button" className="btn btn--primary" onClick={() => createPage(null, "document")}>

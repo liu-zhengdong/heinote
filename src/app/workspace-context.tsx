@@ -59,9 +59,10 @@ import {
 import { hasMetadataChange, isStructureChange } from "../collaboration/protocol";
 import { pageOfRef, recordValue, recordsOfPath, refKey } from "../platform/records";
 import { consumePrefetchedSpaces, request } from "../platform/http";
+import { loadAndBootstrapRemoteMounts } from "../platform/remote-mounts";
 import { isNetworkError, readCachedSpaces, writeCachedSpaces } from "../platform/pwa";
 import { useSession } from "../features/account/AuthGate";
-import { firstPageInSpace, navigationSpaceOf } from "../core/space-navigation";
+import { firstPageInSpace, isNavigableSpace, navigationSpaceOf } from "../core/space-navigation";
 import { resolveIncomingAppRoute } from "../core/deep-link";
 import { readSpaceNavigation, rememberSpacePage } from "./space-navigation-state";
 import { useWorkspaceHistory } from "./workspace-history-hook";
@@ -289,7 +290,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   const [emptySpaceId, setEmptySpaceId] = useState("personal");
-  const fallbackSpaceId = spaces[emptySpaceId]?.knowledgeBase ? emptySpaceId : "personal";
+  const fallbackSpaceId = isNavigableSpace(spaces[emptySpaceId]) ? emptySpaceId : "personal";
 
   /* Subscribe only to the slices WorkspaceProvider itself needs — never the
      full WorkspaceState — so keystrokes do not re-render this provider. */
@@ -388,7 +389,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void createPlatformClient(sessionUser)
       .then(async (client) => {
         const remembered = readSpaceNavigation(client.bootstrap.user.id);
-        const spacesPromise = (consumePrefetchedSpaces<SpaceSummary[]>(client.bootstrap.user.id) ?? client.spaces.installations())
+        const prefetched = consumePrefetchedSpaces<SpaceSummary[]>(client.bootstrap.user.id);
+        const spacesPromise = (
+          prefetched
+            ? Promise.all([
+                prefetched,
+                loadAndBootstrapRemoteMounts().catch(() => [] as SpaceSummary[]),
+              ]).then(([local, remote]) => [...local, ...remote])
+            : client.spaces.installations()
+        )
           .then((list) => {
             writeCachedSpaces(client.bootstrap.user.id, list);
             return list;
@@ -405,14 +414,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const [initialSpaces, located] = await Promise.all([spacesPromise, locatePromise])
           .catch(async (reason: unknown) => { await client.close(); throw reason; });
         const catalog = Object.fromEntries(initialSpaces.map((space) => [space.spaceId, space]));
-        let initialSpaceId = catalog[remembered.spaceId]?.knowledgeBase ? remembered.spaceId : "personal";
-        if (located && (located.spaceId === "personal" || catalog[located.spaceId]?.knowledgeBase)) {
+        const pendingMountSpace = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("heinote:pending_mount_space") : null;
+        let initialSpaceId = pendingMountSpace && isNavigableSpace(catalog[pendingMountSpace])
+          ? pendingMountSpace
+          : (isNavigableSpace(catalog[remembered.spaceId]) ? remembered.spaceId : "personal");
+        if (located && (located.spaceId === "personal" || isNavigableSpace(catalog[located.spaceId]))) {
           initialSpaceId = located.spaceId;
         }
         const storedLayouts = readTabLayouts(client.bootstrap.user.id);
         const savedInitialLayout = storedLayouts.spaces[initialSpaceId];
         const savedInitialActive = savedInitialLayout ? activePageOfLayout(savedInitialLayout) : "";
-        const seedPageId = initialUrlPage ?? (savedInitialActive || remembered.pages[initialSpaceId] || catalog[initialSpaceId]?.knowledgeBase?.homePageId);
+        const seedPageId = initialUrlPage ?? (
+          savedInitialActive
+          || remembered.pages[initialSpaceId]
+          || catalog[initialSpaceId]?.knowledgeBase?.homePageId
+          || catalog[initialSpaceId]?.remote?.rootPageId
+          || undefined
+        );
         initialSpacesRef.current = initialSpaces;
         const next = await WorkspaceDocument.open(client, initialSpaces, { activeSpaceId: initialSpaceId, seedPageId })
           .catch(async (reason: unknown) => { await client.close(); throw reason; });
@@ -420,6 +438,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           await next.close();
           await client.close();
           return;
+        }
+        if (pendingMountSpace && typeof sessionStorage !== "undefined") {
+          try { sessionStorage.removeItem("heinote:pending_mount_space"); } catch { /* ignore */ }
         }
         opened = next;
         platformRef.current = client;
@@ -785,7 +806,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       `/api/records/locate?page=${encodeURIComponent(candidate)}`,
     ).catch(() => null);
     if (!located) return false;
-    if (located.spaceId !== "personal" && !spacesRef.current[located.spaceId]?.knowledgeBase) return false;
+    if (located.spaceId !== "personal" && !isNavigableSpace(spacesRef.current[located.spaceId])) return false;
     setEmptySpaceId(located.spaceId);
     await document.activateSpace(located.spaceId, { seedPageId: candidate });
     if (!document.state.pages[candidate]) {
@@ -817,7 +838,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     if (loading || directoryLoading || !directorySynced || !platform) return;
     const pages = store.getState().pages;
-    const spaceAuthorized = activeSpaceId === "personal" || Boolean(spaces[activeSpaceId]?.knowledgeBase);
+    const spaceAuthorized = activeSpaceId === "personal" || isNavigableSpace(spaces[activeSpaceId]);
     if (!spaceAuthorized) {
       activeSpaceRef.current = "personal";
       setEmptySpaceId("personal");
@@ -968,7 +989,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const canEdit = useCallback((pageId: string) => {
     const spaceId = spaceOfPage(store.getState().pages, pageId);
-    return !spaceId || (!spaces[spaceId]?.knowledgeBase?.archived && ["owner", "admin", "editor"].includes(spaces[spaceId]?.role ?? ""));
+    return !spaceId || (!spaces[spaceId]?.knowledgeBase?.archived && spaces[spaceId]?.remote?.status !== "revoked" && ["owner", "admin", "editor"].includes(spaces[spaceId]?.role ?? ""));
   }, [spaces, store]);
 
   const canMovePage = useCallback(

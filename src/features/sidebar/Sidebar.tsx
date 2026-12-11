@@ -12,11 +12,13 @@ import {
   FileUp,
   Files,
   Frame,
+  Globe,
   Link,
   FolderInput,
   MessagesSquare,
   PanelLeft,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   SquarePen,
@@ -24,6 +26,7 @@ import {
   Table2,
   Trash2,
   ListTodo,
+  Unplug,
   UserPlus,
   Users,
   Waypoints,
@@ -53,6 +56,7 @@ import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_RAIL_WIDTH } from "../../
 import { pinnedPageIdsInLayout } from "../../core/tab-layout";
 import type { NotePage, PageKind, SidebarSort, SidebarView } from "../../core/types";
 import { pagesInSpace } from "../../core/space-navigation";
+import { remoteMountHostLabel, retryRemoteMount } from "../../platform/remote-mounts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { pageName } from "../../core/block-tree";
@@ -160,6 +164,8 @@ export function Sidebar() {
     activeSpaceId,
     activeSpace,
     activateSpace,
+    switchSpace,
+    refreshSpaces,
     sidebarSort,
     setSidebarSort,
     rosters,
@@ -246,16 +252,23 @@ export function Sidebar() {
   const sort = sidebarSort;
   const allPages = useWorkspaceState((state) => state.pages, (left, right) => sameListing(left, right, sort));
   const pages = useMemo(() => pagesInSpace(allPages, spaces, activeSpaceId), [allPages, spaces, activeSpaceId]);
-  const writable = !activeSpace || Boolean(activeSpace.knowledgeBase && !activeSpace.knowledgeBase.archived && activeSpace.role !== "viewer");
-  /* "已分享" lives in the personal space only: inside a knowledge base the
-     tab is meaningless — nothing there may be shared — so fall back to the
-     page list and hide the tab below. */
-  const inLibrary = Boolean(activeSpace?.knowledgeBase);
-  const visibleViews = useMemo(
-    () => SIDEBAR_VIEWS.filter((value) => !(inLibrary && (value === "shared" || value === "memos" || value === "todos"))),
-    [inLibrary],
+  const inRemote = Boolean(activeSpace?.remote);
+  const writable = !activeSpace || Boolean(
+    (activeSpace.knowledgeBase || activeSpace.remote)
+    && !activeSpace.knowledgeBase?.archived
+    && activeSpace.remote?.status !== "revoked"
+    && activeSpace.role !== "viewer",
   );
-  const view: SidebarView = inLibrary && (preferences.sidebar_view === "shared" || preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos")
+  /* "已分享" lives in the personal space only: inside a knowledge base or
+     mounted remote space the tab is meaningless, so fall back to the page list
+     and hide personal-only tabs below. */
+  const inLibrary = Boolean(activeSpace?.knowledgeBase);
+  const inScopedSpace = Boolean(activeSpace?.knowledgeBase || activeSpace?.remote);
+  const visibleViews = useMemo(
+    () => SIDEBAR_VIEWS.filter((value) => !(inScopedSpace && (value === "shared" || value === "memos" || value === "todos"))),
+    [inScopedSpace],
+  );
+  const view: SidebarView = inScopedSpace && (preferences.sidebar_view === "shared" || preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos")
     ? "files"
     : preferences.sidebar_view;
   const tree = useMemo(() => buildTree(pages, sort), [pages, sort]);
@@ -1646,6 +1659,62 @@ export function Sidebar() {
           </Tooltip>
         </div>
       )}
+
+      {inRemote && activeSpace?.remote ? (
+        <div
+          className="sidebar__remote-bar"
+          role="status"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 6,
+            margin: "0 10px 6px",
+            padding: "5px 8px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            fontSize: 12,
+            color: "var(--ink-secondary)",
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <Globe size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+              {remoteMountHostLabel(activeSpace.remote.origin)}
+            </span>
+            {activeSpace.remote.status === "offline" ? <span style={{ color: "var(--warn, #b45309)" }}>· 离线</span> : null}
+            {activeSpace.remote.status === "revoked" ? <span style={{ color: "var(--danger, #b91c1c)" }}>· 已失效</span> : null}
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+            {activeSpace.remote.status === "offline" ? (
+              <button
+                type="button"
+                className="icon-btn"
+                title="重试连接远程实例"
+                aria-label="重试连接远程实例"
+                onClick={() => void retryRemoteMount(activeSpaceId).then(() => { void refreshSpaces(); switchSpace(activeSpaceId); })}
+              >
+                <RefreshCw size={12} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="icon-btn"
+              title="卸载远程挂载"
+              aria-label="卸载远程挂载"
+              onClick={() => {
+                if (!platform) return;
+                void platform.spaces.leave(activeSpaceId).then(() => {
+                  switchSpace("personal");
+                  return refreshSpaces();
+                });
+              }}
+            >
+              <Unplug size={12} />
+            </button>
+          </span>
+        </div>
+      ) : null}
 
       <div className="sidebar__tools" role="toolbar" aria-label={capitalized(view)}>
         <span className="sidebar__section-title">

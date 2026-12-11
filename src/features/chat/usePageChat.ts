@@ -26,6 +26,7 @@ import {
   syncUnreadIndicators,
 } from "../../platform/desktop-alerts";
 import { api, errorMessage } from "../account/api";
+import { buildScopeUrl, getRemoteMount, requestForScope, rewriteRemoteAvatarUrl, wireScopeOf } from "../../platform/remote-mounts";
 import { notifyPageQuotesChanged } from "./usePageQuotes";
 
 const EMPTY_SUMMARY: ChatUnreadSummary = { totalUnread: 0, totalMentions: 0, pages: [] };
@@ -276,19 +277,24 @@ export async function uploadChatAttachment(
   const safe = sanitizeFileName(file.name);
   const path = `chat/${createId("att")}-${safe}`;
   const targetScope = scope || "personal";
+  const wireTargetScope = wireScopeOf(targetScope);
+  const remoteMount = getRemoteMount(targetScope);
   const mediaType = file.type || "application/octet-stream";
   if (file.size > limits.chunkThresholdBytes) {
-    const init = await api<{ id: string; partSize: number; totalParts: number }>("/api/files/uploads", {
+    const init = await requestForScope<{ id: string; partSize: number; totalParts: number }>(targetScope, "/api/files/uploads", {
       method: "POST",
-      body: JSON.stringify({ scope: targetScope, path, name: file.name || safe, type: mediaType, size: file.size, partSize: limits.partSizeBytes }),
+      body: JSON.stringify({ scope: wireTargetScope, path, name: file.name || safe, type: mediaType, size: file.size, partSize: limits.partSizeBytes }),
     });
     for (let index = 0; index < init.totalParts; index += 1) {
       const start = index * init.partSize;
       const end = Math.min(file.size, start + init.partSize);
-      const partRes = await fetch(`/api/files/uploads/${encodeURIComponent(init.id)}/parts/${index}`, {
+      const partRes = await fetch(buildScopeUrl(targetScope, `/api/files/uploads/${encodeURIComponent(init.id)}/parts/${index}`), {
         method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/octet-stream" },
+        credentials: remoteMount ? "omit" : "same-origin",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          ...(remoteMount ? { Authorization: `Bearer ${remoteMount.token}` } : {}),
+        },
         body: file.slice(start, end),
       });
       if (!partRes.ok) {
@@ -297,14 +303,17 @@ export async function uploadChatAttachment(
         throw new Error(message);
       }
     }
-    await api(`/api/files/uploads/${encodeURIComponent(init.id)}/complete`, { method: "POST", body: JSON.stringify({}) });
+    await requestForScope(targetScope, `/api/files/uploads/${encodeURIComponent(init.id)}/complete`, { method: "POST", body: JSON.stringify({}) });
   } else {
     const response = await fetch(
-      `/api/files/${encodeURIComponent(targetScope)}?path=${encodeURIComponent(path)}`,
+      buildScopeUrl(targetScope, `/api/files/${encodeURIComponent(wireTargetScope)}?path=${encodeURIComponent(path)}`),
       {
         method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": mediaType },
+        credentials: remoteMount ? "omit" : "same-origin",
+        headers: {
+          "Content-Type": mediaType,
+          ...(remoteMount ? { Authorization: `Bearer ${remoteMount.token}` } : {}),
+        },
         body: file,
       },
     );
@@ -363,8 +372,19 @@ export interface PageChatController {
   react(messageId: string, emoji: string): Promise<ChatMessageDto>;
 }
 
+function normalizeChatMessagesForScope(scope: string | undefined, list: ChatMessageDto[]): ChatMessageDto[] {
+  if (!getRemoteMount(scope)) return list;
+  return list.map((m) => ({
+    ...m,
+    author: {
+      ...m.author,
+      avatarUrl: rewriteRemoteAvatarUrl(scope, m.author.avatarUrl) ?? null,
+    },
+  }));
+}
+
 /** Workspace page chat hook backed by `/api/v1/pages/:id/messages*` + WS. */
-export function useWorkspacePageChat(pageId: string, open: boolean): PageChatController {
+export function useWorkspacePageChat(pageId: string, open: boolean, scope?: string): PageChatController {
   const [data, setData] = useState<ChatPageListResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -375,14 +395,14 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
   const markRead = useCallback(async (pid: string, lastMsgId?: string) => {
     if (!pid) return;
     try {
-      await api(`/api/v1/pages/${encodeURIComponent(pid)}/chat/read`, {
+      await requestForScope(scope, `/api/v1/pages/${encodeURIComponent(pid)}/chat/read`, {
         method: "POST",
         body: JSON.stringify(lastMsgId ? { messageId: lastMsgId } : {}),
       });
-      void refreshChatUnread();
+      if (!getRemoteMount(scope)) void refreshChatUnread();
       notifyPageQuotesChanged(pid);
     } catch { /* ignore */ }
-  }, []);
+  }, [scope]);
 
   const load = useCallback(async (query = searchQuery) => {
     if (!pageId || !open) return;
@@ -393,8 +413,14 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
       const qs = new URLSearchParams();
       if (query.trim()) qs.set("q", query.trim());
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
-      const res = await api<ChatPageListResponse>(`/api/v1/pages/${encodeURIComponent(pageId)}/messages${suffix}`);
+      const raw = await requestForScope<ChatPageListResponse>(scope, `/api/v1/pages/${encodeURIComponent(pageId)}/messages${suffix}`);
       if (seq !== seqRef.current) return;
+      const res: ChatPageListResponse = {
+        ...raw,
+        scope: scope || raw.scope,
+        messages: normalizeChatMessagesForScope(scope, raw.messages),
+        pinnedMessages: normalizeChatMessagesForScope(scope, raw.pinnedMessages),
+      };
       setData(res);
       if (!query.trim()) {
         const lastId = res.messages[res.messages.length - 1]?.id;
@@ -406,7 +432,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [markRead, open, pageId, searchQuery]);
+  }, [markRead, open, pageId, scope, searchQuery]);
 
   useEffect(() => {
     if (!open || !pageId) {
@@ -445,9 +471,15 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     if (!pageId || !data?.hasMore || !data.nextBefore || loadingMore || searchQuery.trim()) return;
     setLoadingMore(true);
     try {
-      const res = await api<ChatPageListResponse>(
+      const raw = await requestForScope<ChatPageListResponse>(
+        scope,
         `/api/v1/pages/${encodeURIComponent(pageId)}/messages?before=${encodeURIComponent(data.nextBefore)}`,
       );
+      const res: ChatPageListResponse = {
+        ...raw,
+        messages: normalizeChatMessagesForScope(scope, raw.messages),
+        pinnedMessages: normalizeChatMessagesForScope(scope, raw.pinnedMessages),
+      };
       setData((prev) => {
         if (!prev) return res;
         const existingIds = new Set(prev.messages.map((m) => m.id));
@@ -462,7 +494,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     } finally {
       setLoadingMore(false);
     }
-  }, [data?.hasMore, data?.nextBefore, loadingMore, pageId, searchQuery]);
+  }, [data?.hasMore, data?.nextBefore, loadingMore, pageId, scope, searchQuery]);
 
   const send = useCallback(async (input: {
     body: string;
@@ -472,10 +504,11 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     quotePreview?: string | null;
     quoteSnapshot?: ChatQuoteSnapshot | null;
   }) => {
-    const created = await api<ChatMessageDto>(`/api/v1/pages/${encodeURIComponent(pageId)}/messages`, {
+    const rawCreated = await requestForScope<ChatMessageDto>(scope, `/api/v1/pages/${encodeURIComponent(pageId)}/messages`, {
       method: "POST",
       body: JSON.stringify(input),
     });
+    const created = normalizeChatMessagesForScope(scope, [rawCreated])[0]!;
     setData((prev) => {
       if (!prev) return prev;
       if (prev.messages.some((m) => m.id === created.id)) return prev;
@@ -493,7 +526,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     void refreshChatUnread();
     if (created.quoteBlockId) notifyPageQuotesChanged(pageId);
     return created;
-  }, [pageId]);
+  }, [pageId, scope]);
 
   const loadAround = useCallback(async (messageId: string): Promise<boolean> => {
     if (!pageId || !messageId) return false;
@@ -501,10 +534,16 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     setLoading(true);
     setError("");
     try {
-      const res = await api<ChatPageListResponse>(
+      const raw = await requestForScope<ChatPageListResponse>(
+        scope,
         `/api/v1/pages/${encodeURIComponent(pageId)}/messages?around=${encodeURIComponent(messageId)}`,
       );
       if (seq !== seqRef.current) return false;
+      const res: ChatPageListResponse = {
+        ...raw,
+        messages: normalizeChatMessagesForScope(scope, raw.messages),
+        pinnedMessages: normalizeChatMessagesForScope(scope, raw.pinnedMessages),
+      };
       setData(res);
       return res.messages.some((m) => m.id === messageId);
     } catch {
@@ -512,13 +551,15 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [pageId]);
+  }, [pageId, scope]);
 
   const togglePin = useCallback(async (messageId: string, pinned: boolean) => {
-    const updated = await api<ChatMessageDto>(
+    const rawUpdated = await requestForScope<ChatMessageDto>(
+      scope,
       `/api/v1/pages/${encodeURIComponent(pageId)}/messages/${encodeURIComponent(messageId)}`,
       { method: "PATCH", body: JSON.stringify({ pinned }) },
     );
+    const updated = normalizeChatMessagesForScope(scope, [rawUpdated])[0]!;
     setData((prev) => {
       if (!prev) return prev;
       const pinnedMessages = pinned
@@ -531,10 +572,10 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
       };
     });
     return updated;
-  }, [pageId]);
+  }, [pageId, scope]);
 
   const remove = useCallback(async (messageId: string) => {
-    await api(`/api/v1/pages/${encodeURIComponent(pageId)}/messages/${encodeURIComponent(messageId)}`, {
+    await requestForScope(scope, `/api/v1/pages/${encodeURIComponent(pageId)}/messages/${encodeURIComponent(messageId)}`, {
       method: "DELETE",
     });
     setData((prev) => prev ? {
@@ -545,20 +586,22 @@ export function useWorkspacePageChat(pageId: string, open: boolean): PageChatCon
     } : prev);
     void refreshChatUnread();
     notifyPageQuotesChanged(pageId);
-  }, [pageId]);
+  }, [pageId, scope]);
 
   const react = useCallback(async (messageId: string, emoji: string) => {
-    const updated = await api<ChatMessageDto>(
+    const rawUpdated = await requestForScope<ChatMessageDto>(
+      scope,
       `/api/v1/pages/${encodeURIComponent(pageId)}/messages/${encodeURIComponent(messageId)}/reactions`,
       { method: "POST", body: JSON.stringify({ emoji }) },
     );
+    const updated = normalizeChatMessagesForScope(scope, [rawUpdated])[0]!;
     setData((prev) => prev ? {
       ...prev,
       messages: prev.messages.map((m) => (m.id === updated.id ? updated : m)),
       pinnedMessages: prev.pinnedMessages.map((m) => (m.id === updated.id ? updated : m)),
     } : prev);
     return updated;
-  }, [pageId]);
+  }, [pageId, scope]);
 
   const initialPending = Boolean(open && pageId && !error && data?.pageId !== pageId);
 

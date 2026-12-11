@@ -16,7 +16,7 @@ import { useWorkspaceState } from "../../app/workspace-store";
 import { pageGlyph } from "../editor/block-registry";
 import { clearLanding, foldSearchText, LAND_EVENT, requestLanding } from "../editor/landing";
 import { buildSearchExcerpt } from "../share/public-search";
-import { request } from "../../platform/http";
+import { isMountScope, requestForScope, wireScopeOf } from "../../platform/remote-mounts";
 
 export interface Hit {
   page: NotePage;
@@ -232,12 +232,16 @@ export function QuickFind() {
     if (!quickFindOpen || !query.trim()) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ q: query.trim() });
-    if (scope === "current") params.set("space", activeSpaceId);
+    const targetScope = isMountScope(activeSpaceId) ? activeSpaceId : undefined;
+    if (scope === "current" || targetScope) params.set("space", wireScopeOf(activeSpaceId));
     const timer = window.setTimeout(() => {
-      void request<{ hits: RemoteHit[]; archivedTotal?: number }>(`/api/v1/search?${params}`, { signal: controller.signal })
+      void requestForScope<{ hits: RemoteHit[]; archivedTotal?: number }>(targetScope, `/api/v1/search?${params}`, { signal: controller.signal })
         .then((result) => {
           if (!controller.signal.aborted) {
-            setRemote({ key: searchKey, hits: result.hits, archivedTotal: result.archivedTotal ?? 0 });
+            const hits = targetScope
+              ? result.hits.map((h) => ({ ...h, spaceId: targetScope }))
+              : result.hits;
+            setRemote({ key: searchKey, hits, archivedTotal: result.archivedTotal ?? 0 });
           }
         })
         .catch(() => { /* Cached text and unsaved local matches remain searchable offline. */ });
@@ -371,10 +375,16 @@ export function QuickFind() {
     if (!quickFindOpen || !query.trim() || !showArchived) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ q: query.trim(), include_archived: "only" });
-    if (scope === "current") params.set("space", activeSpaceId);
-    void request<{ hits: RemoteHit[] }>(`/api/v1/search?${params}`, { signal: controller.signal })
+    const targetScope = isMountScope(activeSpaceId) ? activeSpaceId : undefined;
+    if (scope === "current" || targetScope) params.set("space", wireScopeOf(activeSpaceId));
+    void requestForScope<{ hits: RemoteHit[] }>(targetScope, `/api/v1/search?${params}`, { signal: controller.signal })
       .then((result) => {
-        if (!controller.signal.aborted) setRemoteArchived({ key: searchKey, hits: result.hits });
+        if (!controller.signal.aborted) {
+          const hits = targetScope
+            ? result.hits.map((h) => ({ ...h, spaceId: targetScope }))
+            : result.hits;
+          setRemoteArchived({ key: searchKey, hits });
+        }
       })
       .catch(() => { /* Cached local archived matches remain available offline. */ });
     return () => controller.abort();

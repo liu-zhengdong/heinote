@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { pageName } from "../core/block-tree";
 import { uuid } from "../core/ids";
 import { spaceOfPage } from "../core/page-tree";
-import { firstPageInSpace } from "../core/space-navigation";
+import { firstPageInSpace, isNavigableSpace } from "../core/space-navigation";
 import type { SpaceRoster, SpaceSummary, WorkspacePreferences } from "../core/types";
 import { collaborationAccount } from "../collaboration/client";
 import type { KnowledgeBaseClient, PlatformClient } from "../platform/client";
@@ -54,7 +54,7 @@ export function useWorkspaceSpaces({
   const followedRosterIds = useMemo(() => {
     const ids = new Set<string>();
     for (const space of Object.values(spaces)) {
-      if ((activeSpaceId === "personal" && !space.knowledgeBase)
+      if ((activeSpaceId === "personal" && !isNavigableSpace(space))
           || space.spaceId === activeSpaceId
           || space.spaceId === presenceSpaceId) {
         ids.add(space.spaceId);
@@ -117,7 +117,7 @@ export function useWorkspaceSpaces({
     if (!document || !platform) return;
     const spaceId = document.state.pages[pageId]?.share_space_id;
     if (!spaceId) return;
-    if (spacesRef.current[spaceId]?.knowledgeBase) throw new Error("团队知识库不能转换为个人页面。");
+    if (spacesRef.current[spaceId]?.knowledgeBase || spacesRef.current[spaceId]?.remote) throw new Error("团队知识库或远程挂载空间不能转换为个人页面。");
     // The server moves the tree and revokes members, invitations and public
     // links in the same transaction. The owner retains access to old files.
     await document.stopSharing(pageId);
@@ -142,12 +142,12 @@ export function useWorkspaceSpaces({
   const switchSpace = useCallback((spaceId: string) => {
     if (!document || !platform) return;
     const catalog = spacesRef.current;
-    if (spaceId !== "personal" && !catalog[spaceId]?.knowledgeBase) return;
+    if (spaceId !== "personal" && !isNavigableSpace(catalog[spaceId])) return;
     const remembered = readSpaceNavigation(platform.bootstrap.user.id);
     setEmptySpaceId(spaceId);
     const fallbackPageId = firstPageInSpace(document.state, catalog, spaceId, remembered.pages[spaceId]);
     const restoredPageId = restoreSpaceLayout(spaceId, fallbackPageId);
-    const seedPageId = restoredPageId || fallbackPageId || remembered.pages[spaceId] || catalog[spaceId]?.knowledgeBase?.homePageId;
+    const seedPageId = restoredPageId || fallbackPageId || remembered.pages[spaceId] || catalog[spaceId]?.knowledgeBase?.homePageId || catalog[spaceId]?.remote?.rootPageId || undefined;
     void document.activateSpace(spaceId, { seedPageId }).then(() => {
       if (selectedRef.current) return;
       const landed = firstPageInSpace(document.state, spacesRef.current, spaceId, remembered.pages[spaceId]);
@@ -212,7 +212,7 @@ export function useWorkspaceSpaces({
   const setSidebarSort = useCallback(async (sort: WorkspacePreferences["sidebar_sort"]) => {
     const spaceId = activeSpaceId;
     let space = spacesRef.current[spaceId];
-    if (!space?.knowledgeBase) { setPreference("sidebar_sort", sort); return; }
+    if (!space?.knowledgeBase || space.remote) { setPreference("sidebar_sort", sort); return; }
     const pending = unknownSort.current.get(spaceId);
     if (pending) {
       try { await knowledgeBases.update(spaceId, pending); }

@@ -15,7 +15,9 @@ installStandaloneExternalLinkHandler();
 
 const bootPublicShare = document.querySelector<HTMLMetaElement>('meta[name="heinote-public-share"]')?.content?.trim() || "";
 const isPublicShare = window.location.pathname.startsWith("/s/") || Boolean(bootPublicShare);
+const isRemoteMountLanding = window.location.pathname.startsWith("/m/");
 const PublicShare = lazy(() => import("./features/share/PublicShare").then((module) => ({ default: module.PublicShare })));
+const RemoteMountLanding = lazy(() => import("./features/share/RemoteMountLanding").then((module) => ({ default: module.RemoteMountLanding })));
 const AuthGate = lazy(() => import("./features/account/AuthGate").then((module) => ({ default: module.AuthGate })));
 const WorkspaceShell = lazy(() => import("./app/WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
 
@@ -33,7 +35,9 @@ const loadingScreen = (
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>
-      {isPublicShare ? (
+      {isRemoteMountLanding ? (
+        <Suspense fallback={loadingScreen}><RemoteMountLanding /></Suspense>
+      ) : isPublicShare ? (
         <Suspense fallback={loadingScreen}><PublicShare token={bootPublicShare || undefined} siteRoot={Boolean(bootPublicShare)} /></Suspense>
       ) : (
         <Suspense fallback={loadingScreen}>
