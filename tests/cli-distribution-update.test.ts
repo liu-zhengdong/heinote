@@ -382,3 +382,70 @@ test("CLI distribution resolves cli-assets first, falls back to version tag only
   assert.equal(upstream.hits[`${prefixCliAssets}/${winArmAsset}.sha256`], 1);
   assert.equal(upstream.hits[`${prefixLegacyTag}/${winArmAsset}.sha256`], 1);
 });
+
+test("Bundled local CLI binary without .sha256 sidecar serves manifest and download completely offline", async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), "heinote-cli-local-"));
+  t.after(async () => {
+    assert.equal(dirname(resolve(workDir)), resolve(tmpdir()));
+    assert.ok(basename(resolve(workDir)).startsWith("heinote-cli-local-"));
+    await rm(workDir, { recursive: true, force: true });
+  });
+
+  const targetVersion = "0.1.112";
+  const tag = `v${targetVersion}`;
+  const hostAsset = cliAssetName(tag, "darwin", "arm64");
+  const localBinDir = join(workDir, "app-cli");
+  await mkdir(localBinDir, { recursive: true });
+
+  const localBinV1 = Buffer.from("bundled-signed-cli-v1", "utf8");
+  const localShaV1 = sha256Hex(localBinV1);
+  const localBinPath = join(localBinDir, hostAsset);
+  await writeFile(localBinPath, localBinV1);
+
+  let upstreamCalls = 0;
+  const server = await startServer({
+    dataDir: join(workDir, "data"),
+    port: 0,
+    host: "127.0.0.1",
+    serveStatic: false,
+    appVersion: targetVersion,
+    cliDistribution: {
+      localBinDir,
+      releaseBaseUrl: "http://127.0.0.1:1/unreachable",
+      fetchImpl: (async () => {
+        upstreamCalls += 1;
+        throw new Error("offline upstream");
+      }) as typeof fetch,
+    },
+  });
+  t.after(() => server.close());
+
+  // 1. Manifest + download succeed offline using the bundled binary without any .sha256 file.
+  const m1 = await fetch(`${server.url}/api/v1/cli/manifest?os=darwin&arch=arm64`);
+  assert.equal(m1.status, 200);
+  const m1Json = await m1.json() as { sha256: string; downloadUrl: string };
+  assert.equal(m1Json.sha256, localShaV1);
+  assert.equal(upstreamCalls, 0);
+
+  const d1 = await fetch(`${server.url}${m1Json.downloadUrl}`);
+  assert.equal(d1.status, 200);
+  assert.equal(d1.headers.get("x-heinote-cli-sha256"), localShaV1);
+  assert.deepEqual(Buffer.from(await d1.arrayBuffer()), localBinV1);
+  assert.equal(upstreamCalls, 0);
+
+  // 2. Replacing the local binary invalidates the in-memory SHA memoization automatically.
+  const localBinV2 = Buffer.from("bundled-signed-cli-v2-updated-bytes", "utf8");
+  const localShaV2 = sha256Hex(localBinV2);
+  await writeFile(localBinPath, localBinV2);
+
+  const m2 = await fetch(`${server.url}/api/v1/cli/manifest?os=darwin&arch=arm64`);
+  assert.equal(m2.status, 200);
+  const m2Json = await m2.json() as { sha256: string };
+  assert.equal(m2Json.sha256, localShaV2);
+  assert.equal(upstreamCalls, 0);
+
+  // 3. Another platform not present locally still attempts upstream and reports 502 when offline.
+  const other = await fetch(`${server.url}/api/v1/cli/manifest?os=linux&arch=amd64`);
+  assert.equal(other.status, 502);
+  assert.equal(upstreamCalls, 1);
+});

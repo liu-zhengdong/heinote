@@ -535,3 +535,219 @@ func TestRefreshPendingUpdateHydratesMissingInstallerAndHandlesFallback(t *testi
 		t.Fatal("expected error when uncached refresh fails")
 	}
 }
+
+func TestApplyServerProxyEnv(t *testing.T) {
+	// 1. Explicit proxyUrl overrides lowercase env vars, sets NODE_USE_ENV_PROXY=1, and merges loopback NO_PROXY.
+	detectCalled := false
+	detectNever := func(_ *url.URL) (*url.URL, error) {
+		detectCalled = true
+		return url.Parse("http://127.0.0.1:9999")
+	}
+	env1 := applyServerProxyEnv([]string{
+		"PATH=/usr/bin",
+		"https_proxy=http://stale:1234",
+		"http_proxy=http://stale:1234",
+		"no_proxy=.corp.internal,localhost",
+	}, "127.0.0.1:7890", detectNever)
+	if detectCalled {
+		t.Fatal("explicit proxyUrl should not invoke system proxy detector")
+	}
+	if got := getEnv(env1, "NODE_USE_ENV_PROXY"); got != "1" {
+		t.Fatalf("expected NODE_USE_ENV_PROXY=1, got %q", got)
+	}
+	if got := getEnv(env1, "HTTPS_PROXY"); got != "http://127.0.0.1:7890" {
+		t.Fatalf("expected HTTPS_PROXY=http://127.0.0.1:7890, got %q", got)
+	}
+	if got := getEnv(env1, "HTTP_PROXY"); got != "http://127.0.0.1:7890" {
+		t.Fatalf("expected HTTP_PROXY=http://127.0.0.1:7890, got %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		if got := getEnv(env1, "https_proxy"); got != "" {
+			t.Fatalf("expected lowercase https_proxy to be cleared, got %q", got)
+		}
+		if got := getEnv(env1, "http_proxy"); got != "" {
+			t.Fatalf("expected lowercase http_proxy to be cleared, got %q", got)
+		}
+		if got := getEnv(env1, "no_proxy"); got != "" {
+			t.Fatalf("expected lowercase no_proxy to be cleared, got %q", got)
+		}
+	}
+	if got := getEnv(env1, "NO_PROXY"); got != ".corp.internal,localhost,127.0.0.1,::1" {
+		t.Fatalf("unexpected merged NO_PROXY: %q", got)
+	}
+
+	// 2. No explicit proxy and no env proxy -> falls back to OS system proxy detector (including socks5).
+	detectOS := func(target *url.URL) (*url.URL, error) {
+		if target.Scheme == "https" {
+			return url.Parse("http://127.0.0.1:7891")
+		}
+		return url.Parse("socks5://127.0.0.1:10808")
+	}
+	env2 := applyServerProxyEnv([]string{"PATH=/usr/bin"}, "", detectOS)
+	if got := getEnv(env2, "NODE_USE_ENV_PROXY"); got != "1" {
+		t.Fatalf("expected NODE_USE_ENV_PROXY=1, got %q", got)
+	}
+	if got := getEnv(env2, "HTTPS_PROXY"); got != "http://127.0.0.1:7891" {
+		t.Fatalf("expected detected HTTPS_PROXY, got %q", got)
+	}
+	if got := getEnv(env2, "HTTP_PROXY"); got != "socks5://127.0.0.1:10808" {
+		t.Fatalf("expected detected HTTP_PROXY, got %q", got)
+	}
+	if got := getEnv(env2, "NO_PROXY"); got != "localhost,127.0.0.1,::1" {
+		t.Fatalf("unexpected default NO_PROXY: %q", got)
+	}
+
+	// 3. Existing env proxy is preserved without probing OS system proxy.
+	detectCalled = false
+	env3 := applyServerProxyEnv([]string{"HTTPS_PROXY=http://corp-proxy:8080"}, "", detectNever)
+	if detectCalled {
+		t.Fatal("existing HTTPS_PROXY should skip OS system proxy detector")
+	}
+	if got := getEnv(env3, "HTTPS_PROXY"); got != "http://corp-proxy:8080" {
+		t.Fatalf("expected existing HTTPS_PROXY preserved, got %q", got)
+	}
+	if got := getEnv(env3, "NODE_USE_ENV_PROXY"); got != "1" {
+		t.Fatalf("expected NODE_USE_ENV_PROXY=1, got %q", got)
+	}
+
+	// 4. Direct network (no proxy configured or detected) still sets NODE_USE_ENV_PROXY=1 and loopback NO_PROXY.
+	env4 := applyServerProxyEnv([]string{"PATH=/usr/bin"}, "", func(_ *url.URL) (*url.URL, error) { return nil, nil })
+	if got := getEnv(env4, "HTTPS_PROXY"); got != "" {
+		t.Fatalf("expected empty HTTPS_PROXY on direct network, got %q", got)
+	}
+	if got := getEnv(env4, "NO_PROXY"); got != "localhost,127.0.0.1,::1" {
+		t.Fatalf("unexpected direct NO_PROXY: %q", got)
+	}
+}
+
+func TestEnsureLocalCLICachedAndTargetResolution(t *testing.T) {
+	// CLIAssetName coverage
+	if got := CLIAssetName("0.1.112", "darwin", "arm64"); got != "heinote-cli-v0.1.112-darwin-arm64" {
+		t.Fatalf("unexpected darwin asset name: %q", got)
+	}
+	if got := CLIAssetName("v0.1.112", "windows", "amd64"); got != "heinote-cli-v0.1.112-windows-amd64.exe" {
+		t.Fatalf("unexpected windows asset name: %q", got)
+	}
+	if got := CLIAssetName("0.1.112", "plan9", "amd64"); got != "" {
+		t.Fatalf("expected unsupported platform to return empty, got %q", got)
+	}
+
+	// ResolveHostCLITargetDir: hot-update appDir -> <appDir>/cli; bundled read-only appDir -> DATA_DIR/cli-cache/v<ver>
+	baseDir := t.TempDir()
+	dataDir := filepath.Join(baseDir, "data")
+	hotAppDir := filepath.Join(updateVersionsDir(baseDir), "0.1.112")
+	bundledAppDir := filepath.Join(t.TempDir(), "HeiNote.app", "Contents", "Resources", "app")
+	if got := ResolveHostCLITargetDir(baseDir, hotAppDir, dataDir, "0.1.112"); got != filepath.Join(hotAppDir, "cli") {
+		t.Fatalf("hot-update CLI target mismatch: got %q", got)
+	}
+	if got := ResolveHostCLITargetDir(baseDir, bundledAppDir, dataDir, "0.1.112"); got != filepath.Join(dataDir, "cli-cache", "v0.1.112") {
+		t.Fatalf("bundled CLI fallback target mismatch: got %q", got)
+	}
+
+	// Stub GitHub release server covering: cli-assets hit, 404 -> tag fallback, 502 no-fallback, SHA mismatch.
+	ver := "0.1.112"
+	tag := "v" + ver
+	primaryAsset := CLIAssetName(ver, "darwin", "arm64")
+	primaryBytes := []byte("fake-darwin-arm64-cli-binary")
+	primarySum := sha256.Sum256(primaryBytes)
+	primarySHA := hex.EncodeToString(primarySum[:])
+
+	fallbackAsset := CLIAssetName(ver, "windows", "amd64")
+	fallbackBytes := []byte("fake-windows-amd64-cli-binary")
+	fallbackSum := sha256.Sum256(fallbackBytes)
+	fallbackSHA := hex.EncodeToString(fallbackSum[:])
+
+	badAsset := CLIAssetName(ver, "linux", "amd64")
+	errAsset := CLIAssetName(ver, "linux", "arm64")
+
+	hits := make(map[string]int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		switch r.URL.Path {
+		case "/owner/repo/releases/download/cli-assets/" + primaryAsset + ".sha256":
+			fmt.Fprintf(w, "%s  %s\n", primarySHA, primaryAsset)
+		case "/owner/repo/releases/download/cli-assets/" + primaryAsset:
+			_, _ = w.Write(primaryBytes)
+		case "/owner/repo/releases/download/" + tag + "/" + fallbackAsset + ".sha256":
+			fmt.Fprintf(w, "%s  %s\n", fallbackSHA, fallbackAsset)
+		case "/owner/repo/releases/download/" + tag + "/" + fallbackAsset:
+			_, _ = w.Write(fallbackBytes)
+		case "/owner/repo/releases/download/cli-assets/" + badAsset + ".sha256":
+			fmt.Fprintf(w, "%s  %s\n", primarySHA, badAsset)
+		case "/owner/repo/releases/download/cli-assets/" + badAsset:
+			_, _ = w.Write([]byte("corrupted-cli-payload"))
+		case "/owner/repo/releases/download/cli-assets/" + errAsset + ".sha256":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := srv.Client()
+	cacheDir := filepath.Join(t.TempDir(), "cli")
+
+	// 1. Primary cli-assets fetch + second call hits disk cache with zero network requests.
+	binPath, err := EnsureLocalCLICached(client, cacheDir, srv.URL, "owner/repo", ver, "darwin", "arm64")
+	if err != nil {
+		t.Fatalf("primary CLI cache failed: %v", err)
+	}
+	if !fileMatchesSHA256(binPath, primarySHA) {
+		t.Fatalf("cached CLI binary SHA mismatch at %s", binPath)
+	}
+	if hits["/owner/repo/releases/download/cli-assets/"+primaryAsset] != 1 {
+		t.Fatalf("expected 1 binary fetch, got %+v", hits)
+	}
+	if _, err := EnsureLocalCLICached(client, cacheDir, srv.URL, "owner/repo", ver, "darwin", "arm64"); err != nil {
+		t.Fatalf("second cached call failed: %v", err)
+	}
+	if hits["/owner/repo/releases/download/cli-assets/"+primaryAsset+".sha256"] != 1 {
+		t.Fatalf("second call should not hit network, got %+v", hits)
+	}
+
+	// 2. 404 on cli-assets falls back to version tag release.
+	winPath, err := EnsureLocalCLICached(client, cacheDir, srv.URL, "owner/repo", ver, "windows", "amd64")
+	if err != nil {
+		t.Fatalf("fallback CLI cache failed: %v", err)
+	}
+	if !fileMatchesSHA256(winPath, fallbackSHA) {
+		t.Fatalf("fallback CLI binary SHA mismatch at %s", winPath)
+	}
+
+	// 3. Corrupted binary is rejected and never persisted.
+	if _, err := EnsureLocalCLICached(client, cacheDir, srv.URL, "owner/repo", ver, "linux", "amd64"); err == nil {
+		t.Fatal("expected SHA-256 mismatch error for corrupted CLI binary")
+	}
+	if fileExists(filepath.Join(cacheDir, badAsset)) {
+		t.Fatal("corrupted CLI binary must not be persisted")
+	}
+
+	// 4. Non-404 error fails immediately without falling back to version tag.
+	if _, err := EnsureLocalCLICached(client, cacheDir, srv.URL, "owner/repo", ver, "linux", "arm64"); err == nil {
+		t.Fatal("expected 502 error from cli-assets")
+	}
+	if hits["/owner/repo/releases/download/"+tag+"/"+errAsset+".sha256"] != 0 {
+		t.Fatalf("non-404 error must not fall back to tag release: %+v", hits)
+	}
+
+	// 5. Bundled binary without sidecar .sha256 is accepted offline with zero network calls.
+	bundledDir := filepath.Join(t.TempDir(), "bundled-cli")
+	if err := os.MkdirAll(bundledDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundledBin := filepath.Join(bundledDir, primaryAsset)
+	if err := os.WriteFile(bundledBin, []byte("codesigned-local-cli"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !HasLocalCLIBinary(bundledDir, ver, "darwin", "arm64") {
+		t.Fatal("expected bundled CLI binary without .sha256 sidecar to be recognized")
+	}
+	beforeHits := hits["/owner/repo/releases/download/cli-assets/"+primaryAsset+".sha256"]
+	gotBundled, err := EnsureLocalCLICached(client, bundledDir, srv.URL, "owner/repo", ver, "darwin", "arm64")
+	if err != nil || gotBundled != bundledBin {
+		t.Fatalf("expected offline bundled CLI hit, got path=%q err=%v", gotBundled, err)
+	}
+	if hits["/owner/repo/releases/download/cli-assets/"+primaryAsset+".sha256"] != beforeHits {
+		t.Fatal("offline bundled CLI must perform zero network requests")
+	}
+}

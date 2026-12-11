@@ -267,6 +267,7 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
 
   const inFlightSha = new Map<string, Promise<string>>();
   const inFlightBin = new Map<string, Promise<{ binPath: string; sha256: string; size: number }>>();
+  const localShaMemo = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
 
   const localCandidate = (asset: string): { binPath: string; shaPath: string } | null => {
     if (!localBinDir) return null;
@@ -279,14 +280,29 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
     return null;
   };
 
+  const resolveLocalBinary = (local: { binPath: string; shaPath: string }): { binPath: string; sha256: string; size: number } => {
+    const stat = statSync(local.binPath);
+    if (existsSync(local.shaPath)) {
+      return {
+        binPath: local.binPath,
+        sha256: parseSha256Text(readFileSync(local.shaPath, "utf8")),
+        size: stat.size,
+      };
+    }
+    const cached = localShaMemo.get(local.binPath);
+    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+      return { binPath: local.binPath, sha256: cached.sha256, size: stat.size };
+    }
+    const sha256 = sha256OfBuffer(readFileSync(local.binPath));
+    localShaMemo.set(local.binPath, { size: stat.size, mtimeMs: stat.mtimeMs, sha256 });
+    return { binPath: local.binPath, sha256, size: stat.size };
+  };
+
   const resolveSha256 = async (asset: string): Promise<string> => {
-    // 1. Explicit local dir override (dev / airgapped / tests)
+    // 1. Explicit local dir override (bundled desktop CLI / dev / airgapped / tests)
     const local = localCandidate(asset);
     if (local) {
-      if (existsSync(local.shaPath)) {
-        return parseSha256Text(readFileSync(local.shaPath, "utf8"));
-      }
-      return sha256OfBuffer(readFileSync(local.binPath));
+      return resolveLocalBinary(local).sha256;
     }
 
     // 2. Cached .sha256 on disk
@@ -319,14 +335,10 @@ export function attachCliDistribution(app: Express, options: CliDistributionOpti
   };
 
   const ensureBinaryCached = async (asset: string): Promise<{ binPath: string; sha256: string; size: number }> => {
-    // 1. Explicit local dir override
+    // 1. Explicit local dir override (bundled desktop CLI / dev / airgapped / tests)
     const local = localCandidate(asset);
     if (local) {
-      const expected = existsSync(local.shaPath)
-        ? parseSha256Text(readFileSync(local.shaPath, "utf8"))
-        : sha256OfBuffer(readFileSync(local.binPath));
-      const stat = statSync(local.binPath);
-      return { binPath: local.binPath, sha256: expected, size: stat.size };
+      return resolveLocalBinary(local);
     }
 
     // 2. Disk cache hit

@@ -227,6 +227,10 @@ func (m *ServerManager) Start(cfg Config) (int, error) {
 	} else {
 		env = unsetEnv(env, "PUBLIC_URL")
 	}
+	if strings.TrimSpace(getEnv(env, "CLI_LOCAL_BIN_DIR")) == "" {
+		env = setEnv(env, "CLI_LOCAL_BIN_DIR", filepath.Join(m.layout.AppDir, "cli"))
+	}
+	env = ApplyServerProxyEnv(env, cfg.ProxyURL)
 	cmd.Env = env
 
 	stdin, err := cmd.StdinPipe()
@@ -516,6 +520,16 @@ func waitForHealth(port int, timeout time.Duration, exitCh <-chan error) error {
 		time.Sleep(150 * time.Millisecond)
 	}
 	return fmt.Errorf("等待服务就绪超时 (:%d)", port)
+}
+
+func getEnv(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if (runtime.GOOS == "windows" && strings.EqualFold(entry[:min(len(entry), len(prefix))], prefix)) || strings.HasPrefix(entry, prefix) {
+			return entry[len(prefix):]
+		}
+	}
+	return ""
 }
 
 func setEnv(env []string, key, value string) []string {

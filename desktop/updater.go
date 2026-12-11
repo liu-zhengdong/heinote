@@ -23,8 +23,10 @@ const (
 	DefaultUpdateRepo    = "liu-zhengdong/heinote"
 	DefaultUpdateAPIBase = "https://api.github.com"
 	DefaultUpdateWebBase = "https://github.com"
+	DefaultCLIAssetsTag  = "cli-assets"
 	maxArchiveBytes      = 128 * 1024 * 1024
 	maxInstallerBytes    = 256 * 1024 * 1024
+	maxCLIBinaryBytes    = 50 * 1024 * 1024
 	maxExtractedFileSize = 64 * 1024 * 1024
 )
 
@@ -962,4 +964,239 @@ func PruneOldUpdateVersions(baseDir string, keepDirs ...string) {
 			_ = os.RemoveAll(full)
 		}
 	}
+}
+
+// CLIAssetName returns the canonical heinote CLI release asset filename for the
+// given version and platform, or "" when the version or platform is unsupported.
+func CLIAssetName(version, goos, goarch string) string {
+	ver := normalizeVersion(version)
+	if ver == "" {
+		return ""
+	}
+	osName := strings.ToLower(strings.TrimSpace(goos))
+	archName := strings.ToLower(strings.TrimSpace(goarch))
+	switch osName + "-" + archName {
+	case "darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64":
+	default:
+		return ""
+	}
+	ext := ""
+	if osName == "windows" {
+		ext = ".exe"
+	}
+	return fmt.Sprintf("heinote-cli-v%s-%s-%s%s", ver, osName, archName, ext)
+}
+
+func resolveCLIWebBase(updateAPIBase string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(updateAPIBase), "/")
+	if trimmed == "" || strings.EqualFold(trimmed, DefaultUpdateAPIBase) {
+		return DefaultUpdateWebBase
+	}
+	return trimmed
+}
+
+func cliReleaseBases(webBase, repoSlug, tag string) []string {
+	base := strings.TrimRight(strings.TrimSpace(webBase), "/")
+	if base == "" {
+		base = DefaultUpdateWebBase
+	}
+	repo := strings.TrimSpace(repoSlug)
+	if repo == "" {
+		repo = DefaultUpdateRepo
+	}
+	return []string{
+		fmt.Sprintf("%s/%s/releases/download/%s", base, repo, DefaultCLIAssetsTag),
+		fmt.Sprintf("%s/%s/releases/download/%s", base, repo, tag),
+	}
+}
+
+func parseSHA256Text(raw []byte) (string, error) {
+	fields := strings.Fields(string(raw))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return "", errors.New("SHA-256 校验文件格式无效")
+	}
+	for _, r := range fields[0] {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return "", errors.New("SHA-256 校验文件格式无效")
+		}
+	}
+	return strings.ToLower(fields[0]), nil
+}
+
+// HasLocalCLIBinary reports whether dir already contains a usable CLI binary for
+// the given version and platform. When a sidecar .sha256 file is present, the
+// binary's digest must match it; bundled binaries without a sidecar file are
+// accepted whenever non-empty.
+func HasLocalCLIBinary(dir, version, goos, goarch string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	asset := CLIAssetName(version, goos, goarch)
+	if asset == "" {
+		return false
+	}
+	binPath := filepath.Join(dir, asset)
+	info, err := os.Stat(binPath)
+	if err != nil || info.IsDir() || info.Size() <= 0 {
+		return false
+	}
+	shaPath := binPath + ".sha256"
+	if shaRaw, err := os.ReadFile(shaPath); err == nil {
+		expected, err := parseSHA256Text(shaRaw)
+		if err != nil {
+			return false
+		}
+		return fileMatchesSHA256(binPath, expected)
+	}
+	return true
+}
+
+// ResolveHostCLITargetDir selects where the desktop launcher should persist a
+// prefetched host CLI binary: inside `<appDir>/cli` for writable hot-update
+// bundles, or `DATA_DIR/cli-cache/v<version>` when running from a read-only
+// installed app bundle.
+func ResolveHostCLITargetDir(baseDir, appDir, dataDir, version string) string {
+	ver := normalizeVersion(version)
+	cleanApp := filepath.Clean(strings.TrimSpace(appDir))
+	cleanUpdates := filepath.Clean(updatesRootDir(baseDir))
+	if cleanApp != "" && cleanUpdates != "" {
+		prefix := cleanUpdates + string(os.PathSeparator)
+		if strings.HasPrefix(cleanApp, prefix) {
+			return filepath.Join(cleanApp, "cli")
+		}
+	}
+	if strings.TrimSpace(dataDir) == "" {
+		dataDir = dataDirPath(baseDir)
+	}
+	return filepath.Join(dataDir, "cli-cache", "v"+ver)
+}
+
+// EnsureLocalCLICached ensures targetDir contains a SHA-256-verified heinote
+// CLI binary for version + platform. If already present, it performs zero
+// network calls; otherwise it fetches from the dedicated `cli-assets` release
+// (falling back to the version tag only on HTTP 404) using the proxy-aware
+// desktop HTTP client.
+func EnsureLocalCLICached(client *http.Client, targetDir, webBase, repoSlug, version, goos, goarch string) (string, error) {
+	ver := normalizeVersion(version)
+	asset := CLIAssetName(ver, goos, goarch)
+	if asset == "" {
+		return "", fmt.Errorf("不支持的 CLI 平台或版本号 (%s %s/%s)", version, goos, goarch)
+	}
+	if strings.TrimSpace(targetDir) == "" {
+		return "", errors.New("未指定本地 CLI 缓存目录")
+	}
+	binPath := filepath.Join(targetDir, asset)
+	if HasLocalCLIBinary(targetDir, ver, goos, goarch) {
+		return binPath, nil
+	}
+	if client == nil {
+		client = NewUpdateHTTPClient(90*time.Second, "")
+	}
+
+	tag := "v" + ver
+	bases := cliReleaseBases(webBase, repoSlug, tag)
+
+	var expectedSHA string
+	var winningBase string
+	for _, base := range bases {
+		shaURL := base + "/" + asset + ".sha256"
+		req, err := http.NewRequest(http.MethodGet, shaURL, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", fmt.Errorf("获取 CLI 校验文件失败: %w", err)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("获取 CLI 校验文件失败：HTTP %d", resp.StatusCode)
+		}
+		if readErr != nil {
+			return "", fmt.Errorf("读取 CLI 校验文件失败: %w", readErr)
+		}
+		parsed, err := parseSHA256Text(raw)
+		if err != nil {
+			return "", err
+		}
+		expectedSHA = parsed
+		winningBase = base
+		break
+	}
+	if expectedSHA == "" {
+		return "", fmt.Errorf("上游尚未发布 %s 的 CLI 校验文件（%s）", tag, asset)
+	}
+
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return "", err
+	}
+	binURL := winningBase + "/" + asset
+	req, err := http.NewRequest(http.MethodGet, binURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "heinote-desktop/"+Version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载 CLI 二进制失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载 CLI 二进制失败：HTTP %d", resp.StatusCode)
+	}
+
+	partPath := fmt.Sprintf("%s.part-%d", binPath, time.Now().UnixNano())
+	outFile, err := os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return "", err
+	}
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), io.LimitReader(resp.Body, maxCLIBinaryBytes+1))
+	closeErr := outFile.Close()
+	if copyErr != nil {
+		_ = os.Remove(partPath)
+		return "", fmt.Errorf("写入 CLI 二进制失败: %w", copyErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(partPath)
+		return "", closeErr
+	}
+	if written == 0 {
+		_ = os.Remove(partPath)
+		return "", errors.New("CLI 二进制为空")
+	}
+	if written > maxCLIBinaryBytes {
+		_ = os.Remove(partPath)
+		return "", errors.New("CLI 二进制超过体积上限")
+	}
+
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if actualSHA != expectedSHA {
+		_ = os.Remove(partPath)
+		return "", fmt.Errorf("CLI 二进制 SHA-256 校验不匹配（期望 %s，实际 %s）", expectedSHA[:12], actualSHA[:12])
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(partPath, 0o755)
+	}
+
+	_ = os.Remove(binPath)
+	if err := os.Rename(partPath, binPath); err != nil {
+		_ = os.Remove(partPath)
+		return "", fmt.Errorf("落盘 CLI 二进制失败: %w", err)
+	}
+
+	shaPath := binPath + ".sha256"
+	shaTmp := fmt.Sprintf("%s.part-%d", shaPath, time.Now().UnixNano())
+	if err := os.WriteFile(shaTmp, []byte(fmt.Sprintf("%s  %s\n", expectedSHA, asset)), 0o644); err == nil {
+		_ = os.Remove(shaPath)
+		if err := os.Rename(shaTmp, shaPath); err != nil {
+			_ = os.Remove(shaTmp)
+		}
+	}
+	return binPath, nil
 }

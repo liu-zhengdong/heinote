@@ -46,6 +46,82 @@ func NewUpdateHTTPClient(timeout time.Duration, explicitProxy string) *http.Clie
 	}
 }
 
+// ApplyServerProxyEnv configures proxy environment variables for the embedded
+// Node 24 server so its native fetch() honors:
+//  1. Explicit proxyUrl configured in desktop.json
+//  2. Existing HTTPS_PROXY / HTTP_PROXY environment variables
+//  3. OS system proxy settings (Windows IE/WinHTTP manual + PAC, macOS scutil)
+// Loopback hosts are always included in NO_PROXY so local control/health calls
+// never route through an external proxy.
+func ApplyServerProxyEnv(env []string, explicitProxy string) []string {
+	return applyServerProxyEnv(env, explicitProxy, detectSystemProxy)
+}
+
+func setCanonicalEnv(env []string, upperKey, value string) []string {
+	env = unsetEnv(env, strings.ToLower(upperKey))
+	return setEnv(env, upperKey, value)
+}
+
+func applyServerProxyEnv(
+	env []string,
+	explicitProxy string,
+	detect func(*url.URL) (*url.URL, error),
+) []string {
+	env = setEnv(env, "NODE_USE_ENV_PROXY", "1")
+
+	if raw := strings.TrimSpace(explicitProxy); raw != "" {
+		if u, err := normalizeProxyURL(raw, "http"); err == nil && u != nil {
+			proxyStr := u.String()
+			env = setCanonicalEnv(env, "HTTPS_PROXY", proxyStr)
+			env = setCanonicalEnv(env, "HTTP_PROXY", proxyStr)
+		}
+	} else {
+		hasHTTPS := strings.TrimSpace(getEnv(env, "HTTPS_PROXY")) != "" || strings.TrimSpace(getEnv(env, "https_proxy")) != ""
+		hasHTTP := strings.TrimSpace(getEnv(env, "HTTP_PROXY")) != "" || strings.TrimSpace(getEnv(env, "http_proxy")) != ""
+		if !hasHTTPS && !hasHTTP && detect != nil {
+			httpsProbe, _ := url.Parse(DefaultUpdateWebBase)
+			httpProbe, _ := url.Parse(strings.Replace(DefaultUpdateWebBase, "https://", "http://", 1))
+			if p, err := detect(httpsProbe); err == nil && p != nil {
+				env = setCanonicalEnv(env, "HTTPS_PROXY", p.String())
+			}
+			if p, err := detect(httpProbe); err == nil && p != nil {
+				env = setCanonicalEnv(env, "HTTP_PROXY", p.String())
+			}
+		}
+	}
+
+	existingNoProxy := strings.Join([]string{
+		strings.TrimSpace(getEnv(env, "NO_PROXY")),
+		strings.TrimSpace(getEnv(env, "no_proxy")),
+	}, ",")
+	env = setCanonicalEnv(env, "NO_PROXY", mergeNoProxyEntries(existingNoProxy, "localhost", "127.0.0.1", "::1"))
+	return env
+}
+
+func mergeNoProxyEntries(existing string, required ...string) string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(raw string) {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			return
+		}
+		key := strings.ToLower(item)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, item)
+	}
+	for _, part := range strings.Split(existing, ",") {
+		add(part)
+	}
+	for _, req := range required {
+		add(req)
+	}
+	return strings.Join(out, ",")
+}
+
 func normalizeProxyURL(raw, defaultScheme string) (*url.URL, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {

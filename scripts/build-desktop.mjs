@@ -22,6 +22,7 @@ import { buildServerBundle } from "./build-server-bundle.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DESKTOP_DIR = join(ROOT, "desktop");
+const CLI_DIR = join(ROOT, "cli");
 const RELEASE_DIR = join(ROOT, "release");
 const CACHE_DIR = join(ROOT, ".cache", "node-runtime");
 
@@ -182,6 +183,35 @@ function buildGoLauncher({ target, version, outBinary }) {
     cwd: DESKTOP_DIR,
     env,
   });
+}
+
+function buildGoCli({ target, tag, version, outDir }) {
+  const spec = TARGETS[target];
+  const ext = spec.goos === "windows" ? ".exe" : "";
+  const assetName = `heinote-cli-${tag}-${spec.goos}-${spec.goarch}${ext}`;
+  mkdirSync(outDir, { recursive: true });
+  const outBinary = join(outDir, assetName);
+  run(
+    "go",
+    ["build", "-trimpath", "-ldflags", `-s -w -X main.Version=${version}`, "-o", outBinary, "."],
+    {
+      cwd: CLI_DIR,
+      env: {
+        ...process.env,
+        CGO_ENABLED: "0",
+        GOOS: spec.goos,
+        GOARCH: spec.goarch,
+      },
+    },
+  );
+  if (spec.goos !== "windows") {
+    chmodSync(outBinary, 0o755);
+  }
+  // Intentionally omit a static .sha256 file here: macOS ad-hoc `codesign --deep`
+  // mutates Mach-O binaries inside Contents/Resources/, and server/cli-distribution.ts
+  // hashes the exact on-disk binary bytes directly (cached by size + mtime).
+  console.log(`Bundled host CLI binary: ${assetName}`);
+  return outBinary;
 }
 
 function generateMacIcns(outIcnsPath) {
@@ -353,6 +383,7 @@ async function main() {
   try {
     const appBundleDir = join(workDir, "app");
     await buildServerBundle({ outDir: appBundleDir, tag: args.tag, skipClientBuild: args.skipClientBuild });
+    buildGoCli({ target: args.target, tag: args.tag, version: args.version, outDir: join(appBundleDir, "cli") });
     const nodeBin = await resolveNodeBinary(args);
 
     if (args.target.startsWith("darwin-")) {

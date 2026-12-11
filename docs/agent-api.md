@@ -871,7 +871,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/cli/manifest` | 匿名获取当前服务端匹配的 CLI 版本、支持平台列表，以及指定 `?os=&arch=` 时的 `sha256` 与下载地址 |
-| GET | `/cli/download` | 匿名按 `?os=&arch=` 下载当前版本静态二进制（服务端按需从 GitHub Release 单飞拉取并校验 SHA-256 缓存在 `DATA_DIR/cli-cache/<tag>/`，不膨胀服务端安装包） |
+| GET | `/cli/download` | 匿名按 `?os=&arch=` 下载当前版本静态二进制（桌面端默认内置并同步当前平台 CLI 二进制，本机离线即可更新；服务端对其他平台或未缓存版本按需从 GitHub Release 单飞拉取并校验 SHA-256 缓存在 `DATA_DIR/cli-cache/<tag>/`，不膨胀服务端安装包） |
 | GET | `/cli/install.sh` | 匿名获取 macOS / Linux 一键安装脚本（自动识别平台、校验 SHA-256、安装至 `~/.local/bin/heinote` 并写入服务地址） |
 | GET | `/cli/install.ps1` | 匿名获取 Windows PowerShell 一键安装脚本 |
 

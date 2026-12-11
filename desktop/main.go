@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -49,6 +50,8 @@ type DesktopApp struct {
 	lastUpdateErr  string
 	updateNote     string
 	updateNoteTime time.Time
+	cliSyncMu      sync.Mutex
+	cliSyncInFlight map[string]bool
 
 	migrating            bool
 	migrationPhase       string
@@ -773,11 +776,54 @@ func (a *DesktopApp) preDownloadHotUpdate(cfg Config, check UpdateCheckResult) {
 	if err := SavePendingAppRecord(a.baseDir, rec); err != nil {
 		a.appendUpdateLog("save pending update record v%s warning: %v", rec.Version, err)
 	}
+	if _, cliErr := EnsureLocalCLICached(downloadClient, filepath.Join(stagedDir, "cli"), resolveCLIWebBase(cfg.UpdateAPIBase), DefaultUpdateRepo, rec.Version, runtime.GOOS, runtime.GOARCH); cliErr != nil {
+		a.appendUpdateLog("pre-download host CLI v%s warning: %v", rec.Version, cliErr)
+	} else {
+		a.appendUpdateLog("pre-downloaded host CLI v%s into %s", rec.Version, filepath.Join(stagedDir, "cli"))
+	}
 	a.mu.Lock()
 	a.stagedUpdate = &rec
 	a.lastUpdateErr = ""
 	a.mu.Unlock()
 	a.appendUpdateLog("pre-downloaded hot update v%s to %s (ready for one-click or next launch)", rec.Version, stagedDir)
+}
+
+func (a *DesktopApp) ensureHostCLICached(cfg Config, appDir, version string) {
+	ver := normalizeVersion(version)
+	if ver == "" || CLIAssetName(ver, runtime.GOOS, runtime.GOARCH) == "" {
+		return
+	}
+	dataDir := ResolveDataDir(a.baseDir, cfg)
+	appCLIDir := filepath.Join(appDir, "cli")
+	cacheDir := filepath.Join(dataDir, "cli-cache", "v"+ver)
+	if HasLocalCLIBinary(appCLIDir, ver, runtime.GOOS, runtime.GOARCH) || HasLocalCLIBinary(cacheDir, ver, runtime.GOOS, runtime.GOARCH) {
+		return
+	}
+
+	targetDir := ResolveHostCLITargetDir(a.baseDir, appDir, dataDir, ver)
+	key := ver + "|" + targetDir
+	a.cliSyncMu.Lock()
+	if a.cliSyncInFlight == nil {
+		a.cliSyncInFlight = make(map[string]bool)
+	}
+	if a.cliSyncInFlight[key] {
+		a.cliSyncMu.Unlock()
+		return
+	}
+	a.cliSyncInFlight[key] = true
+	a.cliSyncMu.Unlock()
+	defer func() {
+		a.cliSyncMu.Lock()
+		delete(a.cliSyncInFlight, key)
+		a.cliSyncMu.Unlock()
+	}()
+
+	client := NewUpdateHTTPClient(90*time.Second, cfg.ProxyURL)
+	if binPath, err := EnsureLocalCLICached(client, targetDir, resolveCLIWebBase(cfg.UpdateAPIBase), DefaultUpdateRepo, ver, runtime.GOOS, runtime.GOARCH); err != nil {
+		a.appendUpdateLog("sync host CLI v%s warning: %v", ver, err)
+	} else {
+		a.appendUpdateLog("cached host CLI v%s at %s", ver, binPath)
+	}
 }
 
 func (a *DesktopApp) checkUpdateSilent() {
@@ -961,6 +1007,7 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 	a.stagedUpdate = nil
 	a.lastUpdateErr = ""
 	a.mu.Unlock()
+	go a.ensureHostCLICached(cfg, nextAppDir, check.LatestVersion)
 	a.appendUpdateLog("updated hot app from v%s to v%s", prevVer, check.LatestVersion)
 	a.setTemporaryUpdateNote(fmt.Sprintf("已更新到 v%s", check.LatestVersion), 4*time.Second)
 }
@@ -1124,6 +1171,7 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 		return
 	}
 	a.mu.Lock()
+	startedApp := a.activeApp
 	initialFiles := a.pendingOpenFiles
 	a.pendingOpenFiles = nil
 	initialURLs := a.pendingOpenURLs
@@ -1131,6 +1179,7 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	shouldOpen := a.pendingOpenWindow
 	a.pendingOpenWindow = false
 	a.mu.Unlock()
+	go a.ensureHostCLICached(cfg, startedApp.AppDir, startedApp.Version)
 	if len(initialFiles) > 0 {
 		a.openWithFiles(initialFiles)
 	}
