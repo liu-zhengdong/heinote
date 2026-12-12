@@ -264,9 +264,14 @@
   white-space: pre-wrap;
 }
 
-.title-field::before {
+.title-field::before,
+.block__editable::before {
   position: absolute;
-  max-width: 100%;
+  inset-inline: 0;
+  top: 0;
+  box-sizing: border-box;
+  padding-inline: inherit;
+  padding-block-start: inherit;
   overflow: hidden;
   color: var(--ink-4);
   content: attr(data-placeholder);
@@ -1316,14 +1321,9 @@
 
 /* The editable tracks visible words with data-blank, including IME preedit.
    Saved content stays unchanged until composition ends. A leftover <br> does
-   not count as words. The placeholder stays out of flow. */
-.block__editable::before {
-  position: absolute;
-  color: var(--ink-4);
-  content: attr(data-placeholder);
-  opacity: 0;
-  pointer-events: none;
-}
+   not count as words. The out-of-flow single-line placeholder geometry is
+   shared with `.title-field::before` above so narrow/mobile viewports and
+   aligned blocks never wrap placeholders onto neighboring blocks. */
 
 /* A paragraph only advertises the slash menu while you are standing in it, or
    when it is the page's one empty line. Structural blocks always name

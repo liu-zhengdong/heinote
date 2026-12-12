@@ -859,3 +859,155 @@ test("UC-55 AC-07: 手机端筛选/多选弹出层自适应全宽与两行栅格
   );
   await expect(peekSheet).toBeHidden();
 });
+
+test("移动端与窄屏：块编辑器、引用、标题、闪念与待办的占位提示单行截断且不与相邻文字重叠", async ({ page }) => {
+  await registerMobile(page, "uc55_placeholder");
+  const token = await createToken(page, "UC-55 Placeholder Seed");
+
+  const created = await api(page, "/api/v1/pages", "POST", {
+    title: "",
+    markdown: "- 好看好看颜值高\n\n所以就有了小黑笔记：先扎扎实实做好 Notion 级的核心地基。",
+  }, token);
+  expect(created.status()).toBe(201);
+  const doc = await created.json();
+
+  await page.goto(`${server.url}?page=${doc.id}`);
+  await waitCollab(page);
+
+  // Insert an empty text block between the bullet and the following paragraph (repro from mobile screenshot).
+  const firstEditable = page.locator(".block--bullet .block__editable").first();
+  await firstEditable.tap();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  // Backspace converts the empty bullet into an empty text block right above the paragraph.
+  await page.keyboard.press("Backspace");
+
+  const emptyBlock = page.locator(".block--text .block__editable[data-blank]").first();
+  await expect(emptyBlock).toBeFocused();
+
+  const nextParagraph = page.locator(".block--text .block__editable").nth(1);
+  await expect(nextParagraph).toContainText("所以就有了小黑笔记");
+
+  // Also test on an extra-narrow 320px viewport to stress-test wrapping.
+  await page.setViewportSize({ width: 320, height: 844 });
+
+  const metrics = await page.evaluate(() => {
+    const empty = document.querySelector<HTMLElement>(".block--text .block__editable[data-blank]");
+    const editables = [...document.querySelectorAll<HTMLElement>(".block--text .block__editable")];
+    const next = editables[1];
+    const title = document.querySelector<HTMLElement>(".doc__title.title-field");
+    if (!empty || !next || !title) throw new Error("missing expected editor elements");
+
+    const emptyRect = empty.getBoundingClientRect();
+    const nextRect = next.getBoundingClientRect();
+    const emptyBefore = getComputedStyle(empty, "::before");
+    const titleBefore = getComputedStyle(title, "::before");
+    const titleStyle = getComputedStyle(title);
+
+    return {
+      emptyRect: { top: emptyRect.top, bottom: emptyRect.bottom, width: emptyRect.width, height: emptyRect.height },
+      nextRect: { top: nextRect.top },
+      emptyBefore: {
+        opacity: Number(emptyBefore.opacity),
+        whiteSpace: emptyBefore.whiteSpace,
+        overflowX: emptyBefore.overflowX,
+        textOverflow: emptyBefore.textOverflow,
+        width: parseFloat(emptyBefore.width),
+        height: parseFloat(emptyBefore.height),
+        left: parseFloat(emptyBefore.left),
+        right: parseFloat(emptyBefore.right),
+      },
+      titleBefore: {
+        whiteSpace: titleBefore.whiteSpace,
+        overflowX: titleBefore.overflowX,
+        textOverflow: titleBefore.textOverflow,
+        paddingLeft: parseFloat(titleBefore.paddingLeft),
+        paddingTop: parseFloat(titleBefore.paddingTop),
+      },
+      titlePadding: {
+        paddingLeft: parseFloat(titleStyle.paddingLeft),
+        paddingTop: parseFloat(titleStyle.paddingTop),
+      },
+    };
+  });
+
+  expect(metrics.emptyBefore.opacity).toBeGreaterThan(0.9);
+  expect(metrics.emptyBefore.whiteSpace).toBe("nowrap");
+  expect(metrics.emptyBefore.overflowX).toBe("hidden");
+  expect(metrics.emptyBefore.textOverflow).toBe("ellipsis");
+  expect(metrics.emptyBefore.left).toBe(0);
+  expect(metrics.emptyBefore.right).toBe(0);
+  expect(metrics.emptyBefore.width).toBeLessThanOrEqual(metrics.emptyRect.width + 1);
+  // Single-line placeholder height stays inside the empty block and never overlaps the next block.
+  expect(metrics.emptyBefore.height).toBeLessThanOrEqual(metrics.emptyRect.height + 1);
+  expect(metrics.emptyRect.top + metrics.emptyBefore.height).toBeLessThanOrEqual(metrics.nextRect.top + 1);
+
+  // TitleField placeholder inherits padding and truncates cleanly within its box.
+  expect(metrics.titleBefore.whiteSpace).toBe("nowrap");
+  expect(metrics.titleBefore.overflowX).toBe("hidden");
+  expect(metrics.titleBefore.textOverflow).toBe("ellipsis");
+  expect(metrics.titleBefore.paddingLeft).toBeCloseTo(metrics.titlePadding.paddingLeft, 1);
+  expect(metrics.titleBefore.paddingTop).toBeCloseTo(metrics.titlePadding.paddingTop, 1);
+
+  // Convert the empty block into a quote to verify padding-inline inheritance keeps placeholder clear of the quote border.
+  await emptyBlock.type("> ");
+  const emptyQuote = page.locator(".block--quote .block__editable[data-blank]").first();
+  await expect(emptyQuote).toBeVisible();
+  const quoteMetrics = await emptyQuote.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const b = getComputedStyle(el, "::before");
+    return {
+      elPadLeft: parseFloat(s.paddingLeft),
+      beforePadLeft: parseFloat(b.paddingLeft),
+      beforeWhiteSpace: b.whiteSpace,
+      beforeHeight: parseFloat(b.height),
+      elHeight: el.getBoundingClientRect().height,
+    };
+  });
+  expect(quoteMetrics.beforePadLeft).toBeGreaterThanOrEqual(14);
+  expect(quoteMetrics.beforePadLeft).toBeCloseTo(quoteMetrics.elPadLeft, 1);
+  expect(quoteMetrics.beforeWhiteSpace).toBe("nowrap");
+  expect(quoteMetrics.beforeHeight).toBeLessThanOrEqual(quoteMetrics.elHeight + 1);
+
+  // Exit editing, then check Memos composer and Todos composer long Chinese placeholders on 320px mobile.
+  await page.locator(".topbar__done").tap();
+  await page.locator(".mobile-dock__memo").tap();
+  const memoEditable = page.locator(".memo-composer .block__editable[data-blank]").first();
+  await expect(memoEditable).toBeVisible();
+  const memoMetrics = await memoEditable.evaluate((el) => {
+    const b = getComputedStyle(el, "::before");
+    return {
+      whiteSpace: b.whiteSpace,
+      overflowX: b.overflowX,
+      textOverflow: b.textOverflow,
+      beforeHeight: parseFloat(b.height),
+      elHeight: el.getBoundingClientRect().height,
+    };
+  });
+  expect(memoMetrics.whiteSpace).toBe("nowrap");
+  expect(memoMetrics.overflowX).toBe("hidden");
+  expect(memoMetrics.textOverflow).toBe("ellipsis");
+  expect(memoMetrics.beforeHeight).toBeLessThanOrEqual(memoMetrics.elHeight + 1);
+
+  await page.locator(".mobile-dock__todo").tap();
+  const todoTitle = page.locator(".todo-composer__input.title-field[data-blank]").first();
+  await expect(todoTitle).toBeVisible();
+  const todoMetrics = await todoTitle.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const b = getComputedStyle(el, "::before");
+    return {
+      whiteSpace: b.whiteSpace,
+      overflowX: b.overflowX,
+      textOverflow: b.textOverflow,
+      beforePadTop: parseFloat(b.paddingTop),
+      elPadTop: parseFloat(s.paddingTop),
+      beforeHeight: parseFloat(b.height),
+      elHeight: el.getBoundingClientRect().height,
+    };
+  });
+  expect(todoMetrics.whiteSpace).toBe("nowrap");
+  expect(todoMetrics.overflowX).toBe("hidden");
+  expect(todoMetrics.textOverflow).toBe("ellipsis");
+  expect(todoMetrics.beforePadTop).toBeCloseTo(todoMetrics.elPadTop, 1);
+  expect(todoMetrics.beforeHeight).toBeLessThanOrEqual(todoMetrics.elHeight + 1);
+});

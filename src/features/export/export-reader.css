@@ -808,7 +808,7 @@ html.has-js .public-reader__image { cursor: zoom-in; }
 .db__row-name > .db__row-title:not([data-empty]) { overflow: hidden; min-width: 0; padding-block: .2em; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .db__row-name.is-wrapped > .db__row-title:not([data-empty]) { overflow-wrap: anywhere; white-space: normal; }
 .db__row-mark { flex: none; }
-.db__row-title[data-empty] { min-width: 0; flex: 1; color: var(--ink-4); font-weight: 500; }
+.db__row-title[data-empty] { min-width: 0; flex: 1; overflow: hidden; color: var(--ink-4); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .db__row-title[data-empty]::before { content: "Untitled"; }
 .db__cell { width: 100%; height: var(--db-row); padding: 0 8px; border: 0; background: none; color: inherit; font-size: 14px; }
 .db__text { display: grid; min-width: 0; }
