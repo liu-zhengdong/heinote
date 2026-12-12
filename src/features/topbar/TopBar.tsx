@@ -131,7 +131,7 @@ export function TopBar({
       ? "Some changes could not be saved and were undone. Everything else is saved."
       : "Saving…";
 
-  const mobileEditingMain = mobile && activeSurface?.container === "main";
+  const mobileEditingMain = mobile && activeSurface?.container === "main" && activeSurface.mode !== "selection";
 
   return (
     <header className={`topbar ${mobile ? "topbar--mobile" : ""}`}>

@@ -1011,3 +1011,330 @@ test("移动端与窄屏：块编辑器、引用、标题、闪念与待办的�
   expect(todoMetrics.beforePadTop).toBeCloseTo(todoMetrics.elPadTop, 1);
   expect(todoMetrics.beforeHeight).toBeLessThanOrEqual(todoMetrics.elHeight + 1);
 });
+
+async function makeTestPng(name: string, width = 320, height = 200) {
+  const { default: sharp } = await import("sharp");
+  const buffer = await sharp({
+    create: { width, height, channels: 3, background: { r: 86, g: 142, b: 218 } },
+  }).png().toBuffer();
+  return { name, mimeType: "image/png", buffer };
+}
+
+test("ITEM-90 AC-01 & AC-05(ImageViewer): 手机端点击图片/文件/链接先选中出操作栏，二次点击才展开，看图器支持双指捏合缩放", async ({ page }) => {
+  await registerMobile(page, "item90_select");
+  const token = await createToken(page, "ITEM-90 Select First");
+  const created = await api(page, "/api/v1/pages", "POST", {
+    title: "触屏先选中验收",
+    markdown: "访问示例：[官网链接](https://example.com)\n\n插图段落：",
+  }, token);
+  expect(created.status()).toBe(201);
+  const doc = await created.json();
+
+  await page.goto(`${server.url}?page=${doc.id}`);
+  await waitCollab(page);
+
+  // Tap second paragraph to enter edit mode and insert an inline image + inline file.
+  const secondBlock = page.locator(".block__editable").nth(1);
+  await secondBlock.tap();
+  const editBar = page.getByRole("toolbar", { name: "正文编辑栏", exact: true });
+  await expect(editBar).toBeVisible();
+
+  const [imgChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    editBar.getByRole("button", { name: "插入图片", exact: true }).tap(),
+  ]);
+  await imgChooser.setFiles(await makeTestPng("touch-sample.png"));
+  const imageToken = page.locator('.mention[data-mention="image"]').first();
+  await expect(imageToken).toBeVisible();
+  await expect(imageToken).toHaveCSS("background-image", /url\(/);
+
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    editBar.getByRole("button", { name: "插入文件", exact: true }).tap(),
+  ]);
+  await fileChooser.setFiles({ name: "touch-note.txt", mimeType: "text/plain", buffer: Buffer.from("hello touch") });
+  const fileToken = page.locator('.mention[data-mention="file"]').first();
+  await expect(fileToken).toBeVisible();
+
+  // Exit edit mode back to browse mode.
+  await page.locator(".topbar__done").tap();
+  await expect(editBar).toHaveCount(0);
+
+  // 1) First tap on inline image selects it and shows PictureTools instead of opening fullscreen viewer.
+  await imageToken.tap();
+  await expect(page.locator(".viewer")).toHaveCount(0);
+  await expect(imageToken).toHaveClass(/is-selected/);
+  const imgTools = page.getByRole("toolbar", { name: "Image actions", exact: true });
+  await expect(imgTools).toBeVisible();
+  await expect(imgTools).toHaveClass(/is-touch-selected/);
+
+  // Tapping outside dismisses image selection cleanly without opening viewer or keyboard.
+  await page.locator(".doc__title").tap({ position: { x: 10, y: 10 } });
+  await expect(imgTools).toHaveCount(0);
+  await expect(imageToken).not.toHaveClass(/is-selected/);
+
+  // Tap image once to select, tap a second time to open fullscreen ImageViewer.
+  await imageToken.tap();
+  await expect(imgTools).toBeVisible();
+  await imageToken.tap();
+  const viewer = page.locator(".viewer");
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator(".viewer__stage")).toHaveCSS("touch-action", "none");
+
+  // Two-finger pinch-out inside ImageViewer zooms the image smoothly.
+  const zoomLabel = viewer.locator(".viewer__zoom");
+  await expect(zoomLabel).toBeVisible();
+  const zoomBefore = parseInt((await zoomLabel.textContent()) ?? "100", 10);
+  const stageBox = (await viewer.locator(".viewer__stage").boundingBox())!;
+  const cx = stageBox.x + stageBox.width / 2;
+  const cy = stageBox.y + stageBox.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { id: 1, x: cx - 30, y: cy },
+      { id: 2, x: cx + 30, y: cy },
+    ],
+  });
+  for (let i = 1; i <= 6; i += 1) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { id: 1, x: cx - 30 - i * 16, y: cy },
+        { id: 2, x: cx + 30 + i * 16, y: cy },
+      ],
+    });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const zoomAfter = parseInt((await zoomLabel.textContent()) ?? "100", 10);
+  expect(zoomAfter).toBeGreaterThan(zoomBefore + 20);
+  await viewer.getByRole("button", { name: "Close", exact: true }).tap();
+  await expect(viewer).toBeHidden();
+
+  // 2) First tap on inline file selects it and opens FileTools instead of previewing immediately.
+  await fileToken.tap();
+  await expect(page.locator(".file-preview")).toHaveCount(0);
+  await expect(fileToken).toHaveClass(/is-selected/);
+  const fileTools = page.getByRole("toolbar", { name: "文件操作", exact: true });
+  await expect(fileTools).toBeVisible();
+
+  // 3) First tap on inline external link selects it and shows TouchTokenTools instead of navigating.
+  const linkEl = page.locator(".block__editable a[href]").first();
+  await linkEl.tap();
+  await expect(linkEl).toHaveClass(/is-selected/);
+  const linkTools = page.getByRole("toolbar", { name: "链接操作", exact: true });
+  await expect(linkTools).toBeVisible();
+  await expect(linkTools.getByRole("button", { name: "打开", exact: true })).toBeVisible();
+  await expect(linkTools.getByRole("button", { name: "复制链接", exact: true })).toBeVisible();
+  await expect(linkTools.getByRole("button", { name: "编辑链接", exact: true })).toBeVisible();
+});
+
+test("ITEM-90 AC-02: 手机端浏览态原生跨块选字、选区操作栏批量加粗、以及轻点平滑进编辑与块菜单", async ({ page }) => {
+  await registerMobile(page, "item90_crosssel");
+  const token = await createToken(page, "ITEM-90 Cross Selection");
+  const created = await api(page, "/api/v1/pages", "POST", {
+    title: "跨块选字验收",
+    markdown: "第一段文字内容\n\n第二段文字内容\n\n第三段文字内容",
+  }, token);
+  expect(created.status()).toBe(201);
+  const doc = await created.json();
+
+  await page.goto(`${server.url}?page=${doc.id}`);
+  await waitCollab(page);
+
+  // In mobile browse mode, blocks mount non-contentEditable so native selection crosses blocks freely.
+  const editableStates = await page.locator(".block__editable").evaluateAll((els) =>
+    els.map((el) => el.getAttribute("contenteditable")),
+  );
+  expect(editableStates).toEqual(["false", "false", "false"]);
+
+  // Select text spanning from block 0 to block 2 (as native mobile selection handles do).
+  const selectedText = await page.evaluate(() => {
+    const blocks = [...document.querySelectorAll<HTMLElement>(".block__editable")];
+    const firstNode = blocks[0].firstChild!;
+    const lastNode = blocks[2].firstChild!;
+    const range = document.createRange();
+    range.setStart(firstNode, 1);
+    range.setEnd(lastNode, 4);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    return sel.toString();
+  });
+  expect(selectedText).toContain("一段文字内容");
+  expect(selectedText).toContain("第二段文字内容");
+  expect(selectedText).toContain("第三段文");
+
+  // Selection bar appears with copy, formatting, quote, and dismiss actions.
+  const selBar = page.getByRole("toolbar", { name: "选区操作栏", exact: true });
+  await expect(selBar).toBeVisible();
+  await expect(selBar.getByRole("button", { name: "复制选中文字", exact: true })).toBeVisible();
+  await expect(selBar.getByRole("button", { name: "引用到讨论", exact: true })).toBeVisible();
+
+  // Bold across all 3 blocks directly from selection bar!
+  await selBar.getByRole("button", { name: "Bold", exact: true }).tap();
+  await expect(page.locator(".block__editable").nth(0).locator("strong")).toContainText("一段文字内容");
+  await expect(page.locator(".block__editable").nth(1).locator("strong")).toContainText("第二段文字内容");
+  await expect(page.locator(".block__editable").nth(2).locator("strong")).toContainText("第三段文");
+
+  // Dismiss selection -> MobileDock restores.
+  await selBar.getByRole("button", { name: "取消选择", exact: true }).tap();
+  await expect(selBar).toHaveCount(0);
+  await expect(page.locator(".mobile-dock-wrap")).not.toHaveAttribute("aria-hidden", "true");
+
+  // Clean tap on block 1 smoothly enters edit mode synchronously and exposes BlockMenu in MobileEditBar.
+  const secondBlock = page.locator(".block__editable").nth(1);
+  await secondBlock.tap();
+  await expect(secondBlock).toHaveAttribute("contenteditable", "true");
+  await expect(secondBlock).toBeFocused();
+  const editBar = page.getByRole("toolbar", { name: "正文编辑栏", exact: true });
+  await expect(editBar).toBeVisible();
+
+  await editBar.getByRole("button", { name: "段落操作", exact: true }).tap();
+  const blockMenuSheet = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
+  await expect(blockMenuSheet.getByRole("menuitem", { name: "删除" })).toBeVisible();
+  await expect(blockMenuSheet.getByRole("menuitem", { name: "创建副本" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(blockMenuSheet).toBeHidden();
+
+  // Exit edit mode returns blocks cleanly to browse mode.
+  await page.locator(".topbar__done").tap();
+  await expect(secondBlock).toHaveAttribute("contenteditable", "false");
+});
+
+test("ITEM-90 AC-03 & AC-04: 手机端滑屏防劫持（图片/简单表格/边距框选/Tooltip 静音）与单元格文字格式", async ({ page }) => {
+  await registerMobile(page, "item90_guards");
+  const token = await createToken(page, "ITEM-90 Guards");
+  const created = await api(page, "/api/v1/pages", "POST", {
+    title: "滑屏防劫持验收",
+    markdown: [
+      "| 列一标题很长 | 列二详情内容 | 列三补充说明 | 列四末尾字段 |",
+      "| --- | --- | --- | --- |",
+      "| 单元格A | 单元格B | 单元格C | 单元格D |",
+      "",
+      "下方正文段落用于边距滑动测试。",
+    ].join("\n"),
+  }, token);
+  expect(created.status()).toBe(201);
+  const doc = await created.json();
+
+  await page.goto(`${server.url}?page=${doc.id}`);
+  await waitCollab(page);
+
+  const cdp = await page.context().newCDPSession(page);
+  const touchSwipe = async (x1: number, y1: number, x2: number, y2: number) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] });
+    for (let i = 1; i <= 10; i += 1) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1 + ((x2 - x1) * i) / 10, y: y1 + ((y2 - y1) * i) / 10 }],
+      });
+      await page.waitForTimeout(14);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(120);
+  };
+
+  // 1) Horizontal touch swipe across SimpleTable scrolls it without focusing any cell or selecting range.
+  const scrollWrap = page.locator(".stbl__scroll").first();
+  await expect(scrollWrap).toBeVisible();
+  const tableBox = (await scrollWrap.boundingBox())!;
+  await touchSwipe(tableBox.x + tableBox.width - 20, tableBox.y + 45, tableBox.x + 20, tableBox.y + 45);
+  const afterTableSwipe = await page.evaluate(() => ({
+    scrollLeft: document.querySelector<HTMLElement>(".stbl__scroll")?.scrollLeft ?? 0,
+    activeIsCell: Boolean(document.activeElement?.closest(".stbl__text")),
+    hasRange: Boolean(document.querySelector(".stbl__range")),
+    hasEditBar: Boolean(document.querySelector(".mobile-edit-bar")),
+  }));
+  expect(afterTableSwipe.scrollLeft).toBeGreaterThan(20);
+  expect(afterTableSwipe.activeIsCell).toBe(false);
+  expect(afterTableSwipe.hasRange).toBe(false);
+  expect(afterTableSwipe.hasEditBar).toBe(false);
+
+  // Genuine tap on a SimpleTable cell focuses it and exposes text marks (Bold, Link) in MobileEditBar.
+  await scrollWrap.evaluate((el) => { el.scrollLeft = 0; });
+  const firstCell = page.locator(".stbl__cell .stbl__text").first();
+  await firstCell.tap();
+  await expect(firstCell).toBeFocused();
+  const cellBar = page.getByRole("toolbar", { name: "单元格编辑栏", exact: true });
+  await expect(cellBar).toBeVisible();
+  await cellBar.getByRole("button", { name: "Bold", exact: true }).tap();
+  await expect(firstCell.locator("strong")).toContainText("列一标题很长");
+  await page.locator(".topbar__done").tap();
+  await expect(cellBar).toHaveCount(0);
+
+  // 2) Touch swipe along left margin must not trigger marquee box selection or select blocks.
+  const paraBox = (await page.locator(".block--text").first().boundingBox())!;
+  await touchSwipe(6, paraBox.y, 14, paraBox.y + 80);
+  await expect(page.locator(".marquee")).toHaveCount(0);
+  await expect(page.locator(".block.is-selected")).toHaveCount(0);
+
+  // 3) Cover actions remain visible under hover:none and Tooltip never pops up after touch tap.
+  await page.getByRole("button", { name: "Add cover", exact: true }).tap();
+  await expect(page.locator(".doc__cover-actions")).toHaveCSS("opacity", "1");
+  await page.waitForTimeout(500);
+  await expect(page.locator(".tooltip")).toHaveCount(0);
+});
+
+test("ITEM-90 AC-05(Canvas): 手机端无限画布支持双指捏合缩放与单指平滑拖拽", async ({ page }) => {
+  await registerMobile(page, "item90_canvas");
+  const token = await createToken(page, "ITEM-90 Canvas");
+  const created = await api(page, "/api/v1/pages", "POST", {
+    title: "移动端白板手势",
+    kind: "canvas",
+  }, token);
+  expect(created.status()).toBe(201);
+  const canvas = await created.json();
+
+  await page.goto(`${server.url}?page=${canvas.id}`);
+  const stage = page.locator(".canvas-stage");
+  await expect(stage).toBeVisible();
+
+  const readTransform = () => page.evaluate(() => {
+    const world = document.querySelector<HTMLElement>(".canvas-world");
+    return world ? world.style.transform : "";
+  });
+
+  const before = await readTransform();
+  const box = (await stage.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+
+  // Two-finger pinch-out zooms the canvas smoothly.
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { id: 1, x: cx - 30, y: cy },
+      { id: 2, x: cx + 30, y: cy },
+    ],
+  });
+  for (let i = 1; i <= 6; i += 1) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { id: 1, x: cx - 30 - i * 18, y: cy },
+        { id: 2, x: cx + 30 + i * 18, y: cy },
+      ],
+    });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const afterPinch = await readTransform();
+  expect(afterPinch).not.toBe(before);
+  const scaleMatch = afterPinch.match(/scale\(([\d.]+)\)/);
+  expect(scaleMatch).not.toBeNull();
+  expect(parseFloat(scaleMatch![1])).toBeGreaterThan(1.3);
+
+  // Single-finger drag on empty stage pans the canvas.
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ id: 3, x: cx, y: cy }] });
+  for (let i = 1; i <= 6; i += 1) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ id: 3, x: cx + i * 15, y: cy + i * 10 }] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const afterPan = await readTransform();
+  expect(afterPan).not.toBe(afterPinch);
+});

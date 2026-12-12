@@ -44,6 +44,7 @@ import { focusRange, selectionOffsets } from "./selection";
 export const InlineEditor = memo(function InlineEditor({
   block,
   readOnly,
+  editable,
   describe,
   collaboration,
   onChange,
@@ -54,6 +55,10 @@ export const InlineEditor = memo(function InlineEditor({
 }: {
   block: Block;
   readOnly: boolean;
+  /** Overrides whether `contentEditable` is active (e.g. mobile browse mode
+   *  keeps `readOnly=false` for interactive controls while disabling editing
+   *  hosts so native touch selection can cross block boundaries). */
+  editable?: boolean;
   collaboration?: { pageId: string; key: string };
   /** How a mention reads now. Stable for the editor's life; a title that
    *  changes later is redrawn by the editor, attribute by attribute. */
@@ -331,11 +336,13 @@ export const InlineEditor = memo(function InlineEditor({
     }
   };
 
+  const isEditable = (editable ?? !readOnly) && definition.editable;
+
   return (
     <Tag
       ref={(node: HTMLElement | null) => { ref.current = node; }}
       className="block__editable"
-      contentEditable={!readOnly && definition.editable}
+      contentEditable={isEditable}
       suppressContentEditableWarning
       dir="ltr"
       role="textbox"

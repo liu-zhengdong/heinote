@@ -98,7 +98,7 @@ import {
 } from "../../core/inline-content";
 import type { Block, BlockKind, BlockMutation, BlockTree, ContentColor, Embed, InlineContent, InlineMarks, Mention, NotePage, StoredFile } from "../../core/types";
 import { imeComposing } from "../../core/keyboard";
-import { CardOffer, LinkHoverCard, useLinkHover, type CardOfferState, type HoveredLink } from "./LinkHoverCard";
+import { CardOffer, LinkHoverCard, TouchTokenTools, useLinkHover, type CardOfferState, type HoveredLink } from "./LinkHoverCard";
 import { copySingleImageBlocks, readBlocks, textToBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
 import { editableHtml } from "./block-html";
 import { blockDefinition, DatabaseIcon, PageIcon, pageGlyph } from "./block-registry";
@@ -121,11 +121,13 @@ import {
   embedLink,
   embedToLink,
   extractFragment,
+  indentBlocks,
   insertBlockAfter,
   insertFirstChild,
   insertBlockBefore,
   lineIsOnlyLink,
   moveBlocks,
+  outdentBlocks,
   pageFromBlocks,
   pageSpan,
   reidentify,
@@ -137,7 +139,7 @@ import {
   withoutEmptyPages,
   type EditorTransaction,
 } from "./editor-commands";
-import { embedFromUrl, normalizeEmbed } from "../../core/embeds";
+import { embedFromUrl, embedVerb, normalizeEmbed } from "../../core/embeds";
 import { readEmbedDetails } from "./embed-details";
 import { FormatToolbar, type FormatState } from "./FormatToolbar";
 import { MARKS } from "./marks";
@@ -475,6 +477,18 @@ export function DocumentEditor({
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [editingMode, setEditingMode] = useState<"block" | "title" | null>(null);
   const [caretMarks, setCaretMarks] = useState<Partial<Record<ToggleableMark, boolean>>>({});
+  const mobileBrowseEnabled = mobile && !readOnly && !standalone && !subtreeRootId;
+  const blocksEditable = !readOnly && (!mobileBrowseEnabled || editingMode === "block");
+  const canQuoteChat = Boolean(!standalone && !subtreeRootId && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
+  const lastPointerTypeRef = useRef<string>("mouse");
+  const hadSelectionOnPointerDownRef = useRef(false);
+  const [selectedToken, setSelectedToken] = useState<
+    | { kind: "image"; blockId: string; offset: number; token: HTMLElement }
+    | { kind: "file"; blockId: string; offset: number; token: HTMLElement }
+    | { kind: "link"; blockId: string; href: string; anchor: HTMLAnchorElement }
+    | { kind: "page"; blockId: string; offset: number; pageId: string; token: HTMLElement }
+    | null
+  >(null);
   const subOverlayOpenRef = useRef(false);
   const savedBlockIdRef = useRef<string | null>(null);
   const savedCaretRef = useRef<{ blockId: string; start: number; end: number } | null>(null);
@@ -686,6 +700,7 @@ export function DocumentEditor({
     setFormat(null);
     setFocusedBlockId(null);
     setEditingMode(null);
+    setSelectedToken(null);
     setCaretMarks({});
     subOverlayOpenRef.current = false;
     savedBlockIdRef.current = null;
@@ -913,6 +928,11 @@ export function DocumentEditor({
     turnInto: (_kind: BlockKind) => {},
     insertBlock: (_kind: BlockKind) => {},
     insertMedia: (_kind: MediaInsertKind) => {},
+    indent: () => {},
+    outdent: () => {},
+    openBlockMenu: (_anchor: AnchorRect) => {},
+    quoteInChat: () => {},
+    copySelection: () => {},
     setLink: (_href: string | undefined) => {},
     setColor: (_color: ContentColor | undefined) => {},
     setSubOverlayOpen: (_open: boolean) => {},
@@ -923,6 +943,7 @@ export function DocumentEditor({
       savedBlockIdRef.current = null;
       savedCaretRef.current = null;
       savedFormatRef.current = null;
+      setSelectedToken(null);
       const root = embed ? mountDocRef.current : articleRef.current;
       const active = document.activeElement;
       if (active instanceof HTMLElement && root?.contains(active)) active.blur();
@@ -1042,9 +1063,82 @@ export function DocumentEditor({
         { accept: kind === "image" ? "image/*" : "", multiple: true },
       );
     },
+    indent: () => {
+      const targetId = savedBlockIdRef.current ?? focusedBlockId;
+      if (!targetId) return;
+      const tx = indentBlocks(latestTree.current, [targetId]);
+      if (tx) execute(tx);
+    },
+    outdent: () => {
+      const targetId = savedBlockIdRef.current ?? focusedBlockId;
+      if (!targetId) return;
+      const tx = outdentBlocks(latestTree.current, [targetId]);
+      if (tx) execute(tx);
+    },
+    openBlockMenu: (anchor) => {
+      const targetId = savedBlockIdRef.current ?? focusedBlockId;
+      if (!targetId) return;
+      mobileSurfaceActions.current.setSubOverlayOpen(true);
+      setBlockMenu({ ids: [targetId], anchor });
+    },
+    quoteInChat: () => {
+      const activeFormat = format ?? savedFormatRef.current;
+      if (!activeFormat || !canQuoteChat) return;
+      const currentTree = latestTree.current;
+      const selected = (activeFormat.text ?? "").replace(/\s+/g, " ").trim()
+        || activeFormat.ranges
+          .map((r) => {
+            const blk = currentTree.by_id[r.blockId];
+            return blk ? inlinePlainText(sliceInlineContent(blk.content, r.start, r.end)) : "";
+          })
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+      const fallbackBlock = currentTree.by_id[activeFormat.blockId];
+      const preview = (selected || (fallbackBlock ? inlinePlainText(fallbackBlock.content).trim() : "") || "正文段落").slice(0, 140);
+      setFormat(null);
+      window.getSelection()?.removeAllRanges();
+      if (onQuoteInChat) onQuoteInChat({ blockId: activeFormat.blockId, preview });
+      else openChat({ pageId: page.id, quoteBlockId: activeFormat.blockId, quotePreview: preview });
+    },
+    copySelection: () => {
+      const activeFormat = format ?? savedFormatRef.current;
+      if (!activeFormat?.ranges.length) return;
+      const currentTree = latestTree.current;
+      const plain = activeFormat.ranges
+        .map((r) => {
+          const blk = currentTree.by_id[r.blockId];
+          return blk ? inlinePlainText(sliceInlineContent(blk.content, r.start, r.end)) : "";
+        })
+        .join("\n");
+      if (!plain) return;
+      void copyText(plain)
+        .then(() => {
+          toast("已复制选中内容", "success");
+          window.getSelection()?.removeAllRanges();
+          setFormat(null);
+        })
+        .catch(() => toast("复制失败", "error"));
+    },
     setLink: (href) => {
       const activeFormat = format ?? savedFormatRef.current;
-      if (activeFormat?.ranges.length) applyMarkToBlocks(activeFormat.ranges, "link", href);
+      if (activeFormat?.ranges.length) {
+        applyMarkToBlocks(activeFormat.ranges, "link", href);
+        return;
+      }
+      if (!href) return;
+      const targetId = savedBlockIdRef.current ?? focusedBlockId;
+      if (!targetId) return;
+      const block = latestTree.current.by_id[targetId];
+      if (!block || block.kind === "code") return;
+      const element = editableWithin(blocksRef.current, targetId);
+      const len = inlinePlainText(block.content).length;
+      const at = savedCaretRef.current?.blockId === targetId
+        ? Math.min(savedCaretRef.current.end, len)
+        : (element ? Math.min(caretOffset(element), len) : len);
+      const [head, tail] = splitInlineContent(block.content, at);
+      const nextContent = normalizeInlineContent([...head, { text: href, marks: { link: href } }, ...tail]);
+      execute(updateBlockContent(latestTree.current, block.id, nextContent), { id: block.id, start: at + href.length, force: true });
     },
     setColor: (color) => {
       const activeFormat = format ?? savedFormatRef.current;
@@ -1089,12 +1183,41 @@ export function DocumentEditor({
   useEffect(() => () => clearEditSurface(surfaceId), [surfaceId]);
 
   useEffect(() => {
-    if (!mobile || readOnly || !editingMode) {
+    if (!mobile || readOnly) {
+      clearEditSurface(surfaceId);
+      return;
+    }
+    if (!editingMode) {
+      if (mobileBrowseEnabled && format && format.ranges.length > 0) {
+        registerEditSurface({
+          surfaceId,
+          mode: "selection",
+          container: surfaceContainer,
+          pageId: page.id,
+          blockId: format.blockId,
+          marks: format.marks,
+          hasSelection: true,
+          link: format.link,
+          color: format.color,
+          subOverlayOpen: subOverlayOpenRef.current,
+          done: () => mobileSurfaceActions.current.done(),
+          toggleMark: (mark) => mobileSurfaceActions.current.toggleMark(mark),
+          setLink: (href) => mobileSurfaceActions.current.setLink(href),
+          setColor: (color) => mobileSurfaceActions.current.setColor(color),
+          copySelection: () => mobileSurfaceActions.current.copySelection(),
+          quoteInChat: canQuoteChat ? () => mobileSurfaceActions.current.quoteInChat() : undefined,
+          setSubOverlayOpen: (open) => mobileSurfaceActions.current.setSubOverlayOpen(open),
+        });
+        return;
+      }
       clearEditSurface(surfaceId);
       return;
     }
     const block = focusedBlockId ? tree.by_id[focusedBlockId] : undefined;
     const isBlock = editingMode === "block" && Boolean(block);
+    const hasSel = Boolean(format?.ranges.length);
+    const canIndent = isBlock && block ? Boolean(indentBlocks(tree, [block.id])) : false;
+    const canOutdent = isBlock && block ? Boolean(outdentBlocks(tree, [block.id])) : false;
     registerEditSurface({
       surfaceId,
       mode: editingMode === "title" || !isBlock ? "title" : "block",
@@ -1103,10 +1226,13 @@ export function DocumentEditor({
       blockId: editingMode === "title" ? page.id : (block?.id ?? null),
       blockKind: block?.kind,
       marks: format ? format.marks : caretMarks,
+      hasSelection: hasSel,
       link: format?.link,
       color: format?.color ?? block?.color,
       canUndo: effectiveCanUndo(),
       canRedo: effectiveCanRedo(),
+      canIndent,
+      canOutdent,
       subOverlayOpen: subOverlayOpenRef.current,
       undo: effectiveUndo,
       redo: effectiveRedo,
@@ -1115,11 +1241,15 @@ export function DocumentEditor({
       turnInto: (kind) => mobileSurfaceActions.current.turnInto(kind),
       insertBlock: (kind) => mobileSurfaceActions.current.insertBlock(kind),
       insertMedia: isBlock ? (kind) => mobileSurfaceActions.current.insertMedia(kind) : undefined,
+      indent: isBlock ? () => mobileSurfaceActions.current.indent() : undefined,
+      outdent: isBlock ? () => mobileSurfaceActions.current.outdent() : undefined,
+      openBlockMenu: isBlock ? (anchor) => mobileSurfaceActions.current.openBlockMenu(anchor) : undefined,
+      quoteInChat: isBlock && canQuoteChat ? () => mobileSurfaceActions.current.quoteInChat() : undefined,
       setLink: (href) => mobileSurfaceActions.current.setLink(href),
       setColor: (color) => mobileSurfaceActions.current.setColor(color),
       setSubOverlayOpen: (open) => mobileSurfaceActions.current.setSubOverlayOpen(open),
     });
-  }, [caretMarks, editingMode, effectiveCanRedo, effectiveCanUndo, effectiveRedo, effectiveUndo, focusedBlockId, format, mobile, page.id, readOnly, surfaceContainer, surfaceId, tree]);
+  }, [canQuoteChat, caretMarks, editingMode, effectiveCanRedo, effectiveCanUndo, effectiveRedo, effectiveUndo, focusedBlockId, format, mobile, mobileBrowseEnabled, page.id, readOnly, surfaceContainer, surfaceId, tree]);
 
   const handleContainerBlur = useCallback(() => {
     if (readOnly) return;
@@ -1310,7 +1440,8 @@ export function DocumentEditor({
      heading margin / block gap and drags across text). */
   const beginPointerSelection = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     // Shift+click selects blocks (below), rather than starting a text drag.
-    if (event.button !== 0 || event.shiftKey) return;
+    // Touch relies on native selection handles and scrolling, never mousemove drag.
+    if (event.button !== 0 || event.shiftKey || event.pointerType === "touch") return;
     const root = blocksRef.current;
     const target = event.target as Element | null;
     if (!root || !target) return;
@@ -2129,10 +2260,42 @@ export function DocumentEditor({
     else selectPage(reference.pageId, linkSurface.paneId ? { pane: linkSurface.paneId } : undefined);
   }, [composite, embed, here, linkSurface, openPeek, selectPage]);
 
+  /* Keeps `.is-selected` synced on the touch-selected inline token and clears
+     it on outside tap or Escape without raising the soft keyboard. */
+  useEffect(() => {
+    if (!selectedToken) return;
+    const el = selectedToken.kind === "link" ? selectedToken.anchor : selectedToken.token;
+    if (!el.isConnected) {
+      setSelectedToken(null);
+      return;
+    }
+    el.classList.add("is-selected");
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target) return;
+      if (el.contains(target)) return;
+      if (target.closest('.picture-tools, .bottom-sheet, [data-pop-group="picture-menu"], [data-pop-group="file-menu"], [data-pop-group="page-menu"]')) return;
+      setSelectedToken(null);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedToken(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      el.classList.remove("is-selected");
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [selectedToken]);
+
   /* A mention opens what it names, the way a link does — beside the page, in
-     the side peek. A block is a page, and opens as one. */
+     the side peek. A block is a page, and opens as one. On touch/mobile in
+     editable pages, first tap selects the inline object and shows its action
+     bar; tapping the already-selected object (or its primary button) opens it. */
   const openMentionedPage = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.button !== 0 || event.shiftKey) return;
+    const selectFirst = !readOnly && (mobile || lastPointerTypeRef.current === "touch");
     /* A link opens where it goes, in a new tab, as in Notion — a browser
        follows no link clicked in words being edited. One to a page of this
        workspace ("#page") opens that page, as a mention does. A click that
@@ -2141,8 +2304,21 @@ export function DocumentEditor({
     if (anchor && anchor.closest(".blocks") === event.currentTarget) {
       if (window.getSelection()?.isCollapsed === false) return;
       event.preventDefault();
-      followHref(anchor.getAttribute("href") ?? "", event.metaKey || event.ctrlKey, (href, full) => {
-        const target = linkedPageId(href, pagesRef.current);
+      const href = anchor.getAttribute("href") ?? "";
+      if (selectFirst) {
+        if (selectedToken?.kind === "link" && selectedToken.anchor === anchor) {
+          setSelectedToken(null);
+        } else {
+          const blockId = anchor.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
+          if (blockId) {
+            event.stopPropagation();
+            setSelectedToken({ kind: "link", blockId, href, anchor });
+            return;
+          }
+        }
+      }
+      followHref(href, event.metaKey || event.ctrlKey, (nextHref, full) => {
+        const target = linkedPageId(nextHref, pagesRef.current);
         if (target) followLink(target, event.altKey ? "split-right" : full);
       });
       return;
@@ -2159,6 +2335,7 @@ export function DocumentEditor({
       if (mention?.kind === "equation" && link) {
         event.preventDefault();
         event.stopPropagation();
+        setSelectedToken(null);
         setEquationEdit({
           mode: "inline",
           blockId: link.block.id,
@@ -2170,7 +2347,7 @@ export function DocumentEditor({
       return;
     }
     // A picture opens to be looked at — or, when its upload failed, tries
-    // it again.
+    // it again. On touch/mobile editable pages, first tap selects it first.
     if (kind === "image") {
       const mention = mentionFromAttributes((name) => token.getAttribute(`data-${name}`) ?? undefined);
       if (mention?.kind !== "image") return;
@@ -2181,6 +2358,17 @@ export function DocumentEditor({
       const link = linkAt(token);
       if (link) {
         setPictureHover(null);
+        if (selectFirst) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (selectedToken?.kind === "image" && selectedToken.blockId === link.block.id && selectedToken.offset === link.offset) {
+            setSelectedToken(null);
+            setViewingTarget({ blockId: link.block.id, offset: link.offset });
+          } else {
+            setSelectedToken({ kind: "image", blockId: link.block.id, offset: link.offset, token });
+          }
+          return;
+        }
         setViewingTarget({ blockId: link.block.id, offset: link.offset });
       }
       return;
@@ -2195,12 +2383,35 @@ export function DocumentEditor({
       }
       if (token.dataset.upload === "uploading") return;
       setFileHover(null);
+      const link = linkAt(token);
+      if (selectFirst && link) {
+        event.stopPropagation();
+        if (selectedToken?.kind === "file" && selectedToken.blockId === link.block.id && selectedToken.offset === link.offset) {
+          setSelectedToken(null);
+          openFilePreview(mention.file);
+        } else {
+          setSelectedToken({ kind: "file", blockId: link.block.id, offset: link.offset, token });
+        }
+        return;
+      }
       openFilePreview(mention.file);
       return;
     }
     // The mark before a link to a page shows it here, or folds it; the words
     // take you to it.
     if (kind === "page") {
+      const link = linkAt(token);
+      if (selectFirst && link && pageId && pagesRef.current[pageId]) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (selectedToken?.kind === "page" && selectedToken.blockId === link.block.id && selectedToken.offset === link.offset) {
+          setSelectedToken(null);
+          followLink(pageId, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey));
+        } else {
+          setSelectedToken({ kind: "page", blockId: link.block.id, offset: link.offset, pageId, token });
+        }
+        return;
+      }
       const bounds = token.getBoundingClientRect();
       const triangle = parseFloat(getComputedStyle(token).fontSize) * 1.15;
       // A line that is nothing but the link has its row's mark before it;
@@ -2213,7 +2424,7 @@ export function DocumentEditor({
     if (!pageId || !pagesRef.current[pageId]) return;
     event.preventDefault();
     followLink(pageId, event.altKey ? "split-right" : (event.metaKey || event.ctrlKey));
-  }, [followLink, historical, linkAt, retries, toggleShownAt]);
+  }, [followLink, historical, linkAt, mobile, openFilePreview, readOnly, retries, selectedToken, toggleShownAt]);
 
   const openMentionedPageMiddle = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.button !== 1) return;
@@ -2334,7 +2545,6 @@ export function DocumentEditor({
     return () => window.removeEventListener(LAND_EVENT, land);
   }, [composite.rows, embed, page.id, tree]);
 
-  const canQuoteChat = Boolean(!standalone && !subtreeRootId && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
   const [readOnlyQuote, setReadOnlyQuote] = useState<{ blockId: string; preview: string; anchor: AnchorRect } | null>(null);
 
   const showQuotesFeature = Boolean(
@@ -2497,14 +2707,24 @@ export function DocumentEditor({
         anchor: { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right, width: rect.width, height: rect.height },
       });
     };
-    const onMouseUp = () => window.requestAnimationFrame(syncSelection);
+    let frame = 0;
+    const onMouseUp = () => {
+      cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(syncSelection);
+    };
     const onSelectionChange = () => {
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed) setReadOnlyQuote(null);
+      if (!sel || sel.isCollapsed) {
+        setReadOnlyQuote(null);
+        return;
+      }
+      cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(syncSelection);
     };
     document.addEventListener("mouseup", onMouseUp);
     document.addEventListener("selectionchange", onSelectionChange);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mouseup", onMouseUp);
       document.removeEventListener("selectionchange", onSelectionChange);
     };
@@ -2602,7 +2822,7 @@ export function DocumentEditor({
     const target = event.target as Element | null;
     const row = target?.closest<HTMLElement>("[data-block-id]");
     const id = row?.dataset.blockId ?? "";
-    if (readOnly || event.button !== 0 || event.shiftKey || !row || row.closest(".blocks") !== blocksRef.current) return;
+    if (readOnly || event.button !== 0 || event.shiftKey || event.pointerType === "touch" || !row || row.closest(".blocks") !== blocksRef.current) return;
     if (!selectedSet.has(id)) return;
     blockMove.current = { x: event.clientX, y: event.clientY };
   };
@@ -3064,13 +3284,24 @@ export function DocumentEditor({
     const last = rows.at(-1);
     if (!last) return;
     if (last.block.kind === "text" && !inlinePlainText(last.block.content)) {
+      if (mobileBrowseEnabled && editingMode !== "block") {
+        flushSync(() => {
+          setFocusedBlockId(last.block.id);
+          setEditingMode("block");
+        });
+      }
       const element = editableWithin(blocksRef.current, last.block.id);
       if (element) focusAtEnd(element);
       return;
     }
     const end = orderedBlocks(tree).at(-1) ?? last.block;
-    execute(insertBlockAfter(tree, end.id, createId("block")));
-  }, [ensureAllRendered, execute, readOnly, rows, tree]);
+    const nextId = createId("block");
+    if (mobileBrowseEnabled && editingMode !== "block") {
+      setFocusedBlockId(nextId);
+      setEditingMode("block");
+    }
+    execute(insertBlockAfter(tree, end.id, nextId));
+  }, [editingMode, ensureAllRendered, execute, mobileBrowseEnabled, readOnly, rows, tree]);
 
   /* A page or block shown in this page from another is drawn exactly as it
      is there — a block with its line, grip and count, a page as the block it
@@ -3344,6 +3575,7 @@ export function DocumentEditor({
       lineMarks={lineMarks}
       frames={frames}
       readOnly={readOnly}
+      editable={blocksEditable}
       canToggle={!historical}
       disableCollaboration={Boolean(shareToken)}
       selected={selectedSet.has(row.block.id)}
@@ -3482,6 +3714,8 @@ export function DocumentEditor({
       ref={blocksRef}
       className={`blocks${readOnly ? " is-read-only" : ""}`}
       onPointerDown={(event) => {
+        lastPointerTypeRef.current = event.pointerType;
+        hadSelectionOnPointerDownRef.current = window.getSelection()?.isCollapsed === false;
         beginBlockMove(event);
         beginPointerSelection(event);
       }}
@@ -3506,6 +3740,45 @@ export function DocumentEditor({
       onAuxClick={openMentionedPageMiddle}
       onClick={(event) => {
         openMentionedPage(event);
+        // Mobile browse mode keeps blocks non-contentEditable so native touch
+        // selection handles can cross block boundaries freely. A clean tap on
+        // a text block synchronously activates edit mode and places the caret
+        // at the tapped position inside the user gesture so the keyboard opens.
+        if (mobileBrowseEnabled && editingMode !== "block" && !event.defaultPrevented) {
+          const sel = window.getSelection();
+          if (!hadSelectionOnPointerDownRef.current && (!sel || sel.isCollapsed)) {
+            const target = event.target as HTMLElement | null;
+            if (target && !target.closest("button, a, .mention[data-mention], .stbl, .block__code-bar, .block__media")) {
+              const editable = target.closest<HTMLElement>(".block__editable");
+              const row = editable?.closest<HTMLElement>("[data-block-id]");
+              const blockId = row?.dataset.blockId;
+              if (editable && row && blockId && row.closest(".blocks") === blocksRef.current) {
+                const point = blocksRef.current ? caretPointFromViewport(blocksRef.current, event.clientX, event.clientY) : null;
+                flushSync(() => {
+                  setSelectedToken(null);
+                  setFocusedBlockId(blockId);
+                  setEditingMode("block");
+                });
+                const blk = latestTree.current.by_id[blockId];
+                if (point && editable.contains(point.node)) {
+                  editable.focus({ preventScroll: true });
+                  const nextSel = window.getSelection();
+                  if (nextSel) {
+                    const range = document.createRange();
+                    range.setStart(point.node, point.offset);
+                    range.collapse(true);
+                    nextSel.removeAllRanges();
+                    nextSel.addRange(range);
+                  }
+                } else {
+                  focusAtEnd(editable);
+                }
+                if (blk) setCaretMarks(marksAtBlockCaret(blk, editable));
+              }
+            }
+          }
+          hadSelectionOnPointerDownRef.current = false;
+        }
         // Never intercept clicks on text in editable mode; in read-only / public
         // mode, clicking an underlined quote phrase opens its discussion peek.
         if (!readOnly || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -3737,7 +4010,10 @@ export function DocumentEditor({
         <BlockMenu
           anchor={blockMenu.anchor}
           blocks={blockMenu.ids.map((blockId) => tree.by_id[blockId]).filter((block): block is Block => Boolean(block))}
-          onClose={() => setBlockMenu(null)}
+          onClose={() => {
+            setBlockMenu(null);
+            if (subOverlayOpenRef.current) mobileSurfaceActions.current.setSubOverlayOpen(false);
+          }}
           onDelete={() => deleteSelected(blockMenu.ids)}
           onDuplicate={() => duplicateSelected(blockMenu.ids)}
           onTurnInto={(kind: BlockKind) => executeOnBlocks(convertBlocks(tree, blockMenu.ids, kind))}
@@ -4101,14 +4377,19 @@ export function DocumentEditor({
         onChange={onFileInputChange}
       />
 
-      {pictureHover?.isConnected ? (() => {
-        const mention = mentionFromAttributes((name) => pictureHover.getAttribute(`data-${name}`) ?? undefined);
-        const link = linkAt(pictureHover);
+      {(() => {
+        const touchPicture = selectedToken?.kind === "image" && selectedToken.token.isConnected ? selectedToken.token : null;
+        const activePicture = touchPicture ?? (pictureHover?.isConnected ? pictureHover : null);
+        if (!activePicture) return null;
+        const mention = mentionFromAttributes((name) => activePicture.getAttribute(`data-${name}`) ?? undefined);
+        const link = linkAt(activePicture);
         if (mention?.kind !== "image" || !link) return null;
         const menuOpen = Boolean(pictureMenu && !pictureMenu.inViewer && pictureMenu.blockId === link.block.id && pictureMenu.offset === link.offset);
         return (
           <PictureTools
-            rect={pictureHover.getBoundingClientRect()}
+            rect={activePicture.getBoundingClientRect()}
+            token={activePicture}
+            touchSelected={Boolean(touchPicture)}
             align={link.block.align}
             readOnly={readOnly}
             menuOpen={menuOpen}
@@ -4117,14 +4398,15 @@ export function DocumentEditor({
             onDownload={() => downloadPicture(mention.file)}
             onView={() => {
               setPictureHover(null);
+              setSelectedToken(null);
               setViewingTarget({ blockId: link.block.id, offset: link.offset });
             }}
             onMore={(anchor) => setPictureMenu({ blockId: link.block.id, offset: link.offset, anchor })}
-            onEnter={() => holdPicture(pictureHover)}
+            onEnter={() => holdPicture(activePicture)}
             onLeave={() => holdPicture(null)}
           />
         );
-      })() : null}
+      })()}
 
       {pictureMenu ? (() => {
         const block = tree.by_id[pictureMenu.blockId];
@@ -4151,24 +4433,108 @@ export function DocumentEditor({
         );
       })() : null}
 
-      {fileHover?.isConnected ? (() => {
-        const mention = mentionFromAttributes((name) => fileHover.getAttribute(`data-${name}`) ?? undefined);
-        const link = linkAt(fileHover);
-        if (mention?.kind !== "file" || !link || fileHover.dataset.upload) return null;
+      {(() => {
+        const touchFile = selectedToken?.kind === "file" && selectedToken.token.isConnected ? selectedToken.token : null;
+        const activeFile = touchFile ?? (fileHover?.isConnected ? fileHover : null);
+        if (!activeFile) return null;
+        const mention = mentionFromAttributes((name) => activeFile.getAttribute(`data-${name}`) ?? undefined);
+        const link = linkAt(activeFile);
+        if (mention?.kind !== "file" || !link || activeFile.dataset.upload) return null;
         const canPreview = Boolean(filePreviewKind(mention.file));
-        const isCard = mention.display === "card" || (mention.display !== "inline" && fileHover.hasAttribute("data-alone"));
+        const isCard = mention.display === "card" || (mention.display !== "inline" && activeFile.hasAttribute("data-alone"));
         return (
           <FileTools
-            token={fileHover}
+            token={activeFile}
+            touchSelected={Boolean(touchFile)}
             canPreview={canPreview}
             isCard={isCard}
             readOnly={readOnly}
-            onPreview={canPreview ? () => { setFileHover(null); openFilePreview(mention.file); } : undefined}
+            onPreview={canPreview ? () => { setFileHover(null); setSelectedToken(null); openFilePreview(mention.file); } : undefined}
             onDownload={() => downloadPicture(mention.file)}
             onToggleDisplay={readOnly ? undefined : () => toggleInlineFileDisplay(link.block.id, link.offset, isCard)}
             onMore={(anchor) => setFileMenu({ blockId: link.block.id, offset: link.offset, anchor })}
-            onEnter={() => holdFile(fileHover)}
+            onEnter={() => holdFile(activeFile)}
             onLeave={() => holdFile(null)}
+          />
+        );
+      })()}
+
+      {selectedToken?.kind === "link" && selectedToken.anchor.isConnected ? (() => {
+        const block = tree.by_id[selectedToken.blockId];
+        const parsedEmbed = !readOnly && block && lineIsOnlyLink(block, selectedToken.href) ? embedFromUrl(selectedToken.href) : null;
+        return (
+          <TouchTokenTools
+            target={selectedToken.anchor}
+            label="链接操作"
+            onOpen={() => {
+              const href = selectedToken.href;
+              setSelectedToken(null);
+              followHref(href, false, (nextHref, full) => {
+                const target = linkedPageId(nextHref, pagesRef.current);
+                if (target) followLink(target, full);
+              });
+            }}
+            onCopy={() => {
+              const href = selectedToken.href;
+              setSelectedToken(null);
+              void copyText(href)
+                .then(() => toast("Link copied", "success"))
+                .catch(() => toast("Could not copy that link", "error"));
+            }}
+            onEdit={!readOnly ? () => {
+              const { blockId, anchor } = selectedToken;
+              setSelectedToken(null);
+              if (mobileBrowseEnabled && editingMode !== "block") {
+                flushSync(() => {
+                  setFocusedBlockId(blockId);
+                  setEditingMode("block");
+                });
+              }
+              const editable = editableWithin(blocksRef.current, blockId);
+              if (editable && anchor.isConnected) {
+                editable.focus({ preventScroll: true });
+                const range = document.createRange();
+                range.selectNodeContents(anchor);
+                const sel = window.getSelection();
+                sel?.removeAllRanges();
+                sel?.addRange(range);
+              }
+            } : undefined}
+            onEmbed={parsedEmbed ? () => {
+              const { blockId, href } = selectedToken;
+              setSelectedToken(null);
+              execute(embedLink(tree, blockId, href, parsedEmbed, createId("block")));
+            } : undefined}
+            embedLabel={parsedEmbed ? embedVerb(parsedEmbed) : undefined}
+          />
+        );
+      })() : null}
+
+      {selectedToken?.kind === "page" && selectedToken.token.isConnected ? (() => {
+        const block = tree.by_id[selectedToken.blockId];
+        const mention = block ? mentionAt(block.content, selectedToken.offset) : undefined;
+        const expanded = Boolean(mention?.kind === "page" && mention.expanded);
+        const canExpand = !historical && !selectedToken.token.dataset.state && !selectedToken.token.closest(".is-link-line");
+        return (
+          <TouchTokenTools
+            target={selectedToken.token}
+            label="页面链接操作"
+            onOpen={() => {
+              const targetPageId = selectedToken.pageId;
+              setSelectedToken(null);
+              followLink(targetPageId, false);
+            }}
+            onToggleExpand={canExpand ? () => {
+              const tok = selectedToken.token;
+              setSelectedToken(null);
+              toggleShownAt(tok);
+            } : undefined}
+            expanded={expanded}
+            onMore={(anchor) => {
+              const blockId = selectedToken.blockId;
+              setSelectedToken(null);
+              setPageMenu({ from: "link", blockId, anchor });
+            }}
           />
         );
       })() : null}
@@ -4510,7 +4876,16 @@ export function DocumentEditor({
               event.preventDefault();
               // The first line that takes words: past a folded block or a sub-page's row.
               const first = rows[0] ? editableWithin(blocksRef.current, rows[0].block.id) ?? nextEditable(rows[0].block.id, 1) : null;
-              if (first) focusRange(first, 0);
+              if (first) {
+                const firstId = first.closest<HTMLElement>("[data-block-id]")?.dataset.blockId ?? null;
+                if (mobileBrowseEnabled && editingMode !== "block" && firstId) {
+                  flushSync(() => {
+                    setFocusedBlockId(firstId);
+                    setEditingMode("block");
+                  });
+                }
+                focusRange(first, 0);
+              }
             }}
           />
 
@@ -4584,8 +4959,19 @@ export function DocumentEditor({
           onDrop={(event) => { if (!dragIds) onDrop(event); }}
           onClick={() => {
             // The end of a box selection is not a click on the page's foot.
-            if (marqueeDragged.current) marqueeDragged.current = false;
-            else appendBlock();
+            if (marqueeDragged.current) {
+              marqueeDragged.current = false;
+              return;
+            }
+            if (selectedToken) {
+              setSelectedToken(null);
+              return;
+            }
+            if (hadSelectionOnPointerDownRef.current) {
+              hadSelectionOnPointerDownRef.current = false;
+              return;
+            }
+            appendBlock();
           }}
         />
       </div>

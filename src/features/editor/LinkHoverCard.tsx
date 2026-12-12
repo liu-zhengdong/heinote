@@ -1,10 +1,10 @@
-import { Copy, Globe } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ChevronRight, Copy, ExternalLink, Globe, MoreHorizontal, Pencil } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
 import { embedFromUrl, embedVerb } from "../../core/embeds";
 import type { Embed } from "../../core/types";
-import type { AnchorRect } from "../../hooks/useAnchoredPosition";
+import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { isExternalLink, isMailtoLink } from "../../core/inline-content";
 
 /* Notion's link card: a web link in a page rested on shows where it goes —
@@ -188,5 +188,101 @@ export function CardOffer({
         ))}
       </div>
     </Popover>
+  );
+}
+
+/** Floating touch action bar for a select-first inline link or page mention. */
+export function TouchTokenTools({
+  target,
+  label,
+  onOpen,
+  onCopy,
+  onEdit,
+  onToggleExpand,
+  expanded,
+  onEmbed,
+  embedLabel,
+  onMore,
+}: {
+  target: HTMLElement;
+  label: string;
+  onOpen(): void;
+  onCopy?(): void;
+  onEdit?(): void;
+  onToggleExpand?(): void;
+  expanded?: boolean;
+  onEmbed?(): void;
+  embedLabel?: string;
+  onMore?(anchor: AnchorRect): void;
+}) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [spot, setSpot] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const place = () => {
+      if (!target.isConnected) return;
+      const box = target.getBoundingClientRect();
+      const width = barRef.current?.offsetWidth ?? 180;
+      const height = barRef.current?.offsetHeight ?? 40;
+      const left = Math.max(8, Math.min(window.innerWidth - width - 8, box.left + (box.width - width) / 2));
+      const above = box.top - height - 8;
+      const top = above >= 8 ? above : Math.max(8, Math.min(window.innerHeight - height - 8, box.bottom + 8));
+      setSpot({ top, left });
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [target]);
+
+  return (
+    <div
+      ref={barRef}
+      className="picture-tools token-tools is-touch-selected"
+      role="toolbar"
+      aria-label={label}
+      style={spot ? { top: spot.top, left: spot.left } : { visibility: "hidden" }}
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      <span className="picture-tools__group" role="group" aria-label={label}>
+        <button type="button" className="block__image-tool token-tools__primary" aria-label="打开" onClick={onOpen}>
+          <ExternalLink size={14} aria-hidden="true" />
+          <span>打开</span>
+        </button>
+        {onCopy ? (
+          <button type="button" className="block__image-tool" aria-label="复制链接" onClick={onCopy}>
+            <Copy size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+        {onEdit ? (
+          <button type="button" className="block__image-tool" aria-label="编辑链接" onClick={onEdit}>
+            <Pencil size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+        {onToggleExpand ? (
+          <button
+            type="button"
+            className={`block__image-tool ${expanded ? "is-active" : ""}`}
+            aria-label={expanded ? "折叠页面" : "原地展开"}
+            onClick={onToggleExpand}
+          >
+            <ChevronRight size={15} style={expanded ? { transform: "rotate(90deg)" } : undefined} aria-hidden="true" />
+          </button>
+        ) : null}
+        {onEmbed ? (
+          <button type="button" className="block__image-tool token-tools__text" aria-label={embedLabel ?? "转为卡片"} onClick={onEmbed}>
+            <span>卡片</span>
+          </button>
+        ) : null}
+        {onMore ? (
+          <button type="button" className="block__image-tool" aria-label="更多操作" onClick={(event) => onMore(rectOf(event.currentTarget))}>
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+      </span>
+    </div>
   );
 }

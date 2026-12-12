@@ -185,7 +185,9 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
   useEffect(() => {
     const element = root.current;
     if (!element) return;
+    let lastPointerType = "mouse";
     const over = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
       const target = event.target as Element | null;
       const pic = target?.closest<HTMLElement>(TOKEN);
       if (pic && pic.closest(".blocks") === element) {
@@ -198,6 +200,7 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
       }
     };
     const out = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
       const target = event.target as Element | null;
       const related = event.relatedTarget as Element | null;
       const fromPic = target?.closest<HTMLElement>(TOKEN);
@@ -221,6 +224,7 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
       token.classList.toggle("is-sizing-right", side === "right");
     };
     const hover = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
       const token = (event.target as Element | null)?.closest<HTMLElement>(TOKEN);
       if (!token || token.classList.contains("is-resizing")) return;
       sizing(token, context.current.readOnly ? null : edgeAt(token, event.clientX));
@@ -237,6 +241,8 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
     // selection.
     const hold = (event: MouseEvent) => { if (pressed(event)) event.preventDefault(); };
     const press = (event: PointerEvent) => {
+      lastPointerType = event.pointerType;
+      if (event.pointerType === "touch") return;
       const token = pressed(event);
       if (!token) return;
       const side = token.matches(TOKEN) ? edgeAt(token, event.clientX) : null;
@@ -322,7 +328,7 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
        viewer on click; double-clicking an edge bar resets the picture back to
        its original width. */
     const blockEdgeClick = (event: MouseEvent) => {
-      if (context.current.readOnly || event.button !== 0) return;
+      if (lastPointerType === "touch" || context.current.readOnly || event.button !== 0) return;
       const token = (event.target as Element | null)?.closest<HTMLElement>(TOKEN);
       if (!token || token.closest(".blocks") !== element) return;
       if (edgeAt(token, event.clientX)) {
@@ -331,7 +337,7 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
       }
     };
     const resetOnEdgeDoubleClick = (event: MouseEvent) => {
-      if (context.current.readOnly || event.button !== 0) return;
+      if (lastPointerType === "touch" || context.current.readOnly || event.button !== 0) return;
       const token = (event.target as Element | null)?.closest<HTMLElement>(TOKEN);
       if (!token || token.closest(".blocks") !== element || !edgeAt(token, event.clientX)) return;
       const picture = pictureOf(token);

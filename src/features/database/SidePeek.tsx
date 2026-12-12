@@ -287,7 +287,7 @@ export function SidePeek({
 
   if (mobile) {
     if (!drawn) return null;
-    const editingPeek = activeSurface?.container === "peek";
+    const editingPeek = activeSurface?.container === "peek" && activeSurface.mode !== "selection";
     return (
       <BottomSheet
         open={open}

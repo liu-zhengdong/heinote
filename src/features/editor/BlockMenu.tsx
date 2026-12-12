@@ -97,7 +97,7 @@ export function BlockMenu({
 
   return (
     <>
-      <Popover open anchor={anchor} placement="bottom-start" label="段落操作" group="block-menu" onDismiss={onClose}>
+      <Popover open anchor={anchor} placement="bottom-start" label="段落操作" group="block-menu" mobileSheet={{ title: "段落操作" }} onDismiss={onClose}>
         <MenuList label="段落操作" autoFocus>
           {several ? <div className="menu__section-title">已选 {blocks.length} 个段落</div> : null}
           {/* A table's own switches first, as at the top of Notion's. */}
@@ -168,6 +168,7 @@ export function BlockMenu({
         placement="right-start"
         label="颜色"
         group="block-menu"
+        mobileSheet={{ title: "颜色" }}
         onDismiss={() => setColorOpen(false)}
       >
         <ColorMenu current={color} onPick={(next) => { setColorOpen(false); onClose(); onColor(next); }} />
@@ -179,6 +180,7 @@ export function BlockMenu({
         placement="right-start"
         label="转换为"
         group="block-menu"
+        mobileSheet={{ title: "转换为" }}
         onDismiss={() => setTurnOpen(false)}
       >
         <MenuList label="转换为" autoFocus>

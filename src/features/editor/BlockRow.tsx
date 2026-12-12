@@ -58,6 +58,8 @@ export interface BlockRowProps {
    *  column before every line's. */
   frames?: number;
   readOnly: boolean;
+  /** Whether text blocks mount as active `contentEditable` hosts (defaults to `!readOnly`). */
+  editable?: boolean;
   /** Whether a folded link row may be expanded in-place (defaults to `!readOnly`). */
   canToggle?: boolean;
   /** Disable collaboration field subscriptions (e.g. unauthenticated public shares). */
@@ -223,6 +225,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
     <InlineEditor
       block={block}
       readOnly={readOnly}
+      editable={props.editable}
       collaboration={props.owningPageId && !disableCollaboration ? { pageId: props.owningPageId, key: blockField(blockRecordId(props.owningPageId, block.id)) } : undefined}
       describe={actions.describeMention}
       onChange={(content, text, element, composing) => actions.change(block, content, text, element, composing)}

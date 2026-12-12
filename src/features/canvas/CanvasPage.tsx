@@ -652,6 +652,10 @@ export function CanvasPage({
     const origPanY = viewportRef.current.panY;
     setPanning(true);
     const onMove = (moveEvent: PointerEvent) => {
+      if (pinchStateRef.current || touchPointersRef.current.size >= 2) {
+        onEnd();
+        return;
+      }
       setViewport((prev) => ({
         ...prev,
         panX: origPanX + (moveEvent.clientX - startX),
@@ -669,8 +673,12 @@ export function CanvasPage({
     window.addEventListener("pointercancel", onEnd);
   }, []);
 
+  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{ dist: number; zoom: number; panX: number; panY: number; midX: number; midY: number } | null>(null);
+
   const handleStagePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button === 1 || (event.button === 0 && (tool === "hand" || spacePressed || readOnly))) {
+    if (event.pointerType === "touch" && (touchPointersRef.current.size >= 2 || pinchStateRef.current)) return;
+    if (event.button === 1 || (event.button === 0 && (tool === "hand" || spacePressed || readOnly || (event.pointerType === "touch" && tool === "select")))) {
       if (editingCardId) setEditingCardId(null);
       if (editingLabelId) setEditingLabelId(null);
       startPan(event);
@@ -1141,6 +1149,66 @@ export function CanvasPage({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Two-finger pinch-to-zoom and two-finger pan for touch devices.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      if ((event.target as Element | null)?.closest(".canvas-node.is-editing")) return;
+      touchPointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touchPointersRef.current.size === 2) {
+        const rect = el.getBoundingClientRect();
+        const pts = [...touchPointersRef.current.values()];
+        const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+        const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+        pinchStateRef.current = {
+          dist,
+          zoom: viewportRef.current.zoom,
+          panX: viewportRef.current.panX,
+          panY: viewportRef.current.panY,
+          midX,
+          midY,
+        };
+      }
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || !touchPointersRef.current.has(event.pointerId)) return;
+      touchPointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const pinch = pinchStateRef.current;
+      if (!pinch || touchPointersRef.current.size !== 2) return;
+      event.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const pts = [...touchPointersRef.current.values()];
+      const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+      const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+      const nextZoom = clampZoom(pinch.zoom * (dist / pinch.dist));
+      const scale = nextZoom / pinch.zoom;
+      setViewport({
+        zoom: nextZoom,
+        panX: midX - (pinch.midX - pinch.panX) * scale,
+        panY: midY - (pinch.midY - pinch.panY) * scale,
+      });
+    };
+    const onPointerEnd = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      touchPointersRef.current.delete(event.pointerId);
+      if (touchPointersRef.current.size < 2) pinchStateRef.current = null;
+    };
+    el.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointermove", onPointerMove, { passive: false });
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    return () => {
+      el.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+    };
   }, []);
 
   // Global keyboard shortcuts (active ONLY when neither card editor nor label editor holds focus).

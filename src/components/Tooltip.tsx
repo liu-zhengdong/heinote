@@ -38,6 +38,7 @@ export function DelegatedTooltip() {
       node instanceof Element ? node.closest<HTMLElement>("[data-tooltip]") : null
     );
     const onPointerOver = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
       const target = triggerOf(event.target);
       if (!target || target === activeTarget.current) return;
       schedule(target);
@@ -50,7 +51,7 @@ export function DelegatedTooltip() {
     };
     const onFocusIn = (event: FocusEvent) => {
       const target = triggerOf(event.target);
-      if (!target) return;
+      if (!target || !target.matches(":focus-visible")) return;
       schedule(target);
     };
     const onFocusOut = (event: FocusEvent) => {
@@ -122,12 +123,18 @@ export function Tooltip({
   return (
     <>
       {cloneElement(children, {
-        onPointerEnter: (event: React.PointerEvent) => show(event.currentTarget as Element),
+        onPointerEnter: (event: React.PointerEvent) => {
+          if (event.pointerType === "touch") return;
+          show(event.currentTarget as Element);
+        },
         onPointerLeave: hide,
         // Pressing the control is the answer to "what is this?", and whatever
         // the press opens must not have a tooltip sitting on top of it.
         onPointerDown: hide,
-        onFocus: (event: React.FocusEvent) => show(event.currentTarget),
+        onFocus: (event: React.FocusEvent) => {
+          if (!event.currentTarget.matches(":focus-visible")) return;
+          show(event.currentTarget);
+        },
         onBlur: hide,
       })}
       {anchor
