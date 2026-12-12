@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.1.113",
+    "date": "2026-12-12",
+    "items": [
+      { "category": "feature", "text": "全面优化公开分享页与网站模式加载性能：重写分享树查询为单作用域父索引 BFS + 单次投影，剥离多余的历史版本解析并按 record_seq 水位缓存分享树与附件索引；匿名访问 /s/:key 与公开首页时服务端直接内联首屏数据与封面图高优先级预加载，公开附件启用 public 缓存策略，并将公开页讨论室、加入共建弹窗、搜索框与附件预览改为按需懒加载。" },
+      { "category": "feature", "text": "补齐公开分享页与网站模式的完整 SEO 与 AI 爬虫可读性：服务端在 HTML 内直出语义化正文与完整子页导航目录，注入 WebSite / Article / BreadcrumbList JSON-LD 结构化数据，新增标准 /robots.txt 与仅收录网站模式及公开首页的动态 /sitemap.xml（不泄露私密随机 token 链接），并支持在 /s/:key 通过 Accept: text/markdown 或 ?format=md 直接返回干净 Markdown。" }
+    ]
+  },
+  {
     "version": "0.1.112",
     "date": "2026-12-11",
     "items": [
