@@ -67,7 +67,7 @@ export function dragEdge(
   { least, most = Infinity, natural, done }: { least: number; most?: number; natural(column: number): number; done(width: number | undefined): void },
 ) {
   const column = figure?.parentElement;
-  if (!figure || !column || event.button !== 0) return;
+  if (!figure || !column || event.button !== 0 || event.pointerType === "touch") return;
   event.preventDefault();
   event.stopPropagation();
   const handle = event.currentTarget;

@@ -27,7 +27,7 @@ export function useMarquee({ readOnly, articleRef, blocksRef, selectBlocks, clea
     const article = articleRef.current;
     const target = event.target as Element;
     marqueeDragged.current = false;
-    if (readOnly || event.button !== 0 || !article) return;
+    if (readOnly || event.button !== 0 || event.pointerType === "touch" || !article) return;
     if (target !== article && !target.classList.contains("doc__inner") && !target.classList.contains("doc__pad")) return;
     const bounds = article.getBoundingClientRect();
     marqueeStart.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top, active: false };

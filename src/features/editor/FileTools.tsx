@@ -11,6 +11,7 @@ export function FileTools({
   canPreview,
   isCard,
   readOnly,
+  touchSelected = false,
   onPreview,
   onDownload,
   onToggleDisplay,
@@ -22,6 +23,7 @@ export function FileTools({
   canPreview: boolean;
   isCard: boolean;
   readOnly: boolean;
+  touchSelected?: boolean;
   onPreview?(): void;
   onDownload(): void;
   onToggleDisplay?(): void;
@@ -34,11 +36,15 @@ export function FileTools({
 
   useLayoutEffect(() => {
     const place = () => {
+      if (!token.isConnected) return;
       const box = token.getBoundingClientRect();
       const width = bar.current?.offsetWidth ?? 120;
       const height = bar.current?.offsetHeight ?? 32;
-      const left = Math.max(8, Math.min(window.innerWidth - width - 8, box.right - width));
-      const top = Math.max(8, box.top - height - 6);
+      const left = touchSelected
+        ? Math.max(8, Math.min(window.innerWidth - width - 8, box.left + (box.width - width) / 2))
+        : Math.max(8, Math.min(window.innerWidth - width - 8, box.right - width));
+      const above = box.top - height - 6;
+      const top = above >= 8 ? above : Math.max(8, Math.min(window.innerHeight - height - 8, box.bottom + 6));
       setSpot({ top, left });
     };
     place();
@@ -48,18 +54,18 @@ export function FileTools({
       window.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
     };
-  }, [token]);
+  }, [token, touchSelected]);
 
   return (
     <div
       ref={bar}
-      className="picture-tools file-tools"
+      className={`picture-tools file-tools ${touchSelected ? "is-touch-selected" : ""}`}
       role="toolbar"
       aria-label="文件操作"
       style={spot ? { top: spot.top, left: spot.left } : { visibility: "hidden" }}
       onMouseDown={(event) => event.preventDefault()}
-      onPointerEnter={onEnter}
-      onPointerLeave={onLeave}
+      onPointerEnter={touchSelected ? undefined : onEnter}
+      onPointerLeave={touchSelected ? undefined : onLeave}
     >
       <span className="picture-tools__group" role="group" aria-label="快捷操作">
         {canPreview && onPreview ? (

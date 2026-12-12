@@ -19,7 +19,7 @@ import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
 import { useFold } from "../../hooks/useFold";
 import { createId } from "../../core/ids";
-import { applyMarkToRange, inlinePlainText, rangeColor, rangeHasMark, type ToggleableMark } from "../../core/inline-content";
+import { applyMarkToRange, inlinePlainText, rangeColor, rangeHasMark, rangeLink, replaceRange, type ToggleableMark } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
 import {
   alignOf,
@@ -461,20 +461,19 @@ export const SimpleTable = memo(function SimpleTable({
   };
 
   const toggleSelectedMark = (mark: ToggleableMark) => {
-    const { rows, columns } = selectedCells();
-    const all = tableCells(grid);
-    const chosen = rows.flatMap((row) => columns.map((column) => all[row][column])).filter((cell) => inlinePlainText(cell).length);
-    const on = !chosen.every((cell) => rangeHasMark(cell, 0, inlinePlainText(cell).length, mark));
-    const writes = rows.map((row) => {
-      let next = { ...grid.rows[row].cells };
-      for (const column of columns) {
-        const cell = all[row][column];
-        const id = grid.columns[column].id;
-        if (inlinePlainText(cell)) next = { ...next, [id]: applyMarkToRange(cell, 0, inlinePlainText(cell).length, mark, on || undefined) };
-      }
-      return { kind: "row" as const, rowId: grid.rows[row].id, row: { order: grid.rows[row].order, cells: next } };
-    });
-    write(writes);
+    const touched = selectedVisibleCells().filter((cell) => inlinePlainText(cell.content).length);
+    if (!touched.length) return;
+    const on = !touched.every((cell) => rangeHasMark(cell.content, 0, inlinePlainText(cell.content).length, mark));
+    const byRow = new Map<number, Record<string, InlineContent>>();
+    for (const cell of touched) {
+      const columnId = grid.columns[cell.column].id;
+      const rowCells = byRow.get(cell.row) ?? { ...grid.rows[cell.row].cells };
+      rowCells[columnId] = applyMarkToRange(cell.content, 0, inlinePlainText(cell.content).length, mark, on || undefined);
+      byRow.set(cell.row, rowCells);
+    }
+    write([...byRow.entries()].map(([r, cells]) => ({
+      kind: "row" as const, rowId: grid.rows[r].id, row: { order: grid.rows[r].order, cells },
+    })));
   };
 
   /** Every visible (non-phantom) cell the expanded selection covers, with
@@ -707,6 +706,8 @@ export const SimpleTable = memo(function SimpleTable({
 
   /* A drag from one cell across others selects them as cells. */
   const onPointerDown = (event: ReactPointerEvent<HTMLTableElement>) => {
+    // Touch swipes belong to native page/table scrolling; taps focus the cell natively via click.
+    if (event.pointerType === "touch") return;
     /* A press of another button (right, middle) takes no caret either: its
        preventDefault keeps the cell from focusing, so a right-press on the
        cell selection does not dissolve it before its menu opens — the
@@ -929,7 +930,7 @@ export const SimpleTable = memo(function SimpleTable({
   /* ── A column's width, dragged by its right edge ────────────────────── */
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>, columnId: string, from: number) => {
-    if (readOnly || event.button !== 0) return;
+    if (readOnly || event.button !== 0 || event.pointerType === "touch") return;
     event.preventDefault();
     event.stopPropagation();
     const startX = event.clientX;
@@ -1186,17 +1187,98 @@ export const SimpleTable = memo(function SimpleTable({
 
   useEffect(() => () => clearEditSurface(surfaceId), [surfaceId]);
 
+  const [cellSelectionTick, setCellSelectionTick] = useState(0);
+  const savedCellRangeRef = useRef<{ row: number; column: number; start: number; end: number } | null>(null);
+
+  useEffect(() => {
+    if (!mobile || readOnly || !focusedCell) return;
+    let frame = 0;
+    const onSelectionChange = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setCellSelectionTick((tick) => tick + 1));
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [focusedCell, mobile, readOnly]);
+
+  const activeCellSelection = (): { row: number; column: number; start: number; end: number; content: InlineContent } | null => {
+    const cell = focusedCell;
+    if (!cell) return null;
+    const rowObj = grid.rows[cell.row];
+    const colObj = grid.columns[cell.column];
+    if (!rowObj || !colObj) return null;
+    const content = rowObj.cells[colObj.id] ?? EMPTY;
+    const el = cellElement(cell);
+    const live = el && document.activeElement === el ? selectionOffsets(el) : null;
+    if (live) {
+      return { row: cell.row, column: cell.column, start: Math.min(live.start, live.end), end: Math.max(live.start, live.end), content };
+    }
+    const saved = savedCellRangeRef.current;
+    if (saved && saved.row === cell.row && saved.column === cell.column) {
+      return { row: cell.row, column: cell.column, start: saved.start, end: saved.end, content };
+    }
+    return { row: cell.row, column: cell.column, start: 0, end: 0, content };
+  };
+
   const cellOps = useRef<{
     alignCell(h?: "left" | "center" | "right", v?: "top" | "middle" | "bottom"): void;
     mergeCell(): void;
     splitCell(): void;
     setColor(color: ContentColor | undefined, where?: "text" | "background"): void;
-  }>({ alignCell: () => {}, mergeCell: () => {}, splitCell: () => {}, setColor: () => {} });
+    toggleMark(mark: ToggleableMark): void;
+    setLink(href: string | undefined): void;
+  }>({ alignCell: () => {}, mergeCell: () => {}, splitCell: () => {}, setColor: () => {}, toggleMark: () => {}, setLink: () => {} });
   cellOps.current = {
     alignCell: (h, v) => applyAlign({ h, v }),
     mergeCell: mergeSelected,
     splitCell: splitSelected,
     setColor: (color, where) => applyColorToSelected(color, where),
+    toggleMark: (mark) => {
+      const sel = activeCellSelection();
+      if (sel && sel.start !== sel.end) {
+        const rowObj = grid.rows[sel.row];
+        const colObj = grid.columns[sel.column];
+        if (!rowObj || !colObj) return;
+        const on = !rangeHasMark(sel.content, sel.start, sel.end, mark);
+        const next = CELL_GRAMMAR.normalize(applyMarkToRange(sel.content, sel.start, sel.end, mark, on || undefined));
+        write([writeCell(grid, rowObj.id, colObj.id, next)]);
+        requestAnimationFrame(() => {
+          const el = cellElement({ row: sel.row, column: sel.column });
+          if (el) focusRange(el, sel.start, sel.end);
+        });
+        return;
+      }
+      toggleSelectedMark(mark);
+    },
+    setLink: (href) => {
+      const sel = activeCellSelection();
+      if (!sel) return;
+      const rowObj = grid.rows[sel.row];
+      const colObj = grid.columns[sel.column];
+      if (!rowObj || !colObj) return;
+      if (sel.start !== sel.end) {
+        const next = CELL_GRAMMAR.normalize(applyMarkToRange(sel.content, sel.start, sel.end, "link", href));
+        write([writeCell(grid, rowObj.id, colObj.id, next)]);
+        requestAnimationFrame(() => {
+          const el = cellElement({ row: sel.row, column: sel.column });
+          if (el) focusRange(el, sel.start, sel.end);
+        });
+        return;
+      }
+      if (!href) return;
+      const len = inlinePlainText(sel.content).length;
+      const at = Math.min(sel.start, len);
+      const inserted = replaceRange(sel.content, at, at, href);
+      const next = CELL_GRAMMAR.normalize(applyMarkToRange(inserted, at, at + href.length, "link", href));
+      write([writeCell(grid, rowObj.id, colObj.id, next)]);
+      requestAnimationFrame(() => {
+        const el = cellElement({ row: sel.row, column: sel.column });
+        if (el) focusRange(el, at + href.length, at + href.length);
+      });
+    },
   };
 
   useEffect(() => {
@@ -1205,12 +1287,24 @@ export const SimpleTable = memo(function SimpleTable({
       return;
     }
     const ops = selectionOps();
+    const sel = activeCellSelection();
+    const hasTextSel = Boolean(sel && sel.start !== sel.end);
+    const cellMarks = Object.fromEntries(MARKS.map(({ mark }) => [
+      mark,
+      hasTextSel && sel
+        ? rangeHasMark(sel.content, sel.start, sel.end, mark)
+        : markShared(mark),
+    ])) as Partial<Record<ToggleableMark, boolean>>;
+    const cellLink = hasTextSel && sel ? rangeLink(sel.content, sel.start, sel.end) : undefined;
     registerEditSurface({
       surfaceId,
       mode: "cell",
       container: surfaceContainer,
       pageId: owningPageId ?? block.id,
       blockId: block.id,
+      marks: cellMarks,
+      hasSelection: hasTextSel,
+      link: cellLink,
       cellAlign: selectionAlign(),
       color: selectedColor(),
       backgroundColor: selectedFill(),
@@ -1222,23 +1316,36 @@ export const SimpleTable = memo(function SimpleTable({
       undo,
       redo,
       done: endCellEdit,
+      toggleMark: (mark) => cellOps.current.toggleMark(mark),
+      setLink: (href) => cellOps.current.setLink(href),
       alignCell: (h, v) => cellOps.current.alignCell(h, v),
       mergeCell: () => cellOps.current.mergeCell(),
       splitCell: () => cellOps.current.splitCell(),
       setColor: (color, where) => cellOps.current.setColor(color, where),
       setSubOverlayOpen: (open) => {
+        if (open && focusedCell) {
+          const el = cellElement(focusedCell);
+          const offsets = el ? selectionOffsets(el) : null;
+          savedCellRangeRef.current = offsets
+            ? { row: focusedCell.row, column: focusedCell.column, start: Math.min(offsets.start, offsets.end), end: Math.max(offsets.start, offsets.end) }
+            : { row: focusedCell.row, column: focusedCell.column, start: el?.textContent?.length ?? 0, end: el?.textContent?.length ?? 0 };
+        }
         subOverlayOpenRef.current = open;
         if (!open && focusedCell) {
+          const saved = savedCellRangeRef.current;
           requestAnimationFrame(() => {
             if (!frameRef.current?.contains(document.activeElement)) {
               const el = cellElement(focusedCell);
-              if (el) focusRange(el, el.textContent?.length ?? 0);
+              if (el) {
+                if (saved && saved.row === focusedCell.row && saved.column === focusedCell.column) focusRange(el, saved.start, saved.end);
+                else focusRange(el, el.textContent?.length ?? 0);
+              }
             }
           });
         }
       },
     });
-  }, [block, canRedo, canUndo, endCellEdit, focusedCell, mobile, owningPageId, range, readOnly, redo, surfaceContainer, surfaceId, undo]);
+  }, [block, canRedo, canUndo, cellSelectionTick, endCellEdit, focusedCell, mobile, owningPageId, range, readOnly, redo, surfaceContainer, surfaceId, undo]);
 
   return (
     <div
@@ -1277,6 +1384,15 @@ export const SimpleTable = memo(function SimpleTable({
             className="stbl__table"
             style={{ width: total }}
             onPointerDown={onPointerDown}
+            onClick={(event) => {
+              if (readOnly) return;
+              const target = event.target as Element | null;
+              if (!target || target.closest(".stbl__text, a, button")) return;
+              const cell = target.closest<HTMLElement>("td[data-row-index]");
+              if (!cell || cell.closest(".stbl__table") !== event.currentTarget) return;
+              const text = cell.querySelector<HTMLElement>(".stbl__text");
+              if (text && document.activeElement !== text) focusRange(text, text.textContent?.length ?? 0);
+            }}
             onContextMenu={(event) => {
               const cell = (event.target as Element).closest<HTMLElement>("td[data-row-index]");
               if (!cell || cell.closest(".stbl__table") !== event.currentTarget) return;

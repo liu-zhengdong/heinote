@@ -61,6 +61,23 @@
   .viewer__actions::-webkit-scrollbar {
     display: none;
   }
+
+  .viewer__tools {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .viewer__tools::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .viewer__swatch {
+    width: 24px;
+    height: 24px;
+    flex: none;
+  }
 }
 
 .viewer__name {
@@ -117,6 +134,7 @@
   flex: 1;
   overflow: hidden;
   color: #fff;
+  touch-action: none;
 }
 
 .viewer__stage:not(.is-annotating) {
@@ -134,6 +152,7 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
+  touch-action: none;
 }
 
 .viewer__stage:not(.is-annotating) .viewer__frame {

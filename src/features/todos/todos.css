@@ -798,6 +798,13 @@
   pointer-events: auto;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .todo-row__actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .todo-row__actions .icon-btn.is-active {
   color: var(--blue);
   background: var(--blue-tint);

@@ -8,18 +8,25 @@ import {
   Baseline,
   ChevronDown,
   Combine,
+  Copy,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   KeyboardOff,
   Link2,
+  MessageSquareQuote,
+  MoreHorizontal,
   Paperclip,
   Plus,
   Ungroup,
+  X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useActiveEditSurface } from "../../app/edit-surface";
 import { BottomSheet } from "../../components/BottomSheet";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import type { BlockKind } from "../../core/types";
+import { rectOf } from "../../hooks/useAnchoredPosition";
 import { useFold } from "../../hooks/useFold";
 import { blockDefinition } from "./block-registry";
 import { ColorMenu } from "./ColorMenu";
@@ -60,7 +67,7 @@ const TURN_INTO_KINDS: readonly BlockKind[] = [
   "code",
 ];
 
-const QUICK_MARKS = MARKS.filter((item) => item.mark !== "underline");
+const QUICK_MARKS = MARKS;
 
 /** Mobile (<560px) keyboard-top formatting and block bar driven by ActiveEditSurface. */
 export function MobileEditBar() {
@@ -89,6 +96,7 @@ export function MobileEditBar() {
   if (!mobile || !surface || surface.mode === "title") return null;
 
   const isCell = surface.mode === "cell";
+  const isSelection = surface.mode === "selection";
   const currentKindLabel = surface.blockKind ? blockDefinition(surface.blockKind).label : "Text";
   const alignH = surface.cellAlign?.h ?? "left";
   const alignV = surface.cellAlign?.v ?? "top";
@@ -96,14 +104,107 @@ export function MobileEditBar() {
   return (
     <>
       <div
-        className="mobile-edit-bar"
+        className={`mobile-edit-bar ${isSelection ? "mobile-edit-bar--selection" : ""}`}
         role="toolbar"
-        aria-label={isCell ? "单元格编辑栏" : "正文编辑栏"}
+        aria-label={isSelection ? "选区操作栏" : isCell ? "单元格编辑栏" : "正文编辑栏"}
         onMouseDown={(event) => event.preventDefault()}
       >
         <div className="mobile-edit-bar__strip scroller">
-          {isCell ? (
+          {isSelection ? (
             <>
+              {surface.copySelection ? (
+                <div className="mobile-edit-bar__group" role="group" aria-label="剪贴板">
+                  <button
+                    type="button"
+                    className="mobile-edit-bar__chip"
+                    aria-label="复制选中文字"
+                    onClick={() => surface.copySelection?.()}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    <span>复制</span>
+                  </button>
+                </div>
+              ) : null}
+              {surface.toggleMark ? (
+                <div className="mobile-edit-bar__group" role="group" aria-label="文字格式">
+                  {QUICK_MARKS.map(({ mark, label, icon: Icon }) => {
+                    const pressed = Boolean(surface.marks?.[mark]);
+                    return (
+                      <button
+                        key={mark}
+                        type="button"
+                        className={`mobile-edit-bar__btn ${pressed ? "is-on" : ""}`}
+                        aria-label={label}
+                        aria-pressed={pressed}
+                        onClick={() => surface.toggleMark?.(mark)}
+                      >
+                        <Icon size={17} />
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className={`mobile-edit-bar__btn ${surface.link ? "is-on" : ""}`}
+                    aria-label="Link"
+                    onClick={() => openSheet("link")}
+                  >
+                    <Link2 size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`mobile-edit-bar__btn ${surface.color ? "is-on" : ""}`}
+                    aria-label="Color"
+                    onClick={() => openSheet("color")}
+                  >
+                    <Baseline size={17} />
+                  </button>
+                </div>
+              ) : null}
+              {surface.quoteInChat ? (
+                <div className="mobile-edit-bar__group" role="group" aria-label="讨论">
+                  <button
+                    type="button"
+                    className="mobile-edit-bar__chip"
+                    aria-label="引用到讨论"
+                    onClick={() => surface.quoteInChat?.()}
+                  >
+                    <MessageSquareQuote size={14} aria-hidden="true" />
+                    <span>引用</span>
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : isCell ? (
+            <>
+              {surface.toggleMark ? (
+                <div className="mobile-edit-bar__group" role="group" aria-label="文字格式">
+                  {QUICK_MARKS.map(({ mark, label, icon: Icon }) => {
+                    const pressed = Boolean(surface.marks?.[mark]);
+                    return (
+                      <button
+                        key={mark}
+                        type="button"
+                        className={`mobile-edit-bar__btn ${pressed ? "is-on" : ""}`}
+                        aria-label={label}
+                        aria-pressed={pressed}
+                        onClick={() => surface.toggleMark?.(mark)}
+                      >
+                        <Icon size={17} />
+                      </button>
+                    );
+                  })}
+                  {surface.setLink ? (
+                    <button
+                      type="button"
+                      className={`mobile-edit-bar__btn ${surface.link ? "is-on" : ""}`}
+                      aria-label="Link"
+                      onClick={() => openSheet("link")}
+                    >
+                      <Link2 size={17} />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="mobile-edit-bar__group">
                 <button
                   type="button"
@@ -268,16 +369,62 @@ export function MobileEditBar() {
                   <Baseline size={17} />
                 </button>
               </div>
+              {(surface.indent || surface.outdent || surface.quoteInChat || surface.openBlockMenu) ? (
+                <div className="mobile-edit-bar__group" role="group" aria-label="段落操作">
+                  {surface.outdent ? (
+                    <button
+                      type="button"
+                      className="mobile-edit-bar__btn"
+                      aria-label="减少缩进"
+                      disabled={surface.canOutdent === false}
+                      onClick={() => surface.outdent?.()}
+                    >
+                      <IndentDecrease size={17} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  {surface.indent ? (
+                    <button
+                      type="button"
+                      className="mobile-edit-bar__btn"
+                      aria-label="增加缩进"
+                      disabled={surface.canIndent === false}
+                      onClick={() => surface.indent?.()}
+                    >
+                      <IndentIncrease size={17} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  {surface.quoteInChat && surface.hasSelection ? (
+                    <button
+                      type="button"
+                      className="mobile-edit-bar__btn"
+                      aria-label="引用到讨论"
+                      onClick={() => surface.quoteInChat?.()}
+                    >
+                      <MessageSquareQuote size={17} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  {surface.openBlockMenu ? (
+                    <button
+                      type="button"
+                      className="mobile-edit-bar__btn"
+                      aria-label="段落操作"
+                      onClick={(event) => surface.openBlockMenu?.(rectOf(event.currentTarget))}
+                    >
+                      <MoreHorizontal size={17} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </>
           )}
         </div>
         <button
           type="button"
           className="mobile-edit-bar__btn mobile-edit-bar__dismiss"
-          aria-label="收起键盘"
+          aria-label={isSelection ? "取消选择" : "收起键盘"}
           onClick={() => surface.done()}
         >
-          <KeyboardOff size={17} />
+          {isSelection ? <X size={17} /> : <KeyboardOff size={17} />}
         </button>
       </div>
 

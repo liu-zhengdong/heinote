@@ -478,6 +478,11 @@ test("supports Database image copy, PublicShare lightbox with stepping & copy, a
   await dispatchPaste(mobilePage, ".block__editable", { file: pubImg1 });
   const mobileImg = mobilePage.locator('.mention[data-mention="image"]').first();
   await expect(mobileImg).toBeVisible();
+  // Mobile uses select-first interaction: first tap selects the image and reveals PictureTools;
+  // second tap opens the full-size ImageViewer.
+  await mobileImg.click();
+  await expect(mobileImg).toHaveClass(/is-selected/);
+  await expect(mobilePage.getByRole("toolbar", { name: "Image actions", exact: true })).toBeVisible();
   await mobileImg.click();
   await expect(mobilePage.locator(".viewer__stage")).toBeVisible();
   await mobilePage.getByRole("button", { name: "More image actions", exact: true }).click();

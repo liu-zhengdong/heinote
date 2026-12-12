@@ -196,6 +196,11 @@ export function ImageViewer({
   const noticeTimer = useRef<number | null>(null);
   const panFrom = useRef<{ start: Point; at: Point } | null>(null);
   const drawFrom = useRef<Stroke | null>(null);
+  const touchPointers = useRef<Map<number, Point>>(new Map());
+  const pinchFrom = useRef<{ dist: number; zoom: number; pan: Point; mid: Point } | null>(null);
+  const swipeFrom = useRef<{ pointerId: number; startX: number; startY: number; lastX: number; lastY: number } | null>(null);
+  const suppressStageClick = useRef(false);
+  const lastTouchTap = useRef<{ time: number; x: number; y: number } | null>(null);
 
   const annotating = tool !== null;
   const hasMarks = strokes.length > 0;
@@ -394,21 +399,116 @@ export function ImageViewer({
      holds are left behind first — the dialog's close is asked, not taken. */
   const requestClose = annotating ? () => setTool(null) : onClose;
 
-  /* ── Browse gestures: a held picture pans, a picture that fits stays ── */
+  /* ── Browse & touch gestures: pan, two-finger pinch zoom, swipe step ── */
+
+  const startPinch = (stage: DOMRect) => {
+    const pts = [...touchPointers.current.values()];
+    if (pts.length !== 2) return;
+    const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    const mid = { x: (pts[0].x + pts[1].x) / 2 - stage.left, y: (pts[0].y + pts[1].y) / 2 - stage.top };
+    panFrom.current = null;
+    swipeFrom.current = null;
+    setPanning(false);
+    pinchFrom.current = { dist, zoom, pan, mid };
+  };
+
+  const onStagePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "touch" || annotating || !natural) return;
+    const stage = stageRect();
+    if (!stage) return;
+    touchPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touchPointers.current.size === 2) {
+      event.preventDefault();
+      startPinch(stage);
+      return;
+    }
+    if (touchPointers.current.size === 1 && browse && browse.count > 1 && shown && shown.w <= stage.width + 1) {
+      swipeFrom.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY };
+    }
+  };
+
+  const onStagePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "touch") return;
+    if (!touchPointers.current.has(event.pointerId)) return;
+    touchPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinchFrom.current && touchPointers.current.size === 2 && natural) {
+      const stage = stageRect();
+      if (!stage) return;
+      event.preventDefault();
+      const pts = [...touchPointers.current.values()];
+      const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const mid = { x: (pts[0].x + pts[1].x) / 2 - stage.left, y: (pts[0].y + pts[1].y) / 2 - stage.top };
+      const nextZoom = clampZoom(pinchFrom.current.zoom * (dist / pinchFrom.current.dist));
+      const scale = nextZoom / pinchFrom.current.zoom;
+      setZoom(nextZoom);
+      setPan(clampPan({
+        x: mid.x - (pinchFrom.current.mid.x - pinchFrom.current.pan.x) * scale,
+        y: mid.y - (pinchFrom.current.mid.y - pinchFrom.current.pan.y) * scale,
+      }, stage, natural.w, natural.h, nextZoom));
+      suppressStageClick.current = true;
+      return;
+    }
+    if (swipeFrom.current && swipeFrom.current.pointerId === event.pointerId) {
+      swipeFrom.current.lastX = event.clientX;
+      swipeFrom.current.lastY = event.clientY;
+    }
+  };
+
+  const onStagePointerUp = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "touch") return;
+    touchPointers.current.delete(event.pointerId);
+    if (pinchFrom.current && touchPointers.current.size < 2) {
+      pinchFrom.current = null;
+      suppressStageClick.current = true;
+      window.setTimeout(() => { suppressStageClick.current = false; }, 0);
+    }
+    if (swipeFrom.current && swipeFrom.current.pointerId === event.pointerId) {
+      const { startX, startY, lastX, lastY } = swipeFrom.current;
+      swipeFrom.current = null;
+      const dx = lastX - startX;
+      const dy = lastY - startY;
+      if (browse && Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        if (dx < 0 && !last) browse.onStep(1);
+        else if (dx > 0 && !first) browse.onStep(-1);
+        suppressStageClick.current = true;
+        window.setTimeout(() => { suppressStageClick.current = false; }, 0);
+      }
+    }
+  };
 
   const grab = (event: ReactPointerEvent<HTMLElement>) => {
     if (annotating || event.button !== 0) return;
+    if (event.pointerType === "touch") {
+      if (touchPointers.current.size >= 2 || pinchFrom.current) return;
+      const now = event.timeStamp;
+      const prev = lastTouchTap.current;
+      if (prev && now - prev.time < 320 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) < 28) {
+        lastTouchTap.current = null;
+        zoomToggle({ clientX: event.clientX, clientY: event.clientY });
+        return;
+      }
+      lastTouchTap.current = { time: now, x: event.clientX, y: event.clientY };
+    }
     const stage = stageRect();
     if (!stage || !shown) return;
     if (shown.w <= stage.width && shown.h <= stage.height) return;
     event.preventDefault();
     panFrom.current = { start: { x: event.clientX, y: event.clientY }, at: pan };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Touch pointer already released or captured elsewhere.
+    }
     setPanning(true);
   };
 
   const dragging = (event: ReactPointerEvent<HTMLElement>) => {
+    if (pinchFrom.current) return;
     if (panFrom.current && shown) {
+      if (event.pointerType === "touch") {
+        lastTouchTap.current = null;
+        suppressStageClick.current = true;
+      }
       setPan(clampPan({
         x: panFrom.current.at.x + (event.clientX - panFrom.current.start.x),
         y: panFrom.current.at.y + (event.clientY - panFrom.current.start.y),
@@ -428,6 +528,9 @@ export function ImageViewer({
   };
 
   const release = () => {
+    if (panFrom.current) {
+      window.setTimeout(() => { suppressStageClick.current = false; }, 0);
+    }
     panFrom.current = null;
     setPanning(false);
     if (drawFrom.current) {
@@ -567,7 +670,17 @@ export function ImageViewer({
       <div
         ref={stageRef}
         className={`viewer__stage ${annotating ? "is-annotating" : ""} ${panning ? "is-panning" : ""}`}
-        onClick={annotating ? undefined : requestClose}
+        onPointerDown={onStagePointerDown}
+        onPointerMove={onStagePointerMove}
+        onPointerUp={onStagePointerUp}
+        onPointerCancel={onStagePointerUp}
+        onClick={annotating ? undefined : () => {
+          if (suppressStageClick.current) {
+            suppressStageClick.current = false;
+            return;
+          }
+          requestClose();
+        }}
       >
         {url ? (
           <div

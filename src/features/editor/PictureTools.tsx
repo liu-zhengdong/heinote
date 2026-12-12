@@ -12,7 +12,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import type { Block } from "../../core/types";
@@ -30,8 +30,10 @@ const ALIGNMENTS = [
  *  visible overflow trigger for secondary actions (replace, reset size, delete). */
 export function PictureTools({
   rect,
+  token,
   align,
   readOnly,
+  touchSelected = false,
   menuOpen = false,
   onAlign,
   onCopy,
@@ -42,8 +44,10 @@ export function PictureTools({
   onLeave,
 }: {
   rect: DOMRect;
+  token?: HTMLElement | null;
   align: Block["align"];
   readOnly: boolean;
+  touchSelected?: boolean;
   menuOpen?: boolean;
   onAlign(align: Block["align"]): void;
   onCopy(): Promise<boolean> | void;
@@ -55,10 +59,36 @@ export function PictureTools({
 }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [spot, setSpot] = useState<{ top: number; left: number } | null>(null);
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
   }, []);
+
+  useLayoutEffect(() => {
+    if (!touchSelected || !token) {
+      setSpot(null);
+      return;
+    }
+    const place = () => {
+      if (!token.isConnected) return;
+      const box = token.getBoundingClientRect();
+      const width = barRef.current?.offsetWidth ?? 240;
+      const height = barRef.current?.offsetHeight ?? 40;
+      const left = Math.max(8, Math.min(window.innerWidth - width - 8, box.left + (box.width - width) / 2));
+      const above = box.top - height - 8;
+      const top = above >= 8 ? above : Math.max(8, Math.min(window.innerHeight - height - 8, box.top + 8));
+      setSpot({ top, left });
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [token, touchSelected]);
 
   const handleCopy = () => {
     void Promise.resolve(onCopy()).then((ok) => {
@@ -77,12 +107,13 @@ export function PictureTools({
 
   return (
     <div
-      className="picture-tools"
+      ref={barRef}
+      className={`picture-tools ${touchSelected ? "is-touch-selected" : ""}`}
       role="toolbar"
       aria-label="Image actions"
-      style={{ top, right }}
-      onPointerEnter={onEnter}
-      onPointerLeave={onLeave}
+      style={touchSelected ? (spot ? { top: spot.top, left: spot.left } : { visibility: "hidden" }) : { top, right }}
+      onPointerEnter={touchSelected ? undefined : onEnter}
+      onPointerLeave={touchSelected ? undefined : onLeave}
       // The caret stays where it was.
       onMouseDown={(event) => event.preventDefault()}
     >
