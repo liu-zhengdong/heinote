@@ -12,6 +12,7 @@
   <img src="https://img.shields.io/badge/license-MIT-4f8a51" alt="License: MIT" />
   <img src="https://img.shields.io/badge/self--hosted-ready-4f8a51" alt="Self-Hosted" />
   <img src="https://img.shields.io/badge/docker-ready-4f8a51" alt="Docker" />
+  <a href="https://linux.do/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/LINUX%20DO-Community-4f8a51" alt="LINUX DO Community" /></a>
 </p>
 
 <p align="center">
@@ -141,6 +142,10 @@ npm start
 - **功能建议与问题反馈**：欢迎前往 [GitHub Issues](https://github.com/liu-zhengdong/heinote/issues) 提交。
 - **安全漏洞上报**：请通过邮件联系，详见 [SECURITY.md](SECURITY.md)。
 - **直接联系与合作**：[liuzhengdong666@gmail.com](mailto:liuzhengdong666@gmail.com)
+
+## 社区与致谢
+
+本项目认可并支持 [LINUX DO](https://linux.do/) 社区的真诚、友善、团结、专业精神，感谢社区为开源开发者提供交流与分享的平台。
 
 ## 许可证
 
