@@ -60,7 +60,16 @@ import { attachShareJoinRequests, pendingJoinRequestsForOwner, viewerStateForPub
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
 import { attachCliDistribution, type CliDistributionOptions } from "./cli-distribution.ts";
 import { attachPublicApp } from "./public-app.ts";
-import { buildPublicShareMeta, injectPublicShareHead, normalizeSharePresentation, normalizeShareSlug } from "./public-meta.ts";
+import {
+  buildPublicShareRenderData,
+  buildRobotsTxt,
+  buildSitemapXml,
+  escapeJsonForHtmlScript,
+  injectPublicShareHead,
+  normalizeSharePresentation,
+  normalizeShareSlug,
+  prefersMarkdownExplicitly,
+} from "./public-meta.ts";
 import { attachMcpOAuth, type CimdFetcher } from "./mcp-oauth.ts";
 import { attachMcp } from "./mcp.ts";
 import { activePage, mutation } from "./mutation.ts";
@@ -988,7 +997,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const who = actor(req); const scope = store.scope(who, text(req.params.scope), write); const path = parse(z.string().min(1).max(2048), req.query.path);
     return { who, scope, path };
   };
-  const sendFile = (req: Request, res: Response, scope: string, path: string, options?: { immutable?: boolean; defaultName?: string }) => {
+  const sendFile = (req: Request, res: Response, scope: string, path: string, options?: { immutable?: boolean; publicCache?: boolean; defaultName?: string }) => {
     serveStoredFile(req, res, store, scope, path, options);
   };
   const fileJson = express.json({ limit: "64kb" });
@@ -1449,10 +1458,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (revoked) collaborationSocket?.notifyJoinRequests(who.user.id, pendingJoinRequestsForOwner(store, who.user.id), { kind: "updated" });
     res.json({ ok: true });
   });
-  app.get("/api/public/:token", (req, res) => {
-    publicReadLimiter.consume(clientIpFromRequest(req));
-    const token = text(req.params.token);
-    const published = store.published(token);
+  const buildPublicDocumentResponse = (
+    token: string,
+    viewerUser: User | undefined,
+    preloaded?: ReturnType<Store["published"]>,
+  ) => {
+    const published = preloaded ?? store.published(token);
     const share = store.shareByKey(token);
     if (!share) fail(404, "分享链接已失效。", "not_found");
     const owner = store.userById(String(share.user_id));
@@ -1463,7 +1474,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const chatCounts = chatMode === "hidden"
       ? {}
       : chatCountsForPages(store, published.scope, published.pages.map((p) => p.id));
-    res.json({
+    return {
       title: published.title,
       pages: published.pages,
       share: {
@@ -1483,32 +1494,32 @@ export async function startServer(options: { dataDir?: string; host?: string; po
         registrationOpen: registrationAllowed(),
         githubEnabled: github.enabled,
       },
-      viewer: viewerStateForPublicShare(store, share, published.scope, sessionUser(req)),
-    });
+      viewer: viewerStateForPublicShare(store, share, published.scope, viewerUser),
+    };
+  };
+  app.get("/api/public/:token", (req, res) => {
+    publicReadLimiter.consume(clientIpFromRequest(req));
+    const token = text(req.params.token);
+    res.json(buildPublicDocumentResponse(token, sessionUser(req)));
   });
   app.get("/api/public/:token/files", (req, res) => {
     publicReadLimiter.consume(clientIpFromRequest(req));
     const token = text(req.params.token);
-    const { pages, scope: publishedScope } = store.published(token); const path = text(req.query.path);
-    const refs: StoredFile[] = [];
-    const collect = (value: unknown): void => {
-      if (!value || typeof value !== "object") return;
-      if ("path" in value && "owner" in value && "name" in value) refs.push(value as StoredFile);
-      for (const child of Object.values(value)) collect(child);
-    };
-    pages.forEach(collect);
+    const { pages, scope: publishedScope, fileRefsByPath } = store.publishedWithFiles(token);
+    const path = text(req.query.path);
     const share = store.shareByKey(token);
-    if (share && normalizeChatMode(share.chat_mode) !== "hidden") {
-      refs.push(...publicChatFileRefs(store, publishedScope, pages.map((p) => p.id)));
+    let file: StoredFile | undefined = fileRefsByPath.get(path);
+    if (!file && share && normalizeChatMode(share.chat_mode) !== "hidden") {
+      file = publicChatFileRefs(store, publishedScope, pages.map((p) => p.id))
+        .find((ref) => ref.path === path || ref.preview === path);
     }
-    const file = refs.find((file) => file.path === path || file.preview === path);
     if (!file) fail(404, "附件不属于此分享。");
     const publisher = share && store.userById(String(share.user_id));
     if (!publisher) fail(404, "分享链接已失效。");
     if (!file.space && file.owner !== publisher.id) fail(403, "此附件未移入分享空间。");
     const fileScope = store.scope({ user: publisher }, file.space ?? "personal");
     if (fileScope !== publishedScope) fail(403, "附件必须先移入发布页面所在的空间。");
-    sendFile(req, res, fileScope, path, { defaultName: file.name });
+    sendFile(req, res, fileScope, path, { defaultName: file.name, publicCache: true });
   });
   app.get("/api/v1/spaces", (req, res) => {
     res.json(listAgentSpaces(store, actor(req)));
@@ -1712,7 +1723,25 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const hasWorkspaceRootQuery = (query: Request["query"]): boolean =>
     WORKSPACE_ROOT_QUERY_KEYS.some((key) => query[key] !== undefined);
 
+  const MAX_INLINE_PUBLIC_BOOTSTRAP_BYTES = 512 * 1024;
   const attachPublicHtmlRoutes = (loadTemplate: (req: Request) => Promise<string | null> | string | null) => {
+    const originOf = (req: Request) => {
+      const shareNetwork = shareOriginForRequest(req);
+      return shareNetwork.shareOrigin || `${req.protocol}://${req.get("host") || `127.0.0.1:${listenPort}`}`;
+    };
+
+    app.get("/robots.txt", (req, res) => {
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.send(buildRobotsTxt(originOf(req)));
+    });
+
+    app.get("/sitemap.xml", (req, res) => {
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.send(buildSitemapXml(store, originOf(req)));
+    });
+
     const sendPublicSharePage = async (
       req: Request,
       res: Response,
@@ -1723,23 +1752,56 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     ) => {
       try {
         const pageId = typeof req.query.page === "string" ? req.query.page.trim() : "";
-        const shareNetwork = shareOriginForRequest(req);
-        const origin = shareNetwork.shareOrigin || `${req.protocol}://${req.get("host") || `127.0.0.1:${listenPort}`}`;
-        const meta = buildPublicShareMeta(store, shareKey, {
+        const origin = originOf(req);
+        const renderData = buildPublicShareRenderData(store, shareKey, {
           pageId: pageId || undefined,
           origin,
           canonicalPath,
+          siteRoot: Boolean(bootShareKey),
         });
-        if (!meta) return next();
+        if (!renderData) return next();
+
+        const wantsMarkdown = req.query.format === "md"
+          || (!bootShareKey && prefersMarkdownExplicitly(req.headers.accept));
+        if (wantsMarkdown) {
+          res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache");
+          res.vary("Accept");
+          res.send(renderData.markdown);
+          return;
+        }
+
         const template = await loadTemplate(req);
         if (!template) return next();
-        const html = injectPublicShareHead(template, meta, { bootShareKey });
+
+        let bootstrapJson: string | undefined;
+        const currentViewer = sessionUser(req);
+        if (!currentViewer) {
+          try {
+            const payload = buildPublicDocumentResponse(shareKey, undefined, renderData.published);
+            const serialized = escapeJsonForHtmlScript(payload);
+            if (Buffer.byteLength(serialized, "utf8") <= MAX_INLINE_PUBLIC_BOOTSTRAP_BYTES) {
+              bootstrapJson = serialized;
+            }
+          } catch {
+            // Fall back cleanly to client-side fetch if bootstrap serialization fails.
+          }
+        }
+
+        const html = injectPublicShareHead(template, renderData.meta, {
+          bootShareKey,
+          preloadImageUrl: renderData.preloadImageUrl,
+          alternateMarkdownUrl: renderData.alternateMarkdownUrl,
+          jsonLd: renderData.jsonLd,
+          ssrHtml: renderData.ssrHtml,
+          bootstrapJson,
+        });
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.vary("Accept");
+        res.vary("Cookie");
         if (bootShareKey) {
           res.setHeader("Cache-Control", "no-store");
           res.setHeader("X-HeiNote-Public-Share", "1");
-          res.vary("Accept");
-          res.vary("Cookie");
         } else {
           res.setHeader("Cache-Control", "no-cache");
         }

@@ -52,7 +52,7 @@ test("desktop: public share CTA registers visitor, notifies owner live via WS, a
 
     const linkItem = shareDialog.locator(".public-links__item").first();
     await expect(linkItem).toBeVisible();
-    await expect(linkItem.locator('.public-links__toggle input[type="checkbox"]')).toBeChecked();
+    await expect(linkItem.getByRole("checkbox", { name: /允许读者通过.*申请加入共建/ })).toBeChecked();
     const publicUrl = await linkItem.locator(".public-links__input").inputValue();
     expect(publicUrl).toMatch(/\/s\/[^/]+$/);
 
@@ -195,7 +195,7 @@ test("desktop: per-link allowJoin toggle hides CTA and requester can withdraw pe
     const shareDialog = ownerPage.getByRole("dialog");
     await shareDialog.getByRole("button", { name: "创建链接", exact: true }).click();
     const linkItem = shareDialog.locator(".public-links__item").first();
-    const toggleBox = linkItem.locator('.public-links__toggle input[type="checkbox"]');
+    const toggleBox = linkItem.getByRole("checkbox", { name: /允许读者通过.*申请加入共建/ });
     await expect(toggleBox).toBeChecked();
     const publicUrl = await linkItem.locator(".public-links__input").inputValue();
 

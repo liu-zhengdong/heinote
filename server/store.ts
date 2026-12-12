@@ -6,11 +6,11 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import schema, { HISTORY_AGE_MS, HISTORY_BUDGET_BYTES, HISTORY_LIMIT, PINNED_VERSION_LIMIT } from "../schema.ts";
 import { isCurrent } from "../src/core/versions.ts";
-import { inTrash, isPurging } from "../src/core/page-tree.ts";
+import { isPurging } from "../src/core/page-tree.ts";
 import { emptyPlane, Projector, type PlaneRecords, type RecordValue } from "../src/platform/records.ts";
 import { historyParts, versionOfParts } from "../src/platform/history-record.ts";
 import { blockRecordId, eventId, parseBlockRecordId, parseHistoryId } from "../src/platform/record-ids.ts";
-import type { LoadedNotePage, LoadedWorkspaceState, NotePage, PageEvent, PageVersion, Person, SpaceRole } from "../src/core/types.ts";
+import type { LoadedNotePage, LoadedWorkspaceState, NotePage, PageEvent, PageVersion, Person, SpaceRole, StoredFile } from "../src/core/types.ts";
 import { CollaborationStore } from "./collaboration.ts";
 import { FileStore } from "./files.ts";
 import { AvatarStore } from "./avatars.ts";
@@ -607,7 +607,7 @@ export class Store {
    *  read and parse every record in the vault (~140k rows here) for one
    *  page; per-page callers (checkpoint, pageDto, agent mutations) each
    *  did that per request and melted the CPU (ISS-13). */
-  private pagePlanes(actor: Actor, pageId: string): Map<string, PlaneRecords> {
+  private pagePlanes(actor: Actor, pageId: string, includeVersions = true): Map<string, PlaneRecords> {
     const personal = `user:${actor.user.id}`;
     const spaces = this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)
       .map((row) => String(row.space_id))
@@ -645,10 +645,12 @@ export class Store {
       const plane = planeOf(scope);
       (plane.pages as Map<string, RecordValue>).set(id, value);
       if (id !== pageId) continue;
-      for (const row of this.blocksOf(scope, id)) (plane.blocks as Map<string, RecordValue>).set(row.id, row.value);
-      const prefix = `${id.length}_${id}_`;
-      for (const row of this.all("SELECT id,value FROM records WHERE scope=? AND collection='versions' AND id GLOB ?", scope, `${prefix}*`)) {
-        (plane.versions as Map<string, RecordValue>).set(String(row.id), JSON.parse(String(row.value)) as RecordValue);
+      for (const row of this.pageBundle(scope, id).blocks) (plane.blocks as Map<string, RecordValue>).set(row.id, row.value);
+      if (includeVersions) {
+        const prefix = `${id.length}_${id}_`;
+        for (const row of this.all("SELECT id,value FROM records WHERE scope=? AND collection='versions' AND id GLOB ?", scope, `${prefix}*`)) {
+          (plane.versions as Map<string, RecordValue>).set(String(row.id), JSON.parse(String(row.value)) as RecordValue);
+        }
       }
     }
     // Projector treats the member's own rows under the "personal" key.
@@ -656,8 +658,8 @@ export class Store {
     for (const [scope, plane] of planes) out.set(scope === personal ? "personal" : scope, plane);
     return out;
   }
-  private pageProjection(actor: Actor, pageId: string): { projected: LoadedWorkspaceState; page: LoadedNotePage; scope: string } {
-    const projected = new Projector().project(this.pagePlanes(actor, pageId)) as LoadedWorkspaceState;
+  private pageProjection(actor: Actor, pageId: string, includeVersions = true): { projected: LoadedWorkspaceState; page: LoadedNotePage; scope: string } {
+    const projected = new Projector().project(this.pagePlanes(actor, pageId, includeVersions)) as LoadedWorkspaceState;
     const page = projected.pages[pageId];
     if (!page || isPurging(projected.pages, pageId)) fail(404, "页面不存在。", "not_found");
     // The chain that decides scope: raw records are enough — the page and
@@ -674,7 +676,7 @@ export class Store {
     return { projected, page, scope };
   }
   page(actor: Actor, pageId: string): { page: LoadedNotePage; scope: string } {
-    const { page, scope } = this.pageProjection(actor, pageId);
+    const { page, scope } = this.pageProjection(actor, pageId, false);
     return { page, scope };
   }
   applyOnce(actor: Actor, requestId: string, writes: Write[], pageOps: PageOpSubmission[] = []): Array<Row | null> {
@@ -1370,56 +1372,204 @@ export class Store {
     this.db.prepare("INSERT OR REPLACE INTO site_settings(key,value) VALUES('publicHomeShareId',?)").run(shareId);
   }
 
+  /** Returns shares explicitly published as public websites (`presentation='site'`
+   *  or configured as the site home), used for sitemap generation without leaking
+   *  unlisted private token shares. */
+  publicSiteShares(): Row[] {
+    const homeId = this.siteHomeShareId();
+    if (homeId) {
+      return this.all("SELECT * FROM shares WHERE presentation='site' OR id=? ORDER BY created_at ASC", homeId);
+    }
+    return this.all("SELECT * FROM shares WHERE presentation='site' ORDER BY created_at ASC");
+  }
+
+  private scopeCollectionSeq(scope: string, collection: "pages" | "blocks"): number {
+    const row = this.selectOne("SELECT seq FROM record_seq WHERE scope=? AND collection=?", scope, collection);
+    return Number(row?.seq ?? 0);
+  }
+
+  private readonly shareTreeCache = new Map<string, {
+    fingerprint: string;
+    root: NotePage;
+    pages: NotePage[];
+    scope: string;
+    publishedPages: Array<Omit<NotePage, "app"> & { app?: { enabled?: string } }>;
+    fileRefsByPath: Map<string, StoredFile>;
+  }>();
+
+  private resolveShareCache(token: string): {
+    owner: User;
+    root: NotePage;
+    pages: NotePage[];
+    scope: string;
+    publishedPages: Array<Omit<NotePage, "app"> & { app?: { enabled?: string } }>;
+    fileRefsByPath: ReadonlyMap<string, StoredFile>;
+  } {
+    const share = this.shareByKey(token);
+    const shareScope = share ? String(share.scope) : "";
+    if (!share || this.knowledgeBases.get(shareScope)) fail(404, "分享链接已失效。", "not_found");
+    const owner = this.userById(String(share.user_id));
+    if (!owner) fail(404, "分享链接已失效。");
+    const rootPageId = String(share.page_id);
+    const personal = `user:${owner.id}`;
+    const pagesSeq = this.scopeCollectionSeq(shareScope, "pages");
+    const blocksSeq = this.scopeCollectionSeq(shareScope, "blocks");
+    const extraScopeSig = shareScope !== personal
+      ? `${String(this.selectOne("SELECT role FROM members WHERE space_id=? AND user_id=?", shareScope, owner.id)?.role ?? "")}:${this.scopeCollectionSeq(personal, "pages")}`
+      : "";
+    const fingerprint = `${this.dbEpoch}|${String(share.id)}|${rootPageId}|${shareScope}|${owner.id}|${pagesSeq}:${blocksSeq}|${extraScopeSig}`;
+    const cacheKey = String(share.id);
+    const hit = this.shareTreeCache.get(cacheKey);
+    if (hit && hit.fingerprint === fingerprint) {
+      this.shareTreeCache.delete(cacheKey);
+      this.shareTreeCache.set(cacheKey, hit);
+      return {
+        owner,
+        root: hit.root,
+        pages: hit.pages,
+        scope: hit.scope,
+        publishedPages: hit.publishedPages,
+        fileRefsByPath: hit.fileRefsByPath,
+      };
+    }
+
+    const ownerActor: Actor = { user: owner };
+    const planes = this.pagePlanes(ownerActor, rootPageId, false);
+    if (!planes.size) fail(404, "分享链接已失效。");
+    let actual;
+    try {
+      const projectedRoot = new Projector().project(planes) as LoadedWorkspaceState;
+      const rootPage = projectedRoot.pages[rootPageId];
+      if (!rootPage || isPurging(projectedRoot.pages, rootPageId)) fail(404, "分享链接已失效。");
+      let current: Row = rootPage;
+      const ancestorSeen = new Set<string>();
+      while (!current.share_space_id && current.parent_id && !ancestorSeen.has(String(current.id))) {
+        ancestorSeen.add(String(current.id));
+        const parent = this.pageRecord(ownerActor, String(current.parent_id));
+        if (!parent) break;
+        current = parent;
+      }
+      const resolvedScope = (current.share_space_id as string | undefined) ?? personal;
+      actual = { page: rootPage, scope: resolvedScope };
+    } catch {
+      fail(404, "分享链接已失效。");
+    }
+    const rootTrash = this.pageTrashState(actual.scope, actual.page.id);
+    if (actual.scope !== shareScope || rootTrash.archived || rootTrash.purging) fail(404, "分享链接已失效。");
+    if (actual.scope !== personal) {
+      const personalTrash = this.pageTrashState(personal, actual.page.id);
+      if (personalTrash.archived || personalTrash.purging) fail(404, "分享链接已失效。");
+    }
+
+    // Walk descendants strictly inside `actual.scope` via the `records_parent`
+    // expression index instead of scanning the owner's entire vault or
+    // re-projecting versions twice per page.
+    const planeKey = actual.scope === personal ? "personal" : actual.scope;
+    let targetPlane = planes.get(planeKey);
+    if (!targetPlane) {
+      targetPlane = emptyPlane();
+      planes.set(planeKey, targetPlane);
+    }
+    const subtreeIds: string[] = [rootPageId];
+    const seen = new Set<string>([rootPageId]);
+    const queue: string[] = [rootPageId];
+    while (queue.length) {
+      const parentId = queue.shift()!;
+      const rows = this.all(
+        "SELECT id,value FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?",
+        actual.scope,
+        parentId,
+      );
+      for (const row of rows) {
+        const childId = String(row.id);
+        if (seen.has(childId)) continue;
+        const value = JSON.parse(String(row.value)) as Row;
+        if (value.archived || value.purging) continue;
+        if (value.share_space_id && String(value.share_space_id) !== actual.scope) continue;
+        seen.add(childId);
+        subtreeIds.push(childId);
+        queue.push(childId);
+        (targetPlane.pages as Map<string, RecordValue>).set(childId, value);
+        for (const block of this.pageBundle(actual.scope, childId).blocks) {
+          (targetPlane.blocks as Map<string, RecordValue>).set(block.id, block.value);
+        }
+      }
+    }
+
+    const projected = subtreeIds.length === 1
+      ? ({ pages: { [rootPageId]: actual.page } } as unknown as LoadedWorkspaceState)
+      : (new Projector().project(planes) as LoadedWorkspaceState);
+    const pages: NotePage[] = [];
+    for (const pageId of subtreeIds) {
+      const page = projected.pages[pageId];
+      if (page && !page.archived && !page.purging) pages.push(page);
+    }
+    const root = projected.pages[rootPageId] ?? actual.page;
+    /* A shared app publishes its enabled source — running it is what a
+     *  share is for — but the draft and the binding list stay private;
+     *  data flows through the public bridge, per-binding. */
+    const publishedPages = pages.map((page) => {
+      const { app: pageApp, ...rest } = page as NotePage;
+      return { ...rest, ...(pageApp?.enabled ? { app: { enabled: pageApp.enabled } } : {}) };
+    });
+    const fileRefsByPath = new Map<string, StoredFile>();
+    const collectFileRefs = (value: unknown): void => {
+      if (!value || typeof value !== "object") return;
+      if ("path" in value && "owner" in value && "name" in value) {
+        const ref = value as StoredFile;
+        if (typeof ref.path === "string" && ref.path && !fileRefsByPath.has(ref.path)) {
+          fileRefsByPath.set(ref.path, ref);
+        }
+        if (typeof ref.preview === "string" && ref.preview && !fileRefsByPath.has(ref.preview)) {
+          fileRefsByPath.set(ref.preview, ref);
+        }
+      }
+      for (const child of Object.values(value)) collectFileRefs(child);
+    };
+    publishedPages.forEach(collectFileRefs);
+
+    this.shareTreeCache.set(cacheKey, {
+      fingerprint,
+      root,
+      pages,
+      scope: actual.scope,
+      publishedPages,
+      fileRefsByPath,
+    });
+    const oldest = this.shareTreeCache.keys().next();
+    if (this.shareTreeCache.size > 64 && !oldest.done) this.shareTreeCache.delete(oldest.value);
+
+    return { owner, root, pages, scope: actual.scope, publishedPages, fileRefsByPath };
+  }
+
   /** The share's page subtree with full page records, and the owner actor
    *  reads and writes under it — the public app bridge re-runs this walk. */
   shareTree(token: string): { owner: User; root: NotePage; pages: NotePage[]; scope: string } {
-    const share = this.shareByKey(token);
-    if (!share || this.knowledgeBases.get(String(share.scope))) fail(404, "分享链接已失效。", "not_found");
-    const owner = this.userById(String(share.user_id));
-    if (!owner) fail(404, "分享链接已失效。");
-    let actual;
-    try { actual = this.page({ user: owner }, String(share.page_id)); } catch { fail(404, "分享链接已失效。"); }
-    const rootTrash = this.pageTrashState(actual.scope, actual.page.id);
-    if (actual.scope !== share.scope || rootTrash.archived || rootTrash.purging) fail(404, "分享链接已失效。");
-    // Load pages-only metadata first, then fetch blocks only for the shared
-    // subtree instead of deserializing the owner's entire vault (UC-59).
-    const all = this.pagesState({ user: owner });
-    if (inTrash(all, actual.page.id)) fail(404, "分享链接已失效。");
-    const childrenByParent = new Map<string, NotePage[]>();
-    for (const candidate of Object.values(all)) {
-      if (!candidate.parent_id) continue;
-      const list = childrenByParent.get(candidate.parent_id);
-      if (list) list.push(candidate);
-      else childrenByParent.set(candidate.parent_id, [candidate]);
-    }
-    const subtreeIds: string[] = [];
-    const queue = [actual.page.id];
-    const seen = new Set<string>();
-    while (queue.length) {
-      const pageId = queue.shift()!;
-      if (seen.has(pageId) || inTrash(all, pageId)) continue;
-      seen.add(pageId);
-      subtreeIds.push(pageId);
-      for (const child of childrenByParent.get(pageId) ?? []) {
-        if (this.page({ user: owner }, child.id).scope === actual.scope) queue.push(child.id);
-      }
-    }
-    const pages: NotePage[] = subtreeIds.map((pageId) => this.page({ user: owner }, pageId).page);
-    return { owner, root: actual.page, pages, scope: actual.scope };
+    const { owner, root, pages, scope } = this.resolveShareCache(token);
+    return { owner, root, pages, scope };
   }
 
   published(token: string): { title: string; pages: Array<Omit<NotePage, "app"> & { app?: { enabled?: string } }>; scope: string } {
-    const { root, pages, scope } = this.shareTree(token);
+    const { root, publishedPages, scope } = this.resolveShareCache(token);
     return {
       title: root.title,
-      /* A shared app publishes its enabled source — running it is what a
-       *  share is for — but the draft and the binding list stay private;
-       *  data flows through the public bridge, per-binding. */
-      pages: pages.map((page) => {
-        const { app: pageApp, ...rest } = page as NotePage;
-        return { ...rest, ...(pageApp?.enabled ? { app: { enabled: pageApp.enabled } } : {}) };
-      }),
+      pages: publishedPages,
       scope,
+    };
+  }
+
+  publishedWithFiles(token: string): {
+    title: string;
+    pages: Array<Omit<NotePage, "app"> & { app?: { enabled?: string } }>;
+    scope: string;
+    fileRefsByPath: ReadonlyMap<string, StoredFile>;
+  } {
+    const { root, publishedPages, scope, fileRefsByPath } = this.resolveShareCache(token);
+    return {
+      title: root.title,
+      pages: publishedPages,
+      scope,
+      fileRefsByPath,
     };
   }
 }

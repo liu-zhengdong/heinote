@@ -244,7 +244,7 @@ test("shared database matches edit width, scrolls wide tables, and switches acro
     await reader.goto(`${server.url}/s/${token}`);
 
     const dbWrap = reader.locator(".db--page");
-    await expect(dbWrap).toBeVisible();
+    await expect(dbWrap.locator("table.db__table")).toBeVisible();
 
     // 1. Full width: not clamped to the 780px document column, no underline leak on row names.
     const metrics = await reader.evaluate(() => {

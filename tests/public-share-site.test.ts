@@ -390,3 +390,134 @@ test("服务端 OG Meta：封面图/正文图提取、无图兜底与 HTML 属�
   assert.match(plainHtml.text, /<meta name="twitter:card" content="summary" \/>/);
   assert.match(plainHtml.text, /<meta property="og:image" content="https:\/\/notes\.example\.com\/brand\/apple-touch-icon\.png" \/>/);
 });
+
+test("公开分享加载与 SEO：SSR 语义正文、首屏内联数据、封面预加载、JSON-LD、Markdown 协商、robots/sitemap 与缓存失效", async (t) => {
+  const f = await fixture(t);
+  const proxyHeaders = { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "site.example.com" };
+  const admin = f.browser();
+  const user = await register(admin, "seoowner");
+
+  const png = await sharp({
+    create: { width: 8, height: 8, channels: 4, background: { r: 79, g: 138, b: 81, alpha: 1 } },
+  }).png().toBuffer();
+  status(
+    await admin.request("/api/files/personal?path=files%2Fcover.png", {
+      method: "PUT",
+      raw: png,
+      contentType: "image/png",
+    }),
+    200,
+  );
+  const cover = {
+    path: "files/cover.png",
+    name: "cover.png",
+    type: "image/png",
+    size: png.length,
+    owner: user.id,
+  };
+
+  const rootRec = pageRecord("seo-root", user.id, "小黑笔记官网", { cover_image: cover });
+  await putRecord(admin, "personal", "pages", "seo-root", rootRec);
+  const rootBlock = blockRecord("b-seo-root", "seo-root", 1, "面向 AI Agent 的原生自托管知识库。");
+  await putRecord(admin, "personal", "blocks", blockRecordId("seo-root", "b-seo-root"), rootBlock);
+  await putRecord(admin, "personal", "pages", "seo-child", pageRecord("seo-child", user.id, "安装指南", { parent_id: "seo-root" }));
+  await putRecord(
+    admin,
+    "personal",
+    "blocks",
+    blockRecordId("seo-child", "b-seo-child"),
+    blockRecord("b-seo-child", "seo-child", 1, "运行 docker compose up -d 即可启动。"),
+  );
+  // Create a normal private-token share that must NOT leak into sitemap.xml.
+  await putRecord(admin, "personal", "pages", "unlisted-page", pageRecord("unlisted-page", user.id, "私密分享草稿"));
+  const unlistedShare = status(
+    await admin.request("/api/shares", {
+      method: "POST",
+      body: { pageId: "unlisted-page" },
+    }),
+    201,
+  );
+
+  // Publish site-mode share with slug "home" (not siteRoot yet).
+  status(
+    await admin.request("/api/shares", {
+      method: "POST",
+      body: { pageId: "seo-root", slug: "home", presentation: "site", chatMode: "hidden" },
+    }),
+    201,
+  );
+
+  // 1. Anonymous HTML contains SSR semantic content, nav links, hero preload, JSON-LD, and inline bootstrap JSON.
+  const html = await fetchHtml(f.url(), "/s/home", proxyHeaders);
+  assert.equal(html.status, 200);
+  assert.match(html.headers.get("vary") ?? "", /Accept/i);
+  assert.match(html.headers.get("vary") ?? "", /Cookie/i);
+  assert.match(html.text, /<h1>小黑笔记官网<\/h1>/);
+  assert.match(html.text, /<p>面向 AI Agent 的原生自托管知识库。<\/p>/);
+  assert.match(html.text, /<a href="\/s\/home\?page=seo-child">安装指南<\/a>/);
+  assert.match(html.text, /<link rel="preload" as="image" href="\/api\/public\/home\/files\?path=files%2Fcover\.png" fetchpriority="high" \/>/);
+  assert.match(html.text, /<link rel="alternate" type="text\/markdown" href="https:\/\/site\.example\.com\/s\/home\?format=md" \/>/);
+  assert.match(html.text, /<script type="application\/ld\+json">[\s\S]*"@type":"WebSite"[\s\S]*"@type":"Article"[\s\S]*<\/script>/);
+  assert.match(html.text, /<script id="heinote-public-bootstrap" type="application\/json">[\s\S]*"title":"小黑笔记官网"[\s\S]*<\/script>/);
+  assert.doesNotMatch(html.text, /<noscript>/);
+
+  // 2. Subpage HTML contains BreadcrumbList JSON-LD and subpage SSR content.
+  const childHtml = await fetchHtml(f.url(), "/s/home?page=seo-child", proxyHeaders);
+  assert.equal(childHtml.status, 200);
+  assert.match(childHtml.text, /<h1>安装指南<\/h1>/);
+  assert.match(childHtml.text, /运行 docker compose up -d 即可启动。/);
+  assert.match(childHtml.text, /"@type":"BreadcrumbList"/);
+
+  // 3. Signed-in viewer does NOT receive anonymous bootstrap JSON (avoids caching personalized viewer state).
+  const signedInHtml = await fetchHtml(f.url(), "/s/home", { ...proxyHeaders, Cookie: admin.cookie });
+  assert.equal(signedInHtml.status, 200);
+  assert.doesNotMatch(signedInHtml.text, /id="heinote-public-bootstrap"/);
+
+  // 4. Explicit Markdown negotiation (`Accept: text/markdown` and `?format=md`), while `*/*` still gets HTML.
+  const mdByAccept = await fetch(`${f.url()}/s/home`, { headers: { ...proxyHeaders, Accept: "text/markdown" } });
+  assert.equal(mdByAccept.status, 200);
+  assert.match(mdByAccept.headers.get("content-type") ?? "", /text\/markdown/i);
+  const mdBody = await mdByAccept.text();
+  assert.match(mdBody, /^# 小黑笔记官网/);
+  assert.match(mdBody, /面向 AI Agent 的原生自托管知识库。/);
+  assert.match(mdBody, /\[安装指南\]\(https:\/\/site\.example\.com\/s\/home\?page=seo-child\)/);
+
+  const mdByQuery = await fetch(`${f.url()}/s/home?format=md`, { headers: { ...proxyHeaders, Accept: "text/html" } });
+  assert.equal(mdByQuery.status, 200);
+  assert.match(mdByQuery.headers.get("content-type") ?? "", /text\/markdown/i);
+
+  const wildcardRes = await fetch(`${f.url()}/s/home`, { headers: { ...proxyHeaders, Accept: "*/*" } });
+  assert.equal(wildcardRes.status, 200);
+  assert.match(wildcardRes.headers.get("content-type") ?? "", /text\/html/i);
+  assert.match(await wildcardRes.text(), /<meta property="og:title" content="小黑笔记官网" \/>/);
+
+  // 5. Public file serves public cache header and succeeds via O(1) cached file ref map.
+  const fileRes = await fetch(`${f.url()}/api/public/home/files?path=files%2Fcover.png`);
+  assert.equal(fileRes.status, 200);
+  assert.match(fileRes.headers.get("cache-control") ?? "", /public/i);
+  assert.match(fileRes.headers.get("cache-control") ?? "", /max-age=3600/);
+
+  // 6. robots.txt and sitemap.xml return proper MIME types and never leak unlisted shares.
+  const robotsRes = await fetch(`${f.url()}/robots.txt`, { headers: proxyHeaders });
+  assert.equal(robotsRes.status, 200);
+  assert.match(robotsRes.headers.get("content-type") ?? "", /text\/plain/i);
+  const robotsText = await robotsRes.text();
+  assert.match(robotsText, /Disallow: \/api\//);
+  assert.match(robotsText, /Sitemap: https:\/\/site\.example\.com\/sitemap\.xml/);
+
+  const sitemapRes = await fetch(`${f.url()}/sitemap.xml`, { headers: proxyHeaders });
+  assert.equal(sitemapRes.status, 200);
+  assert.match(sitemapRes.headers.get("content-type") ?? "", /application\/xml/i);
+  const sitemapXml = await sitemapRes.text();
+  assert.match(sitemapXml, /<loc>https:\/\/site\.example\.com\/s\/home<\/loc>/);
+  assert.match(sitemapXml, /<loc>https:\/\/site\.example\.com\/s\/home\?page=seo-child<\/loc>/);
+  assert.doesNotMatch(sitemapXml, new RegExp(String(unlistedShare.token)));
+  assert.doesNotMatch(sitemapXml, /unlisted-page/);
+
+  // 7. Share-tree cache invalidates immediately when a block is updated.
+  const updatedBlock = blockRecord("b-seo-root", "seo-root", 1, "已实时更新的最新首页介绍。");
+  await putRecord(admin, "personal", "blocks", blockRecordId("seo-root", "b-seo-root"), updatedBlock, rootBlock);
+  const freshHtml = await fetchHtml(f.url(), "/s/home", proxyHeaders);
+  assert.match(freshHtml.text, /已实时更新的最新首页介绍。/);
+  assert.doesNotMatch(freshHtml.text, /面向 AI Agent 的原生自托管知识库。/);
+});

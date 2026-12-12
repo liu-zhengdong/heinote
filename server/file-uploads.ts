@@ -126,7 +126,7 @@ export function serveStoredFile(
   store: Store,
   scope: string,
   path: string,
-  options: { immutable?: boolean; defaultName?: string } = {},
+  options: { immutable?: boolean; publicCache?: boolean; defaultName?: string } = {},
 ): void {
   const meta = store.files.stat(scope, path);
   if (!meta) fail(404, "附件不存在。", "not_found");
@@ -150,6 +150,8 @@ export function serveStoredFile(
   res.setHeader("X-Content-Type-Options", "nosniff");
   if (options.immutable === false) {
     res.setHeader("Cache-Control", "no-store");
+  } else if (options.publicCache) {
+    res.setHeader("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
   } else {
     res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
   }

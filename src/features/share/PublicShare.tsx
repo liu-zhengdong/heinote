@@ -23,10 +23,8 @@ import { downloadFileName } from "../../core/files";
 import { useFold } from "../../hooks/useFold";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, ApiError, errorMessage } from "../account/api";
-import { AppSurface } from "../artifact/AppSurface";
 import { PageProperties, SidePeek, usePeekLayout } from "../database/SidePeek";
 import { DocumentEditor } from "../editor/DocumentEditor";
-import { FilePreviewModal } from "../editor/FilePreviewModal";
 import { clearLanding, LAND_EVENT, requestLanding } from "../editor/landing";
 import { pageIcon } from "../editor/page-decoration";
 import { buildTree, type PageTree } from "../sidebar/tree";
@@ -42,22 +40,39 @@ import {
   resolvePublicNavWidth,
   writePublicNavWidth,
 } from "./public-nav-width";
-import {
-  consumeStashedJoinNote,
-  PublicJoinModal,
-  type PublicShareMeta,
-  type PublicViewerState,
-} from "./PublicJoinModal";
-import { PublicSearch, type PublicSearchSelection } from "./PublicSearch";
+import type { PublicShareMeta, PublicViewerState } from "./PublicJoinModal";
+import type { PublicSearchSelection } from "./PublicSearch";
 import { PublicWorkspaceHost } from "./PublicWorkspaceHost";
 import { ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "./reader";
-import { buildQuoteSnapshot, extractQuotableBlocks, normalizeChatMode, supportsPageChat } from "../../core/page-chat";
-import { PageChatDrawer, type ChatPageCandidate, type ChatQuoteDraft } from "../chat/PageChatDrawer";
-import { usePublicPageChat } from "../chat/usePageChat";
+import { buildQuoteSnapshot, normalizeChatMode, supportsPageChat } from "../../core/page-chat";
+import type { ChatPageCandidate, ChatQuoteDraft } from "../chat/PageChatDrawer";
 import "./public-reader.css";
 
 const DatabaseSheet = lazy(() => import("../database/DatabasePage").then((module) => ({ default: module.DatabaseSheet })));
 const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
+const AppSurface = lazy(() => import("../artifact/AppSurface").then((module) => ({ default: module.AppSurface })));
+const PublicChatHost = lazy(() => import("./PublicChatHost").then((module) => ({ default: module.PublicChatHost })));
+const PublicJoinModal = lazy(() => import("./PublicJoinModal").then((module) => ({ default: module.PublicJoinModal })));
+const PublicSearch = lazy(() => import("./PublicSearch").then((module) => ({ default: module.PublicSearch })));
+const FilePreviewModal = lazy(() => import("../editor/FilePreviewModal").then((module) => ({ default: module.FilePreviewModal })));
+
+function readInlinePublicBootstrap(expectedToken: string): PublicDocument | null {
+  if (typeof window === "undefined" || !expectedToken) return null;
+  const el = window.document.getElementById("heinote-public-bootstrap");
+  if (!el) return null;
+  const raw = el.textContent ?? "";
+  el.remove();
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as PublicDocument;
+    if (!parsed || !Array.isArray(parsed.pages) || !parsed.share) return null;
+    const matched = parsed.share.token === expectedToken
+      || (parsed.share.slug && parsed.share.slug.toLowerCase() === expectedToken.toLowerCase());
+    return matched ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 interface PublicDocument {
   title: string;
@@ -498,7 +513,11 @@ function PublicShareShell({
               aria-label={titleOf(active)}
             >
               {active.app?.enabled
-                ? <AppSurface page={active} shareToken={token} fill />
+                ? (
+                  <Suspense fallback={<p className="public-reader__status account-muted" role="status">正在加载应用…</p>}>
+                    <AppSurface page={active} shareToken={token} fill />
+                  </Suspense>
+                )
                 : <p className="public-reader__app-empty account-muted">小应用尚未启用。</p>}
             </article>
           ) : isCanvas ? (
@@ -567,17 +586,19 @@ function PublicShareShell({
           </>
         ) : null}
       </div>
-      {hasNav ? (
-        <PublicSearch
-          open={searchOpen}
-          token={token}
-          chatEnabled={normalizeChatMode(document.share.chatMode) !== "hidden"}
-          pages={document.pages}
-          tree={tree}
-          context={context}
-          onClose={onCloseSearch}
-          onSelect={onSelectSearchHit}
-        />
+      {hasNav && searchOpen ? (
+        <Suspense fallback={null}>
+          <PublicSearch
+            open={searchOpen}
+            token={token}
+            chatEnabled={normalizeChatMode(document.share.chatMode) !== "hidden"}
+            pages={document.pages}
+            tree={tree}
+            context={context}
+            onClose={onCloseSearch}
+            onSelect={onSelectSearchHit}
+          />
+        </Suspense>
       ) : null}
     </main>
   );
@@ -586,10 +607,14 @@ function PublicShareShell({
 /** Standalone public route. It does not require a workspace or a session. */
 export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: string; siteRoot?: boolean } = {}) {
   const token = tokenProp ?? tokenFromPath();
-  const [document, setDocument] = useState<PublicDocument | null>(null);
+  const initialBootstrapRef = useRef<{ token: string; doc: PublicDocument | null } | null>(null);
+  if (initialBootstrapRef.current === null) {
+    initialBootstrapRef.current = { token, doc: readInlinePublicBootstrap(token) };
+  }
+  const [document, setDocument] = useState<PublicDocument | null>(() => initialBootstrapRef.current?.doc ?? null);
   useThemeAttribute("system");
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialBootstrapRef.current?.doc);
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -670,7 +695,17 @@ export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: st
     setJoinOpen(false);
     setAutoJoinError("");
   }, [token]);
+  const [liveChatCounts, setLiveChatCounts] = useState<Record<string, number>>({});
+  const handleLiveChatCount = useCallback((targetPageId: string, count: number) => {
+    setLiveChatCounts((prev) => (prev[targetPageId] === count ? prev : { ...prev, [targetPageId]: count }));
+  }, []);
   useEffect(() => {
+    if (revision === 0 && initialBootstrapRef.current?.token === token && initialBootstrapRef.current.doc) {
+      // Initial document was already hydrated from SSR bootstrap JSON; skip duplicate round-trip.
+      initialBootstrapRef.current = { token, doc: null };
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     setDocument(null);
@@ -713,7 +748,12 @@ export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: st
       setJoinOpen(true);
       return;
     }
-    const note = consumeStashedJoinNote(token);
+    let note = "";
+    try {
+      const storageKey = `heinote:share-join-note:${token}`;
+      note = window.sessionStorage.getItem(storageKey) ?? "";
+      window.sessionStorage.removeItem(storageKey);
+    } catch { /* ignore storage restrictions */ }
     void api(`/api/public/${encodeURIComponent(token)}/join-requests`, {
       method: "POST",
       body: JSON.stringify({ note }),
@@ -835,19 +875,14 @@ export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: st
 
   const publicChatMode = normalizeChatMode(document?.share.chatMode);
   const chatVisible = Boolean(active && supportsPageChat(active.kind) && publicChatMode !== "hidden");
-  const publicChat = usePublicPageChat(token, active?.id ?? "", chatOpen, chatVisible, viewerVersion);
   const publicPageCandidates = useMemo<ChatPageCandidate[]>(
     () => (document?.pages ?? [])
       .filter((p) => supportsPageChat(p.kind))
       .map((p) => ({ id: p.id, title: titleOf(p), icon: p.icon || "" })),
     [document?.pages],
   );
-  const publicPageBlocks = useMemo(
-    () => (chatOpen ? extractQuotableBlocks(active) : []),
-    [active, chatOpen],
-  );
-  const activeChatCount = chatOpen && !publicChat.loading
-    ? publicChat.totalCount
+  const activeChatCount = active && active.id in liveChatCounts
+    ? liveChatCounts[active.id]!
     : (document?.share.chatCounts?.[active?.id ?? ""] ?? 0);
 
   if (loading || error || !document || !active) {
@@ -866,33 +901,34 @@ export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: st
   }
 
   const publicChatDocked = Boolean(chatVisible && chatOpen && !mobile && canDockChatWidth);
-  const publicChatDrawer = chatVisible ? (
-    <PageChatDrawer
-      open={chatOpen}
-      mode="public"
-      docked={publicChatDocked}
-      chatMode={publicChatMode}
-      pageId={active.id}
-      pageTitle={titleOf(active)}
-      page={active}
-      publicShareUrl={pageHrefFor(active.id)}
-      controller={publicChat}
-      pages={publicPageCandidates}
-      pageBlocks={publicPageBlocks}
-      targetMessageId={chatTargetMsgId}
-      targetNonce={chatTargetNonce}
-      initialQuote={chatInitialQuote}
-      onClearTarget={() => setChatTargetMsgId(null)}
-      onClose={() => { setChatOpen(false); setChatInitialQuote(null); }}
-      onNavigatePage={(targetId) => navigateToPage(targetId)}
-      onLocateBlock={(blockId, quotePreview) => {
-        requestLanding(active.id, blockId, quotePreview);
-        window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
-        if (mobile) setChatOpen(false);
-      }}
-      resolveFileUrl={(file) => fileHref(file, token)}
-      onRequestLogin={() => { setAutoJoinError(""); setJoinPurpose("chat"); setJoinOpen(true); }}
-    />
+  const publicChatDrawer = chatVisible && chatOpen ? (
+    <Suspense fallback={null}>
+      <PublicChatHost
+        token={token}
+        open={chatOpen}
+        docked={publicChatDocked}
+        chatMode={publicChatMode}
+        active={active}
+        pageTitle={titleOf(active)}
+        publicShareUrl={pageHrefFor(active.id)}
+        pages={publicPageCandidates}
+        viewerVersion={viewerVersion}
+        targetMessageId={chatTargetMsgId}
+        targetNonce={chatTargetNonce}
+        initialQuote={chatInitialQuote}
+        onClearTarget={() => setChatTargetMsgId(null)}
+        onClose={() => { setChatOpen(false); setChatInitialQuote(null); }}
+        onNavigatePage={(targetId) => navigateToPage(targetId)}
+        onLocateBlock={(blockId, quotePreview) => {
+          requestLanding(active.id, blockId, quotePreview);
+          window.requestAnimationFrame(() => window.dispatchEvent(new Event(LAND_EVENT)));
+          if (mobile) setChatOpen(false);
+        }}
+        resolveFileUrl={(file) => fileHref(file, token)}
+        onRequestLogin={() => { setAutoJoinError(""); setJoinPurpose("chat"); setJoinOpen(true); }}
+        onCountChange={handleLiveChatCount}
+      />
+    </Suspense>
   ) : null;
 
   return (
@@ -947,29 +983,35 @@ export function PublicShare({ token: tokenProp, siteRoot = false }: { token?: st
         } : undefined}
       />
       {!publicChatDocked ? publicChatDrawer : null}
-      <PublicJoinModal
-        open={joinOpen}
-        purpose={joinPurpose}
-        token={token}
-        pageTitle={document.title || titleOf(active)}
-        activePageId={active.id}
-        share={document.share}
-        viewer={document.viewer}
-        githubSignupTicket={githubSignupTicket}
-        githubNotice={githubNotice}
-        initialError={autoJoinError}
-        onClearGithubSignup={() => setGithubSignupTicket(null)}
-        onClearGithubNotice={() => setGithubNotice(null)}
-        onRefresh={refreshDocument}
-        onClose={() => { setAutoJoinError(""); setJoinOpen(false); }}
-      />
+      {joinOpen ? (
+        <Suspense fallback={null}>
+          <PublicJoinModal
+            open={joinOpen}
+            purpose={joinPurpose}
+            token={token}
+            pageTitle={document.title || titleOf(active)}
+            activePageId={active.id}
+            share={document.share}
+            viewer={document.viewer}
+            githubSignupTicket={githubSignupTicket}
+            githubNotice={githubNotice}
+            initialError={autoJoinError}
+            onClearGithubSignup={() => setGithubSignupTicket(null)}
+            onClearGithubNotice={() => setGithubNotice(null)}
+            onRefresh={refreshDocument}
+            onClose={() => { setAutoJoinError(""); setJoinOpen(false); }}
+          />
+        </Suspense>
+      ) : null}
       {previewingFile ? (
-        <FilePreviewModal
-          file={previewingFile}
-          streamUrl={fileHref(previewingFile, token)}
-          downloadUrl={`${fileHref(previewingFile, token)}&download=1&name=${encodeURIComponent(downloadFileName(previewingFile))}`}
-          onClose={() => setPreviewingFile(null)}
-        />
+        <Suspense fallback={null}>
+          <FilePreviewModal
+            file={previewingFile}
+            streamUrl={fileHref(previewingFile, token)}
+            downloadUrl={`${fileHref(previewingFile, token)}&download=1&name=${encodeURIComponent(downloadFileName(previewingFile))}`}
+            onClose={() => setPreviewingFile(null)}
+          />
+        </Suspense>
       ) : null}
     </PublicWorkspaceHost>
   );
