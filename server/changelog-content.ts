@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.115",
+    "date": "2026-12-12",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复 Linux 环境下 CLI 小应用无头浏览器截图校验因冷启动超时（15s）与 /dev/shm 限制导致的偶发失败。"
+      }
+    ]
+  },
+  {
     "version": "0.1.114",
     "date": "2026-12-12",
     "items": [

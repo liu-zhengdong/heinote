@@ -1751,7 +1751,7 @@ func runHeadlessCapture(browserPath, targetURL, screenshotPath string, width, he
 		fmt.Sprintf("--window-size=%d,%d", width, height),
 	}
 	if runtime.GOOS == "linux" {
-		args = append(args, "--no-sandbox")
+		args = append(args, "--no-sandbox", "--disable-dev-shm-usage")
 	}
 	if screenshotPath != "" {
 		args = append(args, "--screenshot="+screenshotPath)
@@ -1760,7 +1760,7 @@ func runHeadlessCapture(browserPath, targetURL, screenshotPath string, width, he
 	}
 	args = append(args, targetURL)
 
-	timeout := time.Duration(waitMs)*time.Millisecond + 12*time.Second
+	timeout := time.Duration(waitMs)*time.Millisecond + 30*time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, browserPath, args...)
@@ -1768,12 +1768,15 @@ func runHeadlessCapture(browserPath, targetURL, screenshotPath string, width, he
 	cmd.Stderr = &stderr
 	cmd.Stdout = io.Discard
 	if err := cmd.Run(); err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("无头浏览器运行超时（%s）", timeout)
-		}
 		detail := strings.TrimSpace(stderr.String())
 		if len(detail) > 300 {
 			detail = detail[:300]
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			if detail != "" {
+				return fmt.Errorf("无头浏览器运行超时（%s）: %s", timeout, detail)
+			}
+			return fmt.Errorf("无头浏览器运行超时（%s）", timeout)
 		}
 		return fmt.Errorf("无头浏览器执行失败: %v (%s)", err, detail)
 	}
