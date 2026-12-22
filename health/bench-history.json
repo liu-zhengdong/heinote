@@ -205,6 +205,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "1a5b502",
+      "fullHash": "1a5b5021a8f330a3a7a0cc103ba2d5b77fb82f98",
+      "tag": "",
+      "ts": 1797907363,
+      "msg": "feat(editor): support one-click JSON formatting in selection toolbar and JSON code blocks (#25)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1048408,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 337523,
+          "bytes": 11444,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1545932,
+          "bytes": 27197,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 106703,
+          "bytes": 3870,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 619217,
+          "bytes": 74843,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2509651,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
