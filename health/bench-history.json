@@ -451,6 +451,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "e3be566",
+      "fullHash": "e3be566903cb15c86cdcf862c780929748d54bc4",
+      "tag": "",
+      "ts": 1797924880,
+      "msg": "fix(editor): preserve scroll position on tall code block edits in WebKit (#27)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1092038,
+          "bytes": 6186,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 336871,
+          "bytes": 10031,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1602719,
+          "bytes": 19042,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 106300,
+          "bytes": 3858,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 624507,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2830152,
+          "bytes": 114761,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
