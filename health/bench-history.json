@@ -123,6 +123,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "8e1bd22",
+      "fullHash": "8e1bd2250676055955b4749124ae1f7d309bf04c",
+      "tag": "",
+      "ts": 1797905063,
+      "msg": "feat(import): support local folder and multi-type text/code import (#24)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1077244,
+          "bytes": 81761,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 356289,
+          "bytes": 9171,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1570293,
+          "bytes": 20984,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 104902,
+          "bytes": 3857,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 612554,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 3753507,
+          "bytes": 66100,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
