@@ -246,6 +246,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "c4bd72f",
+      "fullHash": "c4bd72fcee77283efe2c180eb661a3c83d9faab6",
+      "tag": "v0.1.140",
+      "ts": 1797907663,
+      "msg": "chore(release): v0.1.140",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 800712,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 266343,
+          "bytes": 6614,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1156331,
+          "bytes": 0,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 67278,
+          "bytes": 3820,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 493701,
+          "bytes": 30995,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2261803,
+          "bytes": 194196,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
