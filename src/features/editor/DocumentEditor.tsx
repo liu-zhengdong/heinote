@@ -128,6 +128,7 @@ export function DocumentEditor({
     canTrashPage,
     preferences,
     spaces,
+    spaceOf,
     activeSpace,
     switchSpace,
     setPreference,
@@ -388,7 +389,9 @@ export function DocumentEditor({
     setLocalExpanded, toast,
   });
 
+  const pageSpace = spaceOf(page.id);
   const inlineMedia = useInlineMediaTools({
+    pageSpace,
     tree, rows, pagesRef, blocksRef, lastPointerTypeRef, readOnly, historical, mobile, platform,
     pictureUploads: media.pictureUploads, uploadProgress: media.uploadProgress, retries: media.retries,
     selectedToken, setSelectedToken, setEquationEdit,
@@ -416,7 +419,7 @@ export function DocumentEditor({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentionally syncs ref with latest render closures without calling setState
   useLayoutEffect(() => {
     rowHandlers.current = buildRowHandlers({
-      page, tree, embed, subtreeRootId, readOnly, effectiveChatOpen: quotes.effectiveChatOpen,
+      page, pageSpace, tree, embed, subtreeRootId, readOnly, effectiveChatOpen: quotes.effectiveChatOpen,
       platform, workspace, blocksRef, caretX, retries: media.retries, selectedIds, selectedSet,
       quotesByBlock: quotes.quotesByBlock, showInPlace,
       onDragOver: drag.onDragOver, onDrop: drag.onDrop, startRowDrag: drag.startRowDrag, endDrag: drag.endDrag,

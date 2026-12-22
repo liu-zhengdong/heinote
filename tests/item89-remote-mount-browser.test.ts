@@ -61,7 +61,7 @@ async function register(page: Page, app: App, handle: string, displayName: strin
   await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
 }
 
-test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, adds rows in real time, and survives revocation", async ({ browser, instA, instB }) => {
+test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, edits rows, reads and uploads attachments, and survives revocation", async ({ browser, instA, instB }) => {
   const ctxB = await browser.newContext();
   const ctxA = await browser.newContext();
   const pageB = await ctxB.newPage();
@@ -79,7 +79,7 @@ test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, adds r
           requestId: reqId,
           title: "比赛进度表",
           database: {
-            properties: [{ id: "prop_note", name: "备注", type: "text" }],
+            properties: [{ id: "prop_note", name: "备注", type: "text" }, { id: "prop_score", name: "截图", type: "image" }],
           },
         }),
       });
@@ -96,6 +96,27 @@ test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, adds r
     await expect(mountUrlInput).toBeVisible();
     const mountUrl = await mountUrlInput.inputValue();
     expect(mountUrl).toContain(`${instB.url}/m/`);
+
+    // Store an image on the source instance before the receiver joins.
+    const db = await pageB.request.get(`${instB.url}/api/v1/pages/${dbId}`);
+    await expect(db).toBeOK();
+    const { revision, collaboration: { scope } } = await db.json();
+    expect(scope).not.toBe("personal");
+    const path = "files/score.png";
+    const upload = await pageB.request.put(`${instB.url}/api/v1/files/${scope}?path=${path}&name=score.png`, {
+      headers: { "Content-Type": "image/png" },
+      data: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+    });
+    await expect(upload).toBeOK();
+    const row = await pageB.request.post(`${instB.url}/api/v1/databases/${dbId}/rows`, {
+      data: {
+        requestId: randomUUID(), baseRevision: revision, title: "计分截图",
+        propertyFiles: { prop_score: [await upload.json()] },
+        markdown: `![score](/api/v1/files/${scope}?path=${path})`,
+      },
+    });
+    await expect(row).toBeOK();
+    const { id: rowId } = await row.json();
 
     // 2. Member registers on Instance A and starts mounting via SpaceSwitcher -> "挂载远程空间".
     await register(pageA, instA, "member", "队员小明");
@@ -119,6 +140,8 @@ test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, adds r
     await expect(pageA.locator(".sidebar__remote-bar")).toContainText(hostB, { timeout: 15_000 });
     await expect(pageA.locator(".database-page, .db-table, .db-view, main").getByText("比赛进度表").first()).toBeVisible({ timeout: 15_000 });
 
+    await expect(pageA.locator('.img-thumb img[alt="score.png"]').first()).toHaveJSProperty("naturalWidth", 1);
+
     // 6. Member adds a new row inside Captain's Database right from Instance A's UI!
     const newRowBtn = pageA.getByRole("button", { name: /^New(\s+row)?$/i }).first();
     await expect(newRowBtn).toBeVisible();
@@ -136,7 +159,42 @@ test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, adds r
         const data = await res.json() as { rows?: unknown[] };
         return data.rows?.length ?? 0;
       }, dbId);
-    }, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+    }, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+
+    // A fresh document load must route the inline image to B, even inside a nested row.
+    const [image] = await Promise.all([
+      pageA.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && url.searchParams.get("path") === path;
+      }, { timeout: 15_000 }),
+      pageA.goto(`${instA.url}/?page=${encodeURIComponent(rowId)}`),
+    ]);
+    expect(new URL(image.url()).origin).toBe(instB.url);
+    expect(new URL(image.url()).pathname).toBe(`/api/files/${scope}`);
+    expect(image.ok()).toBeTruthy();
+    const picture = pageA.locator('.mention[data-mention="image"]').first();
+    await expect(picture).toHaveCSS("background-image", /blob:/);
+    await picture.click();
+    await expect(pageA.locator(".viewer__frame img").first()).toHaveJSProperty("naturalWidth", 1);
+    await pageA.keyboard.press("Escape");
+
+    // A new attachment must be uploaded through the mount but remain readable from B.
+    await pageA.locator(".doc__pad").click();
+    await pageA.keyboard.type("备注 /file");
+    const [chooser] = await Promise.all([pageA.waitForEvent("filechooser"), pageA.keyboard.press("Enter")]);
+    await chooser.setFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("match note") });
+    await expect(pageA.locator('.mention[data-label="note.txt"]')).toBeVisible();
+    await expect(pageA.locator('.mention[data-label="note.txt"][data-upload]')).toHaveCount(0);
+    await expect.poll(async () => {
+      const response = await pageB.request.get(`${instB.url}/api/v1/pages/${rowId}/markdown`);
+      const { markdown } = await response.json() as { markdown: string };
+      const href = markdown.match(/\[note\.txt\]\(([^)]+)\)/)?.[1];
+      if (!href?.startsWith(`/api/v1/files/${scope}?path=`)) return null;
+      return (await pageB.request.get(instB.url + href)).text();
+    }).toBe("match note");
+
+    await pageA.goto(`${instA.url}/?page=${encodeURIComponent(dbId)}`);
+    await expect(pageA.locator(".sidebar__remote-bar")).toContainText(hostB);
 
     // 7. Captain revokes the remote mount grant on Instance B.
     await pageB.reload();

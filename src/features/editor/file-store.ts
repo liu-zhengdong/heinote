@@ -1,3 +1,4 @@
+import { getRemoteMount, wireScopeOf } from "../../platform/remote-mounts";
 import { isRetryable, type FileUrl } from "../../platform/schema";
 import { copyImageBlob } from "../../core/clipboard";
 import {
@@ -55,7 +56,12 @@ export function safeFileName(name: string): string {
   return (cleaned || "file").slice(-80);
 }
 
-/** The space a page's files belong in: the space the page lives in. */
+/** Only use the local mount alias for I/O and cache keys. The source space
+ *  ID in a shared record must remain readable by every other instance. */
+export function fileForRead(file: StoredFile, pageSpace: string | undefined): StoredFile {
+  const mount = getRemoteMount(pageSpace);
+  return mount && mount.remoteSpaceId === file.space ? { ...file, space: mount.localSpaceId } : file;
+}
 
 /* ── What this window holds ──────────────────────────────────────────────── */
 
@@ -403,12 +409,12 @@ export async function stageFile(
   const base: StoredFile = {
     path,
     owner: place.owner,
-    ...(place.space ? { space: place.space } : {}),
+    ...(place.space ? { space: wireScopeOf(place.space) } : {}),
     name: displayName,
     size: source.size,
     type,
   };
-  const url = holdInHand(keyOf(base, path), source);
+  const url = holdInHand(keyOf(place, path), source);
   const file = isImageType(type)
     ? { ...base, ...(await naturalSize(url)) }
     : fileCategory({ name: displayName, path, type }) === "audio"
@@ -424,7 +430,7 @@ export async function stageFile(
         const [preview] = await Promise.all([
           makePreview(source, file),
           files.write(path, source, {
-            spaceId: file.space,
+            spaceId: place.space,
             mediaType: type,
             name: displayName,
             onProgress: options?.onProgress,
@@ -436,13 +442,13 @@ export async function stageFile(
         if (!preview || options?.signal?.aborted) return file;
         const previewPath = `${path}.page`;
         try {
-          await files.write(previewPath, preview, { spaceId: file.space, mediaType: preview.type, signal: options?.signal });
+          await files.write(previewPath, preview, { spaceId: place.space, mediaType: preview.type, signal: options?.signal });
         } catch {
           return file;
         }
         return { ...file, preview: previewPath };
       } finally {
-        settleInHand(keyOf(file, path));
+        settleInHand(keyOf(place, path));
       }
     },
   };
@@ -462,7 +468,7 @@ const homing = new Set<string>();
  *  it; `settle` records the copy where the file was. A private file is only
  *  its owner's to read. `holder` names what holds the file. */
 export function homeFile(files: Files, me: string, file: StoredFile, space: string | undefined, holder: string, settle: (copy: StoredFile) => void): void {
-  if ((file.space ?? "") === (space ?? "")) return;
+  if ((file.space ?? "") === wireScopeOf(space ?? "")) return;
   if (!file.space && file.owner !== me) return;
   const key = `${holder}\n${file.path}\n${space ?? ""}`;
   if (homing.has(key)) return;
@@ -474,13 +480,13 @@ export function homeFile(files: Files, me: string, file: StoredFile, space: stri
 
 export async function copyFile(files: Files, file: StoredFile, to: { owner: string; space?: string }): Promise<StoredFile> {
   const { space: _from, preview: _preview, ...rest } = file;
-  const copy: StoredFile = { ...rest, owner: to.owner, ...(to.space ? { space: to.space } : {}) };
+  const copy: StoredFile = { ...rest, owner: to.owner, ...(to.space ? { space: wireScopeOf(to.space) } : {}) };
   if (files.clone) {
     try {
-      await files.clone(file.path, copy.path, { fromSpaceId: file.space, toSpaceId: copy.space });
+      await files.clone(file.path, copy.path, { fromSpaceId: file.space, toSpaceId: to.space });
       if (file.preview) {
         try {
-          await files.clone(file.preview, file.preview, { fromSpaceId: file.space, toSpaceId: copy.space });
+          await files.clone(file.preview, file.preview, { fromSpaceId: file.space, toSpaceId: to.space });
           return { ...copy, preview: file.preview };
         } catch {
           return copy;
@@ -492,11 +498,11 @@ export async function copyFile(files: Files, file: StoredFile, to: { owner: stri
     }
   }
   const original = await bytesOf(files, file, file.path);
-  await files.write(copy.path, original, { spaceId: copy.space, mediaType: file.type, name: file.name });
+  await files.write(copy.path, original, { spaceId: to.space, mediaType: file.type, name: file.name });
   if (file.preview) {
     try {
       const smaller = await bytesOf(files, file, file.preview);
-      await files.write(file.preview, smaller, { spaceId: copy.space, mediaType: smaller.type || "image/webp" });
+      await files.write(file.preview, smaller, { spaceId: to.space, mediaType: smaller.type || "image/webp" });
       return { ...copy, preview: file.preview };
     } catch {
       return copy;

@@ -20,11 +20,12 @@ import { soleLinkOffset, type PageMenuOpen, type PickerOpen, type QuotePopoverSt
 import { deleteBlocks, insertBlockAfter, insertBlockBefore, updateBlockContent, updateBlockFields, type EditorTransaction } from "./editor-commands";
 import type { EmbedOptions, EquationEditState, PendingFocus, ShownRef, SlashState } from "./editor-state";
 import { readEmbedDetails } from "./embed-details";
-import { downloadFile, fileStreamHref, notShown, showFile } from "./file-store";
+import { downloadFile, fileForRead, fileStreamHref, notShown, showFile } from "./file-store";
 import { editableWithin, placeCaretNear } from "./selection";
 
 export interface RowHandlersContext {
   page: NotePage;
+  pageSpace: string | undefined;
   tree: BlockTree;
   embed: EmbedOptions | undefined;
   subtreeRootId: string | undefined;
@@ -177,12 +178,12 @@ export function buildRowHandlers(ctx: RowHandlersContext): Omit<BlockActions, "d
     paste: ctx.onBlockPaste,
     pickIcon: (block, anchor) => ctx.setPicker({ kind: "callout", blockId: block.id, anchor }),
     showFile: (file, which) => (ctx.platform ? showFile(ctx.platform.files, file, which) : notShown()),
-    fileStreamUrl: (file, options) => (ctx.platform ? fileStreamHref(ctx.platform.files, file, options) : null),
+    fileStreamUrl: (file, options) => (ctx.platform ? fileStreamHref(ctx.platform.files, fileForRead(file, ctx.pageSpace), options) : null),
     pickFile: ctx.pickFile,
     downloadFile: (block) => {
       const file = normalizeStoredFile(block.file);
       if (!file || !ctx.platform) return;
-      void downloadFile(ctx.platform.files, file).catch(() => ctx.toast("无法下载该文件", "error"));
+      void downloadFile(ctx.platform.files, fileForRead(file, ctx.pageSpace)).catch(() => ctx.toast("无法下载该文件", "error"));
     },
     previewFile: (file) => ctx.openFilePreview(file),
     deleteFileBlock: (block) => {
