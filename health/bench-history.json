@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "hash": "21097ca",
+      "fullHash": "21097ca340fad59a812117e59c53bba64761eb9a",
+      "tag": "v0.1.136",
+      "ts": 1797899095,
+      "msg": "fix(release): ensure UTF-8 locale and INPUTCHARSET when running makensis",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1072071,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 216492,
+          "bytes": 35210,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 982951,
+          "bytes": 12706,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 77352,
+          "bytes": 4570,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 704033,
+          "bytes": 55178,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2311311,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
+    }
+  ]
+}
