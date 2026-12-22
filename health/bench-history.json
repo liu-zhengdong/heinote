@@ -574,6 +574,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "08da725",
+      "fullHash": "08da725998f9164a90881d1b69b9039255469fb3",
+      "tag": "",
+      "ts": 1797930039,
+      "msg": "feat(export): support raw source-file export and directory ZIP format restoration (#29)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 555918,
+          "bytes": 52625,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 171776,
+          "bytes": 7426,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 760350,
+          "bytes": 18433,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45297,
+          "bytes": 3585,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 345735,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1519564,
+          "bytes": 53291,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
