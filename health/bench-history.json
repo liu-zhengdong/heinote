@@ -656,6 +656,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "3188d42",
+      "fullHash": "3188d426f6f9c6e26875c82a77dbdbb4c3c00290",
+      "tag": "",
+      "ts": 1797932270,
+      "msg": "fix(export): recognize legacy source/text pages with mixed blocks and sync export dialog default (#29)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 587461,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 171951,
+          "bytes": 1497,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 807963,
+          "bytes": 116596,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 48921,
+          "bytes": 3434,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 365820,
+          "bytes": 30039,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1491006,
+          "bytes": 44665,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
