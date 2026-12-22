@@ -369,6 +369,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "ae2c559",
+      "fullHash": "ae2c559d2fcb07d4a2111c57369c9e13c7f8c522",
+      "tag": "",
+      "ts": 1797914007,
+      "msg": "fix(editor): suspend editing hosts during cross-block selection for WebKit/Safari (#26)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1105794,
+          "bytes": 49871,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 341677,
+          "bytes": 46188,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1607309,
+          "bytes": 20448,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 103175,
+          "bytes": 3857,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 609432,
+          "bytes": 121880,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2757178,
+          "bytes": 90395,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
