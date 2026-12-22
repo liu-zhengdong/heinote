@@ -287,6 +287,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "574c172",
+      "fullHash": "574c172915820e907be6e6e873fd70ad9b531254",
+      "tag": "",
+      "ts": 1797909761,
+      "msg": "fix(editor): support multi-paragraph JSON selection and formatting (#26)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 840076,
+          "bytes": 37840,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 246618,
+          "bytes": 12834,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1179480,
+          "bytes": 80801,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 69339,
+          "bytes": 3553,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 602731,
+          "bytes": 8835,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2437880,
+          "bytes": 84348,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
