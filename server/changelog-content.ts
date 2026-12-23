@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.148",
+    "date": "2026-12-23",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复桌面端通过本机局域网地址访问时，导出笔记、保存附件和打开所在文件夹被误拒的问题（#31）。macOS 的「另存为」窗口现在能正确使用默认目录和上次保存的目录。支持应用内热更新，无需重装。"
+      }
+    ]
+  },
+  {
     "version": "0.1.147",
     "date": "2026-12-23",
     "items": [
