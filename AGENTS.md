@@ -9,6 +9,7 @@
 - `npm test` 运行原有核心回归及 HTTP 验收。
 - `npm run test:e2e` 运行真实浏览器流程，使用临时数据库。
 - 测试必须保持全绿。交付前运行相关测试；UI 改动同步更新受其影响的用例；发现主干红时先修复再合入。
+- **桌面端与原生调用真实路径验收**：改动涉及桌面宿主（`desktop/`、Wails WebView、`/api/admin/desktop-*`）或 OS 原生命令（`osascript`/`powershell`/`open`）时，先核对同仓真实入口拓扑（桌面窗口默认通过本机局域网 IP 访问本地服务，本机直连判定复用 `server/network.ts` 的 `isLocalMachineAddress`，勿另写仅认 `127.0.0.1` 的校验）；验收须按真实本机局域网 IP 与真实系统命令至少端到端实测一次，不得仅凭 mock runner + `127.0.0.1` + Headless 浏览器放行发版。
 - 部署方式见 `README.md`。Agent 接口见 `docs/agent-api.md`；HTTP 接入技能在 `skills/heinote/SKILL.md`。
 - 提交代码改动前必须检查对外面是否仍然准确：`docs/agent-api.md`（API 契约）、`skills/heinote/SKILL.md`、`cli/` 静态二进制子命令、导览模板（`scripts/gen-agent-onboarding.mjs` 中的 `llmsTxt`）。改动了行为或接口就要同步更新对应文档；改动 `SKILL.md`、`docs/agent-api.md` 或导览模板后必须运行 `node scripts/gen-agent-onboarding.mjs` 重新生成嵌入内容并一并提交，`--check` 会校验同步。
 - **Agent 原生门禁**：`src/app/agent-capabilities.ts` 是工作区动作、`/api/v1/*` 接口、浏览器内容路由与 `heinote` CLI/MCP 的唯一对齐清单（`tsc --noEmit` 强制穷举 `WorkspaceActionsValue`、`npm test` 通过 `tests/agent-parity.test.ts` 校验文档/CLI/MCP 与零新增缺口棘轮）。新增业务能力优先提供 `/api/v1/*` + `cli/` 快捷子命令 + `docs/agent-api.md`；可用 `npm run agent:audit` 查看当前全部缺口面板。
