@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { randomUUID } from "node:crypto";
-import { networkInterfaces } from "node:os";
+import { isLocalMachineAddress } from "./network.ts";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { documentKey, type DocumentSnapshot } from "../src/collaboration/protocol.ts";
@@ -143,28 +143,6 @@ export class PresenceHub {
     }
     return [...byUser.values()].map(({ userId, state, online }) => ({ userId, state, online }));
   }
-}
-
-/** Returns true if `remoteAddress` belongs to loopback or a local network interface on this machine. */
-export function isLocalMachineAddress(remoteAddress: string | undefined): boolean {
-  if (!remoteAddress) return false;
-  const normalize = (addr: string): string => {
-    let clean = addr.trim().toLowerCase().replace(/%[^%]*$/, "");
-    if (clean.startsWith("::ffff:")) clean = clean.slice("::ffff:".length);
-    return clean;
-  };
-  const addr = normalize(remoteAddress);
-  if (!addr) return false;
-  if (addr === "127.0.0.1" || addr === "::1" || addr.startsWith("127.")) {
-    return true;
-  }
-  const ifaces = networkInterfaces();
-  for (const entries of Object.values(ifaces)) {
-    for (const entry of entries ?? []) {
-      if (normalize(entry.address) === addr) return true;
-    }
-  }
-  return false;
 }
 
 interface Subscription {

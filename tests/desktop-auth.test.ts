@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import WebSocket from "ws";
 import { startServer } from "../server/index.ts";
-import { isLocalMachineAddress } from "../server/collaboration-socket.ts";
+import { isLocalMachineAddress } from "../server/network.ts";
 import { deriveDesktopHandle, isLoopbackAddress } from "../server/desktop-auth.ts";
 
 class CookieClient {

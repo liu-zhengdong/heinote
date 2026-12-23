@@ -327,7 +327,8 @@ function attachCoreApiRoutes(
   });
   attachUpdateRoutes(app, { admin, tracker, appVersion, dataDir: core.dataDir, updateConfig: core.updateConfig, desktopUpdate, desktopStorage, backups, getServerPort });
   attachDesktopExportRoutes(app, {
-    enabled: desktopStorage.enabled,
+    // Native export runs in Node and does not require the launcher storage bridge.
+    enabled: desktopAuth.enabled,
     store,
     admin,
     sessionUser,

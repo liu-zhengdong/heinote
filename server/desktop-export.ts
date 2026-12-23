@@ -16,7 +16,7 @@ import { pipeline } from "node:stream/promises";
 import type { Express, Request } from "express";
 import { z } from "zod";
 import { downloadFileName, validStoredFilePath } from "../src/core/files.ts";
-import { isLoopbackAddress } from "./desktop-auth.ts";
+import { isLocalMachineAddress } from "./network.ts";
 import { writeExport } from "./export.ts";
 import { fsyncFile } from "./files.ts";
 import { fail, HttpError, type Actor, type Store, type User } from "./store.ts";
@@ -97,13 +97,11 @@ export function sanitizeExportFileName(raw: string, fallback = "export"): string
   return `${stem}${ext}`;
 }
 
-/** Strict loopback check: verifies raw TCP peer is loopback and rejects any proxy-forwarded request. */
-export function isStrictLoopbackRequest(req: Pick<Request, "socket" | "headers">): boolean {
-  const remoteAddress = req.socket?.remoteAddress;
-  if (!isLoopbackAddress(remoteAddress)) return false;
-  const headers = req.headers ?? {};
-  if (headers["x-forwarded-for"] || headers["forwarded"] || headers["x-real-ip"]) return false;
-  return true;
+/** The WebView can connect directly to the desktop's own LAN address. */
+export function isStrictLocalMachineRequest(req: Pick<Request, "socket" | "headers">): boolean {
+  const { headers, socket } = req;
+  if ("x-forwarded-for" in headers || "forwarded" in headers || "x-real-ip" in headers) return false;
+  return isLocalMachineAddress(socket.remoteAddress, socket.localAddress);
 }
 
 function escapeAppleScriptString(value: string): string {
@@ -118,14 +116,15 @@ export function buildMacSaveDialogScript(defaultFileName: string, initialDir?: s
   ];
   const dir = (initialDir ?? "").trim();
   if (dir) {
-    parts.push(`default location (POSIX file "${escapeAppleScriptString(dir)}")`);
+    // Without an alias, osascript can resolve the save panel's directory to its own executable.
+    parts.push(`default location (POSIX file "${escapeAppleScriptString(dir)}" as alias)`);
   }
   return `POSIX path of (${parts.join(" ")})`;
 }
 
 export function isMacDialogCancelled(message: string): boolean {
   const lower = message.toLowerCase();
-  return lower.includes("-128") || lower.includes("user canceled") || lower.includes("user cancelled");
+  return /\(-128\)\s*$/.test(lower) || /user cancell?ed\.?\s*$/.test(lower);
 }
 
 export function buildWindowsSaveDialogSpec(
@@ -221,9 +220,9 @@ async function defaultPickSavePath(options: { defaultFileName: string; initialDi
       if (!chosen) return { cancelled: true };
       return { cancelled: false, path: chosen };
     } catch (error) {
-      const err = error as Error & { stdout?: string; stderr?: string; killed?: boolean };
-      const combined = `${err.stderr ?? ""}\n${err.stdout ?? ""}\n${err.message ?? ""}`;
-      if (err.killed || isMacDialogCancelled(combined)) return { cancelled: true };
+      const err = error as Error & { stderr?: string; killed?: boolean };
+      // execFile's message also contains the script and user-supplied filename.
+      if (err.killed || isMacDialogCancelled(err.stderr ?? "")) return { cancelled: true };
       fail(500, `打开保存对话框失败：${(err.stderr || err.message || "未知错误").trim()}`, "desktop_dialog_failed");
     }
   }
@@ -532,7 +531,7 @@ export function attachDesktopExportRoutes(app: Express, deps: DesktopExportDeps)
       if (!deps.enabled) {
         fail(409, "当前运行环境不是受桌面启动器托管的实例。", "desktop_export_unavailable");
       }
-      if (!isStrictLoopbackRequest(req)) {
+      if (!isStrictLocalMachineRequest(req)) {
         fail(403, "桌面端原生保存仅限本机客户端调用。", "desktop_loopback_required");
       }
       return who;

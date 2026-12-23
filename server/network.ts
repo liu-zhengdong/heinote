@@ -1,4 +1,25 @@
+import { isIP, SocketAddress } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+
+function normalizeAddress(raw?: string): string {
+  const address = raw?.trim() ?? "";
+  const family = isIP(address);
+  if (family === 4) return address;
+  if (family !== 6) return "";
+  // Canonicalize expanded IPv6 and IPv4-mapped peers before comparing interfaces.
+  const ip = new SocketAddress({ family: "ipv6", address: address.split("%")[0] }).address;
+  return ip.replace(/^::ffff:/, "");
+}
+
+/** Compare TCP endpoints and current local interfaces, never the Host header or LAN range. */
+export function isLocalMachineAddress(remoteAddress?: string, localAddress?: string): boolean {
+  const peer = normalizeAddress(remoteAddress);
+  if (!peer || peer === "::" || peer === "0.0.0.0") return false;
+  if (peer === "::1" || peer.startsWith("127.") || peer === normalizeAddress(localAddress)) return true;
+  return Object.values(networkInterfaces()).some((entries) =>
+    entries?.some(({ address }) => peer === normalizeAddress(address)),
+  );
+}
 
 export interface LanAddress {
   address: string;

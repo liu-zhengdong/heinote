@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
+import type { IncomingMessage } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import {
   buildMacSaveDialogScript,
   buildWindowsSaveDialogSpec,
   isMacDialogCancelled,
-  isStrictLoopbackRequest,
+  isStrictLocalMachineRequest,
   sanitizeExportFileName,
 } from "../server/desktop-export.ts";
+import { detectLanAddresses } from "../server/network.ts";
 import { startServer } from "../server/index.ts";
 
 async function registerAndCookie(baseUrl: string, handle: string, displayName: string): Promise<string> {
@@ -49,7 +52,7 @@ function listZipEntryNames(buffer: Buffer): string[] {
   return names;
 }
 
-test("desktop-export helpers: filename sanitization, dialog command generation, and loopback guards", () => {
+test("desktop-export helpers: filename sanitization and dialog command generation", () => {
   assert.equal(sanitizeExportFileName("stevedb.sql"), "stevedb.sql");
   assert.equal(sanitizeExportFileName("../../etc/passwd"), "passwd");
   assert.equal(sanitizeExportFileName("C:\\Windows\\System32\\evil.exe"), "evil.exe");
@@ -63,9 +66,11 @@ test("desktop-export helpers: filename sanitization, dialog command generation, 
 
   const macScript = buildMacSaveDialogScript('stevedb "quote" \\test.sql', "/Users/alice/Downloads");
   assert.match(macScript, /^POSIX path of \(choose file name with prompt "另存为"/);
-  assert.ok(macScript.includes('default location (POSIX file "/Users/alice/Downloads")'));
+  assert.ok(macScript.includes('default location (POSIX file "/Users/alice/Downloads" as alias)'));
   assert.equal(isMacDialogCancelled("execution error: User canceled. (-128)"), true);
+  assert.equal(isMacDialogCancelled("用户已取消。 (-128)"), true);
   assert.equal(isMacDialogCancelled("permission denied"), false);
+  assert.equal(isMacDialogCancelled("permission denied: report-128.txt (-54)"), false);
 
   if (process.platform === "darwin") {
     // Non-interactive syntax validation on macOS (never executes or opens any dialog).
@@ -86,23 +91,22 @@ test("desktop-export helpers: filename sanitization, dialog command generation, 
   const winNoExt = buildWindowsSaveDialogSpec("README");
   assert.equal(winNoExt.env.HEINOTE_EXPORT_EXT, "");
   assert.equal(winNoExt.env.HEINOTE_EXPORT_FILTER, "所有文件 (*.*)|*.*");
+});
 
-  assert.equal(isStrictLoopbackRequest({ socket: { remoteAddress: "127.0.0.1" } as never, headers: {} }), true);
-  assert.equal(isStrictLoopbackRequest({ socket: { remoteAddress: "::1" } as never, headers: {} }), true);
-  assert.equal(isStrictLoopbackRequest({ socket: { remoteAddress: "::ffff:127.0.0.1" } as never, headers: {} }), true);
-  assert.equal(isStrictLoopbackRequest({ socket: { remoteAddress: "192.168.1.42" } as never, headers: {} }), false);
-  assert.equal(
-    isStrictLoopbackRequest({ socket: { remoteAddress: "127.0.0.1" } as never, headers: { "x-forwarded-for": "10.0.0.5" } }),
-    false,
-  );
-  assert.equal(
-    isStrictLoopbackRequest({ socket: { remoteAddress: "127.0.0.1" } as never, headers: { forwarded: "for=10.0.0.5" } }),
-    false,
-  );
-  assert.equal(
-    isStrictLoopbackRequest({ socket: { remoteAddress: "127.0.0.1" } as never, headers: { "x-real-ip": "10.0.0.5" } }),
-    false,
-  );
+test("desktop-export only accepts direct connections from this machine", () => {
+  const direct = (remoteAddress?: string, localAddress?: string, headers = {}) =>
+    isStrictLocalMachineRequest({ socket: { remoteAddress, localAddress } as never, headers });
+  for (const address of ["127.0.0.1", "127.255.255.254", "::1", " ::FFFF:127.0.0.2 "]) {
+    assert.equal(direct(address), true, address);
+  }
+  assert.equal(direct("::ffff:192.168.1.42", "192.168.1.42"), true);
+  assert.equal(direct(" FE80::A%en0 ", "fe80::a"), true);
+  for (const address of [undefined, "", "127.bad", "::", "0.0.0.0"]) {
+    assert.equal(direct(address, address), false);
+  }
+  for (const header of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
+    assert.equal(direct("127.0.0.1", "::1", { [header]: "" }), false);
+  }
 });
 
 test("desktop-export routes: disabled on non-desktop servers (409)", async (t) => {
@@ -144,7 +148,18 @@ test("desktop-export routes: disabled on non-desktop servers (409)", async (t) =
   assert.equal(revealRes.status, 409);
 });
 
-test("desktop-export routes: auth, loopback, save/cancel, account zip, attachment stream, and reveal allowlist", async (t) => {
+test("desktop-export: loopback with a secret-only launcher", (t) => exerciseExports(t));
+
+const lan = detectLanAddresses()[0]?.address;
+test("desktop-export: real LAN connection to the desktop listener", { skip: !lan }, (t) => {
+  // The peer can also belong to a different local interface than the destination.
+  assert.ok(isStrictLocalMachineRequest({
+    socket: { remoteAddress: `::ffff:${lan}`, localAddress: "127.0.0.1" } as never, headers: {},
+  }));
+  return exerciseExports(t, lan);
+});
+
+async function exerciseExports(t: TestContext, address?: string) {
   const dataDir = await mkdtemp(join(tmpdir(), "heinote-desktop-export-data-"));
   const outDir = await mkdtemp(join(tmpdir(), "heinote-desktop-export-out-"));
   const secondDir = await mkdtemp(join(tmpdir(), "heinote-desktop-export-out2-"));
@@ -157,12 +172,12 @@ test("desktop-export routes: auth, loopback, save/cancel, account zip, attachmen
 
   const started = await startServer({
     dataDir,
-    host: "127.0.0.1",
+    host: address ? "0.0.0.0" : "127.0.0.1",
     port: 0,
     serveStatic: false,
     registrationOpen: true,
     desktopSecret: secret,
-    desktopControlUrl: "http://127.0.0.1:49999",
+    desktopControlUrl: address ? "http://127.0.0.1:49999" : "",
     desktopExport: {
       defaultDir: outDir,
       runner: {
@@ -184,9 +199,17 @@ test("desktop-export routes: auth, loopback, save/cancel, account zip, attachmen
     await rm(secondDir, { recursive: true, force: true });
   });
 
-  const baseUrl = `http://127.0.0.1:${started.port}`;
-  const adminCookie = await registerAndCookie(baseUrl, "owner", "Desktop Owner");
-  const guestCookie = await registerAndCookie(baseUrl, "guest", "LAN Guest");
+  const loopback = `http://127.0.0.1:${started.port}`;
+  const baseUrl = address ? `http://${address}:${started.port}` : loopback;
+  const adminCookie = await registerAndCookie(loopback, "owner", "Desktop Owner");
+  const guestCookie = await registerAndCookie(loopback, "guest", "LAN Guest");
+
+  if (address) {
+    const ticket = await fetch(`${baseUrl}/api/auth/desktop/ticket`, {
+      method: "POST", headers: { "x-desktop-secret": secret },
+    });
+    assert.equal(ticket.status, 403, "launcher-only endpoints still require loopback");
+  }
 
   // Create an admin API token to verify bearer tokens are rejected on desktop-export routes.
   const tokRes = await fetch(`${baseUrl}/api/tokens`, {
@@ -225,11 +248,29 @@ test("desktop-export routes: auth, loopback, save/cancel, account zip, attachmen
     headers: { authorization: `Bearer ${bearerToken}` },
     body: "x",
   })).status, 403);
-  assert.equal((await fetch(`${baseUrl}/api/admin/desktop-export/save?name=a.sql`, {
-    method: "POST",
-    headers: { cookie: adminCookie, "x-forwarded-for": "192.168.1.99" },
-    body: "x",
-  })).status, 403);
+  const expectDenied = async (headers: Record<string, string>) => {
+    const res = await fetch(`${baseUrl}/api/admin/desktop-export/save?name=a.sql`, {
+      method: "POST", headers: { cookie: adminCookie, connection: "close", ...headers }, body: "x",
+    });
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).code, "desktop_loopback_required");
+  };
+  for (const header of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
+    await expectDenied({ [header]: "127.0.0.1" });
+  }
+
+  // Substitute the TCP peer on one-shot test sockets, without forwarding headers.
+  const requests = channel("http.server.request.start");
+  for (const remoteAddress of ["192.168.254.253", "203.0.113.42"]) {
+    const setPeer = (event: unknown) => {
+      const { request } = event as { request: IncomingMessage };
+      if (request.socket.localPort === started.port) {
+        Object.defineProperty(request.socket, "remoteAddress", { value: remoteAddress });
+      }
+    };
+    requests.subscribe(setPeer);
+    try { await expectDenied({}); } finally { requests.unsubscribe(setPeer); }
+  }
   assert.equal(pickCalls.length, 0, "rejected requests must never invoke OS dialog");
 
   // 2. Cancelled Save As dialog writes nothing
@@ -351,4 +392,4 @@ test("desktop-export routes: auth, loopback, save/cancel, account zip, attachmen
     body: JSON.stringify({ token: savedDto.revealToken }),
   });
   assert.equal(deletedReveal.status, 404);
-});
+}

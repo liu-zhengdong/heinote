@@ -103,7 +103,7 @@ async function parseDesktopExportResponse(res: Response, fallbackName: string): 
 }
 
 /** Saves an in-memory Blob using the best available channel:
- *  1. Desktop WebView -> native OS Save As dialog via local loopback backend
+ *  1. Desktop WebView -> native OS Save As dialog via the local desktop server
  *  2. Browser with `showSaveFilePicker` -> native browser save picker
  *  3. Standard browser fallback -> `<a download>` */
 export async function saveExportFile(body: Blob, name: string): Promise<ExportSaveResult> {

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { detectLanAddresses } from "../server/network.ts";
 import { startServer } from "../server/index.ts";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -62,15 +63,18 @@ async function injectWailsBridge(page: Page) {
   });
 }
 
-test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal) and browser objective toast", async ({ browser }) => {
+test("Issues #30/#31: Desktop WebView native Save As dialog (cancel vs save + reveal) and browser objective toast", async ({ browser }) => {
   const dataDir = await mkdtemp(join(tmpdir(), "notes-desktop-export-e2e-data-"));
   const outDir = await mkdtemp(join(tmpdir(), "notes-desktop-export-e2e-out-"));
   let dialogMode: "save" | "cancel" = "cancel";
   const revealed: string[] = [];
+  const lan = detectLanAddresses()[0]?.address;
+  let cancel = Promise.withResolvers<void>();
+  let opened = 0;
 
   const server = await startServer({
     dataDir,
-    host: "127.0.0.1",
+    host: lan ? "0.0.0.0" : "127.0.0.1",
     port: 0,
     github: null,
     registrationOpen: true,
@@ -80,7 +84,11 @@ test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal)
       defaultDir: outDir,
       runner: {
         pickSavePath: async ({ defaultFileName }) => {
-          if (dialogMode === "cancel") return { cancelled: true };
+          if (dialogMode === "cancel") {
+            opened++;
+            await cancel.promise;
+            return { cancelled: true };
+          }
           return { cancelled: false, path: join(outDir, defaultFileName) };
         },
         revealPath: async (filePath) => {
@@ -97,6 +105,15 @@ test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal)
     await injectWailsBridge(page);
 
     await register(page, server.url, "desktop_owner");
+    // The launcher mints on loopback, then opens the WebView on the LAN URL.
+    const ticket = await fetch(`${server.url}/api/auth/desktop/ticket`, {
+      method: "POST", headers: { "x-desktop-secret": DESKTOP_SECRET },
+    });
+    expect(ticket.status).toBe(201);
+    const origin = lan ? `http://${lan}:${server.port}` : server.url;
+    await page.goto(`${origin}/api/auth/desktop/enter?ticket=${encodeURIComponent((await ticket.json()).ticket)}`);
+    await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+    expect(new URL(page.url()).origin).toBe(origin);
     const token = await createToken(page);
     const created = await fetch(`${server.url}/api/v1/pages`, {
       method: "POST",
@@ -120,6 +137,12 @@ test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal)
     // Cancel Save As -> no file written, no false success toast, dialog stays open
     dialogMode = "cancel";
     await dialog.getByRole("button", { name: "导出", exact: true }).click();
+    await expect.poll(() => opened).toBe(1);
+    await expect(dialog.getByRole("button", { name: "导出中…" })).toBeDisabled();
+    const duplicate = await page.request.post(`${origin}/api/admin/desktop-export/account`, { data: {} });
+    expect(duplicate.status()).toBe(409);
+    expect((await duplicate.json()).code).toBe("desktop_dialog_busy");
+    cancel.resolve();
     await expect(dialog.getByRole("button", { name: "导出", exact: true })).toBeEnabled();
     await expect(page.locator(".toast")).toHaveCount(0);
     expect(existsSync(join(outDir, "stevedb.sql"))).toBe(false);
@@ -140,8 +163,12 @@ test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal)
     await page.getByRole("tab", { name: "数据", exact: true }).click();
 
     // Cancel -> no saved status shown
+    cancel = Promise.withResolvers<void>();
     dialogMode = "cancel";
     await page.locator('[data-setting="export-download"]').click();
+    await expect.poll(() => opened).toBe(2);
+    await expect(page.locator('[data-setting="export-download"]')).toBeDisabled();
+    cancel.resolve();
     await expect(page.locator('[data-setting="export-download"]')).toBeEnabled();
     await expect(page.getByTestId("desktop-export-saved")).toHaveCount(0);
 
@@ -182,6 +209,7 @@ test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal)
 
     await webCtx.close();
   } finally {
+    cancel.resolve();
     await server.close();
     await rm(dataDir, { recursive: true, force: true });
     await rm(outDir, { recursive: true, force: true });
