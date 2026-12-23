@@ -738,6 +738,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "455b990",
+      "fullHash": "455b9908c2ffd84e462881e51c1a2744c645f5b5",
+      "tag": "",
+      "ts": 1797991894,
+      "msg": "fix(export): add desktop native Save As export and unify download feedback (#30)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1104205,
+          "bytes": 82805,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 343174,
+          "bytes": 7392,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1595124,
+          "bytes": 23470,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 105327,
+          "bytes": 3857,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 626315,
+          "bytes": 103225,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2804487,
+          "bytes": 79474,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
