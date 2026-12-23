@@ -820,6 +820,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "3075b96",
+      "fullHash": "3075b96c05ae01c910530c896eacb6ccdd77b7bf",
+      "tag": "",
+      "ts": 1797997764,
+      "msg": "fix(export): allow direct desktop LAN connections and resolve macOS save folders (#31)",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1071135,
+          "bytes": 56203,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 351610,
+          "bytes": 704,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1548481,
+          "bytes": 22100,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 105298,
+          "bytes": 3870,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 620969,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2830775,
+          "bytes": 69200,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
