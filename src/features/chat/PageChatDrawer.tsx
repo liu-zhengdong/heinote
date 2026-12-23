@@ -49,6 +49,7 @@ import { useMountTransition } from "../../hooks/useMountTransition";
 import { copyText } from "../../core/clipboard";
 import { resolveShareOrigin } from "../../core/share-origin";
 import { downloadFileName } from "../../core/files";
+import { downloadHrefFile, isDesktopWebView } from "../../platform/download";
 import { imeComposing } from "../../core/keyboard";
 import {
   CHAT_COMPOSER_EMOJIS,
@@ -1096,6 +1097,11 @@ export function PageChatDrawer({
                               target="_blank"
                               rel="noopener noreferrer"
                               className="chat-msg__file"
+                              onClick={(event) => {
+                                if (!isDesktopWebView()) return;
+                                event.preventDefault();
+                                void downloadHrefFile(url, downloadFileName(file), { scope: file.space, path: file.path }).catch(() => undefined);
+                              }}
                             >
                               <span className="chat-msg__file-badge">{renderFileKindIcon(file)}</span>
                               <span className="chat-msg__file-meta">

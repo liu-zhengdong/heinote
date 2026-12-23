@@ -23,6 +23,7 @@ export const SERVER_TEST_FILES = [
   "tests/export.test.ts",
   "tests/github-auth.test.ts",
   "tests/desktop-auth.test.ts",
+  "tests/desktop-export.test.ts",
   "tests/desktop-update.test.ts",
   "tests/desktop-storage.test.ts",
   "tests/changelog.test.ts",

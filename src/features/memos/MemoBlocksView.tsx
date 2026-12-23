@@ -3,6 +3,7 @@ import { Fragment, type ReactNode } from "react";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { orderedBlocks, pageName } from "../../core/block-tree";
 import { downloadFileName, fileCategory } from "../../core/files";
+import { downloadHrefFile, isDesktopWebView } from "../../platform/download";
 import { inlinePlainText } from "../../core/inline-content";
 import { normalizeMemoTag } from "../../core/memos";
 import { tableCells, tableGrid } from "../../core/simple-table";
@@ -138,7 +139,12 @@ function renderInlineRun(
           className="memo-file-chip"
           href={href}
           download={downloadFileName(file)}
-          onClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (!isDesktopWebView()) return;
+            event.preventDefault();
+            void downloadHrefFile(href, downloadFileName(file), { scope: file.space, path: file.path }).catch(() => undefined);
+          }}
         >
           <FileText size={14} aria-hidden="true" />
           <span>{file.name}</span>
@@ -279,7 +285,12 @@ function MemoBlockNode({
           className="memo-file-chip"
           href={href}
           download={downloadFileName(block.file)}
-          onClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (!isDesktopWebView() || !block.file) return;
+            event.preventDefault();
+            void downloadHrefFile(href, downloadFileName(block.file), { scope: block.file.space, path: block.file.path }).catch(() => undefined);
+          }}
         >
           <FileText size={14} aria-hidden="true" />
           <span>{block.file.name}</span>

@@ -8,7 +8,7 @@ import type { NotePage } from "../../core/types";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { usePage } from "../../app/workspace-store";
-import { downloadBlob } from "./download";
+import { formatExportFeedback, saveExportFile } from "./download";
 import { ShareImageCard } from "./ShareImageCard";
 import {
   buildShareFlowItems,
@@ -265,8 +265,9 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     try {
       const blob = await renderPageBlob(pageIndex);
       const name = shareImageFilename(title, mode, { pageIndex, totalPages: pageItems.length });
-      downloadBlob(blob, name);
-      toast(`已导出 ${name}`, "success");
+      const result = await saveExportFile(blob, name);
+      const feedback = formatExportFeedback(result, { onRevealError: (message) => toast(message, "error") });
+      if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "导出失败，请重试", "error");
     } finally {
@@ -289,8 +290,12 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
       }
       const archive = await buildPngZip(items);
       const name = shareImageFilename(title, mode, { archive: true });
-      downloadBlob(archive, name);
-      toast(`已打包导出 ${pageItems.length} 张图片`, "success");
+      const result = await saveExportFile(archive, name);
+      const feedback = formatExportFeedback(result, {
+        detail: `共 ${pageItems.length} 张图片`,
+        onRevealError: (message) => toast(message, "error"),
+      });
+      if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "打包导出失败，请重试", "error");
     } finally {

@@ -267,20 +267,25 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
     setExportingHtml(true);
     setError(null);
     try {
-      const [{ createWorkspaceExportSource, exportOfflineShareHtml }, { downloadBlob }] = await Promise.all([
+      const [{ createWorkspaceExportSource, exportOfflineShareHtml }, { formatExportFeedback, saveExportFile }] = await Promise.all([
         import("../export/export"),
         import("../export/download"),
       ]);
       const source = createWorkspaceExportSource(document, platform);
       const viewId = page.kind === "database" ? preferences.database_views[page.id] : undefined;
       const { file, pageCount } = await exportOfflineShareHtml(source, page.id, { viewId });
-      downloadBlob(file.body, file.name);
-      if (file.missing.length) {
-        toast(`已导出 ${file.name}（${file.missing.length} 个附件缺失）`, "info");
-      } else if (pageCount > 1) {
-        toast(`已导出 ${file.name}（含 ${pageCount - 1} 个子页面）`, "success");
-      } else {
-        toast(`已导出 ${file.name}`, "success");
+      const result = await saveExportFile(file.body, file.name);
+      const detail = file.missing.length
+        ? `${file.missing.length} 个附件缺失`
+        : pageCount > 1
+          ? `含 ${pageCount - 1} 个子页面`
+          : undefined;
+      const feedback = formatExportFeedback(result, {
+        detail,
+        onRevealError: (message) => toast(message, "error"),
+      });
+      if (feedback) {
+        toast(feedback.message, file.missing.length ? "info" : "success", feedback.action ? { action: feedback.action } : undefined);
       }
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : "导出离线 HTML 失败，请重试。");

@@ -1,5 +1,5 @@
 import type { Dispatch, DragEvent, RefObject, SetStateAction } from "react";
-import type { ToastTone } from "../../components/Toast";
+import type { ToastAction, ToastTone } from "../../components/Toast";
 import { copyText } from "../../core/clipboard";
 import { normalizeEmbed } from "../../core/embeds";
 import { normalizeStoredFile } from "../../core/files";
@@ -10,6 +10,7 @@ import type { TableWrite } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { PlatformClient } from "../../platform/client";
+import { formatExportFeedback } from "../../platform/download";
 import type { WorkspaceDocument } from "../../platform/workspace-document";
 import type { ChatBlockQuoteItem } from "../../core/page-chat";
 import { setHoveredQuoteAnchor } from "../chat/usePageQuotes";
@@ -67,7 +68,7 @@ export interface RowHandlersContext {
   setQuotePopover: Dispatch<SetStateAction<QuotePopoverState | null>>;
   setEquationEdit: Dispatch<SetStateAction<EquationEditState | null>>;
   setPicker: Dispatch<SetStateAction<PickerOpen | null>>;
-  toast(message: string, tone?: ToastTone): void;
+  toast(message: string, tone?: ToastTone, options?: { action?: ToastAction }): void;
 }
 
 function addBlockWithSlash(ctx: RowHandlersContext, block: Block, anchor: AnchorRect, above?: boolean) {
@@ -182,7 +183,13 @@ export function buildRowHandlers(ctx: RowHandlersContext): Omit<BlockActions, "d
     downloadFile: (block) => {
       const file = normalizeStoredFile(block.file);
       if (!file || !ctx.platform) return;
-      void downloadFile(ctx.platform.files, file).catch(() => ctx.toast("无法下载该文件", "error"));
+      void downloadFile(ctx.platform.files, file)
+        .then((result) => {
+          if (result.status !== "saved") return;
+          const feedback = formatExportFeedback(result, { onRevealError: (msg) => ctx.toast(msg, "error") });
+          if (feedback) ctx.toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
+        })
+        .catch(() => ctx.toast("无法下载该文件", "error"));
     },
     previewFile: (file) => ctx.openFilePreview(file),
     deleteFileBlock: (block) => {

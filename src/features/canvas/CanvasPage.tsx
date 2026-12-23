@@ -23,6 +23,7 @@ import {
 import { createBlock, descendantsOf, orderedBlocks } from "../../core/block-tree";
 import { embedFromUrl } from "../../core/embeds";
 import { downloadFileName, fileCategory, normalizeStoredFile } from "../../core/files";
+import { downloadHrefFile } from "../../platform/download";
 import { createId } from "../../core/ids";
 import { spaceOfPage } from "../../core/page-tree";
 import { storedRuns } from "../../core/stored-runs";
@@ -587,10 +588,11 @@ export function CanvasPage({
         if (!file) return;
         const href = mediaActions.fileStreamUrl?.(file, { download: true });
         if (!href) return;
-        const a = document.createElement("a");
-        a.href = href;
-        a.download = downloadFileName(file);
-        a.click();
+        void downloadHrefFile(
+          href,
+          downloadFileName(file),
+          shareToken ? undefined : { scope: file.space, path: file.path },
+        ).catch(() => undefined);
       },
       previewFile: (file) => setPreviewFile(file),
       retryUpload: (block) => uploadRetries.current.get(block.id)?.(),
@@ -1703,10 +1705,11 @@ export function CanvasPage({
           onDownload={() => {
             const url = mediaActions.fileStreamUrl?.(previewImage, { download: true });
             if (url) {
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = downloadFileName(previewImage);
-              a.click();
+              void downloadHrefFile(
+                url,
+                downloadFileName(previewImage),
+                shareToken ? undefined : { scope: previewImage.space, path: previewImage.path },
+              ).catch(() => undefined);
             }
           }}
           onClose={() => setPreviewImage(null)}

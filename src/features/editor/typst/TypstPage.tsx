@@ -19,6 +19,7 @@ import {
   uniqueTypstPath,
 } from "../../../core/typst";
 import type { Block, LoadedNotePage, NotePage, StoredFile } from "../../../core/types";
+import { formatExportFeedback, saveExportFile } from "../../../platform/download";
 import { storedBlock } from "../../../platform/records";
 import { useUi } from "../../../app/ui-context";
 import { useWorkspace } from "../../../app/workspace-context";
@@ -36,15 +37,6 @@ const MIN_SPLIT_PCT = 26;
 const MAX_SPLIT_PCT = 72;
 const DEFAULT_SPLIT_PCT = 48;
 const COMPILE_DEBOUNCE_MS = 140;
-
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 async function fetchAttachmentBytes(
   file: StoredFile,
@@ -352,17 +344,31 @@ export function TypstPage({ page: pageProp, readOnly = false, shareToken }: { pa
       const copy = new Uint8Array(res.pdfBytes.byteLength);
       copy.set(res.pdfBytes);
       const safeTitle = (pageName(page) || "typst-document").replace(/[\\/:*?"<>|]+/g, "-").trim() || "typst-document";
-      downloadBlob(new Blob([copy], { type: "application/pdf" }), `${safeTitle}.pdf`);
-      toast(`已导出 ${safeTitle}.pdf（${Math.max(1, Math.round(res.pdfBytes.byteLength / 1024))} KB · ${res.pdfMs}ms）`, "success");
+      const result = await saveExportFile(new Blob([copy], { type: "application/pdf" }), `${safeTitle}.pdf`);
+      const feedback = formatExportFeedback(result, {
+        detail: `${Math.max(1, Math.round(res.pdfBytes.byteLength / 1024))} KB · ${res.pdfMs}ms`,
+        onRevealError: (message) => toast(message, "error"),
+      });
+      if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "导出 PDF 失败，请重试。", "error");
     } finally {
       setExportingPdf(false);
     }
   };
 
-  const handleExportSource = () => {
+  const handleExportSource = async () => {
     const safeTitle = (pageName(page) || "main").replace(/[\\/:*?"<>|]+/g, "-").trim() || "main";
-    downloadBlob(new Blob([sourcesMap[DEFAULT_TYPST_MAIN_FILE] ?? activeText], { type: "text/plain;charset=utf-8" }), `${safeTitle}.typ`);
-    toast(`已导出 ${safeTitle}.typ`, "success");
+    try {
+      const result = await saveExportFile(
+        new Blob([sourcesMap[DEFAULT_TYPST_MAIN_FILE] ?? activeText], { type: "text/plain;charset=utf-8" }),
+        `${safeTitle}.typ`,
+      );
+      const feedback = formatExportFeedback(result, { onRevealError: (message) => toast(message, "error") });
+      if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "导出源码失败，请重试。", "error");
+    }
   };
 
   const primaryError = compiler.diagnostics.find((d) => d.severity === "error") ?? null;
@@ -436,7 +442,7 @@ export function TypstPage({ page: pageProp, readOnly = false, shareToken }: { pa
         onChangeViewMode={setViewMode}
         onZoomOut={() => setZoom((z) => Math.max(60, z - 10))}
         onZoomIn={() => setZoom((z) => Math.min(180, z + 10))}
-        onExportSource={handleExportSource}
+        onExportSource={() => void handleExportSource()}
         onExportPdf={() => void handleExportPdf()}
       />
 

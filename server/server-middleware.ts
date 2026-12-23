@@ -88,7 +88,8 @@ const isRawBodyPath = (path: string) =>
   || /^\/api\/account\/import\/(obsidian|notion|onenote)\/?$/i.test(path)
   || /^\/api\/account\/avatar\/?$/i.test(path)
   || /^\/api\/tokens\/[^/]+\/avatar\/?$/i.test(path)
-  || /^\/api\/admin\/update-upload\/?$/i.test(path);
+  || /^\/api\/admin\/update-upload\/?$/i.test(path)
+  || /^\/api\/admin\/desktop-export\/save\/?$/i.test(path);
 
 const isLargeJsonPath = (path: string) =>
   path.startsWith("/api/records/")
@@ -208,6 +209,7 @@ function attachBodyAndApiGuards(app: Express, deps: { embed: EmbedService; appVe
       || req.path.startsWith("/admin/update-apply")
       || req.path.startsWith("/admin/update-upload")
       || req.path.startsWith("/admin/desktop-update/")
+      || req.path.startsWith("/admin/desktop-export/")
       || req.path.startsWith("/auth/")
       || req.path.startsWith("/v1/embed/")
     ) return next();

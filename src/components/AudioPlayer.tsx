@@ -2,6 +2,7 @@ import { Download, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { downloadFileName, formatAudioDuration, formatFileSize } from "../core/files";
 import type { StoredFile } from "../core/types";
+import { downloadHrefFile, isDesktopWebView } from "../platform/download";
 import "./audio-player.css";
 
 const PLAYBACK_RATES = [1, 1.5, 2] as const;
@@ -245,6 +246,11 @@ export function AudioPlayer({
             download={filename}
             aria-label={`下载 ${file.name}`}
             title="下载"
+            onClick={(event) => {
+              if (!isDesktopWebView()) return;
+              event.preventDefault();
+              void downloadHrefFile(downloadHref, filename, { scope: file.space, path: file.path }).catch(() => undefined);
+            }}
           >
             <Download size={14} />
           </a>

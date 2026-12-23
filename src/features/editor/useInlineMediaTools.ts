@@ -9,7 +9,8 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { ToastTone } from "../../components/Toast";
+import type { ToastAction, ToastTone } from "../../components/Toast";
+import { formatExportFeedback } from "../../platform/download";
 import type { Rendered } from "../../core/block-layout";
 import { orderedBlocks } from "../../core/block-tree";
 import { filePreviewKind } from "../../core/files";
@@ -54,7 +55,7 @@ interface InlineMediaToolsParams {
   followLink(pageId: string, full?: boolean | "split-right"): void;
   setShown(ref: ShownRef, shown: boolean): void;
   execute(change: EditorTransaction | null, focus?: PendingFocus, options?: { cut?: readonly string[]; fold?: boolean }): void;
-  toast(message: string, tone?: ToastTone): void;
+  toast(message: string, tone?: ToastTone, options?: { action?: ToastAction }): void;
 }
 
 function moveInlinePictureToken(
@@ -269,7 +270,7 @@ function useInlineMediaActions(
   tree: BlockTree,
   platform: PlatformClient | null,
   execute: (change: EditorTransaction | null, focus?: PendingFocus) => void,
-  toast: (message: string, tone?: ToastTone) => void,
+  toast: (message: string, tone?: ToastTone, options?: { action?: ToastAction }) => void,
   setPreviewingFile: Dispatch<SetStateAction<StoredFile | null>>,
 ) {
   const copyPicture = useCallback(async (file: StoredFile): Promise<boolean> => {
@@ -286,7 +287,13 @@ function useInlineMediaActions(
 
   const downloadPicture = useCallback((file: StoredFile) => {
     if (!platform) return;
-    void downloadFile(platform.files, file).catch(() => toast("无法下载该文件", "error"));
+    void downloadFile(platform.files, file)
+      .then((result) => {
+        if (result.status !== "saved") return;
+        const feedback = formatExportFeedback(result, { onRevealError: (msg) => toast(msg, "error") });
+        if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
+      })
+      .catch(() => toast("无法下载该文件", "error"));
   }, [platform, toast]);
 
   const openFilePreview = useCallback((file: StoredFile) => {

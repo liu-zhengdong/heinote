@@ -5,6 +5,7 @@ import type { StoredFile } from "../../core/types";
 import { FileCategoryIcon } from "../editor/FileIcon";
 import { FilePreviewModal } from "../editor/FilePreviewModal";
 import { errorMessage } from "./api";
+import { downloadHrefFile, isDesktopWebView } from "../../platform/download";
 import { buildScopeMediaUrl, requestForScope, wireScopeOf } from "../../platform/remote-mounts";
 import "./space-attachments.css";
 
@@ -217,6 +218,13 @@ export function SpaceAttachmentsPanel({
                   download={downloadFileName(item)}
                   aria-label={`下载 ${item.name}`}
                   title="下载"
+                  onClick={(event) => {
+                    if (!isDesktopWebView()) return;
+                    event.preventDefault();
+                    void downloadHrefFile(dlUrl, downloadFileName(item), { scope: activeScope, path: item.path }).catch((reason) => {
+                      setError(reason instanceof Error ? reason.message : "下载附件失败");
+                    });
+                  }}
                 >
                   <Download size={14} />
                 </a>

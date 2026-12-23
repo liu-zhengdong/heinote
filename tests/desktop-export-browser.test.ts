@@ -1,0 +1,189 @@
+import { test, expect, type Page } from "@playwright/test";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startServer } from "../server/index.ts";
+
+test.use({ trace: "off", screenshot: "off", video: "off" });
+
+const PASSWORD = "Desktop-export-password-2026!";
+const DESKTOP_SECRET = "desktop-export-browser-secret-0123456789";
+
+async function register(page: Page, serverUrl: string, handle: string) {
+  await page.goto(serverUrl);
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
+  await page.locator('input[name="handle"]').fill(handle);
+  await page.locator('input[name="displayName"]').fill(handle);
+  await page.locator('input[name="password"]').fill(PASSWORD);
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+}
+
+async function createToken(page: Page): Promise<string> {
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("tab", { name: "Agent 令牌", exact: true }).click();
+  await page.getByRole("button", { name: "新建令牌", exact: true }).click();
+  await page.locator('input[name="tokenName"]').fill("desktop-export-e2e");
+  await page.getByRole("radio", { name: "读写", exact: true }).click();
+  await page.getByRole("button", { name: "创建", exact: true }).click();
+  const value = await page.getByLabel("令牌", { exact: true }).inputValue();
+  await page.getByRole("button", { name: "已保存", exact: true }).click();
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+  return value;
+}
+
+async function injectWailsBridge(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { __HEINOTE_DESKTOP_SHELL__: string }).__HEINOTE_DESKTOP_SHELL__ = "wails";
+    (window as unknown as { __HEINOTE_DESKTOP_PLATFORM__: string }).__HEINOTE_DESKTOP_PLATFORM__ = "darwin";
+    (window as unknown as { __HEINOTE_DESKTOP__: unknown }).__HEINOTE_DESKTOP__ = {
+      shell: "wails",
+      platform: "darwin",
+      getState: () => ({ maximized: false, fullscreen: false }),
+      setState: () => undefined,
+      subscribe: () => () => undefined,
+      minimize: () => true,
+      toggleMaximize: () => true,
+      close: () => true,
+      setTheme: () => true,
+      requestState: () => true,
+      startDrag: () => true,
+      toggleTitlebarDoubleClick: () => true,
+    };
+    const applyAttrs = () => {
+      if (document.documentElement) {
+        document.documentElement.dataset.desktopShell = "wails";
+        document.documentElement.dataset.desktopPlatform = "darwin";
+      }
+    };
+    applyAttrs();
+    document.addEventListener("DOMContentLoaded", applyAttrs, { once: true });
+  });
+}
+
+test("Issue #30: Desktop WebView native Save As dialog (cancel vs save + reveal) and browser objective toast", async ({ browser }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "notes-desktop-export-e2e-data-"));
+  const outDir = await mkdtemp(join(tmpdir(), "notes-desktop-export-e2e-out-"));
+  let dialogMode: "save" | "cancel" = "cancel";
+  const revealed: string[] = [];
+
+  const server = await startServer({
+    dataDir,
+    host: "127.0.0.1",
+    port: 0,
+    github: null,
+    registrationOpen: true,
+    desktopSecret: DESKTOP_SECRET,
+    desktopControlUrl: "http://127.0.0.1:49998",
+    desktopExport: {
+      defaultDir: outDir,
+      runner: {
+        pickSavePath: async ({ defaultFileName }) => {
+          if (dialogMode === "cancel") return { cancelled: true };
+          return { cancelled: false, path: join(outDir, defaultFileName) };
+        },
+        revealPath: async (filePath) => {
+          revealed.push(filePath);
+        },
+      },
+    },
+  });
+
+  try {
+    // 1. Desktop WebView context
+    const desktopCtx = await browser.newContext();
+    const page = await desktopCtx.newPage();
+    await injectWailsBridge(page);
+
+    await register(page, server.url, "desktop_owner");
+    const token = await createToken(page);
+    const created = await fetch(`${server.url}/api/v1/pages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "stevedb.sql",
+        markdown: "```sql\nCREATE TABLE users (id INT);\nSELECT * FROM users;\n```",
+      }),
+    });
+    expect(created.status).toBe(201);
+
+    await page.reload();
+    await page.locator(".tree-row__main").filter({ hasText: "stevedb.sql" }).first().click();
+    await page.getByRole("button", { name: "More page actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+
+    const dialog = page.locator(".export-dialog");
+    await expect(dialog.getByRole("radio").first()).toContainText("原文件（.sql）");
+    await expect(dialog.getByRole("radio").first()).toHaveAttribute("aria-checked", "true");
+
+    // Cancel Save As -> no file written, no false success toast, dialog stays open
+    dialogMode = "cancel";
+    await dialog.getByRole("button", { name: "导出", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "导出", exact: true })).toBeEnabled();
+    await expect(page.locator(".toast")).toHaveCount(0);
+    expect(existsSync(join(outDir, "stevedb.sql"))).toBe(false);
+
+    // Confirm Save As -> real file written to disk, toast shows path + "打开所在文件夹"
+    dialogMode = "save";
+    await dialog.getByRole("button", { name: "导出", exact: true }).click();
+    const savedSqlPath = join(outDir, "stevedb.sql");
+    await expect(page.locator(".toast")).toContainText(`已保存到 ${savedSqlPath}`);
+    expect(await readFile(savedSqlPath, "utf8")).toBe("CREATE TABLE users (id INT);\nSELECT * FROM users;");
+
+    await page.locator(".toast__action", { hasText: "打开所在文件夹" }).click();
+    await expect.poll(() => revealed.length).toBe(1);
+    expect(revealed[0]).toBe(savedSqlPath);
+
+    // DataExport in Settings -> Data (Desktop WebView)
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("tab", { name: "数据", exact: true }).click();
+
+    // Cancel -> no saved status shown
+    dialogMode = "cancel";
+    await page.locator('[data-setting="export-download"]').click();
+    await expect(page.locator('[data-setting="export-download"]')).toBeEnabled();
+    await expect(page.getByTestId("desktop-export-saved")).toHaveCount(0);
+
+    // Save -> ZIP written to disk, path + reveal button shown in status area
+    dialogMode = "save";
+    await page.locator('[data-setting="export-download"]').click();
+    const savedBox = page.getByTestId("desktop-export-saved");
+    await expect(savedBox).toBeVisible();
+    await expect(savedBox).toContainText(outDir);
+    await expect(savedBox).toContainText(".zip");
+
+    await page.getByTestId("desktop-export-reveal").click();
+    await expect.poll(() => revealed.length).toBe(2);
+    expect(revealed[1]).toMatch(/notes-export-\d{4}-\d{2}-\d{2}\.zip$/);
+    const zipBytes = await readFile(revealed[1]);
+    expect(zipBytes.subarray(0, 2).toString("ascii")).toBe("PK");
+
+    await desktopCtx.close();
+
+    // 2. Normal browser context (NO window.__HEINOTE_DESKTOP__) -> uses browser download & objective copy
+    const webCtx = await browser.newContext();
+    const webPage = await webCtx.newPage();
+    await webPage.goto(server.url);
+    await webPage.locator('input[name="handle"]').fill("desktop_owner");
+    await webPage.locator('input[name="password"]').fill(PASSWORD);
+    await webPage.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(webPage.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+
+    await webPage.locator(".tree-row__main").filter({ hasText: "stevedb.sql" }).first().click();
+    await webPage.getByRole("button", { name: "More page actions", exact: true }).click();
+    await webPage.getByRole("menuitem", { name: "导出…", exact: true }).click();
+    const webDialog = webPage.locator(".export-dialog");
+    const dlPromise = webPage.waitForEvent("download");
+    await webDialog.getByRole("button", { name: "导出", exact: true }).click();
+    const dl = await dlPromise;
+    expect(dl.suggestedFilename()).toBe("stevedb.sql");
+    await expect(webPage.locator(".toast")).toContainText("已开始下载 stevedb.sql，请在浏览器下载列表查看");
+
+    await webCtx.close();
+  } finally {
+    await server.close();
+    await rm(dataDir, { recursive: true, force: true });
+    await rm(outDir, { recursive: true, force: true });
+  }
+});

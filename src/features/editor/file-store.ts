@@ -13,6 +13,12 @@ import {
 import { createId } from "../../core/ids";
 import type { StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
+import {
+  isDesktopWebView,
+  saveDesktopStoredFile,
+  saveExportFile,
+  type ExportSaveResult,
+} from "../../platform/download";
 import { thumbnail } from "../../shared/thumbnail";
 
 /* Image and file blocks' bytes.
@@ -284,13 +290,20 @@ export function fileStreamHref(
   });
 }
 
-/** Saves the original to the reader's computer. Uses a direct streaming link
- *  with `?download=1` (`Content-Disposition: attachment`) so large files never
- *  buffer into JS memory and get native browser download progress. Falls back
- *  to an object URL only while the file is still staged locally in hand. */
-export async function downloadFile(files: Files, file: StoredFile): Promise<void> {
+/** Saves the original to the reader's computer. Desktop WebView streams directly
+ *  via the native Save As backend; browsers use a direct streaming link with
+ *  `?download=1` (`Content-Disposition: attachment`) so large files never buffer
+ *  into JS memory, falling back to a Blob save while still staged locally in hand. */
+export async function downloadFile(files: Files, file: StoredFile): Promise<ExportSaveResult> {
   const filename = downloadFileName(file);
   const held = inHand.get(keyOf(file, file.path));
+  if (isDesktopWebView()) {
+    if (!held) {
+      return saveDesktopStoredFile({ scope: file.space, path: file.path, name: filename });
+    }
+    const blob = await bytesOf(files, file, file.path);
+    return saveExportFile(new Blob([blob], { type: file.type || "application/octet-stream" }), filename);
+  }
   if (!held && files.href) {
     const href = files.href(file.path, { spaceId: file.space, download: true, name: filename });
     const link = document.createElement("a");
@@ -300,18 +313,10 @@ export async function downloadFile(files: Files, file: StoredFile): Promise<void
     document.body.append(link);
     link.click();
     link.remove();
-    return;
+    return { status: "downloaded", fileName: filename };
   }
   const blob = await bytesOf(files, file, file.path);
-  const url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  return saveExportFile(new Blob([blob], { type: "application/octet-stream" }), filename);
 }
 
 /* ── Uploading ───────────────────────────────────────────────────────────── */

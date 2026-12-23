@@ -9,7 +9,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { activeView } from "../database/database-model";
 import { buildExport, createWorkspaceExportSource, exportPages, type ExportFormat } from "./export";
-import { downloadBlob } from "./download";
+import { formatExportFeedback, saveExportFile } from "./download";
 import "./export.css";
 
 /* The "Export…" dialog behind the page's ··· menu: pick a format (and a
@@ -101,8 +101,16 @@ export function ExportDialog({
       const source = createWorkspaceExportSource(document, platform);
       const exportPage = await exportPages(source, page.id);
       const file = await buildExport(source, exportPage, format, { viewId });
-      downloadBlob(file.body, file.name);
-      toast(file.missing.length ? `已导出，${file.missing.length} 个附件缺失` : `已导出 ${file.name}`, file.missing.length ? "info" : "success");
+      const result = await saveExportFile(file.body, file.name);
+      if (result.status === "cancelled") return;
+      const detail = file.missing.length ? `${file.missing.length} 个附件缺失` : undefined;
+      const feedback = formatExportFeedback(result, {
+        detail,
+        onRevealError: (message) => toast(message, "error"),
+      });
+      if (feedback) {
+        toast(feedback.message, file.missing.length ? "info" : "success", feedback.action ? { action: feedback.action } : undefined);
+      }
       onClose();
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "导出失败，请重试。", "error");

@@ -19,6 +19,7 @@ import { attachChangelogRoute } from "./changelog.ts";
 import { attachCliDistribution, type CliDistributionOptions } from "./cli-distribution.ts";
 import { attachCollaborationSocket, PresenceHub } from "./collaboration-socket.ts";
 import { attachDesktopAuth } from "./desktop-auth.ts";
+import { attachDesktopExportRoutes, type DesktopExportRunner } from "./desktop-export.ts";
 import { createDesktopStorageBridge } from "./desktop-storage.ts";
 import { createDesktopUpdateBridge } from "./desktop-update.ts";
 import { createEmbed } from "./embed.ts";
@@ -79,6 +80,11 @@ export interface StartServerOptions {
   lanAddresses?: LanAddress[];
   desktopSecret?: string;
   desktopControlUrl?: string;
+  desktopExport?: {
+    runner?: Partial<DesktopExportRunner>;
+    defaultDir?: string;
+    maxBytes?: number;
+  };
   trustProxy?: boolean | number | string;
 }
 
@@ -320,6 +326,13 @@ function attachCoreApiRoutes(
     aboutMeta: { name: packageMeta.name, version: appVersion, repository: packageMeta.repository, contact: packageMeta.contact, startedAt: core.startedAt },
   });
   attachUpdateRoutes(app, { admin, tracker, appVersion, dataDir: core.dataDir, updateConfig: core.updateConfig, desktopUpdate, desktopStorage, backups, getServerPort });
+  attachDesktopExportRoutes(app, {
+    enabled: desktopStorage.enabled,
+    store,
+    admin,
+    sessionUser,
+    ...options.desktopExport,
+  });
   attachSpaceRoutes(app, { store, actor, presenceHub, remoteMounts });
   attachRecordRoutes(app, { store, actor, notifyJoinRequestsUpdated });
   attachTypstAssetRoutes(app, { dataDir: core.dataDir });

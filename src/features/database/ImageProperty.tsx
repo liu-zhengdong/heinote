@@ -7,6 +7,7 @@ import { clipboardFiles } from "../../core/clipboard";
 import { formatFileSize } from "../../core/files";
 import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { formatExportFeedback } from "../../platform/download";
 import type { WorkspaceMutation } from "../../platform/workspace-document";
 import {
   copyStoredImage,
@@ -566,7 +567,14 @@ export function ImageProperty({
             onStep: (delta) => setViewing((at) => (at === null ? at : Math.max(0, Math.min(files.length - 1, at + delta)))),
           }}
           onDownload={() => {
-            if (platform) void downloadFile(platform.files, shown).catch(() => toast("Could not download that file", "error"));
+            if (!platform) return;
+            void downloadFile(platform.files, shown)
+              .then((result) => {
+                if (result.status !== "saved") return;
+                const feedback = formatExportFeedback(result, { onRevealError: (msg) => toast(msg, "error") });
+                if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
+              })
+              .catch(() => toast("Could not download that file", "error"));
           }}
           onCopyResult={(ok, message) => toast(message, ok ? "success" : "error")}
           onClose={() => setViewing(null)}

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLayer } from "../../components/layer-stack";
 import { useWorkspace } from "../../app/workspace-context";
 import { addRecovery, clearRecovery, getRecovery, type RecoveryDraft, type RecoveryEntry } from "../../collaboration/recovery";
+import { saveExportFile } from "../../platform/download";
 import { request } from "../../platform/http";
 import { useSession } from "./AuthGate";
 import "../collaboration/collaboration.css";
@@ -140,7 +141,7 @@ export function SaveRecovery() {
   const backedUp = entries.every((entry) => downloaded.includes(entry.id));
   const canDownload = !busy;
   const canSave = !busy && preview.length > 0 && !privatePage && !(volatile && !backedUp);
-  const download = () => {
+  const download = async () => {
     const payload = {
       version: 1, userId, createdAt: new Date().toISOString(),
       writes: entries.flatMap((entry) => entry.writes ?? []),
@@ -148,11 +149,19 @@ export function SaveRecovery() {
       batches: entries.flatMap((entry) => entry.batches ?? []),
       failures: entries,
     };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url; link.download = "notes-unsaved-draft.json"; link.click();
-    setDownloaded(entries.map((entry) => entry.id));
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+      const result = await saveExportFile(
+        new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+        "notes-unsaved-draft.json",
+      );
+      if (result.status === "cancelled") return;
+      setDownloaded(entries.map((entry) => entry.id));
+      if (result.status === "saved" && result.path) {
+        setNotice(`草稿已保存到 ${result.path}`);
+      }
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : "下载草稿失败，请重试。");
+    }
   };
   const savePrivate = async () => {
     if (!canSave) return;
@@ -201,14 +210,14 @@ export function SaveRecovery() {
       {volatile ? <p className="save-recovery__warning" role="alert">草稿只留在当前窗口（浏览器存储不可用）。请先下载文件。</p> : null}
       {notice ? <p className="save-recovery__notice" role="status">{notice}</p> : null}
       <div className="save-recovery__choices">
-        {volatile && !backedUp ? <button type="button" className="save-recovery__choice is-primary" disabled={!canDownload} onClick={download}>
+        {volatile && !backedUp ? <button type="button" className="save-recovery__choice is-primary" disabled={!canDownload} onClick={() => void download()}>
           <Download size={16} aria-hidden />
           <span className="save-recovery__choice-t"><strong>先下载文件</strong><span>草稿只存在当前窗口，下载后才能离开</span></span>
         </button> : <button type="button" className="save-recovery__choice is-primary" disabled={!canSave} title={volatile && !backedUp ? "请先下载文件" : undefined} onClick={() => void savePrivate()}>
           <FilePlus2 size={16} aria-hidden />
           <span className="save-recovery__choice-t"><strong>{busy ? "保存中…" : privatePage ? "已存为新页面" : "存为新页面"}</strong><span>推荐：文字写入新页面「恢复草稿」，仅自己可见</span></span>
         </button>}
-        {volatile && !backedUp ? null : <button type="button" className="save-recovery__choice" disabled={!canDownload} onClick={download}>
+        {volatile && !backedUp ? null : <button type="button" className="save-recovery__choice" disabled={!canDownload} onClick={() => void download()}>
           <Download size={16} aria-hidden />
           <span className="save-recovery__choice-t"><strong>下载为文件</strong><span>保留完整修改数据，含表格与结构</span></span>
         </button>}

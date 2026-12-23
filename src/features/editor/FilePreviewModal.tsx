@@ -5,6 +5,7 @@ import { AudioPlayer } from "../../components/AudioPlayer";
 import { copyText } from "../../core/clipboard";
 import { downloadFileName, filePreviewKind, formatFileSize } from "../../core/files";
 import type { StoredFile } from "../../core/types";
+import { downloadHrefFile } from "../../platform/download";
 import { FileCategoryIcon } from "./FileIcon";
 import "./file-preview.css";
 
@@ -101,13 +102,7 @@ export function FilePreviewModal({
       return;
     }
     if (!downloadUrl) return;
-    const link = document.createElement("a");
-    link.href = downloadUrl;
-    link.download = filename;
-    link.rel = "noopener";
-    document.body.append(link);
-    link.click();
-    link.remove();
+    void downloadHrefFile(downloadUrl, filename, { scope: file.space, path: file.path }).catch(() => undefined);
   };
 
   const modal = (
