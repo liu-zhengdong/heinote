@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.149",
+    "date": "2026-12-24",
+    "items": [
+      {
+        "category": "feature",
+        "text": "演示文稿（Slides）新增咨询汇报白底红标主题 `brief` 与 `kpi-strip`、`brief-case`、`pillars` 等咨询骨架版式，支持结构化富文本与透明底 SVG 矢量图腾分层叠加；支持导出原生可编辑 PowerPoint（`.pptx`）文件（保留富文本样式、对齐、表格、箭头、演讲者备注与 SVG 图腾），同步开放 `GET /api/v1/pages/:id/slides/pptx` 与 `heinote slides pptx` CLI 命令。"
+      },
+      {
+        "category": "feature",
+        "text": "桌面客户端新增独立「本地 Markdown 文件」工作区：可直接打开、编辑和保存本机 `.md` 文件而无需导入笔记库，支持磁盘变更冲突检测、关闭前未保存提示、在系统文件管理器中定位，以及按需一键导入个人空间（桌面宿主原生能力需更新桌面安装包生效）。"
+      },
+      {
+        "category": "fix",
+        "text": "修复 Windows 桌面端在已运行状态下被再次唤起或打开本地文件时，主窗口未能可靠恢复并置顶聚焦到前台的问题。"
+      }
+    ]
+  },
+  {
     "version": "0.1.148",
     "date": "2026-12-23",
     "items": [
