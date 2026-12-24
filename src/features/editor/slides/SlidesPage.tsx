@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   FileText,
   Grid2x2,
   Image as ImageIcon,
@@ -23,7 +24,8 @@ import {
 import { useUi } from "../../../app/ui-context";
 import { useWorkspace } from "../../../app/workspace-context";
 import { usePages } from "../../../app/workspace-store";
-import { createBlock, descendantsOf } from "../../../core/block-tree";
+import { createBlock, descendantsOf, pageName } from "../../../core/block-tree";
+import { safeName } from "../../../core/export-names";
 import { createId } from "../../../core/ids";
 import { inlineFromText } from "../../../core/inline-content";
 import { spaceOfPage } from "../../../core/page-tree";
@@ -54,6 +56,7 @@ import { LAND_EVENT, takeLanding } from "../landing";
 import { ImageViewer } from "../ImageViewer";
 import { isImageType, notShown, refuseFiles, showFile, stageFile } from "../file-store";
 import type { MediaActions } from "../MediaBlocks";
+import { formatExportFeedback, saveExportFile } from "../../../platform/download";
 import { SlidePresentOverlay } from "./SlidePresentOverlay";
 import { SlidesFilmstrip } from "./SlidesFilmstrip";
 import { SlideStage } from "./SlideStage";
@@ -62,6 +65,9 @@ import "./slides.css";
 const LAYOUT_OPTIONS: ReadonlyArray<{ id: SlideLayout; label: string }> = [
   { id: "cover", label: "封面标题" },
   { id: "title-body", label: "标题 + 正文" },
+  { id: "kpi-strip", label: "KPI 数据条" },
+  { id: "brief-case", label: "左图右案例" },
+  { id: "pillars", label: "四支柱台面" },
   { id: "split-left", label: "左图右文" },
   { id: "split-right", label: "右图左文" },
   { id: "big-media", label: "大图 + 底部说明" },
@@ -93,6 +99,7 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
   const [presentOpen, setPresentOpen] = useState(false);
   const [layoutMenu, setLayoutMenu] = useState<{ mode: "add" | "relayout"; x: number; y: number } | null>(null);
   const [previewImage, setPreviewImage] = useState<StoredFile | null>(null);
+  const [exportingPptx, setExportingPptx] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const currentSlide = slides.find((s) => s.id === activeSlideId) ?? slides[0];
@@ -276,7 +283,7 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
       const block = createBlock(createId("blk"), "file", {
         parent_id: currentSlide.id,
         order: (slideVisualElements(page.block_tree, currentSlide.id).length + 1) * SLIDE_ORDER_STEP,
-        content: inlineFromText(file.name.replace(/\.[^.]+$/, "")),
+        content: [],
         file: staged.file,
         frame: { x: 180, y: 200, w: 760, h: 480, z: 6 },
       });
@@ -313,11 +320,38 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
     if (readOnly) return;
     const existing = page.block_tree.by_id[blockId];
     if (!existing) return;
-    const palette: Array<ContentColor | undefined> = [undefined, "gray_background", "blue_background", "yellow_background"];
+    const palette: Array<ContentColor | undefined> = [undefined, "gray_background", "blue_background", "yellow_background", "red_background"];
     const nextColor = palette[(palette.indexOf(existing.color) + 1) % palette.length];
     const nextBlock: Block = { ...existing };
     if (nextColor) nextBlock.color = nextColor;
     else delete nextBlock.color;
+    applyBlockMutations(page.id, [{ action: "put", block: nextBlock }]);
+  }, [applyBlockMutations, page.block_tree.by_id, page.id, readOnly]);
+
+  const handleCycleCardAlign = useCallback((blockId: string) => {
+    if (readOnly) return;
+    const children = Object.values(page.block_tree.by_id).filter((b) => b.parent_id === blockId);
+    if (!children.length) return;
+    const order: Array<Block["align"]> = [undefined, "center", "right"];
+    const nextAlign = order[(order.indexOf(children[0].align) + 1) % order.length];
+    applyBlockMutations(
+      page.id,
+      children.map((child) => {
+        const next: Block = { ...child };
+        if (nextAlign) next.align = nextAlign;
+        else delete next.align;
+        return { action: "put" as const, block: next };
+      }),
+    );
+  }, [applyBlockMutations, page.block_tree.by_id, page.id, readOnly]);
+
+  const handleToggleImageFrame = useCallback((blockId: string) => {
+    if (readOnly) return;
+    const existing = page.block_tree.by_id[blockId];
+    if (!existing) return;
+    const nextBlock: Block = { ...existing };
+    if (existing.color) delete nextBlock.color;
+    else nextBlock.color = "gray_background";
     applyBlockMutations(page.id, [{ action: "put", block: nextBlock }]);
   }, [applyBlockMutations, page.block_tree.by_id, page.id, readOnly]);
 
@@ -328,6 +362,13 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
     const maxZ = slideVisualElements(page.block_tree, currentSlide.id).reduce((m, b) => Math.max(m, b.frame?.z ?? 2), 2);
     applyBlockMutations(page.id, [{ action: "put", block: { ...existing, frame: { ...existing.frame, z: maxZ + 1 } } }]);
   }, [applyBlockMutations, currentSlide, page.block_tree, page.id, readOnly]);
+
+  const handleSendBack = useCallback((blockId: string) => {
+    if (readOnly) return;
+    const existing = page.block_tree.by_id[blockId];
+    if (!existing?.frame) return;
+    applyBlockMutations(page.id, [{ action: "put", block: { ...existing, frame: { ...existing.frame, z: 1 } } }]);
+  }, [applyBlockMutations, page.block_tree.by_id, page.id, readOnly]);
 
   const handleDuplicateEl = useCallback((blockId: string) => {
     if (readOnly) return;
@@ -370,6 +411,33 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
     }]);
   }, [applyBlockMutations, currentSlide, page.id, readOnly]);
 
+  const handleExportPptx = useCallback(async () => {
+    if (exportingPptx || !platform) return;
+    setExportingPptx(true);
+    try {
+      const { buildSlidesPptx, PPTX_MIME } = await import("../../../core/export-pptx");
+      const built = await buildSlidesPptx(page, {
+        loadFile: async (file) => {
+          try {
+            const blob = await platform.files.read(file.path, { spaceId: file.space });
+            return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: file.type || blob.type || "application/octet-stream" };
+          } catch {
+            return null;
+          }
+        },
+      });
+      const result = await saveExportFile(new Blob([new Uint8Array(built.bytes)], { type: PPTX_MIME }), `${safeName(pageName(page))}.pptx`);
+      if (result.status === "cancelled") return;
+      const detail = built.missing.length ? `${built.missing.length} 个图片缺失` : undefined;
+      const feedback = formatExportFeedback(result, { detail, onRevealError: (msg) => toast(msg, "error") });
+      if (feedback) toast(feedback.message, built.missing.length ? "info" : "success", feedback.action ? { action: feedback.action } : undefined);
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "导出 PPTX 失败，请重试。", "error");
+    } finally {
+      setExportingPptx(false);
+    }
+  }, [exportingPptx, page, platform, toast]);
+
   const handleDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
     if (readOnly || !e.dataTransfer.files?.length) return;
     e.preventDefault();
@@ -394,13 +462,21 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
             </button>
             <span className="slides-sep" />
             <span style={{ fontSize: 12, color: "var(--ink-3)" }}>主题</span>
-            {(["paper", "sand", "ink"] as const).map((t) => (
+            {(["paper", "sand", "ink", "brief"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 className={`slides-theme-dot ${deckTheme === t ? "is-active" : ""}`}
-                style={{ background: t === "paper" ? "#ffffff" : t === "sand" ? "#f4ecdc" : "#1a1a18" }}
-                title={t === "paper" ? "纯白极简" : t === "sand" ? "暖纸" : "深炭黑"}
+                style={{
+                  background: t === "paper"
+                    ? "#ffffff"
+                    : t === "sand"
+                      ? "#f4ecdc"
+                      : t === "brief"
+                        ? "linear-gradient(135deg, #b81d24 52%, #ffffff 52%)"
+                        : "#1a1a18",
+                }}
+                title={t === "paper" ? "纯白极简" : t === "sand" ? "暖纸" : t === "brief" ? "咨询汇报" : "深炭黑"}
                 aria-label={`切换主题 ${t}`}
                 onClick={() => updateDeckConfig({ theme: t })}
               />
@@ -427,6 +503,10 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
             </button>
           </div>
           <div className="slides-topbar__group">
+            <button type="button" className="slides-btn" disabled={exportingPptx} onClick={() => void handleExportPptx()} title="导出为可编辑 PowerPoint (.pptx)">
+              <Download size={13} />
+              <span>{exportingPptx ? "导出中…" : "导出 PPTX"}</span>
+            </button>
             <button type="button" className="slides-btn slides-btn--primary" onClick={() => setPresentOpen(true)}>
               <Play size={13} />
               <span>全屏放映</span>
@@ -496,7 +576,10 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
               onUpdateTableCell={handleUpdateTableCell}
               onUpdateShapeText={handleUpdateShapeText}
               onCycleCardColor={handleCycleCardColor}
+              onCycleCardAlign={handleCycleCardAlign}
+              onToggleImageFrame={handleToggleImageFrame}
               onBringFront={handleBringFront}
+              onSendBack={handleSendBack}
               onDuplicateEl={handleDuplicateEl}
               onDeleteEl={handleDeleteEl}
               onPreviewImage={setPreviewImage}
@@ -549,7 +632,7 @@ export function SlidesPage({ page: pageProp, readOnly = false, shareToken }: Sli
                   onClick={(e) => {
                     e.stopPropagation();
                     const r = e.currentTarget.getBoundingClientRect();
-                    setLayoutMenu({ mode: "relayout", x: Math.max(12, r.left - 80), y: Math.max(12, r.top - 196) });
+                    setLayoutMenu({ mode: "relayout", x: Math.max(12, r.left - 80), y: Math.max(12, r.top - 290) });
                   }}
                 >
                   <LayoutTemplate size={14} /><span>换版式</span>

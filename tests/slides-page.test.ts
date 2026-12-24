@@ -155,3 +155,129 @@ test("Agent can create multi-slide deck, inspect geometry lint, render SVG, sema
   });
   assert.equal(msgRes.status, 201);
 });
+
+test("Agent can build brief consulting slide with structured colored runs and frameless SVG graphics embedded in preview", async (t) => {
+  const { client, token } = await setupServer(t);
+
+  // Upload a transparent SVG graphic attachment
+  const svgBytes = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120"><polygon points="30,10 370,10 400,110 0,110" fill="#eef0f3"/></svg>`;
+  const uploadRes = await fetch(
+    (client as unknown as { baseUrl: () => string }).baseUrl() + "/api/v1/files/personal?name=platform.svg",
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/svg+xml" },
+      body: svgBytes,
+    },
+  );
+  assert.equal(uploadRes.status, 201);
+  const uploadedFile = (await uploadRes.json()) as Record<string, unknown>;
+
+  const created = await client.json("/api/v1/pages", {
+    method: "POST",
+    token,
+    body: {
+      kind: "slides",
+      title: "咨询汇报页",
+      slides: { theme: "brief", transition: "none" },
+      deck: [
+        {
+          id: "sld_exec",
+          title: "AI 价值兑现",
+          layout: "blank",
+          elements: [
+            {
+              id: "hdr",
+              kind: "card",
+              color: "red",
+              frame: { x: 60, y: 42, w: 1480, h: 64, z: 3 },
+              blocks: [{ kind: "heading1", text: "AI价值兑现需要重构人机组织" }],
+            },
+            {
+              id: "kpi_band",
+              kind: "shape",
+              shape: "rect",
+              color: "gray_background",
+              frame: { x: 60, y: 150, w: 1480, h: 68, z: 1 },
+            },
+            {
+              id: "kpi_text",
+              kind: "card",
+              frame: { x: 80, y: 162, w: 460, h: 46, z: 3 },
+              blocks: [
+                {
+                  kind: "heading4",
+                  runs: [
+                    { text: "80% ", marks: { bold: true, color: "red" } },
+                    { text: "受访者自报个人生产率提高", marks: { bold: true } },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "trapezoid_svg",
+              kind: "image",
+              frame: { x: 60, y: 630, w: 1480, h: 190, z: 1 },
+              file: uploadedFile,
+            },
+            {
+              id: "pillar_1",
+              kind: "card",
+              frame: { x: 140, y: 660, w: 300, h: 130, z: 3 },
+              blocks: [
+                { kind: "heading4", align: "center", text: "聚焦高价值业务域" },
+                { kind: "text", align: "center", text: "重构流程与运营" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(created.status, 201);
+  const pageId = String(created.body!.id);
+
+  const deckRes = await client.json(`/api/v1/pages/${pageId}/slides`, { token });
+  assert.equal(deckRes.status, 200);
+  assert.equal(deckRes.body!.theme, "brief");
+  const slide1 = (deckRes.body!.slides as Array<Record<string, unknown>>)[0];
+  assert.deepEqual(slide1.warnings, []);
+
+  const svgRes = await client.text(`/api/v1/pages/${pageId}/slides/1/svg`, token);
+  assert.equal(svgRes.status, 200);
+  assert.ok(svgRes.text.includes("#b81d24"), "brief theme red accent expected in SVG");
+  assert.ok(svgRes.text.includes("data:image/svg+xml;base64,"), "uploaded SVG graphic should be embedded in slide preview");
+  assert.ok(svgRes.text.includes("聚焦高价值业务域"));
+
+  // Add the 3 consulting skeletons and verify zero geometry lint warnings + .pptx export endpoint
+  const skelRes = await client.json(`/api/v1/pages/${pageId}/slides`, {
+    method: "POST",
+    token,
+    body: {
+      operations: [
+        { type: "add_slide", slide: { title: "KPI 总览", layout: "kpi-strip" } },
+        { type: "add_slide", slide: { title: "标杆案例", layout: "brief-case" } },
+        { type: "add_slide", slide: { title: "四支柱落位", layout: "pillars" } },
+      ],
+    },
+  });
+  assert.equal(skelRes.status, 200);
+  const allSlides = skelRes.body!.slides as Array<Record<string, unknown>>;
+  assert.equal(allSlides.length, 4);
+  for (const s of allSlides) {
+    assert.deepEqual(s.warnings, [], `expected 0 warnings on slide ${String(s.title)}`);
+  }
+
+  const pptxRes = await fetch(
+    (client as unknown as { baseUrl: () => string }).baseUrl() + `/api/v1/pages/${pageId}/slides/pptx`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  assert.equal(pptxRes.status, 200);
+  assert.ok((pptxRes.headers.get("content-type") ?? "").includes("presentationml.presentation"));
+  const pptxBytes = new Uint8Array(await pptxRes.arrayBuffer());
+  assert.equal(pptxBytes[0], 0x50); // 'P'
+  assert.equal(pptxBytes[1], 0x4b); // 'K'
+  const textView = new TextDecoder("latin1").decode(pptxBytes);
+  assert.ok(textView.includes("ppt/slides/slide1.xml"));
+  assert.ok(textView.includes("ppt/slides/slide4.xml"));
+  assert.ok(textView.includes("ppt/media/image1.svg"));
+});

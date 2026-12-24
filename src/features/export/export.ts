@@ -6,7 +6,7 @@ import { typstPageToMarkdown } from "../../core/typst";
 import { safeName } from "../../core/export-names";
 import { extractSourceFileContent, resolveSourceFileExport } from "../../core/source-file";
 import { ZipStream } from "../../core/zip";
-import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";
+import type { DatabaseProperty, LoadedNotePage, NotePage, StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
 import type { WorkspaceDocument } from "../../platform/workspace-document";
 import { databaseRows, multiValues, propertyValue, relationIds, titleName, visibleProperties, viewRows } from "../database/database-model";
@@ -192,7 +192,26 @@ export function createWorkspaceExportSource(
   };
 }
 
+/** Export a loaded `kind: "slides"` page directly to a native editable `.pptx` file. */
+export async function exportSlidesPptx(page: LoadedNotePage, files: ExportSource["files"]): Promise<ExportFile> {
+  const { buildSlidesPptx, PPTX_MIME } = await import("../../core/export-pptx");
+  const built = await buildSlidesPptx(page, {
+    loadFile: async (file) => {
+      const bytes = await fileBytes(files, file, file.path);
+      if (!bytes) return null;
+      return { bytes, mime: mimeTypeOf(file, file.path) };
+    },
+  });
+  return {
+    name: `${safeName(pageName(page))}.pptx`,
+    type: PPTX_MIME,
+    body: new Blob([new Uint8Array(built.bytes)], { type: PPTX_MIME }),
+    missing: built.missing,
+  };
+}
+
 /** Build the export's download:
+ *  - PPTX: native editable PowerPoint deck for `kind: "slides"` pages.
  *  - CSV: single `.csv` of the selected database view.
  *  - PDF: one paginated A4 file including child pages.
  *  - HTML: single self-contained offline `.html` with all subpages, directory
@@ -202,6 +221,13 @@ export function createWorkspaceExportSource(
 export async function buildExport(source: ExportSource, exportPage: ExportPage, format: ExportFormat, options: { viewId?: string } = {}): Promise<ExportFile> {
   const { root, entries, pages, files } = exportPage;
   const missing: string[] = [];
+
+  if (format === "pptx") {
+    if (root.kind !== "slides" || !root.block_tree) {
+      throw new Error("只有演示文稿页面支持导出 PowerPoint（.pptx）。");
+    }
+    return exportSlidesPptx(root as LoadedNotePage, source.files);
+  }
 
   if (format === "source") {
     const spec = resolveSourceFileExport(root);

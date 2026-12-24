@@ -13,7 +13,8 @@ import {
   patchDocumentPage,
   resolveTargetScopeForCreate,
 } from "./agent-pages.ts";
-import { getAgentSlides, getAgentSlideSvg, mutateAgentSlides } from "./agent-slides.ts";
+import { PPTX_MIME } from "../src/core/export-pptx.ts";
+import { getAgentSlides, getAgentSlidesPptx, getAgentSlideSvg, mutateAgentSlides } from "./agent-slides.ts";
 import { activePage, mutation } from "./mutation.ts";
 import { asAuthor, fail, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -103,6 +104,17 @@ export function attachV1PageRoutes(
   app.get("/api/v1/pages/:id/slides", (req, res) => {
     const slideRef = typeof req.query.slide === "string" && req.query.slide.trim() ? req.query.slide.trim() : undefined;
     res.json(getAgentSlides(store, actor(req), text(req.params.id), slideRef));
+  });
+  app.get("/api/v1/pages/:id/slides/pptx", async (req, res, next) => {
+    try {
+      const out = await getAgentSlidesPptx(store, actor(req), text(req.params.id));
+      const encoded = encodeURIComponent(out.fileName);
+      res.setHeader("Content-Type", PPTX_MIME);
+      res.setHeader("Content-Disposition", `attachment; filename="slides.pptx"; filename*=UTF-8''${encoded}`);
+      res.send(Buffer.from(out.bytes));
+    } catch (err) {
+      next(err);
+    }
   });
   app.get("/api/v1/pages/:id/slides/:slideRef/svg", (req, res) => {
     const svg = getAgentSlideSvg(store, actor(req), text(req.params.id), text(req.params.slideRef));

@@ -169,8 +169,8 @@ const canvasEdge = t.object({
   arrow: t.choice("end", "both", "none").optional(), style: t.choice("solid", "dashed").optional(),
 });
 const slideMeta = t.object({
-  layout: t.choice("cover", "title-body", "split-left", "split-right", "big-media", "two-col", "table", "blank").optional(),
-  background: t.choice("inherit", "paper", "sand", "ink").optional(), transition: t.choice("inherit", "none", "fade", "slide", "zoom").optional(), notes: t.string(16000).optional(),
+  layout: t.choice("cover", "title-body", "split-left", "split-right", "big-media", "two-col", "table", "kpi-strip", "brief-case", "pillars", "blank").optional(),
+  background: t.choice("inherit", "paper", "sand", "ink", "brief").optional(), transition: t.choice("inherit", "none", "fade", "slide", "zoom").optional(), notes: t.string(16000).optional(),
 });
 
 const canvasInkStroke = t.object({
@@ -393,7 +393,7 @@ export default schema({
         /** Shared canvas surface preferences (`background`, optional `locked`).
          *  Pan and zoom viewport remain strictly client-local. */
         canvas: t.object({ background: t.choice("dot", "grid", "blank").optional(), locked: t.bool().optional() }).optional(),
-        slides: t.object({ theme: t.choice("paper", "sand", "ink").optional(), ratio: t.choice("16:9").optional(), transition: t.choice("none", "fade", "slide", "zoom").optional(), show_public_notes: t.bool().optional() }).optional(),
+        slides: t.object({ theme: t.choice("paper", "sand", "ink", "brief").optional(), ratio: t.choice("16:9").optional(), transition: t.choice("none", "fade", "slide", "zoom").optional(), show_public_notes: t.bool().optional() }).optional(),
         created_at: t.string(),
         updated_at: t.string(),
         created_by: t.string(),

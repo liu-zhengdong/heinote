@@ -1,16 +1,23 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { CONTENT_COLORS } from "../schema.ts";
+import { pageName } from "../src/core/block-tree.ts";
+import { safeName } from "../src/core/export-names.ts";
+import { buildSlidesPptx } from "../src/core/export-pptx.ts";
+import { isImageType } from "../src/core/files.ts";
 import { createId } from "../src/core/ids.ts";
 import { inlineFromText } from "../src/core/inline-content.ts";
 import { markdownToBlockTree } from "../src/core/markdown-blocks.ts";
 import { newSimpleTable } from "../src/core/simple-table.ts";
 import {
   buildSlideBlocksFromSpec,
+  buildSlideTextBlocks,
   computeRelayoutPatches,
   normalizeSlideMeta,
   normalizeSlidesConfig,
   orderedSlides,
   SLIDE_ORDER_STEP,
+  SLIDE_TEXT_BLOCK_KINDS,
   type SlideElementSpec,
   type SlideSpec,
 } from "../src/core/slides.ts";
@@ -18,6 +25,8 @@ import { renderSlideSvg, serializeSlidesForAgent } from "../src/core/slides-agen
 import type { Block, CanvasFrame, LoadedNotePage, StoredFile } from "../src/core/types.ts";
 import { asAuthor, fail, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
+
+const SVG_EMBED_MAX_BYTES = 1_500_000;
 
 const idStr = z.string().min(1).max(160);
 const normPoint = z.tuple([z.number().finite().min(0).max(1), z.number().finite().min(0).max(1)]);
@@ -54,10 +63,35 @@ const storedFileSchema = z.object({
   preview: z.string().max(512).optional(),
 }).strict();
 
-const slideLayoutSchema = z.enum(["cover", "title-body", "split-left", "split-right", "big-media", "two-col", "table", "blank"]);
+const slideLayoutSchema = z.enum(["cover", "title-body", "split-left", "split-right", "big-media", "two-col", "table", "kpi-strip", "brief-case", "pillars", "blank"]);
+const slideThemeSchema = z.enum(["paper", "sand", "ink", "brief"]);
+const slideBgSchema = z.enum(["inherit", "paper", "sand", "ink", "brief"]);
+
+const slideRunMarksSchema = z.object({
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  strike: z.boolean().optional(),
+  code: z.boolean().optional(),
+  link: z.string().max(2048).optional(),
+  color: z.enum(CONTENT_COLORS).optional(),
+}).strict();
+
+const slideRunSchema = z.object({
+  text: z.string().max(10000),
+  marks: slideRunMarksSchema.optional(),
+}).strict();
+
+const slideTextBlockSchema = z.object({
+  kind: z.enum(SLIDE_TEXT_BLOCK_KINDS).optional(),
+  text: z.string().max(10000).optional(),
+  runs: z.array(slideRunSchema).max(120).optional(),
+  align: z.enum(["center", "right"]).optional(),
+  color: z.enum(CONTENT_COLORS).optional(),
+}).strict();
 
 export const slidesConfigSchema = z.object({
-  theme: z.enum(["paper", "sand", "ink"]).optional(),
+  theme: slideThemeSchema.optional(),
   ratio: z.literal("16:9").optional(),
   transition: z.enum(["none", "fade", "slide", "zoom"]).optional(),
   show_public_notes: z.boolean().optional(),
@@ -70,6 +104,7 @@ const elementSpecSchema = z.object({
   title: z.string().max(500).optional(),
   markdown: z.string().max(50000).optional(),
   text: z.string().max(50000).optional(),
+  blocks: z.array(slideTextBlockSchema).max(60).optional(),
   color: z.enum(CONTENT_COLORS).optional(),
   shape: z.enum(["rect", "ellipse", "diamond", "sticky"]).optional(),
   file: storedFileSchema.optional(),
@@ -83,7 +118,7 @@ export const slideSpecSchema = z.object({
   id: idStr.optional(),
   title: z.string().max(500).optional(),
   layout: slideLayoutSchema.optional(),
-  background: z.enum(["inherit", "paper", "sand", "ink"]).optional(),
+  background: slideBgSchema.optional(),
   transition: z.enum(["inherit", "none", "fade", "slide", "zoom"]).optional(),
   notes: z.string().max(16000).optional(),
   subtitle: z.string().max(2000).optional(),
@@ -104,7 +139,7 @@ const slideOpSchema = z.discriminatedUnion("type", [
     slide: slideRefSchema,
     title: z.string().max(500).optional(),
     layout: slideLayoutSchema.optional(),
-    background: z.enum(["inherit", "paper", "sand", "ink"]).optional(),
+    background: slideBgSchema.optional(),
     transition: z.enum(["inherit", "none", "fade", "slide", "zoom"]).optional(),
     notes: z.string().max(16000).optional(),
   }).strict(),
@@ -220,9 +255,12 @@ function applyUpsertElement(byId: Record<string, Block>, slideId: string, spec: 
       kind: "file",
       parent_id: slideId,
       order: nextOrder,
-      content: inlineFromText(spec.caption ?? spec.text ?? ""),
+      content: spec.caption !== undefined || spec.text !== undefined
+        ? inlineFromText(spec.caption ?? spec.text ?? "")
+        : (existing?.content ?? []),
       frame,
       file,
+      ...(spec.color ? { color: spec.color } : existing?.color ? { color: existing.color } : {}),
     };
     return;
   }
@@ -251,7 +289,12 @@ function applyUpsertElement(byId: Record<string, Block>, slideId: string, spec: 
     frame,
     ...(spec.color ? { color: spec.color } : existing?.color ? { color: existing.color } : {}),
   };
-  if (spec.markdown !== undefined || spec.text !== undefined) {
+  if (spec.blocks !== undefined) {
+    for (const blk of Object.values(byId)) {
+      if (blk.parent_id === elId) removeSubtree(byId, blk.id);
+    }
+    for (const blk of buildSlideTextBlocks(elId, spec.blocks)) byId[blk.id] = blk;
+  } else if (spec.markdown !== undefined || spec.text !== undefined) {
     for (const blk of Object.values(byId)) {
       if (blk.parent_id === elId) removeSubtree(byId, blk.id);
     }
@@ -394,11 +437,63 @@ export function getAgentSlides(store: Store, who: Actor, pageId: string, slideRe
 }
 
 export function getAgentSlideSvg(store: Store, who: Actor, pageId: string, slideRef: string): string {
-  const { page } = store.page(who, pageId);
+  const { page, scope } = store.page(who, pageId);
   if (page.kind !== "slides") fail(400, "目标页面不是演示文稿（slides）。", "bad_request");
-  const svg = renderSlideSvg(page, slideRef);
+  const svg = renderSlideSvg(page, slideRef, {
+    resolveFileDataUri: (file) => {
+      const fileScope = file.space ? file.space : scope;
+      const meta = store.files.stat(fileScope, file.path) ?? (fileScope !== scope ? store.files.stat(scope, file.path) : undefined);
+      if (!meta || meta.size > SVG_EMBED_MAX_BYTES || !isImageType(meta.type)) return null;
+      try {
+        const bytes = readFileSync(meta.location);
+        return `data:${meta.type};base64,${bytes.toString("base64")}`;
+      } catch {
+        return null;
+      }
+    },
+  });
   if (!svg) fail(404, `幻灯片 ${slideRef} 不存在。`, "not_found");
   return svg;
+}
+
+async function rasterizeSvgWithSharp(svgBytes: Uint8Array, widthPx: number, heightPx: number): Promise<Uint8Array | null> {
+  if (process.env.HEINOTE_DISABLE_SHARP === "1") return null;
+  try {
+    const spec = "sharp";
+    const mod = await import(spec);
+    const sharpFn = (mod.default ?? mod) as typeof import("sharp")["default"];
+    const buf = await sharpFn(Buffer.from(svgBytes), { density: 192 })
+      .resize(Math.max(1, Math.round(widthPx)), Math.max(1, Math.round(heightPx)), { fit: "inside" })
+      .png()
+      .toBuffer();
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  } catch {
+    return null;
+  }
+}
+
+export async function getAgentSlidesPptx(store: Store, who: Actor, pageId: string): Promise<{ bytes: Uint8Array; fileName: string; missing: string[] }> {
+  const { page, scope } = store.page(who, pageId);
+  if (page.kind !== "slides") fail(400, "目标页面不是演示文稿（slides）。", "bad_request");
+  const built = await buildSlidesPptx(page, {
+    loadFile: async (file) => {
+      const fileScope = file.space ? file.space : scope;
+      const meta = store.files.stat(fileScope, file.path) ?? (fileScope !== scope ? store.files.stat(scope, file.path) : undefined);
+      if (!meta || !isImageType(meta.type)) return null;
+      try {
+        const buf = readFileSync(meta.location);
+        return { bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mime: meta.type };
+      } catch {
+        return null;
+      }
+    },
+    rasterizeSvg: rasterizeSvgWithSharp,
+  });
+  return {
+    bytes: built.bytes,
+    fileName: `${safeName(pageName(page))}.pptx`,
+    missing: built.missing,
+  };
 }
 
 export function mutateAgentSlides(store: Store, who: Actor, pageId: string, rawInput: unknown) {

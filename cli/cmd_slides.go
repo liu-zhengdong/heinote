@@ -30,6 +30,16 @@ func registerSlidesCommands() {
 		requireToken: true,
 		run:          cmdSlidesSVG,
 	})
+	register("slides-pptx", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote slides-pptx <page-id> --out FILE",
+		help:  "将演示文稿导出为原生可编辑 PowerPoint（.pptx）文件（文字/表格/箭头/备注均原生可改）",
+		flags: []flagSpec{
+			{name: "out", valueName: "FILE", help: "必填：保存本地 .pptx 文件路径（传 - 输出到 stdout）"},
+		},
+		requireToken: true,
+		run:          cmdSlidesPPTX,
+	})
 	register("slides-edit", commandSpec{
 		group: "页面与搜索",
 		usage: "heinote slides-edit <page-id> --ops <JSON|FILE|-> [--base-revision REV] [--request-id ID]",
@@ -101,6 +111,46 @@ func cmdSlidesSVG(c *Client, args []string) {
 		return
 	}
 	_, _ = os.Stdout.Write(raw)
+}
+
+func cmdSlidesPPTX(c *Client, args []string) {
+	if len(args) < 1 {
+		die("用法: heinote slides-pptx <page-id> --out FILE", 2)
+	}
+	pageID := args[0]
+	a, err := parseFlags(args[1:], []flagSpec{{name: "out", valueName: "FILE"}})
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	outPath := a.str("out")
+	if outPath == "" {
+		die("必须提供 --out FILE（或 - 输出到 stdout）。", 2)
+	}
+	reqURL := c.URL + "/api/v1/pages/" + url.PathEscape(pageID) + "/slides/pptx"
+	req, err := http.NewRequest("GET", reqURL, nil)
+	if err != nil {
+		die(fmt.Sprintf("构造请求失败: %v", err), 2)
+	}
+	c.applyAuthHeaders(req.Header)
+	req.Header.Set("User-Agent", "heinote-cli/"+Version)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		die(fmt.Sprintf("请求失败: %v", err), 2)
+	}
+	defer res.Body.Close()
+	c.observeServerVersion(res.Header)
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode >= 400 {
+		die(fmt.Sprintf("HTTP %d: %s", res.StatusCode, string(raw)), 1)
+	}
+	if outPath == "-" {
+		_, _ = os.Stdout.Write(raw)
+		return
+	}
+	if err := os.WriteFile(outPath, raw, 0o644); err != nil {
+		die(fmt.Sprintf("写入 %s 失败: %v", outPath, err), 1)
+	}
+	emit(200, map[string]any{"ok": true, "path": outPath, "bytes": len(raw)})
 }
 
 func cmdSlidesEdit(c *Client, args []string) {

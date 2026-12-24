@@ -1,10 +1,12 @@
-import { ArrowUpToLine, Copy, Palette, Trash2 } from "lucide-react";
+import { AlignCenter, ArrowDownToLine, ArrowUpToLine, Copy, Frame, Palette, Trash2 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { orderedBlocks } from "../../../core/block-tree";
 import { inlinePlainText } from "../../../core/inline-content";
@@ -17,7 +19,7 @@ import {
   slideEdges,
   slideVisualElements,
 } from "../../../core/slides";
-import type { Block, CanvasFrame, LoadedNotePage, SlideTransition, StoredFile } from "../../../core/types";
+import type { Block, CanvasFrame, InlineContent, LoadedNotePage, SlideTransition, StoredFile } from "../../../core/types";
 import { DocumentEditor } from "../DocumentEditor";
 import { useFileUrl, type MediaActions } from "../MediaBlocks";
 
@@ -42,7 +44,10 @@ export interface SlideStageProps {
   onUpdateTableCell(blockId: string, rowId: string, colId: string, text: string): void;
   onUpdateShapeText(blockId: string, text: string): void;
   onCycleCardColor(blockId: string): void;
+  onCycleCardAlign?(blockId: string): void;
+  onToggleImageFrame?(blockId: string): void;
   onBringFront(blockId: string): void;
+  onSendBack?(blockId: string): void;
   onDuplicateEl(blockId: string): void;
   onDeleteEl(blockId: string): void;
   onPreviewImage?(file: StoredFile): void;
@@ -79,8 +84,9 @@ function SlideImageBody({
   const { url } = useFileUrl(shareToken ? undefined : file, "page", mediaActions);
   const src = directUrl ?? url ?? "";
   const caption = inlinePlainText(block.content).trim();
+  const framed = Boolean(caption || block.color);
   return (
-    <div className="slides-image-card">
+    <div className={`slides-image-card${framed ? " slides-image-card--framed" : ""}`}>
       {src ? (
         <img
           className="slides-image-card__img"
@@ -166,10 +172,39 @@ function SlideTableBody({
 }
 
 function cardVariantClass(color: string | undefined): string {
-  if (!color) return "";
+  if (!color || !color.endsWith("_background")) return "slides-card--bare";
   if (color === "blue_background") return "slides-card--blue";
   if (color === "yellow_background" || color === "orange_background") return "slides-card--yellow";
+  if (color === "red_background") return "slides-card--red";
+  if (color === "green_background") return "slides-card--green";
+  if (color === "purple_background") return "slides-card--purple";
   return "slides-card--gray";
+}
+
+function SlideInlineRuns({ content }: { content: InlineContent }) {
+  if (!content.length) return null;
+  return (
+    <>
+      {content.map((run, idx) => {
+        const marks = run.marks;
+        let node: ReactNode = run.text;
+        if (marks?.code) node = <code>{node}</code>;
+        if (marks?.bold) node = <strong>{node}</strong>;
+        if (marks?.italic) node = <em>{node}</em>;
+        if (marks?.underline) node = <u>{node}</u>;
+        if (marks?.strike) node = <s>{node}</s>;
+        if (marks?.color) node = <span data-color={marks.color}>{node}</span>;
+        if (marks?.link) {
+          node = (
+            <a href={marks.link} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+              {node}
+            </a>
+          );
+        }
+        return <Fragment key={idx}>{node}</Fragment>;
+      })}
+    </>
+  );
 }
 
 function SlideCardReadView({ page, cardId }: { page: LoadedNotePage; cardId: string }) {
@@ -178,16 +213,21 @@ function SlideCardReadView({ page, cardId }: { page: LoadedNotePage; cardId: str
   return (
     <div className="slides-card__blocks">
       {children.map((blk) => {
-        const text = inlinePlainText(blk.content);
-        if (blk.kind === "heading1") return <h1 key={blk.id} className="block--heading1">{text}</h1>;
-        if (blk.kind === "heading2") return <h2 key={blk.id} className="block--heading2">{text}</h2>;
-        if (blk.kind === "heading3") return <h3 key={blk.id} className="block--heading3">{text}</h3>;
-        if (blk.kind === "bullet") return <div key={blk.id} style={{ paddingLeft: 18 }}>• {text}</div>;
-        if (blk.kind === "numbered") return <div key={blk.id} style={{ paddingLeft: 18 }}>· {text}</div>;
+        const alignStyle = blk.align ? { textAlign: blk.align } : undefined;
+        const colorAttr = blk.color;
+        if (blk.kind === "divider") return <hr key={blk.id} className="slides-card__divider" />;
+        const inner = <SlideInlineRuns content={blk.content} />;
+        if (blk.kind === "heading1") return <h1 key={blk.id} className="block--heading1" data-color={colorAttr} style={alignStyle}>{inner}</h1>;
+        if (blk.kind === "heading2") return <h2 key={blk.id} className="block--heading2" data-color={colorAttr} style={alignStyle}>{inner}</h2>;
+        if (blk.kind === "heading3") return <h3 key={blk.id} className="block--heading3" data-color={colorAttr} style={alignStyle}>{inner}</h3>;
+        if (blk.kind === "heading4") return <h4 key={blk.id} className="block--heading4" data-color={colorAttr} style={alignStyle}>{inner}</h4>;
+        if (blk.kind === "heading5") return <h5 key={blk.id} className="block--heading5" data-color={colorAttr} style={alignStyle}>{inner}</h5>;
+        if (blk.kind === "bullet") return <div key={blk.id} className="slides-card__list-item" data-color={colorAttr} style={alignStyle}>• {inner}</div>;
+        if (blk.kind === "numbered") return <div key={blk.id} className="slides-card__list-item" data-color={colorAttr} style={alignStyle}>· {inner}</div>;
         if (blk.kind === "quote" || blk.kind === "callout") {
-          return <div key={blk.id} style={{ padding: "8px 14px", borderRadius: 8, background: "var(--sl-accent-soft)", margin: "6px 0" }}>{text}</div>;
+          return <div key={blk.id} className="slides-card__callout" data-color={colorAttr} style={alignStyle}>{inner}</div>;
         }
-        return <p key={blk.id} style={{ margin: "0 0 8px", color: "var(--sl-muted)" }}>{text}</p>;
+        return <p key={blk.id} className="slides-card__para" data-color={colorAttr} style={alignStyle}>{inner}</p>;
       })}
     </div>
   );
@@ -214,7 +254,10 @@ export function SlideStage({
   onUpdateTableCell,
   onUpdateShapeText,
   onCycleCardColor,
+  onCycleCardAlign,
+  onToggleImageFrame,
   onBringFront,
+  onSendBack,
   onDuplicateEl,
   onDeleteEl,
   onPreviewImage,
@@ -337,19 +380,20 @@ export function SlideStage({
         }
       }}
     >
-      <div className="slides-frame-outer" style={{ width: outerW, height: outerH }}>
-        <div
-          key={presentMode ? slide.id : "stage"}
-          className={`slides-canvas ${animCls}`}
-          data-slide-theme={theme}
-          style={{ transform: `scale(${scale})` }}
-          onPointerDown={(e) => {
-            if (e.target === e.currentTarget) {
-              onSelectEl(null);
-              onStopEditEl();
-            }
-          }}
-        >
+      <div className="slides-stage-anchor" style={{ width: outerW, height: outerH }}>
+        <div className="slides-frame-outer" style={{ width: outerW, height: outerH }}>
+          <div
+            key={presentMode ? slide.id : "stage"}
+            className={`slides-canvas ${animCls}`}
+            data-slide-theme={theme}
+            style={{ transform: `scale(${scale})` }}
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) {
+                onSelectEl(null);
+                onStopEditEl();
+              }
+            }}
+          >
           {visuals.map((rawEl) => {
             const el = liveById[rawEl.id] ?? rawEl;
             const frame = el.frame!;
@@ -373,9 +417,12 @@ export function SlideStage({
                 }}
               >
                 {el.kind === "canvas_card" ? (
-                  <div className={`slides-card ${cardVariantClass(el.color)}`}>
+                  <div
+                    className={`slides-card ${cardVariantClass(el.color)}`}
+                    data-color={el.color && !el.color.endsWith("_background") ? el.color : undefined}
+                  >
                     {inlinePlainText(el.content).trim() ? (
-                      <div className="slides-card__title">{inlinePlainText(el.content)}</div>
+                      <div className="slides-card__title"><SlideInlineRuns content={el.content} /></div>
                     ) : null}
                     {isEditing ? (
                       <DocumentEditor
@@ -400,7 +447,7 @@ export function SlideStage({
                   />
                 ) : el.kind === "canvas_shape" ? (
                   <div
-                    className={`slides-shape${el.shape?.kind === "ellipse" ? " slides-shape--ellipse" : ""}`}
+                    className={`slides-shape${el.shape?.kind === "ellipse" ? " slides-shape--ellipse" : ""}${el.color === "gray_background" ? " slides-shape--gray" : ""}`}
                     contentEditable={!readOnly && isEditing}
                     suppressContentEditableWarning
                     onBlur={(e) => {
@@ -410,7 +457,7 @@ export function SlideStage({
                       }
                     }}
                   >
-                    {inlinePlainText(el.content).trim() || (readOnly ? "" : "双击输入标注文字")}
+                    {inlinePlainText(el.content).trim() || (readOnly || el.color === "gray_background" ? "" : "双击输入标注文字")}
                   </div>
                 ) : null}
 
@@ -459,27 +506,49 @@ export function SlideStage({
             </div>
           ) : null}
 
-          <div className="slides-page-num">{slideIndex + 1} / {slideCount}</div>
+          {theme !== "brief" ? (
+            <div className="slides-page-num">{slideIndex + 1} / {slideCount}</div>
+          ) : null}
+          </div>
         </div>
-      </div>
 
-      {!readOnly && selectedEl?.frame && !editingElId ? (
-        <div
-          className="slides-float-bar"
-          style={{
-            left: `calc(50% + ${(selectedEl.frame.x + selectedEl.frame.w / 2 - SLIDE_WIDTH / 2) * scale}px)`,
-            top: `max(46px, calc(50% + ${(selectedEl.frame.y - SLIDE_HEIGHT / 2) * scale}px))`,
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
+        {!readOnly && selectedEl?.frame && !editingElId ? (
+          <div
+            className="slides-float-bar"
+            style={{
+              left: `${Math.max(110, Math.min(outerW - 110, (selectedEl.frame.x + selectedEl.frame.w / 2) * scale))}px`,
+              top: `${Math.max(44, selectedEl.frame.y * scale)}px`,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
           <span style={{ fontSize: 11, fontFamily: "var(--heinote-font-code)", color: "var(--ink-3)", padding: "0 5px" }}>
             {Math.round(selectedEl.frame.x)}, {Math.round(selectedEl.frame.y)}
           </span>
           <span className="slides-sep" />
           {selectedEl.kind === "canvas_card" ? (
-            <button type="button" className="slides-btn" onClick={() => onCycleCardColor(selectedEl.id)}>
-              <Palette size={13} />
-              <span>底色</span>
+            <>
+              <button type="button" className="slides-btn" onClick={() => onCycleCardColor(selectedEl.id)}>
+                <Palette size={13} />
+                <span>底色</span>
+              </button>
+              {onCycleCardAlign ? (
+                <button type="button" className="slides-btn" onClick={() => onCycleCardAlign(selectedEl.id)}>
+                  <AlignCenter size={13} />
+                  <span>对齐</span>
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {selectedEl.kind === "file" && onToggleImageFrame ? (
+            <button type="button" className="slides-btn" onClick={() => onToggleImageFrame(selectedEl.id)}>
+              <Frame size={13} />
+              <span>{selectedEl.color ? "无框" : "加框"}</span>
+            </button>
+          ) : null}
+          {onSendBack ? (
+            <button type="button" className="slides-btn" onClick={() => onSendBack(selectedEl.id)} title="沉到底层（作为底图或色带）">
+              <ArrowDownToLine size={13} />
+              <span>置底</span>
             </button>
           ) : null}
           <button type="button" className="slides-btn" onClick={() => onBringFront(selectedEl.id)}>
@@ -500,7 +569,8 @@ export function SlideStage({
             <Trash2 size={13} />
           </button>
         </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

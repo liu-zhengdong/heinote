@@ -1,4 +1,4 @@
-import { FileDown, FileType, FileText, FileCode, Image as ImageIcon, Table } from "lucide-react";
+import { FileDown, FileType, FileText, FileCode, Image as ImageIcon, Presentation, Table } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
@@ -40,6 +40,11 @@ const SHARE_IMAGE_OPTION: DialogFormatOption = {
   icon: ImageIcon,
 };
 
+const SLIDES_FORMATS: DialogFormatOption[] = [
+  { id: "pptx", label: "PowerPoint（.pptx）", hint: "原生可编辑幻灯片，兼容 PowerPoint / WPS", icon: Presentation },
+  ...FORMATS,
+];
+
 const DATABASE_FORMATS: DialogFormatOption[] = [
   { id: "csv", label: "CSV", hint: "当前视图，可用 Excel 打开", icon: Table },
   { id: "markdown", label: "Markdown", hint: "表格说明和行页面打包为 ZIP", icon: FileText },
@@ -59,7 +64,8 @@ export function ExportDialog({
   const { document, platform, preferences } = useWorkspace();
   const { toast } = useUi();
   const isDatabase = page.kind === "database" && Boolean(page.database);
-  const sourceSpec = isDatabase ? null : resolveSourceFileExport(page);
+  const isSlides = page.kind === "slides";
+  const sourceSpec = isDatabase || isSlides ? null : resolveSourceFileExport(page);
   const sourceOption: DialogFormatOption | null = sourceSpec
     ? {
         id: "source",
@@ -71,7 +77,9 @@ export function ExportDialog({
   const documentFormats = onOpenShareImage ? [...FORMATS, SHARE_IMAGE_OPTION] : FORMATS;
   const formats = isDatabase
     ? DATABASE_FORMATS
-    : (sourceOption ? [sourceOption, ...documentFormats] : documentFormats);
+    : isSlides
+      ? SLIDES_FORMATS
+      : (sourceOption ? [sourceOption, ...documentFormats] : documentFormats);
   // Keep user's explicit choice, while defaulting to `formats[0]` so late-loaded
   // `block_tree` / `sourceSpec` automatically promotes `"source"` without stale `"markdown"`.
   const [selectedFormat, setSelectedFormat] = useState<DialogFormat | null>(null);

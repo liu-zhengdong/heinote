@@ -133,7 +133,7 @@ export function SlidesFilmstrip({
             className="slides-add-btn"
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
-              onOpenAddMenu({ x: rect.left, y: Math.min(window.innerHeight - 190, rect.bottom + 6) });
+              onOpenAddMenu({ x: rect.left, y: Math.max(12, Math.min(window.innerHeight - 310, rect.bottom + 6)) });
             }}
           >
             <Plus size={14} />

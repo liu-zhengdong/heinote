@@ -1,14 +1,16 @@
 import { createId } from "./ids";
-import { inlineFromText, inlinePlainText } from "./inline-content";
+import { inlineFromText, inlinePlainText, normalizeInlineContent } from "./inline-content";
 import { markdownToBlockTree } from "./markdown-blocks";
 import { newSimpleTable } from "./simple-table";
 import type {
   Block,
+  BlockKind,
   BlockTree,
   CanvasEdge,
   CanvasFrame,
   CanvasShapeKind,
   ContentColor,
+  InlineMarks,
   SimpleTable,
   SlideBackground,
   SlideLayout,
@@ -25,7 +27,7 @@ export const SLIDE_HEIGHT = 900;
 export const SLIDE_SAFE_MARGIN = 36;
 export const SLIDE_ORDER_STEP = 1024;
 
-export const SLIDE_THEMES: readonly SlideTheme[] = ["paper", "sand", "ink"];
+export const SLIDE_THEMES: readonly SlideTheme[] = ["paper", "sand", "ink", "brief"];
 export const SLIDE_TRANSITIONS: readonly SlideTransition[] = ["none", "fade", "slide", "zoom"];
 export const SLIDE_LAYOUTS: readonly SlideLayout[] = [
   "cover",
@@ -35,14 +37,46 @@ export const SLIDE_LAYOUTS: readonly SlideLayout[] = [
   "big-media",
   "two-col",
   "table",
+  "kpi-strip",
+  "brief-case",
+  "pillars",
   "blank",
 ];
 
 const THEME_SET = new Set<string>(SLIDE_THEMES);
 const TRANSITION_SET = new Set<string>(SLIDE_TRANSITIONS);
 const LAYOUT_SET = new Set<string>(SLIDE_LAYOUTS);
-const BG_SET = new Set<string>(["inherit", "paper", "sand", "ink"]);
+const BG_SET = new Set<string>(["inherit", "paper", "sand", "ink", "brief"]);
 const PAGE_TRANSITION_SET = new Set<string>(["inherit", "none", "fade", "slide", "zoom"]);
+
+export const SLIDE_TEXT_BLOCK_KINDS = [
+  "text",
+  "heading1",
+  "heading2",
+  "heading3",
+  "heading4",
+  "heading5",
+  "bullet",
+  "numbered",
+  "quote",
+  "callout",
+  "divider",
+] as const;
+
+export type SlideTextBlockKind = typeof SLIDE_TEXT_BLOCK_KINDS[number];
+
+export interface SlideTextRunSpec {
+  text: string;
+  marks?: InlineMarks;
+}
+
+export interface SlideTextBlockSpec {
+  kind?: SlideTextBlockKind;
+  text?: string;
+  runs?: SlideTextRunSpec[];
+  align?: "center" | "right";
+  color?: ContentColor;
+}
 
 export interface SlideElementSpec {
   id?: string;
@@ -51,6 +85,7 @@ export interface SlideElementSpec {
   title?: string;
   markdown?: string;
   text?: string;
+  blocks?: SlideTextBlockSpec[];
   color?: ContentColor;
   shape?: CanvasShapeKind;
   file?: StoredFile;
@@ -254,6 +289,26 @@ function buildTableFromMatrix(columns: string[], rows: string[][]): SimpleTable 
   return base;
 }
 
+export function buildSlideTextBlocks(parentId: string, specs: readonly SlideTextBlockSpec[]): Block[] {
+  return specs.map((spec, idx) => {
+    const kind: BlockKind = spec.kind ?? "text";
+    const content = kind === "divider"
+      ? []
+      : spec.runs?.length
+        ? normalizeInlineContent(spec.runs)
+        : inlineFromText(spec.text ?? "");
+    return {
+      id: createId("blk"),
+      kind,
+      parent_id: parentId,
+      order: (idx + 1) * SLIDE_ORDER_STEP,
+      content,
+      ...(spec.align ? { align: spec.align } : {}),
+      ...(spec.color ? { color: spec.color } : {}),
+    };
+  });
+}
+
 function makeCardWithMarkdown(
   id: string,
   slideId: string,
@@ -262,6 +317,7 @@ function makeCardWithMarkdown(
   title: string,
   markdown: string,
   color?: ContentColor,
+  blocks?: readonly SlideTextBlockSpec[],
 ): Block[] {
   const card: Block = {
     id,
@@ -272,6 +328,9 @@ function makeCardWithMarkdown(
     frame,
     ...(color ? { color } : {}),
   };
+  if (blocks?.length) {
+    return [card, ...buildSlideTextBlocks(id, blocks)];
+  }
   const trimmed = markdown.trim();
   if (!trimmed) return [card];
   const parsed = Object.values(markdownToBlockTree(trimmed, () => createId("blk")).by_id);
@@ -307,9 +366,9 @@ function buildExplicitSlideElements(slideId: string, elements: SlideElementSpec[
     } else if (el.kind === "table") {
       out.push({ id: elId, kind: "table", parent_id: slideId, order: elOrder, content: [], frame, table: buildTableFromMatrix(el.columns ?? ["列 1", "列 2"], el.rows ?? [["", ""]]) });
     } else if (el.kind === "image" && el.file) {
-      out.push({ id: elId, kind: "file", parent_id: slideId, order: elOrder, content: inlineFromText(el.caption ?? ""), frame, file: el.file });
+      out.push({ id: elId, kind: "file", parent_id: slideId, order: elOrder, content: inlineFromText(el.caption ?? ""), frame, file: el.file, ...(el.color ? { color: el.color } : {}) });
     } else {
-      out.push(...makeCardWithMarkdown(elId, slideId, elOrder, frame, el.title ?? "", el.markdown ?? el.text ?? "", el.color));
+      out.push(...makeCardWithMarkdown(elId, slideId, elOrder, frame, el.title ?? "", el.markdown ?? el.text ?? "", el.color, el.blocks));
     }
   });
   return out;
@@ -322,8 +381,171 @@ function makeMediaOrPlaceholder(slideId: string, order: number, frame: CanvasFra
   return makeCardWithMarkdown(createId("blk"), slideId, order, frame, placeholderTitle, spec.caption?.trim() || placeholderText, "gray_background");
 }
 
+function makeCardWithBlocks(
+  slideId: string,
+  order: number,
+  frame: CanvasFrame,
+  blocks: readonly SlideTextBlockSpec[],
+  color?: ContentColor,
+): Block[] {
+  return makeCardWithMarkdown(createId("blk"), slideId, order, frame, "", "", color, blocks);
+}
+
+function buildBriefHeaderAndFootnote(slideId: string, title: string, subtitle: string, footnoteOrder: number): { header: Block[]; footnote: Block[] } {
+  const header = makeCardWithBlocks(slideId, SLIDE_ORDER_STEP, { x: 60, y: 42, w: 1480, h: 98, z: 3 }, [
+    { kind: "heading1", text: title, color: "red" },
+    { kind: "heading4", text: subtitle, color: "gray" },
+  ]);
+  const footnote = makeCardWithBlocks(slideId, footnoteOrder, { x: 60, y: 810, w: 1480, h: 40, z: 3 }, [
+    { kind: "heading5", text: "资料来源：内部调研与实测统计（双击编辑注脚）", color: "gray" },
+  ]);
+  return { header, footnote };
+}
+
+function buildConsultingLayoutElements(
+  slideId: string,
+  layout: "kpi-strip" | "brief-case" | "pillars",
+  title: string,
+  spec: SlideSpec,
+): Block[] {
+  if (layout === "kpi-strip") {
+    const { header, footnote } = buildBriefHeaderAndFootnote(
+      slideId,
+      title || "用一句话给出核心结论",
+      spec.subtitle?.trim() || "补充关键背景、观察范围与衡量口径",
+      SLIDE_ORDER_STEP * 7,
+    );
+    const band: Block = {
+      id: createId("blk"),
+      kind: "canvas_shape",
+      parent_id: slideId,
+      order: SLIDE_ORDER_STEP * 2,
+      content: [],
+      frame: { x: 60, y: 162, w: 1480, h: 120, z: 1 },
+      color: "gray_background",
+      shape: { kind: "rect" },
+    };
+    const kpis: ReadonlyArray<[string, string]> = [
+      ["80%", "核心指标一说明与同比变化"],
+      ["3×", "核心指标二说明与标杆提升"],
+      ["50%", "核心指标三说明与周期压缩"],
+    ];
+    const kpiCards = kpis.flatMap(([metric, desc], idx) =>
+      makeCardWithBlocks(
+        slideId,
+        SLIDE_ORDER_STEP * (3 + idx),
+        { x: 84 + idx * 494, y: 176, w: 444, h: 92, z: 3 },
+        [
+          { kind: "heading2", runs: [{ text: metric, marks: { bold: true, color: "red" } }] },
+          { kind: "text", text: desc },
+        ],
+      ),
+    );
+    const body = makeCardWithMarkdown(
+      createId("blk"),
+      slideId,
+      SLIDE_ORDER_STEP * 6,
+      { x: 60, y: 314, w: 1480, h: 472, z: 2 },
+      "核心洞察与推进路径",
+      spec.body?.trim() || "- **关键发现**：拆解数据背后的结构性原因\n- **核心抓手**：明确重点切入域与改造方案\n- **下步动作**：责任人、时间节点与验收标准",
+      "gray_background",
+    );
+    return [...header, band, ...kpiCards, ...body, ...footnote];
+  }
+
+  if (layout === "brief-case") {
+    const { header, footnote } = buildBriefHeaderAndFootnote(
+      slideId,
+      title || "核心机制与标杆实践",
+      spec.subtitle?.trim() || "左侧呈现方法论或编排图腾，右侧沉淀标杆案例数据",
+      SLIDE_ORDER_STEP * 4,
+    );
+    const visual = makeMediaOrPlaceholder(
+      slideId,
+      SLIDE_ORDER_STEP * 2,
+      { x: 60, y: 168, w: 940, h: 618, z: 2 },
+      spec,
+      "核心图解 / 矢量图腾区",
+      "拖拽或粘贴透明底 SVG / 架构图到此处",
+    );
+    const caseCard = makeCardWithBlocks(
+      slideId,
+      SLIDE_ORDER_STEP * 3,
+      { x: 1032, y: 168, w: 508, h: 618, z: 2 },
+      [
+        { kind: "heading4", text: "标杆案例" },
+        {
+          kind: "heading3",
+          runs: [
+            { text: "交付周期缩短 ", marks: { bold: true } },
+            { text: "50%—80%", marks: { bold: true, color: "red" } },
+          ],
+        },
+        { kind: "text", text: spec.body?.trim() || "标杆团队重构端到端协作链路后，核心环节自动化承接，人聚焦高价值决策与验收。" },
+        { kind: "divider" },
+        {
+          kind: "heading3",
+          runs: [
+            { text: "跨团队复用提升 ", marks: { bold: true } },
+            { text: "3×", marks: { bold: true, color: "red" } },
+          ],
+        },
+        { kind: "text", text: "将关键流程沉淀为统一底座能力，新业务线可直接叠加复用。" },
+      ],
+      "gray_background",
+    );
+    return [...header, ...visual, ...caseCard, ...footnote];
+  }
+
+  const { header, footnote } = buildBriefHeaderAndFootnote(
+    slideId,
+    title || "四项核心落地支柱",
+    spec.subtitle?.trim() || "上方承载主视觉图解或核心论断，下方四支柱承接落地抓手",
+    SLIDE_ORDER_STEP * 8,
+  );
+  const stage = makeMediaOrPlaceholder(
+    slideId,
+    SLIDE_ORDER_STEP * 2,
+    { x: 60, y: 164, w: 1480, h: 376, z: 2 },
+    spec,
+    "主视觉图解 / 论断区",
+    spec.body?.trim() || "拖拽透明底 SVG 图腾或双击编辑顶部核心论断",
+  );
+  const deckBase: Block = {
+    id: createId("blk"),
+    kind: "canvas_shape",
+    parent_id: slideId,
+    order: SLIDE_ORDER_STEP * 3,
+    content: [],
+    frame: { x: 60, y: 568, w: 1480, h: 218, z: 1 },
+    color: "gray_background",
+    shape: { kind: "rect" },
+  };
+  const pillars: ReadonlyArray<[string, string]> = [
+    ["聚焦高价值域", "优先切入核心瓶颈，先打透标杆样板"],
+    ["重构协作流程", "拉通端到端链路，减少低效人工交接"],
+    ["固化统一底座", "沉淀通用能力与自动化守卫机制"],
+    ["明晰职责边界", "清晰界定人机分工与关键验收节点"],
+  ];
+  const pillarCards = pillars.flatMap(([head, desc], idx) =>
+    makeCardWithBlocks(
+      slideId,
+      SLIDE_ORDER_STEP * (4 + idx),
+      { x: 84 + idx * 360, y: 598, w: 330, h: 162, z: 3 },
+      [
+        { kind: "heading4", align: "center", text: head },
+        { kind: "text", align: "center", text: desc },
+      ],
+    ),
+  );
+  return [...header, ...stage, deckBase, ...pillarCards, ...footnote];
+}
+
 function buildLayoutSlideElements(slideId: string, layout: SlideLayout, title: string, spec: SlideSpec): Block[] {
   if (layout === "blank") return [];
+  if (layout === "kpi-strip" || layout === "brief-case" || layout === "pillars") {
+    return buildConsultingLayoutElements(slideId, layout, title, spec);
+  }
   if (layout === "cover") {
     return makeCardWithMarkdown(
       createId("blk"),
@@ -413,6 +635,59 @@ export function createDefaultDeckBlocks(slideId: string, title = ""): Record<str
   return byId;
 }
 
+function applyConsultingRelayout(
+  layout: "kpi-strip" | "brief-case" | "pillars",
+  header: Block,
+  media: Block | undefined,
+  rest: Block[],
+  nextFrames: Map<string, CanvasFrame>,
+): void {
+  nextFrames.set(header.id, { x: 60, y: 42, w: 1480, h: 98, z: 3 });
+  if (layout === "brief-case") {
+    const primary = media ?? rest[0];
+    const sideItems = media ? rest : rest.slice(1);
+    if (primary) nextFrames.set(primary.id, { x: 60, y: 168, w: 940, h: 618, z: 2 });
+    const count = Math.max(1, sideItems.length);
+    const gap = 20;
+    const itemH = Math.max(120, Math.floor((618 - gap * (count - 1)) / count));
+    sideItems.forEach((item, idx) => {
+      nextFrames.set(item.id, { x: 1032, y: 168 + idx * (itemH + gap), w: 508, h: itemH, z: 2 + idx });
+    });
+    return;
+  }
+  const items = media ? [media, ...rest] : rest;
+  if (layout === "kpi-strip") {
+    const topCount = Math.min(3, Math.max(1, items.length > 1 ? items.length - 1 : items.length));
+    const topItems = items.slice(0, topCount);
+    const bottomItems = items.slice(topCount);
+    const gap = 24;
+    const topW = Math.floor((1480 - gap * (topCount - 1)) / topCount);
+    topItems.forEach((item, idx) => {
+      nextFrames.set(item.id, { x: 60 + idx * (topW + gap), y: 164, w: topW, h: 140, z: 2 + idx });
+    });
+    if (bottomItems.length) {
+      const bGap = 20;
+      const bH = Math.max(120, Math.floor((490 - bGap * (bottomItems.length - 1)) / bottomItems.length));
+      bottomItems.forEach((item, idx) => {
+        nextFrames.set(item.id, { x: 60, y: 332 + idx * (bH + bGap), w: 1480, h: bH, z: 2 + idx });
+      });
+    }
+    return;
+  }
+  // pillars
+  const primary = media ?? (items.length > 4 ? items[0] : undefined);
+  const cols = primary ? items.filter((b) => b !== primary) : items;
+  if (primary) nextFrames.set(primary.id, { x: 60, y: 164, w: 1480, h: 376, z: 2 });
+  const colY = primary ? 568 : 188;
+  const colH = primary ? 230 : 600;
+  const count = Math.max(1, cols.length);
+  const gap = 24;
+  const colW = Math.floor((1480 - gap * (count - 1)) / count);
+  cols.forEach((item, idx) => {
+    nextFrames.set(item.id, { x: 60 + idx * (colW + gap), y: colY, w: colW, h: colH, z: 2 + idx });
+  });
+}
+
 /** Deterministic relayout of existing visual elements inside a slide without losing content. */
 export function computeRelayoutPatches(
   tree: BlockTree,
@@ -429,7 +704,9 @@ export function computeRelayoutPatches(
   const rest = visuals.filter((b) => b !== header && b !== media);
 
   const nextFrames = new Map<string, CanvasFrame>();
-  if (layout === "cover") {
+  if (layout === "kpi-strip" || layout === "brief-case" || layout === "pillars") {
+    applyConsultingRelayout(layout, header, media, rest, nextFrames);
+  } else if (layout === "cover") {
     visuals.forEach((b, idx) => {
       nextFrames.set(b.id, { x: 112, y: 200 + idx * 240, w: 1376, h: idx === 0 ? 220 : 180, z: 2 + idx });
     });

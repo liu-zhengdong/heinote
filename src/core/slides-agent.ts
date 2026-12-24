@@ -12,7 +12,12 @@ import {
   slideTitleText,
   slideVisualElements,
 } from "./slides";
-import type { Block, BlockTree, CanvasFrame, LoadedNotePage, StoredFile } from "./types";
+import type { Block, BlockTree, CanvasFrame, InlineContent, LoadedNotePage, StoredFile } from "./types";
+
+export interface RenderSlideSvgOptions {
+  /** Optional hook to embed image/SVG attachments as data URIs inside the rendered SVG preview. */
+  resolveFileDataUri?: (file: StoredFile) => string | null;
+}
 
 export interface SlideLintWarning {
   code: "out_of_bounds" | "overlap" | "text_overflow";
@@ -101,6 +106,42 @@ function extractTableMatrix(block: Block): { columns: string[]; rows: string[][]
   return { columns: grid.columns.map((_, idx) => `列 ${idx + 1}`), rows: matrix };
 }
 
+function isFramelessImage(block: Block): boolean {
+  return block.kind === "file" && !block.color && !inlinePlainText(block.content).trim();
+}
+
+function isIntentionalLayerPair(a: Block, b: Block): boolean {
+  const za = a.frame?.z ?? 2;
+  const zb = b.frame?.z ?? 2;
+  // Background / backdrop layer (z <= 1) intentionally sits beneath foreground elements (z >= 2).
+  if ((za <= 1 && zb >= 2) || (zb <= 1 && za >= 2)) return true;
+  // Frameless vector/image backdrop under foreground text/card.
+  if (isFramelessImage(a) && b.kind === "canvas_card" && za < zb) return true;
+  if (isFramelessImage(b) && a.kind === "canvas_card" && zb < za) return true;
+  return false;
+}
+
+function estimateCardRequiredArea(tree: BlockTree, card: Block): number {
+  let req = 0;
+  const head = inlinePlainText(card.content).trim();
+  if (head) req += head.length * 760;
+  for (const child of cardChildBlocks(tree, card.id)) {
+    const len = inlinePlainText(child.content).trim().length;
+    if (!len) continue;
+    const perChar = child.kind === "heading1"
+      ? 1100
+      : child.kind === "heading2"
+        ? 860
+        : child.kind === "heading3"
+          ? 640
+          : child.kind === "heading5"
+            ? 240
+            : 460;
+    req += len * perChar;
+  }
+  return req;
+}
+
 /** Deterministic millisecond geometry linter for Agent self-verification. */
 export function lintSlideGeometry(tree: BlockTree, slideId: string): SlideLintWarning[] {
   const elements = slideVisualElements(tree, slideId);
@@ -124,7 +165,8 @@ export function lintSlideGeometry(tree: BlockTree, slideId: string): SlideLintWa
     if (el.kind === "canvas_card") {
       const charCount = elementTextLines(tree, el).join(" ").length;
       const area = f.w * f.h;
-      if (charCount > 45 && area < charCount * 760) {
+      const required = estimateCardRequiredArea(tree, el);
+      if (charCount > 45 && area < required) {
         warnings.push({
           code: "text_overflow",
           elementId: el.id,
@@ -141,6 +183,7 @@ export function lintSlideGeometry(tree: BlockTree, slideId: string): SlideLintWa
       const b = elements[j].frame;
       if (!b) continue;
       if (elements[i].kind === "canvas_ink" || elements[j].kind === "canvas_ink") continue;
+      if (isIntentionalLayerPair(elements[i], elements[j])) continue;
       const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
       const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
       const inter = ix * iy;
@@ -291,25 +334,138 @@ function escXml(str: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function svgPalette(theme: string) {
-  if (theme === "ink") {
-    return { bg: "#171716", card: "#222220", line: "#353431", ink: "#f3f2ee", muted: "#a6a39b", acc: "#5aa9fa", accSoft: "rgba(90,169,250,0.16)" };
-  }
-  if (theme === "sand") {
-    return { bg: "#fbf8f1", card: "#f4eee2", line: "#dfd4bf", ink: "#26221c", muted: "#766e62", acc: "#b86c22", accSoft: "rgba(184,108,34,0.14)" };
-  }
-  return { bg: "#ffffff", card: "#fafaf8", line: "#e6e5e1", ink: "#1f1e1b", muted: "#6f6d66", acc: "#2383e2", accSoft: "rgba(35,131,226,0.11)" };
+interface SvgPalette {
+  bg: string;
+  card: string;
+  cardStroke: string;
+  line: string;
+  ink: string;
+  muted: string;
+  acc: string;
+  accSoft: string;
+  rx: number;
+  isBrief: boolean;
+  isDark: boolean;
 }
 
-function cardSvgFill(color: string | undefined, pal: ReturnType<typeof svgPalette>): { fill: string; stroke: string } {
-  if (!color) return { fill: "none", stroke: "none" };
+function svgPalette(theme: string): SvgPalette {
+  if (theme === "ink") {
+    return { bg: "#171716", card: "#222220", cardStroke: "#353431", line: "#353431", ink: "#f3f2ee", muted: "#a6a39b", acc: "#5aa9fa", accSoft: "rgba(90,169,250,0.16)", rx: 14, isBrief: false, isDark: true };
+  }
+  if (theme === "sand") {
+    return { bg: "#fbf8f1", card: "#f4eee2", cardStroke: "#dfd4bf", line: "#dfd4bf", ink: "#26221c", muted: "#766e62", acc: "#b86c22", accSoft: "rgba(184,108,34,0.14)", rx: 14, isBrief: false, isDark: false };
+  }
+  if (theme === "brief") {
+    return { bg: "#ffffff", card: "#f1f2f4", cardStroke: "none", line: "rgba(24,26,31,0.10)", ink: "#1b1e23", muted: "#4d535e", acc: "#b81d24", accSoft: "rgba(184,29,36,0.08)", rx: 4, isBrief: true, isDark: false };
+  }
+  return { bg: "#ffffff", card: "#fafaf8", cardStroke: "#e6e5e1", line: "#e6e5e1", ink: "#1f1e1b", muted: "#6f6d66", acc: "#2383e2", accSoft: "rgba(35,131,226,0.11)", rx: 14, isBrief: false, isDark: false };
+}
+
+function resolveToneTextHex(color: string | undefined, pal: SvgPalette): string | null {
+  if (!color || color.endsWith("_background")) return null;
+  if (color === "red") return pal.isBrief ? "#b81d24" : pal.isDark ? "#ff7369" : "#d44c47";
+  if (color === "blue") return pal.isDark ? "#5aa9fa" : "#2383e2";
+  if (color === "gray") return pal.muted;
+  if (color === "orange") return pal.isDark ? "#ffa344" : "#d9730d";
+  if (color === "yellow") return pal.isDark ? "#ffdc49" : "#cb912f";
+  if (color === "green") return pal.isDark ? "#4dab9a" : "#2f855a";
+  if (color === "purple") return pal.isDark ? "#9a6dd7" : "#805ad5";
+  if (color === "pink") return pal.isDark ? "#e255a1" : "#c53075";
+  if (color === "brown") return pal.isDark ? "#ba856f" : "#8b5a2b";
+  return null;
+}
+
+function cardSvgFill(color: string | undefined, pal: SvgPalette): { fill: string; stroke: string } {
+  if (!color || !color.endsWith("_background")) return { fill: "none", stroke: "none" };
   if (color === "blue_background") return { fill: pal.accSoft, stroke: "none" };
+  if (color === "red_background") return { fill: "rgba(184,29,36,0.08)", stroke: "none" };
   if (color === "yellow_background" || color === "orange_background") return { fill: "rgba(203,145,47,0.13)", stroke: "rgba(203,145,47,0.35)" };
-  return { fill: pal.card, stroke: pal.line };
+  if (color === "green_background") return { fill: "rgba(47,133,90,0.10)", stroke: "none" };
+  if (color === "purple_background") return { fill: "rgba(128,90,213,0.10)", stroke: "none" };
+  return { fill: pal.card, stroke: pal.cardStroke };
+}
+
+function renderInlineTspans(runs: InlineContent, maxChars: number, defaultFill: string, defaultWeight: number, pal: SvgPalette): string {
+  let remaining = maxChars;
+  const out: string[] = [];
+  for (const run of runs) {
+    if (remaining <= 0) break;
+    const raw = run.text.replace(/\n+/g, " ");
+    if (!raw) continue;
+    const clipped = raw.length > remaining ? `${raw.slice(0, Math.max(1, remaining - 1))}…` : raw;
+    remaining -= clipped.length;
+    const fill = resolveToneTextHex(run.marks?.color, pal) ?? defaultFill;
+    const weight = run.marks?.bold ? 700 : defaultWeight;
+    const attrs: string[] = [];
+    if (fill !== defaultFill) attrs.push(`fill="${fill}"`);
+    if (weight !== defaultWeight) attrs.push(`font-weight="${weight}"`);
+    if (run.marks?.italic) attrs.push(`font-style="italic"`);
+    out.push(attrs.length ? `<tspan ${attrs.join(" ")}>${escXml(clipped)}</tspan>` : escXml(clipped));
+  }
+  return out.join("");
+}
+
+function blockFontMetric(kind: Block["kind"], isBrief: boolean): { size: number; weight: number; lineGap: number; muted: boolean } {
+  if (kind === "heading1") return { size: isBrief ? 42 : 54, weight: 700, lineGap: isBrief ? 52 : 64, muted: false };
+  if (kind === "heading2") return { size: isBrief ? 32 : 38, weight: 700, lineGap: isBrief ? 42 : 48, muted: false };
+  if (kind === "heading3") return { size: isBrief ? 23 : 27, weight: 700, lineGap: isBrief ? 32 : 36, muted: false };
+  if (kind === "heading4") return { size: isBrief ? 19 : 22, weight: 700, lineGap: isBrief ? 27 : 30, muted: false };
+  if (kind === "heading5") return { size: 13.5, weight: 400, lineGap: 20, muted: true };
+  return { size: isBrief ? 17 : 22, weight: 400, lineGap: isBrief ? 26 : 34, muted: !isBrief };
+}
+
+function renderCardSvg(page: LoadedNotePage, el: Block, pal: SvgPalette, parts: string[]): void {
+  const f = el.frame!;
+  const style = cardSvgFill(el.color, pal);
+  const isFramed = style.fill !== "none";
+  if (isFramed) {
+    const strokeAttr = style.stroke !== "none" ? ` stroke="${style.stroke}" stroke-width="2"` : "";
+    parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="${pal.rx}" fill="${style.fill}"${strokeAttr}/>`);
+  }
+  const padX = isFramed ? 22 : 6;
+  const padY = isFramed ? 16 : 4;
+  const cardTone = resolveToneTextHex(el.color, pal);
+  let cursorY = f.y + padY;
+
+  const headText = inlinePlainText(el.content).trim();
+  if (headText) {
+    const fs = pal.isBrief ? 22 : 26;
+    cursorY += fs * 0.9;
+    if (cursorY <= f.y + f.h - 4) {
+      const fill = cardTone ?? pal.ink;
+      const maxChars = Math.max(8, Math.floor((f.w - padX * 2) / (fs * 0.9)));
+      const tspans = renderInlineTspans(el.content, maxChars, fill, 700, pal);
+      parts.push(`<text x="${f.x + padX}" y="${Math.round(cursorY)}" font-size="${fs}" font-weight="700" fill="${fill}" font-family="Noto Sans SC, PingFang SC, sans-serif">${tspans}</text>`);
+      cursorY += 10;
+    }
+  }
+
+  for (const child of cardChildBlocks(page.block_tree, el.id).slice(0, 14)) {
+    if (child.kind === "divider") {
+      cursorY += 10;
+      if (cursorY < f.y + f.h - 4) {
+        parts.push(`<line x1="${f.x + padX}" y1="${Math.round(cursorY)}" x2="${f.x + f.w - padX}" y2="${Math.round(cursorY)}" stroke="${pal.line}" stroke-width="1.5"/>`);
+      }
+      cursorY += 10;
+      continue;
+    }
+    const metric = blockFontMetric(child.kind, pal.isBrief);
+    cursorY += metric.size * 0.92;
+    if (cursorY > f.y + f.h - 2) break;
+    const fill = resolveToneTextHex(child.color, pal) ?? cardTone ?? (metric.muted ? pal.muted : pal.ink);
+    const maxChars = Math.max(8, Math.floor((f.w - padX * 2) / (metric.size * 0.92)));
+    const prefix = child.kind === "bullet" ? "• " : child.kind === "numbered" ? "· " : "";
+    const runs: InlineContent = prefix ? [{ text: prefix }, ...child.content] : child.content;
+    const anchor = child.align === "center" ? "middle" : child.align === "right" ? "end" : "start";
+    const x = child.align === "center" ? f.x + f.w / 2 : child.align === "right" ? f.x + f.w - padX : f.x + padX;
+    const tspans = renderInlineTspans(runs, maxChars, fill, metric.weight, pal);
+    parts.push(`<text x="${Math.round(x)}" y="${Math.round(cursorY)}" text-anchor="${anchor}" font-size="${metric.size}" font-weight="${metric.weight}" fill="${fill}" font-family="Noto Sans SC, PingFang SC, sans-serif">${tspans}</text>`);
+    cursorY += Math.max(4, metric.lineGap - metric.size * 0.92);
+  }
 }
 
 /** Pure-vector single-slide SVG renderer: zero headless-browser dependency for Agent visual verification & thumbnails. */
-export function renderSlideSvg(page: LoadedNotePage, slideRef: string | number): string | null {
+export function renderSlideSvg(page: LoadedNotePage, slideRef: string | number, options?: RenderSlideSvgOptions): string | null {
   const slides = orderedSlides(page.block_tree);
   const index = typeof slideRef === "number"
     ? slideRef - 1
@@ -328,53 +484,63 @@ export function renderSlideSvg(page: LoadedNotePage, slideRef: string | number):
     const f = el.frame;
     if (!f) continue;
     if (el.kind === "canvas_card") {
-      const style = cardSvgFill(el.color, pal);
-      if (style.fill !== "none") {
-        parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="14" fill="${style.fill}" stroke="${style.stroke}" stroke-width="2.5"/>`);
-      }
-      const lines = elementTextLines(page.block_tree, el);
-      const firstChild = cardChildBlocks(page.block_tree, el.id)[0];
-      const firstSize = firstChild?.kind === "heading1" ? 56 : firstChild?.kind === "heading2" ? 38 : 28;
-      let cursorY = f.y + 34;
-      lines.slice(0, 7).forEach((ln, li) => {
-        const fs = li === 0 ? firstSize : 23;
-        cursorY += li === 0 ? fs * 0.85 : 38;
-        if (cursorY > f.y + f.h - 14) return;
-        const maxChars = Math.max(8, Math.floor((f.w - 48) / (fs * 0.92)));
-        const clipped = ln.length > maxChars ? `${ln.slice(0, maxChars - 1)}…` : ln;
-        parts.push(`<text x="${f.x + 26}" y="${Math.round(cursorY)}" font-size="${fs}" font-weight="${li === 0 ? 700 : 400}" fill="${li === 0 ? pal.ink : pal.muted}" font-family="Noto Sans SC, PingFang SC, sans-serif">${escXml(clipped)}</text>`);
-      });
+      renderCardSvg(page, el, pal, parts);
     } else if (el.kind === "file") {
-      parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="14" fill="${pal.card}" stroke="${pal.line}" stroke-width="2.5"/>`);
-      parts.push(`<rect x="${f.x + 28}" y="${f.y + 28}" width="${Math.max(20, f.w - 56)}" height="${Math.max(20, f.h - 92)}" rx="10" fill="${pal.accSoft}"/>`);
-      const cap = inlinePlainText(el.content).trim() || el.file?.name || "图片";
-      parts.push(`<text x="${f.x + 28}" y="${f.y + f.h - 24}" font-size="20" fill="${pal.muted}" font-family="Noto Sans SC, sans-serif">${escXml(cap.slice(0, 38))}</text>`);
+      const cap = inlinePlainText(el.content).trim();
+      const framed = Boolean(cap || el.color);
+      const dataUri = el.file && options?.resolveFileDataUri ? options.resolveFileDataUri(el.file) : null;
+      if (framed) {
+        const strokeAttr = pal.cardStroke !== "none" ? ` stroke="${pal.cardStroke}" stroke-width="2"` : "";
+        parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="${pal.rx}" fill="${pal.card}"${strokeAttr}/>`);
+      }
+      if (dataUri) {
+        const imgPad = framed ? 12 : 0;
+        const capH = cap ? 44 : 0;
+        parts.push(`<image href="${escXml(dataUri)}" x="${f.x + imgPad}" y="${f.y + imgPad}" width="${Math.max(10, f.w - imgPad * 2)}" height="${Math.max(10, f.h - imgPad * 2 - capH)}" preserveAspectRatio="xMidYMid meet"/>`);
+      } else {
+        const pad = framed ? 24 : 4;
+        const placeholderFill = framed ? pal.accSoft : "rgba(128,128,128,0.07)";
+        parts.push(`<rect x="${f.x + pad}" y="${f.y + pad}" width="${Math.max(20, f.w - pad * 2)}" height="${Math.max(20, f.h - pad * 2 - (cap ? 44 : 0))}" rx="${Math.min(10, pal.rx)}" fill="${placeholderFill}"/>`);
+      }
+      if (cap) {
+        parts.push(`<text x="${f.x + 24}" y="${f.y + f.h - 18}" font-size="18" fill="${pal.muted}" font-family="Noto Sans SC, sans-serif">${escXml(cap.slice(0, 42))}</text>`);
+      }
     } else if (el.kind === "table") {
       const tbl = extractTableMatrix(el);
-      parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="14" fill="${pal.card}" stroke="${pal.line}" stroke-width="2.5"/>`);
+      const strokeAttr = pal.cardStroke !== "none" ? ` stroke="${pal.cardStroke}" stroke-width="2"` : "";
+      parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="${pal.rx}" fill="${pal.card}"${strokeAttr}/>`);
       if (tbl && tbl.columns.length) {
         const totalRows = Math.max(1, tbl.rows.length + 1);
         const rh = f.h / totalRows;
         const cw = f.w / tbl.columns.length;
         tbl.columns.forEach((col, ci) => {
-          parts.push(`<text x="${Math.round(f.x + ci * cw + 20)}" y="${Math.round(f.y + rh * 0.62)}" font-size="21" font-weight="600" fill="${pal.muted}" font-family="Noto Sans SC, sans-serif">${escXml(col.slice(0, 14))}</text>`);
+          parts.push(`<text x="${Math.round(f.x + ci * cw + 20)}" y="${Math.round(f.y + rh * 0.62)}" font-size="20" font-weight="600" fill="${pal.muted}" font-family="Noto Sans SC, sans-serif">${escXml(col.slice(0, 16))}</text>`);
         });
         tbl.rows.forEach((row, ri) => {
           const y = f.y + (ri + 1) * rh;
-          parts.push(`<line x1="${f.x}" y1="${Math.round(y)}" x2="${f.x + f.w}" y2="${Math.round(y)}" stroke="${pal.line}" stroke-width="2"/>`);
+          parts.push(`<line x1="${f.x}" y1="${Math.round(y)}" x2="${f.x + f.w}" y2="${Math.round(y)}" stroke="${pal.line}" stroke-width="1.5"/>`);
           row.forEach((cell, ci) => {
-            parts.push(`<text x="${Math.round(f.x + ci * cw + 20)}" y="${Math.round(y + rh * 0.62)}" font-size="20" fill="${pal.ink}" font-family="Noto Sans SC, sans-serif">${escXml(cell.slice(0, 14))}</text>`);
+            parts.push(`<text x="${Math.round(f.x + ci * cw + 20)}" y="${Math.round(y + rh * 0.62)}" font-size="19" fill="${pal.ink}" font-family="Noto Sans SC, sans-serif">${escXml(cell.slice(0, 16))}</text>`);
           });
         });
       }
     } else if (el.kind === "canvas_shape") {
       const text = inlinePlainText(el.content).trim();
-      const fill = el.color === "yellow_background" ? "rgba(203,145,47,0.16)" : pal.accSoft;
-      const stroke = el.color === "yellow_background" ? "#cb912f" : pal.acc;
+      const fill = el.color === "gray_background"
+        ? pal.card
+        : el.color === "yellow_background"
+          ? "rgba(203,145,47,0.16)"
+          : pal.accSoft;
+      const stroke = el.color === "gray_background"
+        ? "none"
+        : el.color === "yellow_background"
+          ? "#cb912f"
+          : pal.acc;
+      const strokeAttr = stroke === "none" ? "" : ` stroke="${stroke}" stroke-width="2.5" stroke-dasharray="10 6"`;
       if (el.shape?.kind === "ellipse") {
-        parts.push(`<ellipse cx="${f.x + f.w / 2}" cy="${f.y + f.h / 2}" rx="${f.w / 2}" ry="${f.h / 2}" fill="${fill}" stroke="${stroke}" stroke-width="2.5"/>`);
+        parts.push(`<ellipse cx="${f.x + f.w / 2}" cy="${f.y + f.h / 2}" rx="${f.w / 2}" ry="${f.h / 2}" fill="${fill}"${strokeAttr}/>`);
       } else {
-        parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="14" fill="${fill}" stroke="${stroke}" stroke-width="2.5" stroke-dasharray="10 6"/>`);
+        parts.push(`<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="${pal.rx}" fill="${fill}"${strokeAttr}/>`);
       }
       if (text) {
         parts.push(`<text x="${Math.round(f.x + f.w / 2)}" y="${Math.round(f.y + f.h / 2 + 8)}" text-anchor="middle" font-size="22" font-weight="600" fill="${pal.ink}" font-family="Noto Sans SC, sans-serif">${escXml(text.slice(0, 36))}</text>`);
@@ -391,6 +557,8 @@ export function renderSlideSvg(page: LoadedNotePage, slideRef: string | number):
     parts.push(`<circle cx="${Math.round(geom.toX)}" cy="${Math.round(geom.toY)}" r="9" fill="${stroke}"/>`);
   }
 
-  parts.push(`<text x="${SLIDE_WIDTH - 40}" y="${SLIDE_HEIGHT - 26}" text-anchor="end" font-size="18" fill="${pal.muted}" opacity="0.7" font-family="SF Mono, monospace">${index + 1} / ${slides.length}</text>`);
+  if (!pal.isBrief) {
+    parts.push(`<text x="${SLIDE_WIDTH - 40}" y="${SLIDE_HEIGHT - 26}" text-anchor="end" font-size="18" fill="${pal.muted}" opacity="0.7" font-family="SF Mono, monospace">${index + 1} / ${slides.length}</text>`);
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SLIDE_WIDTH} ${SLIDE_HEIGHT}" width="${SLIDE_WIDTH}" height="${SLIDE_HEIGHT}">${parts.join("")}</svg>`;
 }

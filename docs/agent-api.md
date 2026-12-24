@@ -30,6 +30,7 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
 | GET | `/pages/:id/raw` | 读取源码/配置/纯文本或 Typst 页面的原始纯文本内容与原文件名 |
 | GET | `/pages/:id/slides` | 读取演示文稿（`slides`）的按页结构 JSON、几何坐标与排版体检告警（支持 `?slide=N\|ID`） |
+| GET | `/pages/:id/slides/pptx` | 将演示文稿导出为原生可编辑 PowerPoint（`.pptx`）文件（含富文本、表格、箭头、备注与 SVG 图腾） |
 | GET | `/pages/:id/slides/:slideRef/svg` | 获取单张幻灯片的纯矢量 SVG 预览（零浏览器依赖，供视觉复核） |
 | POST | `/pages/:id/slides` | 对演示文稿执行语义化原子增删改重排（支持 `requestId` 幂等与 `baseRevision`） |
 | POST | `/pages/trash` | 批量将页面及其子树移入回收站 |
@@ -329,11 +330,12 @@ POST /api/v1/pages/:id/copy
 
 ### 演示文稿页面（Slides）
 
-`kind: "slides"` 表示 16:9 演示文稿页面（逻辑画板 `1600×900`）：每张幻灯片为顶层 `kind: "slide"` 块，页内元素作为其子块复用 `canvas_card`、`file`、`table`、`canvas_shape`、`canvas_edge`（支持 `from_point` / `to_point` 归一化 `[0..1, 0..1]` 锚定到图片内部相对点）与 `canvas_ink`，共享语义 OT 共编、公开分享与页面讨论区。
+`kind: "slides"` 表示 16:9 演示文稿页面（逻辑画板 `1600×900`）：每张幻灯片为顶层 `kind: "slide"` 块，页内元素作为其子块复用 `canvas_card`、`file`（支持 PNG/JPEG/WebP 与透明底 `image/svg+xml` 矢量图块，无图注且无底色时透明无框融合画布）、`table`、`canvas_shape`、`canvas_edge`（支持 `from_point` / `to_point` 归一化 `[0..1, 0..1]` 锚定到图片内部相对点）与 `canvas_ink`，共享语义 OT 共编、公开分享与页面讨论区。
 
-- 创建：`POST /api/v1/pages` 传 `{ "kind": "slides", "title": "架构复盘", "slides": { "theme": "paper", "transition": "fade", "show_public_notes": false }, "deck": [{ "title": "封面", "layout": "cover", "subtitle": "..." }] }`（省略 `deck` 时创建默认封面页）。
+- 创建：`POST /api/v1/pages` 传 `{ "kind": "slides", "title": "架构复盘", "slides": { "theme": "paper" | "sand" | "ink" | "brief", "transition": "fade", "show_public_notes": false }, "deck": [{ "title": "封面", "layout": "cover", "subtitle": "..." }] }`（省略 `deck` 时创建默认封面页；`brief` 为咨询汇报白底红标紧凑主题；支持版式 `cover`、`title-body`、`kpi-strip`、`brief-case`、`pillars`、`split-left`、`split-right`、`big-media`、`two-col`、`table`、`blank`）。
+- 富文本与分层：`upsert_element` 的 `card` 元素除 `markdown` / `text` 外，还支持结构化 `blocks: [{ kind: "heading1".."heading5"|"text"|"bullet"|"divider", align?: "center"|"right", color?, runs?: [{ text, marks?: { bold, italic, color, ... } }] }]`；无 `*_background` 底色时呈透明无框紧凑文本。背景底板或矢量底座可设 `frame.z = 1`，前景文字叠于其上（`z >= 2`）不触发 `overlap` 告警。复杂咨询视觉图腾（人机编排、透视台面、双色线框图标）建议按当页内容现画透明底 SVG（`image/svg+xml`）上传后作为底层无框 `image` 挂入，再将可编辑文字叠于上层。
 - 结构化读取：`GET /api/v1/pages/:id/slides`（支持 `?slide=2` 或 `slideId`）返回按页分组的结构 JSON 与毫秒级几何体检 `warnings`（`out_of_bounds`、`overlap`、`text_overflow`）；`GET /api/v1/pages/:id/markdown` 返回按页线性化的 Markdown 与演讲者备注。
-- 纯矢量视觉预览：`GET /api/v1/pages/:id/slides/:slideRef/svg` 返回单页 `image/svg+xml`，零浏览器依赖供 Agent 复核版面。
+- 纯矢量视觉预览与 PPTX 导出：`GET /api/v1/pages/:id/slides/:slideRef/svg` 返回单页 `image/svg+xml`（保留行内加粗/颜色/对齐并内嵌 ≤1.5 MB 图片与 SVG 附件），零浏览器依赖供 Agent 复核版面；`GET /api/v1/pages/:id/slides/pptx` 返回标准 16:9 原生可编辑 PowerPoint（`.pptx`），文字、加粗/标红、对齐、表格、箭头、备注均映射为原生可编辑对象，SVG 矢量图腾附带 `asvg:svgBlip`（网页端导出同时自动生成 2× 透明 PNG 兜底）。
 - 语义化编辑：`POST /api/v1/pages/:id/slides` 传 `{ "operations": [...], "baseRevision"?, "requestId"? }`，支持 `add_slide`、`update_slide`、`relayout_slide`、`move_slide`、`duplicate_slide`、`delete_slide`、`upsert_element`、`delete_element`、`set_deck_config`；`PATCH /api/v1/pages/:id` 支持更新 `slides` 页级主题与翻页动效配置。
 
 ## 搜索接口

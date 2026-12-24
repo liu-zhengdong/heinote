@@ -114,6 +114,81 @@ export class ZipStream {
   }
 }
 
+/** Build a standard STORED zip archive in memory with exact CRC32 and sizes in
+ *  local file headers (no data descriptors), required for strict OPC readers
+ *  such as Microsoft PowerPoint, WPS, Keynote, and LibreOffice. */
+export function buildStoredZip(
+  items: ReadonlyArray<{ name: string; data: Uint8Array | string }>,
+  now: Date = new Date(),
+): Uint8Array {
+  if (items.length > ZIP_LIMIT_ENTRIES) {
+    throw new Error("导出内容超过 zip 条目上限。");
+  }
+  const stamp = dosDate(now);
+  const prepared = items.map((item) => {
+    const nameBytes = encoder.encode(item.name);
+    const body = typeof item.data === "string" ? encoder.encode(item.data) : item.data;
+    return { nameBytes, body, crc: crc32(body), size: body.length, offset: 0 };
+  });
+
+  let total = 22;
+  for (const entry of prepared) {
+    total += 30 + entry.nameBytes.length + entry.size + 46 + entry.nameBytes.length;
+  }
+  if (total > ZIP_LIMIT_BYTES) {
+    throw new Error("导出内容超过 zip 格式上限。");
+  }
+
+  const out = new Uint8Array(total);
+  const outView = view(out);
+  let at = 0;
+
+  for (const entry of prepared) {
+    entry.offset = at;
+    outView.setUint32(at, 0x04034b50, true);
+    outView.setUint16(at + 4, 20, true);
+    outView.setUint16(at + 6, 0x0800, true); // UTF-8 names, no data descriptor
+    outView.setUint16(at + 8, 0, true); // stored
+    outView.setUint16(at + 10, stamp.time, true);
+    outView.setUint16(at + 12, stamp.date, true);
+    outView.setUint32(at + 14, entry.crc, true);
+    outView.setUint32(at + 18, entry.size, true);
+    outView.setUint32(at + 22, entry.size, true);
+    outView.setUint16(at + 26, entry.nameBytes.length, true);
+    at += 30;
+    out.set(entry.nameBytes, at);
+    at += entry.nameBytes.length;
+    out.set(entry.body, at);
+    at += entry.size;
+  }
+
+  const centralAt = at;
+  for (const entry of prepared) {
+    outView.setUint32(at, 0x02014b50, true);
+    outView.setUint16(at + 4, 20, true);
+    outView.setUint16(at + 6, 20, true);
+    outView.setUint16(at + 8, 0x0800, true);
+    outView.setUint16(at + 10, 0, true);
+    outView.setUint16(at + 12, stamp.time, true);
+    outView.setUint16(at + 14, stamp.date, true);
+    outView.setUint32(at + 16, entry.crc, true);
+    outView.setUint32(at + 20, entry.size, true);
+    outView.setUint32(at + 24, entry.size, true);
+    outView.setUint16(at + 28, entry.nameBytes.length, true);
+    outView.setUint32(at + 42, entry.offset, true);
+    at += 46;
+    out.set(entry.nameBytes, at);
+    at += entry.nameBytes.length;
+  }
+
+  outView.setUint32(at, 0x06054b50, true);
+  outView.setUint16(at + 8, prepared.length, true);
+  outView.setUint16(at + 10, prepared.length, true);
+  outView.setUint32(at + 12, at - centralAt, true);
+  outView.setUint32(at + 16, centralAt, true);
+  return out;
+}
+
 /* CRC32 (IEEE) — the table lives once for the whole archive. zlib.crc32 is
    a Node builtin the browser build cannot carry, so this file stays pure
    JS; a single-file table pass is fast enough for stored entries. */

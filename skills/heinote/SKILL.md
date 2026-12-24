@@ -185,6 +185,7 @@ heinote create-page [--title T] [--icon E | --icon-file F] [--cover P | --cover-
                                               # 创建文档页、应用页、画布页、Typst 排版页或演示文稿页（支持图标/封面与 --markdown-file 自动传图）
 heinote slides <id> [--slide N|ID]            # 读取演示文稿按页结构 JSON 与几何体检告警
 heinote slides-svg <id> --slide N|ID [--out F]# 导出单张幻灯片纯矢量 SVG 供视觉复核
+heinote slides-pptx <id> --out F              # 导出为原生可编辑 PowerPoint（.pptx）文件
 heinote slides-edit <id> --ops <JSON|FILE|->  # 执行演示文稿语义增删改重排（add_slide / relayout_slide / upsert_element 等）
 heinote update-page <id> [--title T] [--icon E | --icon-file F | --clear-icon] [--cover P | --cover-file F | --clear-cover] [--canvas JSON] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
                                               # 修改标题、图标/封面、画布配置或整页替换正文（支持本地带图文件直传）
