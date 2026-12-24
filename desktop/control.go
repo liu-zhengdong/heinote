@@ -39,6 +39,7 @@ type DesktopControlHandlers struct {
 	PickStorageDir   func() DesktopStoragePickResult
 	OpenStorageDir   func() error
 	MigrateStorage   func(targetDir string) (any, int)
+	LocalFiles       *LocalFilesManager
 }
 
 type DesktopControlServer struct {
@@ -237,6 +238,8 @@ func StartDesktopControlServer(handlers DesktopControlHandlers) (*DesktopControl
 		}
 		writeJSON(w, code, payload)
 	})
+
+	registerLocalFilesControlRoutes(mux, handlers.LocalFiles, authorize, writeJSON)
 
 	srv := &http.Server{
 		Handler:           mux,

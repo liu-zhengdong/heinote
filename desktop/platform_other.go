@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -53,6 +54,14 @@ func copyToClipboard(text string) error {
 func openPathInOS(path string) error {
 	return exec.Command("xdg-open", path).Start()
 }
+
+func revealPathInOS(path string) error {
+	return openPathInOS(filepath.Dir(filepath.Clean(path)))
+}
+
+func allowSetForegroundWindow(_ int) {}
+
+func bringWindowToFront(_ *application.WebviewWindow) {}
 
 func isAutoStartEnabled() bool {
 	return false

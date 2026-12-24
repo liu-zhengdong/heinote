@@ -1,4 +1,4 @@
-import { Files, ListTodo, Star, Trash2, Users, Waypoints, Zap } from "lucide-react";
+import { Files, FolderOpen, ListTodo, Star, Trash2, Users, Waypoints, Zap } from "lucide-react";
 import { SIDEBAR_SORTS } from "../../../schema";
 import type { SidebarSort, SidebarView } from "../../core/types";
 
@@ -6,6 +6,7 @@ export const VIEW_ICONS: Record<SidebarView, typeof Files> = {
   files: Files,
   memos: Zap,
   todos: ListTodo,
+  local: FolderOpen,
   favorites: Star,
   shared: Users,
   graph: Waypoints,
@@ -19,6 +20,7 @@ export const VIEW_LABELS: Record<SidebarView, string> = {
   files: "全部页面",
   memos: "闪念",
   todos: "待办",
+  local: "本地文件",
   favorites: "收藏夹",
   shared: "已分享",
   graph: "关系图谱",
@@ -29,6 +31,7 @@ export const MOBILE_VIEW_LABELS: Record<SidebarView, string> = {
   files: "全部",
   memos: "闪念",
   todos: "待办",
+  local: "本地",
   favorites: "收藏",
   shared: "已分享",
   graph: "图谱",
@@ -39,6 +42,7 @@ export const SECTION_LABELS: Record<SidebarView, string> = {
   files: "笔记",
   memos: "闪念",
   todos: "待办",
+  local: "本地文件",
   favorites: "星标置顶",
   shared: "已分享",
   graph: "知识拓扑",

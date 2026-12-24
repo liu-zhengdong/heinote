@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -36,6 +37,7 @@ type DesktopApp struct {
 	urls             ActiveURLs
 	server           *ServerManager
 	controlServer    *DesktopControlServer
+	localFiles       *LocalFilesManager
 	instance         *SingleInstance
 	wailsApp         *application.App
 	mainWindow       *application.WebviewWindow
@@ -120,6 +122,7 @@ func main() {
 		pendingOpenFiles: initialFiles,
 		pendingOpenURLs:  initialURLs,
 		cfg:              cfg,
+		localFiles:       NewLocalFilesManager(baseDir),
 		stopCh:           make(chan struct{}),
 	}
 
@@ -170,6 +173,7 @@ func main() {
 		PickStorageDir:   app.pickStorageDirFromUI,
 		OpenStorageDir:   app.openCurrentDataDir,
 		MigrateStorage:   app.triggerStorageMigrateFromUI,
+		LocalFiles:       app.localFiles,
 	}); ctrlErr == nil {
 		app.controlServer = ctrl
 		app.server.SetControlURL(ctrl.URL())
@@ -437,16 +441,16 @@ func (a *DesktopApp) openWithFiles(files []string) {
 		a.startAndSync(false)
 		return
 	}
-	var lastPath string
-	for _, p := range mdFiles {
-		importedPath, err := a.server.ImportLocalMarkdownFile(p)
-		if err != nil {
-			a.appendUpdateLog("import local markdown %s failed: %v", p, err)
-			continue
-		}
-		lastPath = importedPath
+	if a.localFiles == nil {
+		a.localFiles = NewLocalFilesManager(a.baseDir)
 	}
-	a.openWindowPath(lastPath)
+	registered := a.localFiles.Register(mdFiles)
+	if len(registered) == 0 {
+		a.openWindow()
+		return
+	}
+	lastID := registered[len(registered)-1].ID
+	a.openWindowPath("/?localFile=" + url.QueryEscape(lastID))
 }
 
 func (a *DesktopApp) openWithURLs(urls []string) {

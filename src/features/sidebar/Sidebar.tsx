@@ -17,6 +17,7 @@ import { retryRemoteMount } from "../../platform/remote-mounts";
 import { AccountSettingsButton } from "../account/AccountMenu";
 import { useSession } from "../account/AuthGate";
 import { useChatUnread } from "../chat/usePageChat";
+import { useLocalFilesState } from "../editor/local-files/local-files-store";
 import { SpaceSwitcher } from "../knowledge/SpaceSwitcher";
 import { useJoinRequests } from "../share/useJoinRequests";
 import { usePublicLinks } from "../share/usePublicLinks";
@@ -73,7 +74,7 @@ export function Sidebar() {
     rosters, setPageShelved, setPagesShelved, archivePage, archivePages,
     createPage, duplicatePage, copyPageTo, ensureShareSpace, movePage, movePages,
     groupPagesIntoDatabase, convertDocumentToDatabase, convertDatabaseToDocument,
-    selectPage, tabLayout, openInNewTab, openInRightSplit, setPreference, updatePage,
+    selectPage, tabLayout, openInNewTab, openInRightSplit, openLocatedPage, setPreference, updatePage,
     canEdit, canMovePage, canOrderPage, canShelvePage, canTrashPage, canDeletePage,
     deletePage, isFavorite, toggleFavorite, setFavorites, undo, openGraph,
     ensureAllSpaces, directoryLoading,
@@ -84,6 +85,7 @@ export function Sidebar() {
   } = useUi();
   const { user: sessionUser } = useSession();
   const { summary: chatUnreadSummary, unreadByPage: chatUnreadByPage } = useChatUnread(Boolean(sessionUser));
+  const localFiles = useLocalFilesState();
   const isAdmin = sessionUser?.siteRole === "admin";
   const folded = useFold();
 
@@ -126,11 +128,16 @@ export function Sidebar() {
   );
   const inLibrary = Boolean(activeSpace?.knowledgeBase);
   const inScopedSpace = Boolean(activeSpace?.knowledgeBase || activeSpace?.remote);
+  const localFilesAvailable = localFiles.managed && !inScopedSpace;
   const visibleViews = useMemo(
-    () => SIDEBAR_VIEWS.filter((value) => !(inScopedSpace && (value === "shared" || value === "memos" || value === "todos"))),
-    [inScopedSpace],
+    () => SIDEBAR_VIEWS.filter((value) => {
+      if (value === "local") return localFilesAvailable;
+      return !(inScopedSpace && (value === "shared" || value === "memos" || value === "todos"));
+    }),
+    [inScopedSpace, localFilesAvailable],
   );
-  const view: SidebarView = inScopedSpace && (preferences.sidebar_view === "shared" || preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos")
+  const view: SidebarView = (inScopedSpace && (preferences.sidebar_view === "shared" || preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos"))
+    || (preferences.sidebar_view === "local" && !localFilesAvailable)
     ? "files"
     : preferences.sidebar_view;
 
@@ -155,6 +162,7 @@ export function Sidebar() {
   const deletableTrash = useMemo(() => computeDeletableTrash(pages, trashed, canDeletePage), [canDeletePage, pages, trashed]);
   const viewCounts: Partial<Record<SidebarView, number>> = {
     files: countTree(tree),
+    local: localFiles.files.length,
     favorites: favorites.length,
     shared: new Set([...sharedRoots.map((page) => page.id), ...linkedPages.map((page) => page.id)]).size,
     trash: trashed.length,
@@ -392,8 +400,8 @@ export function Sidebar() {
         closeMenus: closeSelectionMenus, clearMultiSelection, selectImport, selectPage,
         switchToFilesView: () => setPreference("sidebar_view", "files"), afterNavigate,
       }),
-      openInNewTab: (pageId) => { selectImport(null); openInNewTab(pageId); if (view === "memos" || view === "todos") setPreference("sidebar_view", "files"); afterNavigate(); },
-      openInRightSplit: (pageId) => { selectImport(null); openInRightSplit(pageId); if (view === "memos" || view === "todos") setPreference("sidebar_view", "files"); afterNavigate(); },
+      openInNewTab: (pageId) => { selectImport(null); openInNewTab(pageId); if (view === "memos" || view === "todos" || view === "local") setPreference("sidebar_view", "files"); afterNavigate(); },
+      openInRightSplit: (pageId) => { selectImport(null); openInRightSplit(pageId); if (view === "memos" || view === "todos" || view === "local") setPreference("sidebar_view", "files"); afterNavigate(); },
       toggle: (id) => updateExpanded((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; }),
       openMenu: (pageId, anchor) => {
         if (view === "files" && writable && activeMultiSelected.size > 0 && activeMultiSelected.has(pageId)) {
@@ -511,6 +519,8 @@ export function Sidebar() {
         onSelectImport={(id) => { selectImport(id); afterNavigate(); }}
         onOpenPage={(pageId) => { selectPage(pageId); afterNavigate(); }}
         onOpenGraphAsPage={() => { openGraph(); afterNavigate(); }}
+        onAfterNavigate={afterNavigate}
+        onOpenImportedLocalPage={async (pageId) => { setPreference("sidebar_view", "files"); await openLocatedPage(pageId); }}
         onExitMobileSelectMode={() => setMobileSelectMode(false)}
         onResolveJoinRequest={resolveJoinRequest} toast={toast}
       />
@@ -641,7 +651,7 @@ export function Sidebar() {
         onEmptyTrash={emptyTrash}
         onSelectUnreadChatPage={(pageId, spaceId, messageId) => {
           const finish = () => {
-            if (preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos") setPreference("sidebar_view", "files");
+            if (preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos" || preferences.sidebar_view === "local") setPreference("sidebar_view", "files");
             selectPage(pageId);
             openChat({ pageId, messageId });
             afterNavigate();

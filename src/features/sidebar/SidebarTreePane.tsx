@@ -30,8 +30,9 @@ import {
   type TreeMetrics,
 } from "./TreeRow";
 
-/* The graph is loaded the first time it is looked at. */
+/* The graph and desktop local-files sidebar are loaded the first time they are looked at. */
 const GraphView = lazy(() => import("./GraphView").then((module) => ({ default: module.GraphView })));
+const LocalFilesSidebarPane = lazy(() => import("../editor/local-files/LocalFilesSidebarPane").then((module) => ({ default: module.LocalFilesSidebarPane })));
 
 export interface SidebarTreePaneProps {
   view: SidebarView;
@@ -89,6 +90,8 @@ export interface SidebarTreePaneProps {
   onSelectImport(id: string): void;
   onOpenPage(pageId: string): void;
   onOpenGraphAsPage(): void;
+  onAfterNavigate(): void;
+  onOpenImportedLocalPage(pageId: string): Promise<void>;
   onExitMobileSelectMode(): void;
   onResolveJoinRequest(requestId: string, decision: "approve" | "reject", role: "editor" | "viewer"): Promise<unknown>;
   toast(message: string, tone?: "info" | "success" | "error"): void;
@@ -150,6 +153,8 @@ export function SidebarTreePane({
   onSelectImport,
   onOpenPage,
   onOpenGraphAsPage,
+  onAfterNavigate,
+  onOpenImportedLocalPage,
   onExitMobileSelectMode,
   onResolveJoinRequest,
   toast,
@@ -384,6 +389,11 @@ export function SidebarTreePane({
 
       {view === "memos" ? <MemoSidebarPane /> : null}
       {view === "todos" ? <TodoSidebarPane /> : null}
+      {view === "local" ? (
+        <Suspense fallback={<div className="sidebar__empty" aria-busy="true" />}>
+          <LocalFilesSidebarPane onAfterNavigate={onAfterNavigate} onOpenImportedPage={onOpenImportedLocalPage} toast={toast} />
+        </Suspense>
+      ) : null}
 
       {view === "favorites" ? (
         favorites.length ? favorites.map((favorite) => flatRow(favorite)) : (

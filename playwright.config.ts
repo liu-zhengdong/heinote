@@ -12,6 +12,7 @@ const FUNCTIONAL_SPECS = [
   "github-notice-browser.test.ts",
   "desktop-auth-browser.test.ts",
   "desktop-export-browser.test.ts",
+  "desktop-local-files-browser.test.ts",
   "desktop-storage-browser.test.ts",
   "desktop-window-chrome-browser.test.ts",
   "account-settings-browser.test.ts",

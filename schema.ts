@@ -58,7 +58,7 @@ export const VIEW_KINDS = ["table", "board", "list", "gallery", "calendar"] as c
 export const THEMES = ["system", "light", "dark"] as const;
 
 /** The page list's views and the file tree's orders. */
-export const SIDEBAR_VIEWS = ["files", "memos", "todos", "favorites", "shared", "graph", "trash"] as const;
+export const SIDEBAR_VIEWS = ["files", "memos", "todos", "local", "favorites", "shared", "graph", "trash"] as const;
 export const SIDEBAR_SORTS = ["manual", "name", "name-desc", "modified", "modified-asc", "created", "created-asc"] as const;
 
 /** How much history a page keeps: the host retires what is past them. */

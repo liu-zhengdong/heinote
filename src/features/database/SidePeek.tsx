@@ -362,7 +362,7 @@ export function SidePeek({
                   className="icon-btn"
                   aria-label="Open as full page"
                   onClick={() => {
-                    if (sidebarView === "memos" || sidebarView === "todos") setPreference("sidebar_view", "files");
+                    if (sidebarView === "memos" || sidebarView === "todos" || sidebarView === "local") setPreference("sidebar_view", "files");
                     selectPage(drawn.id);
                     closePeek();
                   }}
@@ -432,7 +432,7 @@ export function SidePeek({
                 className="icon-btn"
                 aria-label="Open as full page"
                 onClick={() => {
-                  if (sidebarView === "memos" || sidebarView === "todos") setPreference("sidebar_view", "files");
+                  if (sidebarView === "memos" || sidebarView === "todos" || sidebarView === "local") setPreference("sidebar_view", "files");
                   selectPage(drawn.id);
                   closePeek();
                 }}

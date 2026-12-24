@@ -146,6 +146,9 @@ func activateRunningInstanceWithLaunch(baseDir string, files []string, urls []st
 	if err := json.Unmarshal(raw, &info); err != nil || info.Port <= 0 || info.Token == "" {
 		return fmt.Errorf("invalid instance info")
 	}
+	// Grant the already-running instance permission to take foreground focus
+	// while this freshly launched process still holds Windows activation rights.
+	allowSetForegroundWindow(info.PID)
 	var body io.Reader
 	hasPayload := len(files) > 0 || len(urls) > 0
 	if hasPayload {

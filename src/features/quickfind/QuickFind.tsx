@@ -436,7 +436,7 @@ export function QuickFind() {
     if (hit.blockId) requestLanding(hit.page.id, hit.blockId, trimmed || undefined);
     else clearLanding();
     const finish = () => {
-      if (preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos") setPreference("sidebar_view", "files");
+      if (preferences.sidebar_view === "memos" || preferences.sidebar_view === "todos" || preferences.sidebar_view === "local") setPreference("sidebar_view", "files");
       if (mode === "new-tab") openInNewTab(hit.page.id);
       else if (mode === "split-right") openInRightSplit(hit.page.id);
       else selectPage(hit.page.id);

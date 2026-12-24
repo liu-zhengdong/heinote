@@ -20,6 +20,7 @@ import { attachCliDistribution, type CliDistributionOptions } from "./cli-distri
 import { attachCollaborationSocket, PresenceHub } from "./collaboration-socket.ts";
 import { attachDesktopAuth } from "./desktop-auth.ts";
 import { attachDesktopExportRoutes, type DesktopExportRunner } from "./desktop-export.ts";
+import { attachDesktopLocalFilesRoutes, createDesktopLocalFilesBridge } from "./desktop-local-files.ts";
 import { createDesktopStorageBridge } from "./desktop-storage.ts";
 import { createDesktopUpdateBridge } from "./desktop-update.ts";
 import { createEmbed } from "./embed.ts";
@@ -168,6 +169,7 @@ async function createCoreServices(options: StartServerOptions) {
     resolvedDesktopSecret,
     desktopUpdate: createDesktopUpdateBridge({ controlUrl: desktopControlUrl, secret: resolvedDesktopSecret }),
     desktopStorage: createDesktopStorageBridge({ controlUrl: desktopControlUrl, secret: resolvedDesktopSecret, dataDir }),
+    desktopLocalFiles: createDesktopLocalFilesBridge({ controlUrl: desktopControlUrl, secret: resolvedDesktopSecret }),
     boundHost, resolvedLanAddresses,
     getListenPort: () => listenPort,
     setListenPort: (port: number) => { listenPort = port; },
@@ -262,7 +264,7 @@ function attachCoreApiRoutes(
   getServerPort: () => number,
   options: StartServerOptions,
 ) {
-  const { store, webhooks, tracker, embed, backups, presenceHub, desktopUpdate, desktopStorage, publicUrl, secure, appVersion } = core;
+  const { store, webhooks, tracker, embed, backups, presenceHub, desktopUpdate, desktopStorage, desktopLocalFiles, publicUrl, secure, appVersion } = core;
   const { cookie, sessionUser, actor, admin, adminRead, establish } = auth;
   const notifyJoinRequestsUpdated = (userId: string) => {
     getCollabSocket()?.notifyJoinRequests(userId, pendingJoinRequestsForOwner(store, userId), { kind: "updated" });
@@ -333,6 +335,12 @@ function attachCoreApiRoutes(
     admin,
     sessionUser,
     ...options.desktopExport,
+  });
+  attachDesktopLocalFilesRoutes(app, {
+    store,
+    sessionUser,
+    desktopOwnerId: () => desktopAuth.ownerUserId(),
+    bridge: desktopLocalFiles,
   });
   attachSpaceRoutes(app, { store, actor, presenceHub, remoteMounts });
   attachRecordRoutes(app, { store, actor, notifyJoinRequestsUpdated });

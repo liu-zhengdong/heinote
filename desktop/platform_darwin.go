@@ -61,6 +61,18 @@ func openPathInOS(path string) error {
 	return exec.Command("open", path).Start()
 }
 
+func revealPathInOS(path string) error {
+	cleaned := filepath.Clean(path)
+	if info, err := os.Stat(cleaned); err == nil && !info.IsDir() {
+		return exec.Command("open", "-R", cleaned).Start()
+	}
+	return openPathInOS(filepath.Dir(cleaned))
+}
+
+func allowSetForegroundWindow(_ int) {}
+
+func bringWindowToFront(_ *application.WebviewWindow) {}
+
 func launchAgentPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -118,6 +118,84 @@ function pruneExpired(map: Map<string, PendingEntry>, now: number): void {
   }
 }
 
+export const desktopMarkdownImportSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  markdown: z.string().max(MAX_DESKTOP_MARKDOWN_CHARS),
+  attachments: z.array(z.object({
+    ref: z.string().trim().min(1).max(512),
+    name: z.string().trim().min(1).max(255),
+    type: z.string().trim().min(1).max(120),
+    dataBase64: z.string().min(1),
+  })).max(MAX_DESKTOP_ATTACHMENTS).optional(),
+}).strict();
+
+export function importDesktopMarkdownToPersonal(
+  store: Store,
+  owner: User,
+  rawBody: unknown,
+): { pageId: string; title: string; path: string } {
+  const input = desktopMarkdownImportSchema.parse(rawBody);
+  const who: Actor = { user: owner };
+  const scope = `user:${owner.id}`;
+  const storedByRef = new Map<string, StoredFile>();
+  for (const item of input.attachments ?? []) {
+    if (!isImageType(item.type)) continue;
+    const bytes = Buffer.from(item.dataBase64, "base64");
+    if (!bytes.length || bytes.length > MAX_DESKTOP_ATTACHMENT_BYTES) continue;
+    const safeName = sanitizeAttachmentFileName(item.name);
+    const storedPath = `files/${id()}-${safeName}`;
+    if (!store.files.write(scope, storedPath, item.type, bytes)) continue;
+    const stored: StoredFile = {
+      path: storedPath,
+      owner: owner.id,
+      name: item.name.slice(0, 255),
+      size: bytes.length,
+      type: item.type,
+    };
+    storedByRef.set(item.ref.trim(), stored);
+    storedByRef.set(normalizeAttachmentRef(item.ref), stored);
+  }
+
+  // Rewrite Obsidian-style `![[img.png]]` into standard Markdown images when
+  // the referenced local image was supplied alongside the file.
+  const normalizedMarkdown = storedByRef.size
+    ? input.markdown.replace(WIKI_IMAGE_EMBED, (whole, target: string) => {
+        const hit = storedByRef.get(target.trim()) ?? storedByRef.get(normalizeAttachmentRef(target));
+        return hit ? `![${hit.name}](${target.trim()})` : whole;
+      })
+    : input.markdown;
+
+  const lookupAttachment = (href: string): StoredFile | undefined =>
+    storedByRef.get(href.trim()) ?? storedByRef.get(normalizeAttachmentRef(href));
+
+  const inline = (text: string): InlineContent =>
+    markdownInlineToContent(text, {
+      resolveImage(_alt, href) {
+        const file = lookupAttachment(href);
+        if (!file) return null;
+        return [{ text: MENTION_CHAR, mention: { kind: "image", file } }];
+      },
+    });
+
+  const prepared = prepareMarkdownPage(input.fileName, normalizedMarkdown, id, {
+    inline,
+  });
+
+  const created = store.transaction(() => {
+    const page = newPage(id(), "document", null, { author: owner.id, now: new Date().toISOString() }, id());
+    page.title = prepared.title;
+    page.block_tree = prepared.blockTree;
+    store.savePage(scope, page, who, "从本地 Markdown 文件导入");
+    return { pageId: page.id, title: page.title };
+  });
+
+  return {
+    pageId: created.pageId,
+    title: created.title,
+    path: `/?page=${encodeURIComponent(created.pageId)}`,
+  };
+}
+
 export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopAuthController {
   const expectedSecret = deps.desktopSecret?.trim() || "";
   const enabled = expectedSecret.length >= 16;
@@ -249,76 +327,8 @@ export function attachDesktopAuth(app: Express, deps: DesktopAuthDeps): DesktopA
     if (!owner) {
       fail(409, "请先完成小黑笔记首次初始化。", "desktop_setup_required");
     }
-    const input = z.object({
-      fileName: z.string().trim().min(1).max(255),
-      markdown: z.string().max(MAX_DESKTOP_MARKDOWN_CHARS),
-      attachments: z.array(z.object({
-        ref: z.string().trim().min(1).max(512),
-        name: z.string().trim().min(1).max(255),
-        type: z.string().trim().min(1).max(120),
-        dataBase64: z.string().min(1),
-      })).max(MAX_DESKTOP_ATTACHMENTS).optional(),
-    }).strict().parse(req.body);
-
-    const who: Actor = { user: owner };
-    const scope = `user:${owner.id}`;
-    const storedByRef = new Map<string, StoredFile>();
-    for (const item of input.attachments ?? []) {
-      if (!isImageType(item.type)) continue;
-      const bytes = Buffer.from(item.dataBase64, "base64");
-      if (!bytes.length || bytes.length > MAX_DESKTOP_ATTACHMENT_BYTES) continue;
-      const safeName = sanitizeAttachmentFileName(item.name);
-      const storedPath = `files/${id()}-${safeName}`;
-      if (!deps.store.files.write(scope, storedPath, item.type, bytes)) continue;
-      const stored: StoredFile = {
-        path: storedPath,
-        owner: owner.id,
-        name: item.name.slice(0, 255),
-        size: bytes.length,
-        type: item.type,
-      };
-      storedByRef.set(item.ref.trim(), stored);
-      storedByRef.set(normalizeAttachmentRef(item.ref), stored);
-    }
-
-    // Rewrite Obsidian-style `![[img.png]]` into standard Markdown images when
-    // the referenced local image was supplied alongside the file.
-    const normalizedMarkdown = storedByRef.size
-      ? input.markdown.replace(WIKI_IMAGE_EMBED, (whole, target: string) => {
-          const hit = storedByRef.get(target.trim()) ?? storedByRef.get(normalizeAttachmentRef(target));
-          return hit ? `![${hit.name}](${target.trim()})` : whole;
-        })
-      : input.markdown;
-
-    const lookupAttachment = (href: string): StoredFile | undefined =>
-      storedByRef.get(href.trim()) ?? storedByRef.get(normalizeAttachmentRef(href));
-
-    const inline = (text: string): InlineContent =>
-      markdownInlineToContent(text, {
-        resolveImage(_alt, href) {
-          const file = lookupAttachment(href);
-          if (!file) return null;
-          return [{ text: MENTION_CHAR, mention: { kind: "image", file } }];
-        },
-      });
-
-    const prepared = prepareMarkdownPage(input.fileName, normalizedMarkdown, id, {
-      inline,
-    });
-
-    const created = deps.store.transaction(() => {
-      const page = newPage(id(), "document", null, { author: owner.id, now: new Date().toISOString() }, id());
-      page.title = prepared.title;
-      page.block_tree = prepared.blockTree;
-      deps.store.savePage(scope, page, who, "从本地 Markdown 文件导入");
-      return { pageId: page.id, title: page.title };
-    });
-
-    res.status(201).json({
-      pageId: created.pageId,
-      title: created.title,
-      path: `/?page=${encodeURIComponent(created.pageId)}`,
-    });
+    const created = importDesktopMarkdownToPersonal(deps.store, owner, req.body);
+    res.status(201).json(created);
   });
 
   // Top-level browser navigation target opened by the desktop launcher.

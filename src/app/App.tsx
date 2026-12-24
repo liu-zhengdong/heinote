@@ -34,6 +34,13 @@ import { resolveIncomingAppRoute } from "../core/deep-link";
 import { useJoinRequestNotifications } from "../features/share/useJoinRequests";
 import { subscribeAuthRequests, subscribeDesktopNavigate } from "../collaboration/client";
 import { useChatNotifications } from "../features/chat/usePageChat";
+import {
+  getLocalFilesState,
+  refreshLocalFiles,
+  saveLocalFile,
+  selectAndLoadLocalFile,
+  useLocalFilesState,
+} from "../features/editor/local-files/local-files-store";
 
 /* Sharing, page history, the graph, databases, apps, settings and the admin
    console are loaded the first time they are opened. */
@@ -45,6 +52,7 @@ const WorkspaceChatHost = lazy(() => import("../features/chat/WorkspaceChatHost"
 const AdminConsole = lazy(() => import("../features/admin/AdminConsole").then((module) => ({ default: module.AdminConsole })));
 const MemoStream = lazy(() => import("../features/memos/MemoStream").then((module) => ({ default: module.MemoStream })));
 const TodoWorkspace = lazy(() => import("../features/todos/TodoWorkspace").then((module) => ({ default: module.TodoWorkspace })));
+const LocalFileWorkspace = lazy(() => import("../features/editor/local-files/LocalFileWorkspace").then((module) => ({ default: module.LocalFileWorkspace })));
 
 export function App() {
   const {
@@ -229,6 +237,13 @@ export function App() {
          save dialog must never open. */
       if (key === "s") {
         event.preventDefault();
+        if (sidebarViewRef.current === "local" && getLocalFilesState().managed) {
+          const activeLocalId = getLocalFilesState().selectedId;
+          if (activeLocalId) {
+            void saveLocalFile(activeLocalId).then((res) => toast(res.ok ? "已保存到原文件" : res.error, res.ok ? "success" : res.conflict ? "info" : "error"));
+          }
+          return;
+        }
         void saveNow().then((status) => {
           if (status === "saved") toast("已保存", "success");
           else if (status === "refused") toast("部分更改未能保存，已保留为草稿", "error");
@@ -300,9 +315,22 @@ export function App() {
   const openedFromHash = useRef("");
   const wantedPage = useRef<string | null>(initialRouteUrl.searchParams.get("page"));
   const wantedChat = useRef<string | null>(initialRouteUrl.searchParams.get("chat"));
+  const wantedLocalFile = useRef<string | null>(initialRouteUrl.searchParams.get("localFile"));
   const locating = useRef(new Set<string>());
   const sidebarViewRef = useRef(preferences.sidebar_view);
   sidebarViewRef.current = preferences.sidebar_view;
+
+  const openIncomingLocalFileRef = useRef<((fileId: string) => void) | null>(null);
+  openIncomingLocalFileRef.current = (fileId: string) => {
+    setAdminOpen(false);
+    closeGraph();
+    selectImport(null);
+    if (activeSpace?.knowledgeBase || activeSpace?.remote) switchSpace("personal");
+    setPreference("sidebar_view", "local");
+    const cleaned = new URL(window.location.href);
+    if (cleaned.searchParams.has("localFile")) { cleaned.searchParams.delete("localFile"); window.history.replaceState(window.history.state, "", cleaned); }
+    void refreshLocalFiles(fileId).then((snap) => { if (snap.managed) void selectAndLoadLocalFile(fileId); });
+  };
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -415,6 +443,14 @@ export function App() {
       cleaned.pathname = "/";
       window.history.replaceState(window.history.state, "", cleaned);
     }
+    const targetLocalFile = place.searchParams.get("localFile");
+    if (targetLocalFile) {
+      wantedPage.current = null;
+      wantedChat.current = null;
+      openIncomingLocalFileRef.current?.(targetLocalFile);
+      window.focus?.();
+      return;
+    }
     const targetPage = place.searchParams.get("page") ?? (place.hash.length > 1 ? place.hash : null);
     const targetChat = place.searchParams.get("chat");
     if (targetPage) {
@@ -446,7 +482,7 @@ export function App() {
       const id = linkedPageId(wanted, store.getState().pages);
       if (id) {
         wantedPage.current = null;
-        if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") setPreference("sidebar_view", "files");
+        if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos" || sidebarViewRef.current === "local") setPreference("sidebar_view", "files");
         selectPage(id);
         consumeWantedChat(id);
         return;
@@ -455,7 +491,7 @@ export function App() {
         locating.current.add(wanted);
         void openLocatedPage(wanted).then((opened) => {
           if (opened) {
-            if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos") setPreference("sidebar_view", "files");
+            if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "todos" || sidebarViewRef.current === "local") setPreference("sidebar_view", "files");
             if (wantedPage.current === wanted) wantedPage.current = null;
             consumeWantedChat(wanted);
           }
@@ -469,7 +505,7 @@ export function App() {
       const id = linkedPageId(link, store.getState().pages);
       if (!id) return;
       openedFromHash.current = link;
-      if (sidebarViewRef.current === "memos") setPreference("sidebar_view", "files");
+      if (sidebarViewRef.current === "memos" || sidebarViewRef.current === "local") setPreference("sidebar_view", "files");
       selectPage(id);
     };
     const open = () => {
@@ -518,6 +554,13 @@ export function App() {
   /* Desktop protocol / launcher in-place window navigation over the local WebSocket. */
   useEffect(() => {
     if (loading || !user) return;
+    const initialLocal = wantedLocalFile.current;
+    if (initialLocal) {
+      wantedLocalFile.current = null;
+      openIncomingLocalFileRef.current?.(initialLocal);
+    } else {
+      void refreshLocalFiles();
+    }
     return subscribeDesktopNavigate((path) => {
       applyIncomingRouteRef.current?.(path);
     });
@@ -670,9 +713,11 @@ export function App() {
     window.addEventListener("pointerup", onUp);
   }, [liveSplitRatio, setSplitRatio]);
 
+  const localFiles = useLocalFilesState();
   const inMemos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "memos" && !graphOpen && !adminOpen;
   const inTodos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "todos" && !graphOpen && !adminOpen;
-  const inPersonalFeed = inMemos || inTodos;
+  const inLocalFiles = !activeSpace?.knowledgeBase && !activeSpace?.remote && localFiles.managed && preferences.sidebar_view === "local" && !graphOpen && !adminOpen;
+  const inPersonalFeed = inMemos || inTodos || inLocalFiles;
   const desktopShell = useDesktopShell();
   const desktopFeedShell = !mobile && inPersonalFeed && desktopShell.active && !(desktopShell.platform === "darwin" && desktopShell.fullscreen);
   useClaimDesktopChrome(!mobile && !loading && !error);
@@ -824,7 +869,9 @@ export function App() {
             <>
               <div className="pane-island__body">
                 <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
-                  {inMemos ? <MemoStream /> : <TodoWorkspace />}
+                  {inMemos ? <MemoStream /> : inLocalFiles ? (
+                    <LocalFileWorkspace toast={toast} onOpenImportedPage={async (pageId) => { setPreference("sidebar_view", "files"); await openLocatedPage(pageId); }} />
+                  ) : <TodoWorkspace />}
                 </Suspense>
               </div>
               {dockedSidePeek}

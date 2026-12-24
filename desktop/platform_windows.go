@@ -27,18 +27,29 @@ const (
 )
 
 var (
-	dwmapi                  = windows.NewLazySystemDLL("dwmapi.dll")
-	procDwmSetWindowAttr    = dwmapi.NewProc("DwmSetWindowAttribute")
-	user32                  = windows.NewLazySystemDLL("user32.dll")
-	kernel32         = windows.NewLazySystemDLL("kernel32.dll")
-	procOpenClip     = user32.NewProc("OpenClipboard")
-	procCloseClip    = user32.NewProc("CloseClipboard")
-	procEmptyClip    = user32.NewProc("EmptyClipboard")
-	procSetClipData  = user32.NewProc("SetClipboardData")
-	procGlobalAlloc  = kernel32.NewProc("GlobalAlloc")
-	procGlobalLock   = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock = kernel32.NewProc("GlobalUnlock")
-	procGlobalFree   = kernel32.NewProc("GlobalFree")
+	dwmapi                     = windows.NewLazySystemDLL("dwmapi.dll")
+	procDwmSetWindowAttr       = dwmapi.NewProc("DwmSetWindowAttribute")
+	user32                     = windows.NewLazySystemDLL("user32.dll")
+	kernel32                   = windows.NewLazySystemDLL("kernel32.dll")
+	procOpenClip               = user32.NewProc("OpenClipboard")
+	procCloseClip              = user32.NewProc("CloseClipboard")
+	procEmptyClip              = user32.NewProc("EmptyClipboard")
+	procSetClipData            = user32.NewProc("SetClipboardData")
+	procAllowSetForegroundWin  = user32.NewProc("AllowSetForegroundWindow")
+	procGetForegroundWindow    = user32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcId  = user32.NewProc("GetWindowThreadProcessId")
+	procAttachThreadInput      = user32.NewProc("AttachThreadInput")
+	procShowWindow             = user32.NewProc("ShowWindow")
+	procIsIconic               = user32.NewProc("IsIconic")
+	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
+	procBringWindowToTop       = user32.NewProc("BringWindowToTop")
+	procSetActiveWindow        = user32.NewProc("SetActiveWindow")
+	procSetWindowPos           = user32.NewProc("SetWindowPos")
+	procGetCurrentThreadId     = kernel32.NewProc("GetCurrentThreadId")
+	procGlobalAlloc            = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock             = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock           = kernel32.NewProc("GlobalUnlock")
+	procGlobalFree             = kernel32.NewProc("GlobalFree")
 )
 
 func platformTrayIcon() []byte {
@@ -144,6 +155,72 @@ func copyToClipboard(text string) error {
 func openPathInOS(path string) error {
 	cmd := exec.Command("explorer.exe", path)
 	return cmd.Start()
+}
+
+func revealPathInOS(path string) error {
+	cleaned := filepath.Clean(path)
+	if info, err := os.Stat(cleaned); err == nil && !info.IsDir() {
+		cmd := exec.Command("explorer.exe", "/select,"+cleaned)
+		return cmd.Start()
+	}
+	return openPathInOS(filepath.Dir(cleaned))
+}
+
+func allowSetForegroundWindow(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_, _, _ = procAllowSetForegroundWin.Call(uintptr(uint32(pid)))
+}
+
+func bringWindowToFront(win *application.WebviewWindow) {
+	if win == nil {
+		return
+	}
+	hwnd := uintptr(win.NativeWindow())
+	if hwnd == 0 {
+		return
+	}
+	const (
+		swRestore     = 9
+		swShow        = 5
+		hwndTopmost   = ^uintptr(0)     // (HWND)-1
+		hwndNoTopmost = ^uintptr(0) - 1 // (HWND)-2
+		swpNoSize     = 0x0001
+		swpNoMove     = 0x0002
+		swpShowWindow = 0x0040
+	)
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		_, _, _ = procShowWindow.Call(hwnd, swRestore)
+	} else {
+		_, _, _ = procShowWindow.Call(hwnd, swShow)
+	}
+
+	_, _, _ = procSetForegroundWindow.Call(hwnd)
+	if fg, _, _ := procGetForegroundWindow.Call(); fg == hwnd {
+		return
+	}
+
+	fgHwnd, _, _ := procGetForegroundWindow.Call()
+	curTid, _, _ := procGetCurrentThreadId.Call()
+	var fgTid uintptr
+	if fgHwnd != 0 {
+		fgTid, _, _ = procGetWindowThreadProcId.Call(fgHwnd, 0)
+	}
+	attached := false
+	if fgTid != 0 && fgTid != curTid {
+		if ok, _, _ := procAttachThreadInput.Call(fgTid, curTid, 1); ok != 0 {
+			attached = true
+		}
+	}
+	_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
+	_, _, _ = procSetWindowPos.Call(hwnd, hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
+	_, _, _ = procBringWindowToTop.Call(hwnd)
+	_, _, _ = procSetForegroundWindow.Call(hwnd)
+	_, _, _ = procSetActiveWindow.Call(hwnd)
+	if attached {
+		_, _, _ = procAttachThreadInput.Call(fgTid, curTid, 0)
+	}
 }
 
 func isAutoStartEnabled() bool {

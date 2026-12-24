@@ -597,6 +597,7 @@ func (a *DesktopApp) showAndFocusWindow() {
 		}
 		win.Show()
 		win.Focus()
+		bringWindowToFront(win)
 		a.pushWindowStateUI(win)
 	})
 }
@@ -617,6 +618,7 @@ func (a *DesktopApp) navigateMainWindow(targetURL, origin string) {
 		}
 		win.Show()
 		win.Focus()
+		bringWindowToFront(win)
 	})
 }
 

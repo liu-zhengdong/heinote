@@ -21,6 +21,28 @@ import {
 } from "../../platform/download";
 import { thumbnail } from "../../shared/thumbnail";
 
+const LOCAL_ASSET_PREFIX = "files/__local__/";
+
+function resolveLocalAssetHttpUrl(storedPath: string): string | null {
+  if (!storedPath.startsWith(LOCAL_ASSET_PREFIX)) return null;
+  const rest = storedPath.slice(LOCAL_ASSET_PREFIX.length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return null;
+  const fileId = rest.slice(0, slash);
+  const encoded = rest.slice(slash + 1).replace(/\//g, "");
+  if (!fileId || !encoded) return null;
+  try {
+    const padded = encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (encoded.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const ref = new TextDecoder().decode(bytes);
+    return ref ? `/api/desktop/local-files/${encodeURIComponent(fileId)}/asset?ref=${encodeURIComponent(ref)}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /* Image and file blocks' bytes.
 
    The platform stores bytes and nothing else: every read is fresh (nothing is
@@ -156,6 +178,8 @@ export interface ShownFile {
  *  hand — so a picture can be drawn on its first frame rather than a later
  *  one. Holds nothing. */
 export function peekFileUrl(file: StoredFile, which: "page" | "original" = "page"): string | null {
+  const localUrl = resolveLocalAssetHttpUrl(file.path);
+  if (localUrl) return localUrl;
   const peek = (path: string) => inHand.get(keyOf(file, path))?.url ?? viewed.get(keyOf(file, path))?.url ?? null;
   return peek(drawnPath(file, which)) ?? peek(file.path);
 }
@@ -218,6 +242,10 @@ function shownStored(files: Files, file: StoredFile, path: string): ShownFile {
 /** A file's bytes to draw, read once however many views show it and held
  *  until the view lets go. */
 export function showFile(files: Files, file: StoredFile, which: "page" | "original" = "page"): ShownFile {
+  const localUrl = resolveLocalAssetHttpUrl(file.path);
+  if (localUrl) {
+    return { url: localUrl, ready: Promise.resolve(localUrl), release() {} };
+  }
   const path = drawnPath(file, which);
   const view = shownStored(files, file, path);
   if (path === file.path) return view;
