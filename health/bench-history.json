@@ -902,6 +902,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "d10ad5a",
+      "fullHash": "d10ad5abf43d91b0a9118aae9043bfe873b49528",
+      "tag": "",
+      "ts": 1797999102,
+      "msg": "docs(agents): require real-path verification for desktop host and OS-command changes",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 726487,
+          "bytes": 9159,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 203098,
+          "bytes": 7720,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 939402,
+          "bytes": 0,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45159,
+          "bytes": 3317,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 396538,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1967584,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
