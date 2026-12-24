@@ -943,6 +943,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "a9bd67f",
+      "fullHash": "a9bd67fb49fb343e75df6f2ff8b79bc35f9d7c6a",
+      "tag": "",
+      "ts": 1798115961,
+      "msg": "feat(desktop): add dedicated local markdown workspace and fix Windows foreground focus",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 732001,
+          "bytes": 2200,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 205902,
+          "bytes": 4130,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 956714,
+          "bytes": 117324,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 46525,
+          "bytes": 3610,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 397904,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1787475,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
