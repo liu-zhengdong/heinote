@@ -1,4 +1,4 @@
-import { Baseline, Braces, Link2, MessageSquareQuote, Sigma } from "lucide-react";
+import { Baseline, Braces, Link2, MessageSquareQuote, Scissors, Sigma } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "../../components/Popover";
 import { imeComposing } from "../../core/keyboard";
@@ -100,6 +100,7 @@ export function FormatToolbar({
   onLinkPage,
   onCreateEquation,
   onQuoteInChat,
+  onExcerptToCanvas,
   onFormatJson,
   onClose,
   onReturn,
@@ -114,6 +115,7 @@ export function FormatToolbar({
   onLinkPage?(item: MentionItem): void;
   onCreateEquation?(): void;
   onQuoteInChat?(): void;
+  onExcerptToCanvas?(): void;
   onFormatJson?(): void;
   onClose(): void;
   /** Puts the caret back on the words the toolbar was opened for — after
@@ -263,18 +265,32 @@ export function FormatToolbar({
               ) : null}
             </div>
           ) : null}
-          {onQuoteInChat ? (
+          {onQuoteInChat || onExcerptToCanvas ? (
             <div className="format-bar__group">
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="引用到讨论"
-                title="引用选中内容到页面讨论"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={onQuoteInChat}
-              >
-                <MessageSquareQuote size={15} aria-hidden="true" />
-              </button>
+              {onQuoteInChat ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="引用到讨论"
+                  title="引用选中内容到页面讨论"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={onQuoteInChat}
+                >
+                  <MessageSquareQuote size={15} aria-hidden="true" />
+                </button>
+              ) : null}
+              {onExcerptToCanvas ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="摘录到画布"
+                  title="摘录选中内容到当前画布"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={onExcerptToCanvas}
+                >
+                  <Scissors size={15} aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           ) : null}
           {state.canFormatJson && onFormatJson ? (

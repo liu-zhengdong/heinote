@@ -287,7 +287,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 局部修改 | `heinote ops <id> --ops ops.json`（操作见下） |
 | 创建文档页 | `heinote create-page --title T --icon "🚀" --cover tide --text "正文"`（支持 `--icon-file` / `--cover-file` 本地传图与 `--markdown-file`） |
 | 修改或清除页面图标与封面 | `heinote update-page <id> --icon "📘" --cover dawn` / `--icon-file ./icon.png --cover-file ./banner.png` / `--clear-icon --clear-cover` |
-| 创建画布页并排版卡片/连线 | `heinote create-page "架构图" --kind canvas` 后 `heinote ops <id> --ops canvas-ops.json`；配置背景 `heinote update-page <id> --canvas '{"background":"grid"}'` |
+| 创建画布页并排版卡片/活导图 | `heinote create-page "架构图" --kind canvas` 后 `heinote ops <id> --ops canvas-ops.json`；配置背景或活投影 `heinote update-page <id> --canvas '{"background":"grid","projection":{"root_page_id":"<id>"}}'` |
 | 创建并更新 Typst 排版页 | `heinote create-page "简报" --kind typst --text "= 标题\n正文"`；更新源码 `heinote update-page <id> --text -` |
 | 创建、编辑与视觉复核演示文稿 | `heinote create-page "复盘" --kind slides`；`heinote slides-edit <id> --ops deck-ops.json`；`heinote slides <id>`；`heinote slides-svg <id> --slide 2 --out s2.svg` |
 | 整页替换正文 | `heinote update-page <id> --markdown-file note.md`（或 `--markdown`） |

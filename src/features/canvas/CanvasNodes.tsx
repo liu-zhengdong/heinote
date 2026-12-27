@@ -1,9 +1,9 @@
-import { ExternalLink, Play } from "lucide-react";
+import { ArrowUpRight, ExternalLink, Play } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { orderedBlocks } from "../../core/block-tree";
 import { normalizeEmbed, videoPictureAddress } from "../../core/embeds";
 import { inlinePlainText } from "../../core/inline-content";
-import type { Block, CanvasEdgeSide, CanvasFrame, InlineContent, LoadedNotePage, StoredFile } from "../../core/types";
+import type { Block, CanvasEdgeSide, CanvasExcerpt, CanvasFrame, InlineContent, LoadedNotePage, StoredFile } from "../../core/types";
 import { blockFieldKey } from "../../collaboration/ot/page";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { FileBlock, useFileUrl, type MediaActions, type UploadState } from "../editor/MediaBlocks";
@@ -136,6 +136,8 @@ export function CanvasNode({
   onChangeLabel,
   onFinishLabelEdit,
   onPreviewImage,
+  onJumpToExcerpt,
+  presentState,
 }: {
   page: LoadedNotePage;
   block: Block;
@@ -157,6 +159,8 @@ export function CanvasNode({
   onChangeLabel(blockId: string, next: InlineContent): void;
   onFinishLabelEdit(): void;
   onPreviewImage?(file: StoredFile): void;
+  onJumpToExcerpt?(excerpt: CanvasExcerpt): void;
+  presentState?: "focused" | "dimmed";
 }) {
   const isEditing = isEditingCard || isEditingLabel;
   const colorCls = swatchClass(block.color);
@@ -165,12 +169,37 @@ export function CanvasNode({
     if (block.kind === "canvas_card") {
       const hasChildren = page.block_tree ? orderedBlocks(page.block_tree, block.id).length > 0 : false;
       const cardTitle = inlinePlainText(block.content).trim();
+      const excerpt = block.excerpt;
       return (
-        <div className={`canvas-card ${colorCls}`}>
+        <div className={`canvas-card ${excerpt ? "canvas-card--excerpt" : ""} ${colorCls}`}>
           <div className="canvas-card__inner">
             {cardTitle && !isEditingCard ? (
               <div className="canvas-card__title">
                 <ReaderInline content={block.content} context={readerContext} />
+              </div>
+            ) : null}
+            {excerpt && !isEditingCard ? (
+              <div className="canvas-excerpt">
+                {excerpt.quote ? <div className="canvas-excerpt__quote">{excerpt.quote}</div> : null}
+                <div className="canvas-excerpt__foot">
+                  <span className="canvas-excerpt__src" title={excerpt.source_title || "原文档"}>
+                    {excerpt.source_title || "原文档"}
+                  </span>
+                  {onJumpToExcerpt && excerpt.page_id ? (
+                    <button
+                      type="button"
+                      className="canvas-excerpt__jump"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onJumpToExcerpt(excerpt);
+                      }}
+                    >
+                      <ArrowUpRight size={12} />
+                      <span>看原文</span>
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
             {isEditingCard ? (
@@ -203,7 +232,7 @@ export function CanvasNode({
               <div className="canvas-card__body">
                 <ReaderBlocks tree={page.block_tree} parentId={block.id} context={readerContext} />
               </div>
-            ) : cardTitle ? null : (
+            ) : cardTitle || excerpt ? null : (
               <span className="canvas-card__placeholder">双击或按 Enter 编辑内容…</span>
             )}
           </div>
@@ -408,7 +437,13 @@ export function CanvasNode({
     <div
       data-canvas-node-id={block.id}
       data-canvas-kind={block.kind}
-      className={`canvas-node ${isSelected ? "is-selected" : ""} ${isEditing ? "is-editing" : ""}`}
+      className={[
+        "canvas-node",
+        isSelected ? "is-selected" : "",
+        isEditing ? "is-editing" : "",
+        presentState === "focused" ? "is-present-focus" : "",
+        presentState === "dimmed" ? "is-present-dimmed" : "",
+      ].filter(Boolean).join(" ")}
       style={{
         left: `${frame.x}px`,
         top: `${frame.y}px`,

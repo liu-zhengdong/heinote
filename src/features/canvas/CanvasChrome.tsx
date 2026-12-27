@@ -4,11 +4,17 @@ import {
   ArrowUpToLine,
   Ban,
   Check,
+  ChevronDown,
+  ChevronRight,
   Circle,
+  Clock,
   Copy,
   Diamond,
   Eraser,
+  ExternalLink,
+  Eye,
   Frame,
+  GitBranch,
   Grid3x3,
   Grip,
   Hand,
@@ -16,11 +22,13 @@ import {
   Link2,
   Lock,
   Maximize2,
+  MessageSquarePlus,
   Minus,
   MousePointer2,
   Paperclip,
   Pencil,
   PenTool,
+  Play,
   Plus,
   Shapes,
   Square,
@@ -30,6 +38,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { CONTENT_COLORS } from "../../../schema";
+import type { ProjectedNode } from "../../core/canvas-projection";
 import type { Block, CanvasBackground, CanvasEdgeArrow, CanvasEdgeStyle, CanvasShapeKind, ContentColor } from "../../core/types";
 
 export type CanvasTool =
@@ -66,6 +75,9 @@ export function CanvasDock({
   onSetPenWidth,
   onPickMedia,
   onOpenEmbedDialog,
+  hasProjection,
+  projectionPickerOpen,
+  onToggleProjectionPicker,
 }: {
   tool: CanvasTool;
   shapeKind: CanvasShapeKind;
@@ -77,6 +89,9 @@ export function CanvasDock({
   onSetPenWidth(width: number): void;
   onPickMedia(accept: "image" | "file"): void;
   onOpenEmbedDialog(): void;
+  hasProjection?: boolean;
+  projectionPickerOpen?: boolean;
+  onToggleProjectionPicker?(): void;
 }) {
   const [openMenu, setOpenMenu] = useState<"media" | "shape" | "pen" | null>(null);
 
@@ -246,6 +261,21 @@ export function CanvasDock({
       >
         <Eraser size={16} />
       </button>
+
+      {onToggleProjectionPicker ? (
+        <>
+          <span className="canvas-dock__sep" aria-hidden="true" />
+          <button
+            type="button"
+            className={`canvas-dock__btn ${hasProjection || projectionPickerOpen ? "is-active" : ""}`}
+            aria-label="活导图投影"
+            title={hasProjection ? "切换或管理活导图投影" : "将页面树或数据库投影为活导图"}
+            onClick={() => { setOpenMenu(null); onToggleProjectionPicker(); }}
+          >
+            <GitBranch size={16} />
+          </button>
+        </>
+      ) : null}
     </nav>
   );
 }
@@ -254,6 +284,8 @@ export function CanvasHud({
   zoom,
   background,
   readOnly,
+  canPresent,
+  onStartPresent,
   onZoomStep,
   onResetZoom,
   onFitView,
@@ -262,6 +294,8 @@ export function CanvasHud({
   zoom: number;
   background: CanvasBackground;
   readOnly: boolean;
+  canPresent?: boolean;
+  onStartPresent?(): void;
   onZoomStep(deltaFactor: number): void;
   onResetZoom(): void;
   onFitView(): void;
@@ -288,7 +322,7 @@ export function CanvasHud({
         <Maximize2 size={13} />
       </button>
       {!readOnly ? (
-        <>
+        <span className="canvas-hud__bg-group">
           <span className="canvas-dock__sep" aria-hidden="true" />
           <button
             type="button"
@@ -317,6 +351,21 @@ export function CanvasHud({
           >
             <Ban size={13} />
           </button>
+        </span>
+      ) : null}
+      {canPresent && onStartPresent ? (
+        <>
+          <span className="canvas-dock__sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="canvas-hud__btn canvas-hud__btn--present"
+            aria-label="分步聚焦演示"
+            title="分步聚焦演示"
+            onClick={onStartPresent}
+          >
+            <Play size={12} />
+            <span>演示</span>
+          </button>
         </>
       ) : null}
     </div>
@@ -344,6 +393,7 @@ export function CanvasContextBar({
   onReorderZ,
   onDuplicate,
   onDelete,
+  onJumpToExcerpt,
 }: {
   anchorScreenX: number;
   anchorScreenY: number;
@@ -354,6 +404,7 @@ export function CanvasContextBar({
   onReorderZ(dir: "front" | "back"): void;
   onDuplicate(): void;
   onDelete(): void;
+  onJumpToExcerpt?(): void;
 }) {
   if (!selectedBlocks.length) return null;
   const single = selectedBlocks.length === 1 ? selectedBlocks[0] : null;
@@ -365,10 +416,8 @@ export function CanvasContextBar({
     single && (single.kind === "canvas_card" || single.kind === "canvas_group" || single.kind === "canvas_shape" || single.kind === "canvas_edge"),
   );
 
-  const clampedX = typeof window !== "undefined"
-    ? Math.max(180, Math.min(window.innerWidth - 180, anchorScreenX))
-    : anchorScreenX;
-  const clampedY = Math.max(58, anchorScreenY);
+  const clampedX = Math.max(160, anchorScreenX);
+  const clampedY = Math.max(12, anchorScreenY);
 
   return (
     <div
@@ -378,6 +427,12 @@ export function CanvasContextBar({
       aria-label="选中元素操作栏"
       onPointerDown={(event) => event.stopPropagation()}
     >
+      {single?.kind === "canvas_card" && single.excerpt && onJumpToExcerpt ? (
+        <button type="button" className="canvas-context-bar__btn is-active" onClick={onJumpToExcerpt}>
+          <ArrowUpRight size={13} />看原文
+        </button>
+      ) : null}
+
       {canEdit ? (
         <button type="button" className="canvas-context-bar__btn" onClick={onEditSelected}>
           <Pencil size={13} />{single?.kind === "canvas_edge" ? "改标签" : "编辑"}
@@ -449,6 +504,72 @@ export function CanvasContextBar({
       <button type="button" className="canvas-context-bar__btn is-danger" title="删除 (Delete)" onClick={onDelete}>
         <Trash2 size={13} />
       </button>
+    </div>
+  );
+}
+
+export function CanvasProjContextBar({
+  anchorScreenX,
+  anchorScreenY,
+  node,
+  readOnly,
+  isTimelineLeaf,
+  onPeek,
+  onOpenPage,
+  onToggleCollapse,
+  onToggleTimeline,
+  onEditAnnotation,
+}: {
+  anchorScreenX: number;
+  anchorScreenY: number;
+  node: ProjectedNode;
+  readOnly: boolean;
+  isTimelineLeaf: boolean;
+  onPeek(): void;
+  onOpenPage(): void;
+  onToggleCollapse?(): void;
+  onToggleTimeline?(): void;
+  onEditAnnotation?(): void;
+}) {
+  const clampedX = Math.max(160, anchorScreenX);
+  const clampedY = Math.max(12, anchorScreenY);
+
+  return (
+    <div
+      className="canvas-context-bar"
+      style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+      role="toolbar"
+      aria-label="活投影节点操作"
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {node.pageId ? (
+        <>
+          <button type="button" className="canvas-context-bar__btn is-active" onClick={onPeek}>
+            <Eye size={13} />快览
+            <kbd className="canvas-context-bar__kbd">Space</kbd>
+          </button>
+          <button type="button" className="canvas-context-bar__btn" title="整页打开" onClick={onOpenPage}>
+            <ExternalLink size={13} />打开
+          </button>
+        </>
+      ) : null}
+      {node.role === "branch" && (node.childCount ?? 0) > 0 && onToggleCollapse ? (
+        <button type="button" className="canvas-context-bar__btn" onClick={onToggleCollapse}>
+          {node.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          {node.collapsed ? "展开" : "收起"}
+        </button>
+      ) : null}
+      {node.role === "branch" && node.canTimeline && !node.collapsed && !readOnly && onToggleTimeline ? (
+        <button type="button" className="canvas-context-bar__btn" onClick={onToggleTimeline}>
+          {node.timeline ? <GitBranch size={13} /> : <Clock size={13} />}
+          {node.timeline ? "切导图" : "时间线"}
+        </button>
+      ) : null}
+      {isTimelineLeaf && !readOnly && onEditAnnotation ? (
+        <button type="button" className="canvas-context-bar__btn" onClick={onEditAnnotation}>
+          <MessageSquarePlus size={13} />决策备注
+        </button>
+      ) : null}
     </div>
   );
 }

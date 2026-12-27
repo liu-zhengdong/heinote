@@ -19,10 +19,38 @@ import { recordTokenEvent } from "./token-identity.ts";
 
 const currentTime = () => new Date().toISOString();
 
+const canvasProjectionSchema = z.object({
+  root_page_id: z.string().min(1).max(256),
+  origin_x: z.number().finite().optional(),
+  origin_y: z.number().finite().optional(),
+  collapsed_ids: z.array(z.string().min(1).max(256)).max(500).optional(),
+  timeline_ids: z.array(z.string().min(1).max(256)).max(200).optional(),
+  annotations: z.record(z.string(), z.string().max(300)).optional(),
+}).strict();
+
 const canvasConfigSchema = z.object({
   background: z.enum(["dot", "grid", "blank"]).optional(),
   locked: z.boolean().optional(),
+  projection: canvasProjectionSchema.nullable().optional(),
 }).strict();
+
+function assertProjectionSameScope(
+  store: Store,
+  who: Actor,
+  canvasScope: string,
+  projection: { root_page_id?: string } | null | undefined,
+): void {
+  const rootId = projection?.root_page_id;
+  if (!rootId) return;
+  const target = store.page(who, rootId);
+  if (target.scope !== canvasScope) {
+    fail(400, "活导图投影根节点必须与当前画布属于同一空间。", "bad_request");
+  }
+  const trash = store.pageTrashState(target.scope, rootId);
+  if (trash.archived || trash.purging) {
+    fail(409, "活导图投影根节点已在回收站中。", "archived");
+  }
+}
 
 const pageAppearanceFields = {
   icon: z.string().max(100).nullable().optional(),
@@ -165,6 +193,7 @@ export function createDocumentPageWithScope(
     applyPageAppearance(store, who, scope, page, input);
     if (input.kind === "canvas") {
       page.block_tree = { by_id: {} };
+      assertProjectionSameScope(store, who, scope, input.canvas?.projection);
       page.canvas = normalizeCanvasConfig(input.canvas) ?? { background: "dot" };
     } else if (input.kind === "typst") {
       const blockId = id();
@@ -331,14 +360,19 @@ export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
   // Page mentions read as their titles; look each referenced page up by
   // record (the projection only holds this page's ancestors).
   const titles = new Map<string, string>([[page.id, page.title]]);
+  const resolveTitle = (pageRef: string | undefined) => {
+    if (!pageRef || titles.has(pageRef)) return;
+    const record = store.pageRecord(who, pageRef);
+    const content = record?.title_content as Array<{ text?: string }> | undefined;
+    titles.set(pageRef, Array.isArray(content) ? content.map((r) => r.text ?? "").join("") : "");
+  };
   for (const block of Object.values(page.block_tree.by_id)) {
     for (const run of block.content) {
-      const pageRef = run.mention?.kind === "page" ? run.mention.page_id : undefined;
-      if (!pageRef || titles.has(pageRef)) continue;
-      const record = store.pageRecord(who, pageRef);
-      const content = record?.title_content as Array<{ text?: string }> | undefined;
-      titles.set(pageRef, Array.isArray(content) ? content.map((run) => run.text ?? "").join("") : "");
+      if (run.mention?.kind === "page") resolveTitle(run.mention.page_id);
     }
+    if (block.excerpt?.page_id) resolveTitle(block.excerpt.page_id);
+    if (block.edge?.from.startsWith("proj:")) resolveTitle(block.edge.from.slice(5));
+    if (block.edge?.to.startsWith("proj:")) resolveTitle(block.edge.to.slice(5));
   }
   const titleOf = (id: string) => titles.get(id) ?? "";
   const fileScope = scope.startsWith("user:") ? "personal" : scope;
@@ -450,10 +484,13 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
       if (input.app.draft === "") delete next.app.draft;
     }
     if (input.canvas) {
-      next.canvas = normalizeCanvasConfig({
+      assertProjectionSameScope(store, who, scope, input.canvas.projection);
+      const mergedCanvas: Record<string, unknown> = {
         ...next.canvas,
         ...input.canvas,
-      });
+      };
+      if (input.canvas.projection === null) delete mergedCanvas.projection;
+      next.canvas = normalizeCanvasConfig(mergedCanvas);
     }
     if (input.slides) {
       next.slides = normalizeSlidesConfig({

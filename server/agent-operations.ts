@@ -66,6 +66,12 @@ const canvasInkSchema = z.object({
   (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= CANVAS_INK_MAX_BYTES,
   "手写墨迹单块字节大小超出 64KB 上限。",
 );
+const canvasExcerptSchema = z.object({
+  page_id: identifier,
+  block_id: identifier.optional(),
+  source_title: z.string().max(500).optional(),
+  quote: z.string().max(4000).optional(),
+}).strict();
 const operationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("insert_text"), blockId: identifier, index: z.union([z.literal("start"), z.literal("end"), position]), text: z.string().max(100000), format: inlineFormat }).strict(),
   z.object({ type: z.literal("delete_text"), blockId: identifier, index: position, length: position }).strict(),
@@ -84,6 +90,7 @@ const operationSchema = z.discriminatedUnion("type", [
     shape: canvasShapeSchema.optional(),
     edge: canvasEdgeSchema.optional(),
     ink: canvasInkSchema.optional(),
+    excerpt: canvasExcerptSchema.optional(),
     format: inlineFormat,
   }).strict(),
   z.object({
@@ -96,6 +103,7 @@ const operationSchema = z.discriminatedUnion("type", [
     shape: canvasShapeSchema.nullable().optional(),
     edge: canvasEdgeSchema.nullable().optional(),
     ink: canvasInkSchema.nullable().optional(),
+    excerpt: canvasExcerptSchema.nullable().optional(),
   }).strict(),
   z.object({ type: z.literal("insert_image"), blockId: identifier, index: z.union([z.literal("start"), z.literal("end"), position]), file: storedFileSchema, width: z.number().int().min(16).max(10000).optional() }).strict(),
   z.object({ type: z.literal("insert_page_link"), blockId: identifier, index: z.union([z.literal("start"), z.literal("end"), position]), pageId: identifier, expanded: z.boolean().optional(), locked: z.boolean().optional() }).strict(),
@@ -229,6 +237,7 @@ function translateOperations(
           ...(operation.shape ? { shape: operation.shape } : {}),
           ...(operation.edge ? { edge: operation.edge } : {}),
           ...(operation.ink ? { ink: operation.ink } : {}),
+          ...(operation.excerpt ? { excerpt: operation.excerpt } : {}),
           ...(parentId ? { parent_id: parentId } : {}),
           content,
         },
@@ -269,6 +278,7 @@ function translateOperations(
       if (operation.shape !== undefined) patch.shape = operation.shape;
       if (operation.edge !== undefined) patch.edge = operation.edge;
       if (operation.ink !== undefined) patch.ink = operation.ink;
+      if (operation.excerpt !== undefined) patch.excerpt = operation.excerpt;
       if (Object.keys(patch).length) {
         emit({ type: "set_block_fields", blockId: operation.blockId, patch });
       }

@@ -417,3 +417,91 @@ test("ITEM-87 AC-05: public read-only canvas share omits edit dock and supports 
 
   expect(errors).toEqual([]);
 });
+
+test("Canvas 2.0: live mindmap projection, folding, timeline toggle, Space SidePeek excerpt jump & presentation walkthrough", async ({ page, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await register(page, app, "canvas_v2", "画布规划者");
+
+  // Seed a real 2-level page tree + empty canvas via API.
+  const postPage = async (data: Record<string, unknown>) => {
+    const res = await page.request.post(`${app.url}/api/v1/pages`, { headers: { Origin: app.url }, data });
+    expect(res.status()).toBe(201);
+    return res.json();
+  };
+  const root = await postPage({ title: "v0.2 离线架构", text: "统一 SQLite 事实源目标" });
+  const brSpecs = await postPage({ title: "协议与规范", parentId: root.id, text: "规范索引" });
+  const leafOt = await postPage({ title: "ADR-004 语义 OT", parentId: brSpecs.id, text: "records 表为唯一永久事实源，语义变换在同一事务提交。" });
+  const brSync = await postPage({ title: "同步演进脉络", parentId: root.id, text: "版本记录" });
+  await postPage({ title: "v1 全量快照", parentId: brSync.id, text: "早期整页覆写" });
+  await postPage({ title: "v2 滑动窗口", parentId: brSync.id, text: "200 条语义操作窗口" });
+  const canvas = await postPage({ kind: "canvas", title: "v0.2 架构活画布" });
+
+  await page.goto(`${app.url}/?page=${encodeURIComponent(canvas.id)}`);
+  await expect(page.locator(".canvas-stage")).toBeVisible();
+
+  // 1. Pick project root from empty-canvas projection button.
+  await page.getByRole("button", { name: "投影已有页面树或数据库" }).click();
+  await page.locator(".canvas-proj-picker__item", { hasText: "v0.2 离线架构" }).click();
+  await expect(page.locator(`[data-canvas-proj-page="${root.id}"]`).first()).toBeVisible();
+  await expect(page.locator(`[data-canvas-proj-page="${leafOt.id}"]`)).toBeVisible();
+
+  // 2. Toggle single-branch timeline mode on "同步演进脉络".
+  const syncBranch = page.locator(`[data-canvas-proj-page="${brSync.id}"]`);
+  await syncBranch.getByRole("button", { name: "时间线" }).click();
+  await expect(page.locator(".canvas-tl__spine")).toHaveCount(1);
+  await saveEvidence(page, "canvas-v2-live-mindmap.png");
+
+  // 3. Fold and re-expand "协议与规范".
+  const specsBranch = page.locator(`[data-canvas-proj-page="${brSpecs.id}"]`);
+  await specsBranch.getByRole("button", { name: "收起分支" }).click();
+  await expect(page.locator(`[data-canvas-proj-page="${leafOt.id}"]`)).toHaveCount(0);
+  await specsBranch.getByRole("button", { name: "展开分支" }).click();
+  await expect(page.locator(`[data-canvas-proj-page="${leafOt.id}"]`)).toBeVisible();
+
+  // 4. Select ADR-004 projected leaf -> press Space -> SidePeek opens -> excerpt block onto canvas -> jump back to source!
+  await page.locator(`[data-canvas-proj-page="${leafOt.id}"]`).click();
+  await page.keyboard.press("Space");
+  const sidePeek = page.locator(".side-peek.is-shown");
+  await expect(sidePeek).toBeVisible();
+  await expect(sidePeek).toContainText("records 表为唯一永久事实源");
+
+  const peekBlock = sidePeek.locator(".block[data-block-id]").first();
+  await peekBlock.hover();
+  await peekBlock.locator(".block__handle").click();
+  await page.getByRole("menuitem", { name: "摘录到画布", exact: true }).click();
+
+  const excerptCard = page.locator(".canvas-card--excerpt");
+  await expect(excerptCard).toBeVisible();
+  await expect(excerptCard).toContainText("records 表为唯一永久事实源");
+  await expect(page.locator(".canvas-edge__label", { hasText: "摘录" })).toBeVisible();
+  await saveEvidence(page, "canvas-v2-peek-excerpt.png");
+
+  // Close SidePeek, click "看原文" on excerpt card -> SidePeek re-opens target page cleanly.
+  await sidePeek.getByRole("button", { name: "Close side peek" }).click();
+  await expect(sidePeek).toHaveCount(0);
+  await excerptCard.getByRole("button", { name: "看原文" }).click();
+  await expect(page.locator(".side-peek.is-shown")).toContainText("ADR-004 语义 OT");
+
+  // 5. Enter step-by-step presentation mode, step forward, verify dimming & exit via Esc.
+  await page.locator(".side-peek.is-shown").getByRole("button", { name: "Close side peek" }).click();
+  await page.getByRole("button", { name: "分步聚焦演示" }).click();
+  const presentBar = page.locator(".canvas-present-bar");
+  await expect(presentBar).toBeVisible();
+  await expect(presentBar).toContainText("1 / 3");
+  await presentBar.getByRole("button", { name: "下一步" }).click();
+  await expect(presentBar).toContainText("2 / 3");
+  await expect(page.locator(".is-present-dimmed").first()).toBeVisible();
+  await saveEvidence(page, "canvas-v2-present.png");
+
+  await page.keyboard.press("Escape");
+  await expect(presentBar).toHaveCount(0);
+
+  // 6. Reload persistence: projection, timeline spine & excerpt card survive full reload.
+  await page.reload();
+  await expect(page.locator(`[data-canvas-proj-page="${root.id}"]`).first()).toBeVisible();
+  await expect(page.locator(".canvas-tl__spine")).toHaveCount(1);
+  await expect(page.locator(".canvas-card--excerpt")).toContainText("records 表为唯一永久事实源");
+  expect(errors).toEqual([]);
+});

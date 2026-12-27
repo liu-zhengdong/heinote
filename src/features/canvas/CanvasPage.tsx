@@ -1,3 +1,4 @@
+import { GitBranch } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -10,7 +11,6 @@ import {
 import {
   appendStrokeToInkBlock,
   CANVAS_DEFAULT_FRAME,
-  canvasNodeBounds,
   defaultZForKind,
   hitTestInkStrokes,
   isCanvasRootNode,
@@ -56,6 +56,9 @@ import { CanvasDock, CanvasContextBar, CanvasEditBar, CanvasHud, type CanvasTool
 import { CanvasEdgeLayer, type EdgeDraftPreview } from "./CanvasEdgeLayer";
 import { CanvasInkNodes, CanvasLiveInkOverlay } from "./CanvasInkLayer";
 import { CanvasNode, type ResizeCorner } from "./CanvasNodes";
+import { CanvasProjectionOverlays } from "./CanvasPresentAndPicker";
+import { CanvasProjectionLayer } from "./CanvasProjectionLayer";
+import { startCanvasEdgeConnect, useCanvasProjection } from "./useCanvasProjection";
 import "./canvas.css";
 
 const MIN_ZOOM = 0.15;
@@ -94,7 +97,7 @@ export function CanvasPage({
     canRedo,
     selectPage,
   } = useWorkspace();
-  const { toast, openPeek } = useUi();
+  const { toast, openPeek, closePeek, peekPageId } = useUi();
   const pages = usePages();
   const page = (pages[pageProp.id] as LoadedNotePage | undefined) ?? pageProp;
   const tree = page.block_tree ?? EMPTY_BLOCK_TREE;
@@ -116,6 +119,7 @@ export function CanvasPage({
   const [penColor, setPenColor] = useState("#111110");
   const [penWidth, setPenWidth] = useState(3.5);
   const [spacePressed, setSpacePressed] = useState(false);
+  const spaceDraggedRef = useRef(false);
   const [panning, setPanning] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -203,36 +207,6 @@ export function CanvasPage({
       y: (localY - panY) / zoom,
     };
   }, []);
-
-  const fitToView = useCallback(() => {
-    const el = stageRef.current;
-    const rect = el?.getBoundingClientRect();
-    const viewW = rect?.width || 1000;
-    const viewH = rect?.height || 700;
-    const bounds = canvasNodeBounds([...rootNodes, ...inkBlocks]);
-    if (!bounds) {
-      setViewport({ panX: viewW / 2 - 360, panY: viewH / 2 - 240, zoom: 1 });
-      return;
-    }
-    const pad = 72;
-    const scale = clampZoom(Math.min(1, (viewW - pad * 2) / bounds.width, (viewH - pad * 2) / bounds.height));
-    const cx = bounds.minX + bounds.width / 2;
-    const cy = bounds.minY + bounds.height / 2;
-    setViewport({
-      zoom: scale,
-      panX: Math.round(viewW / 2 - cx * scale),
-      panY: Math.round(viewH / 2 - cy * scale),
-    });
-  }, [inkBlocks, rootNodes]);
-
-  useEffect(() => {
-    if (fittedPageIdRef.current === page.id) return;
-    fittedPageIdRef.current = page.id;
-    setSelectedIds(new Set());
-    setEditingCardId(null);
-    setEditingLabelId(null);
-    requestAnimationFrame(() => fitToView());
-  }, [fitToView, page.id]);
 
   // Helper to commit OT ops cleanly or fall back when collaborative session is absent.
   const applyOps = useCallback((ops: readonly SemanticLocalOpInput[], record = true) => {
@@ -333,10 +307,13 @@ export function CanvasPage({
 
   const deleteSelected = useCallback(() => {
     if (readOnly || !selectedIds.size) return;
-    const remove = new Set<string>(selectedIds);
-    for (const id of [...selectedIds]) {
+    const remove = new Set<string>();
+    for (const id of selectedIds) {
+      if (!tree.by_id[id]) continue;
+      remove.add(id);
       for (const desc of descendantsOf(tree, id)) remove.add(desc.id);
     }
+    if (!remove.size) return;
     for (const edgeBlock of edgeBlocks) {
       if (edgeBlock.edge && (remove.has(edgeBlock.edge.from) || remove.has(edgeBlock.edge.to))) {
         remove.add(edgeBlock.id);
@@ -659,6 +636,9 @@ export function CanvasPage({
       if (pinchStateRef.current || touchPointersRef.current.size >= 2) {
         onEnd();
         return;
+      }
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 4) {
+        spaceDraggedRef.current = true;
       }
       setViewport((prev) => ({
         ...prev,
@@ -1030,53 +1010,34 @@ export function CanvasPage({
     window.addEventListener("pointercancel", onEnd);
   }, [applyOps, readOnly]);
 
-  const handleStartConnect = useCallback((
-    event: ReactPointerEvent<HTMLElement>,
-    sourceBlock: Block,
+  const proj = useCanvasProjection({
+    page, pages, tree, rootNodes, allNodeFrames, readOnly, stageRef, viewportRef,
+    clampZoom, setViewport, setSelectedIds, updatePage, applyOps, openPeek, closePeek, peekPageId, toast,
+  });
+
+  useEffect(() => {
+    if (fittedPageIdRef.current === page.id) return;
+    fittedPageIdRef.current = page.id;
+    setSelectedIds(new Set());
+    setEditingCardId(null);
+    setEditingLabelId(null);
+    requestAnimationFrame(() => proj.fitAllToView());
+  }, [page.id, proj]);
+
+  const startConnectFromId = useCallback((
+    _event: ReactPointerEvent<HTMLElement>,
+    sourceId: string,
     fromSide: Exclude<CanvasEdgeSide, "auto">,
   ) => {
-    if (readOnly) return;
-    const f = allNodeFrames.get(sourceBlock.id);
-    if (!f) return;
-    const startPt =
-      fromSide === "top" ? { x: f.x + f.w / 2, y: f.y }
-        : fromSide === "right" ? { x: f.x + f.w, y: f.y + f.h / 2 }
-          : fromSide === "bottom" ? { x: f.x + f.w / 2, y: f.y + f.h }
-            : { x: f.x, y: f.y + f.h / 2 };
-    setEdgeDraft({ fromPoint: startPt, toPoint: startPt });
-    const onMove = (m: PointerEvent) => {
-      setEdgeDraft({ fromPoint: startPt, toPoint: screenToWorld(m.clientX, m.clientY) });
-    };
-    const onEnd = (m: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-      setEdgeDraft(null);
-      const w = screenToWorld(m.clientX, m.clientY);
-      const target = rootNodes.slice().reverse().find((cand) => {
-        if (cand.id === sourceBlock.id) return false;
-        const cf = allNodeFrames.get(cand.id);
-        return cf && w.x >= cf.x && w.x <= cf.x + cf.w && w.y >= cf.y && w.y <= cf.y + cf.h;
-      });
-      if (target) {
-        const edgeId = createId("block");
-        const edgeBlock = createBlock(edgeId, "canvas_edge", {
-          parent_id: null,
-          order: Date.now(),
-          edge: { from: sourceBlock.id, to: target.id, from_side: fromSide, to_side: "auto", arrow: "end", style: "solid" },
-        });
-        applyOps([{
-          op: { type: "create_block", block: { ...storedBlock(edgeBlock), page: page.id } as JsonRecord, parentId: null },
-        }]);
-        setSelectedIds(new Set([edgeId]));
-      } else {
-        void event;
-      }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd);
-    window.addEventListener("pointercancel", onEnd);
-  }, [allNodeFrames, applyOps, page.id, readOnly, rootNodes, screenToWorld]);
+    if (!readOnly) {
+      startCanvasEdgeConnect({ sourceId, fromSide, frames: proj.mergedFrames, pageId: page.id, screenToWorld, setEdgeDraft, applyOps, setSelectedIds });
+    }
+  }, [applyOps, page.id, proj.mergedFrames, readOnly, screenToWorld]);
+
+  const handleStartConnect = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, sourceBlock: Block, fromSide: Exclude<CanvasEdgeSide, "auto">) => startConnectFromId(event, sourceBlock.id, fromSide),
+    [startConnectFromId],
+  );
 
   const handleCommitInkStroke = useCallback((worldPoints: Array<[number, number]>, width: number, color: string) => {
     if (readOnly) return;
@@ -1221,6 +1182,7 @@ export function CanvasPage({
       if (event.code === "Space" && !editingCardId && !editingLabelId) {
         const active = document.activeElement as HTMLElement | null;
         if (!active?.isContentEditable && !["INPUT", "TEXTAREA", "SELECT"].includes(active?.tagName ?? "")) {
+          if (!event.repeat) spaceDraggedRef.current = false;
           setSpacePressed(true);
         }
       }
@@ -1258,7 +1220,7 @@ export function CanvasPage({
       }
       if (!meta && (event.key === "0")) {
         event.preventDefault();
-        fitToView();
+        proj.fitAllToView();
         return;
       }
       if (!meta && (event.key === "=" || event.key === "+")) {
@@ -1298,7 +1260,15 @@ export function CanvasPage({
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "Space") setSpacePressed(false);
+      if (event.code === "Space") {
+        setSpacePressed(false);
+        if (!spaceDraggedRef.current && !editingCardId && !editingLabelId && proj.presentIndex === null) {
+          const active = document.activeElement as HTMLElement | null;
+          if (!active?.isContentEditable && !["INPUT", "TEXTAREA", "SELECT"].includes(active?.tagName ?? "")) {
+            proj.trySpacebarPeek(selectedIds);
+          }
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -1314,8 +1284,8 @@ export function CanvasPage({
     editingCardId,
     editingLabelId,
     enterCardEdit,
-    fitToView,
     inkBlocks,
+    proj,
     readOnly,
     redo,
     rootNodes,
@@ -1347,11 +1317,11 @@ export function CanvasPage({
     [selectedIds, tree.by_id],
   );
 
-  // Anchor coordinates for Context Bar.
+  // Anchor coordinates for Context Bar (stage-local so it never overflows into SidePeek).
   const contextAnchor = useMemo(() => {
     if (readOnly || !selectedBlocksList.length || editingCardId || editingLabelId) return null;
     const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) return null;
+    if (!rect || rect.width < 120) return null;
     const framed = selectedBlocksList.filter((b) => allNodeFrames.has(b.id));
     if (framed.length) {
       let minX = Infinity;
@@ -1363,14 +1333,15 @@ export function CanvasPage({
         maxX = Math.max(maxX, f.x + f.w);
         minY = Math.min(minY, f.y);
       }
-      const cxWorld = (minX + maxX) / 2;
+      const localX = viewport.panX + ((minX + maxX) / 2) * viewport.zoom;
+      const localY = viewport.panY + minY * viewport.zoom - 46;
+      if (localX < -60 || localX > rect.width + 60 || localY < -60 || localY > rect.height) return null;
       return {
-        x: rect.left + viewport.panX + cxWorld * viewport.zoom,
-        y: rect.top + viewport.panY + minY * viewport.zoom - 46,
+        x: Math.max(160, Math.min(rect.width - 160, localX)),
+        y: Math.max(12, localY),
       };
     }
-    // Single edge selected without own frame: place cleanly near stage top-center.
-    return { x: rect.left + rect.width / 2, y: rect.top + 64 };
+    return { x: rect.width / 2, y: 18 };
   }, [allNodeFrames, editingCardId, editingLabelId, readOnly, selectedBlocksList, viewport]);
 
   const backgroundStyle = useMemo(() => {
@@ -1458,11 +1429,12 @@ export function CanvasPage({
         <CanvasEdgeLayer
           pageId={page.id}
           edges={edgeBlocks}
-          nodeFrames={allNodeFrames}
+          nodeFrames={proj.mergedFrames}
           selectedIds={selectedIds}
           editingLabelId={editingLabelId}
           readOnly={readOnly}
           draft={edgeDraft}
+          presentFocusIds={proj.presentFocusIds}
           onSelectEdge={(edgeId, additive) => {
             setEditingCardId(null);
             setEditingLabelId(null);
@@ -1482,8 +1454,36 @@ export function CanvasPage({
           onFinishEditLabel={() => setEditingLabelId(null)}
         />
 
+        {proj.projectedGraph ? (
+          <CanvasProjectionLayer
+            graph={proj.projectedGraph}
+            selectedIds={selectedIds}
+            readOnly={readOnly}
+            presentFocusIds={proj.presentFocusIds}
+            onSelectNode={(node, additive) => {
+              setEditingCardId(null);
+              setEditingLabelId(null);
+              setSelectedIds((prev) => {
+                if (!additive) return new Set([node.id]);
+                const next = new Set(prev);
+                if (next.has(node.id)) next.delete(node.id);
+                else next.add(node.id);
+                return next;
+              });
+            }}
+            onDoubleClickNode={(node) => { if (node.pageId) openPeek(node.pageId); }}
+            onToggleCollapse={proj.toggleBranchCollapse}
+            onToggleTimeline={proj.toggleBranchTimeline}
+            onStartConnect={startConnectFromId}
+            onEditAnnotation={proj.openAnnotationEditor}
+          />
+        ) : null}
+
         {visibleRootNodes.map((block) => {
           const frame = allNodeFrames.get(block.id) ?? block.frame!;
+          const pState = proj.presentFocusIds
+            ? (proj.presentFocusIds.has(block.id) ? "focused" : "dimmed")
+            : undefined;
           return (
             <CanvasNode
               key={block.id}
@@ -1506,6 +1506,7 @@ export function CanvasPage({
               mediaActions={mediaActions}
               upload={uploads[block.id]}
               progress={uploadProgress[block.id]}
+              presentState={pState}
               onPointerDownNode={handlePointerDownNode}
               onDoubleClickNode={(b) => {
                 if (readOnly) return;
@@ -1518,6 +1519,7 @@ export function CanvasPage({
               onChangeLabel={handleLabelChange}
               onFinishLabelEdit={() => setEditingLabelId(null)}
               onPreviewImage={(file) => setPreviewImage(file)}
+              onJumpToExcerpt={proj.jumpToExcerpt}
             />
           );
         })}
@@ -1551,12 +1553,20 @@ export function CanvasPage({
         onCommitStroke={handleCommitInkStroke}
       />
 
-      {!rootNodes.length && !inkBlocks.length && !readOnly ? (
-        <div className="canvas-empty-hint" aria-hidden="true">
+      {!rootNodes.length && !inkBlocks.length && !proj.projectedGraph && !readOnly ? (
+        <div className="canvas-empty-hint">
           <span className="canvas-empty-hint__title">空白画布</span>
           <span className="canvas-empty-hint__tips">
             <kbd>C</kbd> 卡片 · <kbd>S</kbd> 形状 · <kbd>P</kbd> 手写 · 或直接拖入图片
           </span>
+          <button
+            type="button"
+            className="canvas-empty-hint__action"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => proj.setPickerOpen(true)}
+          >
+            <GitBranch size={13} />投影已有页面树或数据库
+          </button>
         </div>
       ) : null}
 
@@ -1564,11 +1574,12 @@ export function CanvasPage({
 
       {editingCardId ? <CanvasEditBar onDone={() => setEditingCardId(null)} /> : null}
 
-      {contextAnchor && selectedBlocksList.length ? (
+      {proj.presentIndex === null && contextAnchor && selectedBlocksList.length ? (
         <CanvasContextBar
           anchorScreenX={contextAnchor.x}
           anchorScreenY={contextAnchor.y}
           selectedBlocks={selectedBlocksList}
+          onJumpToExcerpt={selectedBlocksList.length === 1 && selectedBlocksList[0].excerpt ? () => proj.jumpToExcerpt(selectedBlocksList[0].excerpt!) : undefined}
           onEditSelected={() => {
             const first = selectedBlocksList[0];
             if (!first) return;
@@ -1605,11 +1616,17 @@ export function CanvasPage({
         />
       ) : null}
 
-      <CanvasHud
-        zoom={viewport.zoom}
-        background={background}
-        readOnly={readOnly}
-        onZoomStep={(factor) => {
+      <CanvasProjectionOverlays
+        page={page} pages={pages} proj={proj} selectedIds={selectedIds}
+        hasBlockSelection={selectedBlocksList.length > 0} readOnly={readOnly}
+        stageRef={stageRef} viewport={viewport} onOpenPeek={openPeek} onOpenPage={selectPage}
+      />
+
+      {proj.presentIndex === null ? (
+        <CanvasHud
+          zoom={viewport.zoom} background={background} readOnly={readOnly}
+          canPresent={proj.presentSteps.length > 0} onStartPresent={proj.startPresent}
+          onZoomStep={(factor) => {
           const rect = stageRef.current?.getBoundingClientRect();
           const cx = (rect?.width ?? 1000) / 2;
           const cy = (rect?.height ?? 700) / 2;
@@ -1636,26 +1653,20 @@ export function CanvasPage({
             };
           });
         }}
-        onFitView={fitToView}
+        onFitView={proj.fitAllToView}
         onChangeBackground={(next) => updatePage(page.id, { canvas: { ...page.canvas, background: next } })}
       />
+      ) : null}
 
-      {!readOnly ? (
+      {proj.presentIndex === null && !readOnly ? (
         <CanvasDock
-          tool={tool}
-          shapeKind={shapeKind}
-          penColor={penColor}
-          penWidth={penWidth}
-          onSelectTool={setTool}
-          onSelectShapeKind={setShapeKind}
-          onSetPenColor={setPenColor}
-          onSetPenWidth={setPenWidth}
+          tool={tool} shapeKind={shapeKind} penColor={penColor} penWidth={penWidth}
+          hasProjection={Boolean(proj.projectedGraph)} projectionPickerOpen={proj.pickerOpen}
+          onToggleProjectionPicker={() => proj.setPickerOpen((o) => !o)}
+          onSelectTool={setTool} onSelectShapeKind={setShapeKind} onSetPenColor={setPenColor} onSetPenWidth={setPenWidth}
           onPickMedia={(accept) => {
             filePickerAcceptRef.current = accept;
-            if (filePickerRef.current) {
-              filePickerRef.current.accept = accept === "image" ? "image/*" : "";
-              filePickerRef.current.click();
-            }
+            if (filePickerRef.current) { filePickerRef.current.accept = accept === "image" ? "image/*" : ""; filePickerRef.current.click(); }
           }}
           onOpenEmbedDialog={() => setEmbedDialogOpen(true)}
         />

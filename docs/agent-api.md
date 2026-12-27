@@ -312,12 +312,12 @@ POST /api/v1/pages/:id/copy
 }
 ```
 
-可通过 `PATCH /pages/:id` 更新 `title` 或 `canvas`（`background`: `"dot" | "grid" | "blank"`，`locked`: boolean）；不支持直接用 `text`/`markdown` 整页覆盖（返回 400）。画布上的所有元素均为 `blocks` 记录，通过 `POST /pages/:id/operations` 增量读写：
+可通过 `PATCH /pages/:id` 更新 `title` 或 `canvas`（`background`: `"dot" | "grid" | "blank"`，`locked`: boolean，`projection`: `{ root_page_id, origin_x?, origin_y?, collapsed_ids?, timeline_ids?, annotations? } | null`，用于将同空间内的页面树或数据库实时投影为可折展活导图，单支支持切换为竖向时间线并在节点间保留 `annotations` 决策备注）；不支持直接用 `text`/`markdown` 整页覆盖（返回 400）。画布上的所有元素均为 `blocks` 记录，通过 `POST /pages/:id/operations` 增量读写：
 
-- `canvas_card`：富文本容器卡片，携带 `frame: { x, y, w, h, z? }` 与可选 `color`，卡片内部正文为常规子块树（`parentId: "<cardId>"`，支持标题/列表/待办/表格/图片/附件/公式/代码块）。
+- `canvas_card`：富文本容器卡片，携带 `frame: { x, y, w, h, z? }`、可选 `color` 与可选溯源摘录 `excerpt: { page_id, block_id?, source_title?, quote? }`（展示摘录快照并支持点击回跳定位原文）；卡片内部正文为常规子块树（`parentId: "<cardId>"`，支持标题/列表/待办/表格/图片/附件/公式/代码块）。
 - 独立媒体节点：顶层 `text`（含行内图片）、`file`、`embed` 携带 `frame` 直接浮于画布。
 - `canvas_group` / `canvas_shape`：区域分组与形状（`shape.kind`: `"rect" | "ellipse" | "diamond" | "sticky"`），携带 `frame`、`content` 文本与可选 `color`。
-- `canvas_edge`：动态连线，携带 `edge: { from, to, from_side?, to_side?, arrow?, style? }`（侧边为 `auto | top | right | bottom | left`，箭头为 `end | both | none`，样式为 `solid | dashed`）。删除节点时服务端自动级联清理其关联连线。
+- `canvas_edge`：动态连线，携带 `edge: { from, to, from_side?, to_side?, arrow?, style? }`（侧边为 `auto | top | right | bottom | left`，箭头为 `end | both | none`，样式为 `solid | dashed`；端点除自由块 ID 外也支持指向活投影节点 `proj:<pageId>`）。删除节点时服务端自动级联清理其关联连线。
 - `canvas_ink`：矢量手写墨迹，携带包围盒 `frame` 与相对归一化笔画集合 `ink: { strokes: [{ id, points: [[nx, ny], ...], width, color, opacity? }] }`；每笔最多 500 点，单块最多 64 笔且序列化不超过 64 KiB。
 
 ### Typst 排版页面

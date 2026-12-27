@@ -157,9 +157,7 @@ const canvasFrame = t.object({
   z: t.number().optional(),
 });
 
-const canvasShape = t.object({
-  kind: t.choice("rect", "ellipse", "diamond", "sticky"),
-});
+const canvasShape = t.object({ kind: t.choice("rect", "ellipse", "diamond", "sticky") });
 
 const canvasEdgeSide = t.choice("auto", "top", "right", "bottom", "left");
 
@@ -174,15 +172,16 @@ const slideMeta = t.object({
 });
 
 const canvasInkStroke = t.object({
-  id: t.string(),
-  points: t.list(t.list(t.number(), 2), 500),
-  width: t.number(0.5, 64),
-  color: t.string(64),
-  opacity: t.number(0.05, 1).optional(),
+  id: t.string(), points: t.list(t.list(t.number(), 2), 500),
+  width: t.number(0.5, 64), color: t.string(64), opacity: t.number(0.05, 1).optional(),
 });
-
-const canvasInk = t.object({
-  strokes: t.list(canvasInkStroke, 64),
+const canvasInk = t.object({ strokes: t.list(canvasInkStroke, 64) });
+const canvasExcerpt = t.object({
+  page_id: t.id(), block_id: t.id().optional(), source_title: t.string(500).optional(), quote: t.string(4000).optional(),
+});
+const canvasProjection = t.object({
+  root_page_id: t.id(), origin_x: t.number().optional(), origin_y: t.number().optional(),
+  collapsed_ids: t.list(t.id(), 500).optional(), timeline_ids: t.list(t.id(), 200).optional(), annotations: object().optional(),
 });
 
 /** A paragraph's own fields, but its words. */
@@ -223,6 +222,8 @@ const paragraphFields = {
   edge: canvasEdge.optional(),
   /** Normalized vector strokes inside `frame` for `canvas_ink` blocks. */
   ink: canvasInk.optional(),
+  /** Source excerpt metadata on a `canvas_card` linking back to its origin block. */
+  excerpt: canvasExcerpt.optional(),
   /** Metadata for `slide` container blocks inside `kind: "slides"` pages. */
   slide: slideMeta.optional(),
 };
@@ -390,9 +391,8 @@ export default schema({
           draft: t.string().optional(),
           databases: t.list(t.object({ id: t.string(), read: t.bool(), write: t.bool() })).optional(),
         }).optional(),
-        /** Shared canvas surface preferences (`background`, optional `locked`).
-         *  Pan and zoom viewport remain strictly client-local. */
-        canvas: t.object({ background: t.choice("dot", "grid", "blank").optional(), locked: t.bool().optional() }).optional(),
+        /** Shared canvas surface preferences (`background`, optional `locked` & live `projection`). */
+        canvas: t.object({ background: t.choice("dot", "grid", "blank").optional(), locked: t.bool().optional(), projection: canvasProjection.optional() }).optional(),
         slides: t.object({ theme: t.choice("paper", "sand", "ink", "brief").optional(), ratio: t.choice("16:9").optional(), transition: t.choice("none", "fade", "slide", "zoom").optional(), show_public_notes: t.bool().optional() }).optional(),
         created_at: t.string(),
         updated_at: t.string(),

@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { normalizeChatMode } from "../src/core/page-chat.ts";
-import type { StoredFile } from "../src/core/types.ts";
+import type { NotePage, StoredFile } from "../src/core/types.ts";
 import { serveStoredFile } from "./file-uploads.ts";
 import { chatCountsForPages, publicChatFileRefs } from "./page-chat.ts";
 import { normalizeSharePresentation, normalizeShareSlug } from "./public-meta.ts";
@@ -49,6 +49,58 @@ function shareDto(store: Store, row: Row) {
   };
 }
 
+function sanitizePublicCanvasPages<T extends { id: string; kind: string; canvas?: NotePage["canvas"]; block_tree?: NotePage["block_tree"] }>(
+  pages: readonly T[],
+): T[] {
+  const sharedIds = new Set(pages.map((p) => p.id));
+  return pages.map((page) => {
+    if (page.kind !== "canvas") return page;
+    let nextCanvas = page.canvas;
+    const proj = page.canvas?.projection;
+    if (proj) {
+      if (!sharedIds.has(proj.root_page_id)) {
+        const rest = { ...page.canvas };
+        delete rest.projection;
+        nextCanvas = rest;
+      } else {
+        const annotations = proj.annotations && typeof proj.annotations === "object"
+          ? Object.fromEntries(Object.entries(proj.annotations as Record<string, unknown>).filter(([k]) => sharedIds.has(k)))
+          : undefined;
+        nextCanvas = {
+          ...page.canvas,
+          projection: {
+            ...proj,
+            ...(proj.collapsed_ids ? { collapsed_ids: proj.collapsed_ids.filter((id) => sharedIds.has(id)) } : {}),
+            ...(proj.timeline_ids ? { timeline_ids: proj.timeline_ids.filter((id) => sharedIds.has(id)) } : {}),
+            ...(annotations && Object.keys(annotations).length ? { annotations } : {}),
+          },
+        };
+      }
+    }
+    let nextTree = page.block_tree;
+    if (page.block_tree?.by_id) {
+      let mutated = false;
+      const byId = { ...page.block_tree.by_id };
+      for (const [bid, blk] of Object.entries(byId)) {
+        if (blk.excerpt && !sharedIds.has(blk.excerpt.page_id)) {
+          mutated = true;
+          byId[bid] = {
+            ...blk,
+            excerpt: {
+              page_id: "",
+              ...(blk.excerpt.source_title ? { source_title: blk.excerpt.source_title } : {}),
+              ...(blk.excerpt.quote ? { quote: blk.excerpt.quote } : {}),
+            },
+          };
+        }
+      }
+      if (mutated) nextTree = { ...page.block_tree, by_id: byId };
+    }
+    if (nextCanvas === page.canvas && nextTree === page.block_tree) return page;
+    return { ...page, canvas: nextCanvas, block_tree: nextTree };
+  });
+}
+
 export function buildPublicDocumentResponse(
   deps: Pick<ShareRoutesDeps, "store" | "registrationAllowed" | "githubEnabled">,
   token: string,
@@ -69,7 +121,7 @@ export function buildPublicDocumentResponse(
     : chatCountsForPages(store, published.scope, published.pages.map((p) => p.id));
   return {
     title: published.title,
-    pages: published.pages,
+    pages: sanitizePublicCanvasPages(published.pages),
     share: {
       token: String(share.token),
       slug: share.slug ? String(share.slug) : null,

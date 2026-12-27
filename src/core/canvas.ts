@@ -12,9 +12,11 @@ import type {
   CanvasEdgeArrow,
   CanvasEdgeSide,
   CanvasEdgeStyle,
+  CanvasExcerpt,
   CanvasFrame,
   CanvasInk,
   CanvasInkStroke,
+  CanvasProjection,
   CanvasShape,
   CanvasShapeKind,
 } from "./types";
@@ -66,6 +68,82 @@ export function isCanvasRootNode(block: Block): boolean {
   return isMediaCanvasNode(block);
 }
 
+function normalizeIdList(raw: unknown, max: number): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function normalizeProjectionAnnotations(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 200) break;
+    if (!key.trim() || typeof val !== "string") continue;
+    const text = val.trim().slice(0, 300);
+    if (!text) continue;
+    out[key.trim()] = text;
+    count += 1;
+  }
+  return count ? out : undefined;
+}
+
+export function normalizeCanvasProjection(raw: unknown): CanvasProjection | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const candidate = raw as Record<string, unknown>;
+  const root_page_id = typeof candidate.root_page_id === "string" ? candidate.root_page_id.trim() : "";
+  if (!root_page_id) return undefined;
+  const origin_x = typeof candidate.origin_x === "number" && Number.isFinite(candidate.origin_x)
+    ? clampRound(candidate.origin_x)
+    : undefined;
+  const origin_y = typeof candidate.origin_y === "number" && Number.isFinite(candidate.origin_y)
+    ? clampRound(candidate.origin_y)
+    : undefined;
+  const collapsed_ids = normalizeIdList(candidate.collapsed_ids, 500);
+  const timeline_ids = normalizeIdList(candidate.timeline_ids, 200);
+  const annotations = normalizeProjectionAnnotations(candidate.annotations);
+  return {
+    root_page_id,
+    ...(origin_x !== undefined ? { origin_x } : {}),
+    ...(origin_y !== undefined ? { origin_y } : {}),
+    ...(collapsed_ids?.length ? { collapsed_ids } : {}),
+    ...(timeline_ids?.length ? { timeline_ids } : {}),
+    ...(annotations ? { annotations } : {}),
+  };
+}
+
+export function normalizeCanvasExcerpt(raw: unknown): CanvasExcerpt | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const candidate = raw as Record<string, unknown>;
+  const page_id = typeof candidate.page_id === "string" ? candidate.page_id.trim() : "";
+  if (!page_id) return undefined;
+  const block_id = typeof candidate.block_id === "string" && candidate.block_id.trim()
+    ? candidate.block_id.trim()
+    : undefined;
+  const source_title = typeof candidate.source_title === "string" && candidate.source_title.trim()
+    ? candidate.source_title.trim().slice(0, 500)
+    : undefined;
+  const quote = typeof candidate.quote === "string" && candidate.quote.trim()
+    ? candidate.quote.trim().slice(0, 4000)
+    : undefined;
+  return {
+    page_id,
+    ...(block_id !== undefined ? { block_id } : {}),
+    ...(source_title !== undefined ? { source_title } : {}),
+    ...(quote !== undefined ? { quote } : {}),
+  };
+}
+
 export function normalizeCanvasConfig(raw: unknown): CanvasConfig | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const candidate = raw as Record<string, unknown>;
@@ -73,9 +151,11 @@ export function normalizeCanvasConfig(raw: unknown): CanvasConfig | undefined {
     ? (candidate.background as CanvasBackground)
     : undefined;
   const locked = typeof candidate.locked === "boolean" ? candidate.locked : undefined;
+  const projection = normalizeCanvasProjection(candidate.projection);
   return {
     ...(background !== undefined ? { background } : {}),
     ...(locked !== undefined ? { locked } : {}),
+    ...(projection !== undefined ? { projection } : {}),
   };
 }
 
@@ -672,6 +752,11 @@ export function canvasNodeLabel(block: Block, tree?: BlockTree): string {
     const embed = normalizeEmbed(block.embed);
     if (embed?.provider === "youtube") return embed.title || embed.url;
     if (embed?.provider === "x") return embed.name || embed.url;
+  }
+  if (block.kind === "canvas_card" && block.excerpt) {
+    const q = block.excerpt.quote?.trim();
+    if (q) return q.slice(0, 40);
+    if (block.excerpt.source_title) return `摘录：${block.excerpt.source_title}`;
   }
   if (block.kind === "canvas_card" && tree) {
     const children = Object.values(tree.by_id)

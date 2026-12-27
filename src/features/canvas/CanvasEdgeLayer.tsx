@@ -17,6 +17,7 @@ export function CanvasEdgeLayer({
   editingLabelId,
   readOnly,
   draft,
+  presentFocusIds,
   onSelectEdge,
   onStartEditLabel,
   onChangeLabel,
@@ -29,6 +30,7 @@ export function CanvasEdgeLayer({
   editingLabelId: string | null;
   readOnly: boolean;
   draft: EdgeDraftPreview | null;
+  presentFocusIds?: ReadonlySet<string> | null;
   onSelectEdge(edgeId: string, additive: boolean): void;
   onStartEditLabel(edgeId: string): void;
   onChangeLabel(edgeId: string, next: InlineContent): void;
@@ -70,13 +72,26 @@ export function CanvasEdgeLayer({
         </defs>
         {resolved.map(({ block, arrow, style, geometry }) => {
           const isSelected = selectedIds.has(block.id);
+          const edgeFocused = Boolean(
+            presentFocusIds && (
+              presentFocusIds.has(block.id) ||
+              (block.edge && presentFocusIds.has(block.edge.from) && presentFocusIds.has(block.edge.to))
+            ),
+          );
+          const edgeDimmed = Boolean(presentFocusIds && !edgeFocused);
           const markerEnd = arrow === "end" || arrow === "both" ? `url(#canvas-arrow-end-${pageId})` : undefined;
           const markerStart = arrow === "both" ? `url(#canvas-arrow-start-${pageId})` : undefined;
           return (
             <g
               key={block.id}
               data-canvas-edge-id={block.id}
-              className={`canvas-edge ${style === "dashed" ? "canvas-edge--dashed" : ""} ${isSelected ? "is-selected" : ""}`}
+              className={[
+                "canvas-edge",
+                style === "dashed" ? "canvas-edge--dashed" : "",
+                isSelected ? "is-selected" : "",
+                edgeFocused ? "is-present-focus" : "",
+                edgeDimmed ? "is-present-dimmed" : "",
+              ].filter(Boolean).join(" ")}
             >
               <path
                 className="canvas-edge__hit"
@@ -113,11 +128,16 @@ export function CanvasEdgeLayer({
           const text = inlinePlainText(block.content).trim();
           const isSelected = selectedIds.has(block.id);
           const isEditing = !readOnly && editingLabelId === block.id;
+          const labelDimmed = Boolean(
+            presentFocusIds &&
+            !presentFocusIds.has(block.id) &&
+            !(block.edge && presentFocusIds.has(block.edge.from) && presentFocusIds.has(block.edge.to)),
+          );
           if (!text && !isEditing) return null;
           return (
             <div
               key={`lbl-${block.id}`}
-              className={`canvas-edge__label ${isSelected ? "is-selected" : ""}`}
+              className={`canvas-edge__label ${isSelected ? "is-selected" : ""} ${labelDimmed ? "is-present-dimmed" : ""}`}
               style={{ left: `${geometry.mid.x}px`, top: `${geometry.mid.y}px` }}
               onPointerDown={(event) => {
                 event.stopPropagation();

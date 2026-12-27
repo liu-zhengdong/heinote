@@ -13,6 +13,7 @@ import {
 import {
   normalizeCanvasConfig,
   normalizeCanvasEdge,
+  normalizeCanvasExcerpt,
   normalizeCanvasFrame,
   normalizeCanvasInk,
   normalizeCanvasShape,
@@ -73,6 +74,7 @@ export function createBlock(
     ...(kind === "canvas_shape" && normalizeCanvasShape(options.shape) ? { shape: normalizeCanvasShape(options.shape) } : {}),
     ...(kind === "canvas_edge" && normalizeCanvasEdge(options.edge) ? { edge: normalizeCanvasEdge(options.edge) } : {}),
     ...(kind === "canvas_ink" && normalizeCanvasInk(options.ink) ? { ink: normalizeCanvasInk(options.ink) } : {}),
+    ...(kind === "canvas_card" && normalizeCanvasExcerpt(options.excerpt) ? { excerpt: normalizeCanvasExcerpt(options.excerpt) } : {}),
     ...(kind === "slide" && normalizeSlideMeta(options.slide) ? { slide: normalizeSlideMeta(options.slide) } : {}),
   };
 }
@@ -318,6 +320,7 @@ function normalizeStoredBlock(value: unknown): Block | null {
     ...(candidate.shape === undefined ? {} : { shape: candidate.shape as Block["shape"] }),
     ...(candidate.edge === undefined ? {} : { edge: candidate.edge as Block["edge"] }),
     ...(candidate.ink === undefined ? {} : { ink: candidate.ink as Block["ink"] }),
+    ...(candidate.excerpt === undefined ? {} : { excerpt: candidate.excerpt as Block["excerpt"] }),
     ...(candidate.slide === undefined ? {} : { slide: candidate.slide as Block["slide"] }),
   });
 }

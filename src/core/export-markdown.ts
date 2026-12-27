@@ -190,6 +190,10 @@ export function canvasTreeToMarkdown(
         const bodyMd = blockTreeToMarkdown(subtreeForCard(source, node.id), titleOf, href, describe).trim();
         const lines: string[] = [];
         if (cardTitle) lines.push(`### ${cardTitle}`);
+        if (node.excerpt?.quote) {
+          const srcName = titleOf(node.excerpt.page_id) || node.excerpt.source_title || "原文档";
+          lines.push(node.excerpt.quote.split("\n").map((line) => `> ${line}`).join("\n") + `\n>\n> —— 摘录自：${srcName}`);
+        }
         if (bodyMd) lines.push(bodyMd);
         if (lines.length) sectionBlocks.push(lines.join("\n\n"));
       } else if (node.kind === "canvas_shape") {
@@ -211,16 +215,24 @@ export function canvasTreeToMarkdown(
   }
 
   if (edges.length) {
+    const resolveEndpointLabel = (endpointId: string): string => {
+      const blk = source.by_id[endpointId];
+      if (blk) return canvasNodeLabel(blk, source);
+      if (endpointId.startsWith("proj:")) {
+        return titleOf(endpointId.slice(5)) || "投影节点";
+      }
+      return "";
+    };
     const edgeLines = edges
       .map((block) => {
         const edge = block.edge;
         if (!edge) return "";
-        const fromBlock = source.by_id[edge.from];
-        const toBlock = source.by_id[edge.to];
-        if (!fromBlock || !toBlock) return "";
+        const fromLabel = resolveEndpointLabel(edge.from);
+        const toLabel = resolveEndpointLabel(edge.to);
+        if (!fromLabel || !toLabel) return "";
         const label = inlineContentToMarkdown(block.content, describe, href).trim();
         const arrow = edge.arrow === "both" ? "↔" : edge.arrow === "none" ? "—" : "→";
-        return `- ${canvasNodeLabel(fromBlock, source)} ${arrow} ${canvasNodeLabel(toBlock, source)}${label ? `（${label}）` : ""}`;
+        return `- ${fromLabel} ${arrow} ${toLabel}${label ? `（${label}）` : ""}`;
       })
       .filter(Boolean);
     if (edgeLines.length) parts.push(`## 连线关系\n\n${edgeLines.join("\n")}`);

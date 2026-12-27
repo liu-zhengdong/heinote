@@ -4,6 +4,7 @@ import type { CreatePageOptions } from "../../app/workspace-context";
 import { Popover } from "../../components/Popover";
 import type { ToastTone } from "../../components/Toast";
 import { pageFirstLine, pageName } from "../../core/block-tree";
+import { getActiveCanvasHostId, sendExcerptToActiveCanvas } from "../../core/canvas-projection";
 import { createId } from "../../core/ids";
 import {
   inlineFromText,
@@ -397,6 +398,18 @@ export function DocumentMenus(props: DocumentMenusProps) {
             setBlockSelection(null);
             openChat({ pageId: page.id, quoteBlockId: block.id, quotePreview: preview });
           } : undefined}
+          onExcerptToCanvas={!shareToken && blockMenu.ids.length === 1 && getActiveCanvasHostId() && getActiveCanvasHostId() !== page.id ? () => {
+            const block = tree.by_id[blockMenu.ids[0]];
+            if (!block) return;
+            const quote = (inlinePlainText(block.content).trim() || quoteBlockPlainText(block) || pageName(page) || "摘录段落").slice(0, 500);
+            setBlockSelection(null);
+            sendExcerptToActiveCanvas({
+              sourcePageId: page.id,
+              sourceBlockId: block.id,
+              sourceTitle: pageName(page) || "未命名文档",
+              quote,
+            });
+          } : undefined}
           onCopyImage={() => {
             const block = tree.by_id[blockMenu.ids[0]];
             const found = block ? soleImage(block.content) : null;
@@ -568,6 +581,27 @@ export function DocumentMenus(props: DocumentMenusProps) {
             setFormat(null);
             if (onQuoteInChat) onQuoteInChat({ blockId: format.blockId, preview });
             else openChat({ pageId: page.id, quoteBlockId: format.blockId, quotePreview: preview });
+          } : undefined}
+          onExcerptToCanvas={!shareToken && getActiveCanvasHostId() && getActiveCanvasHostId() !== page.id ? () => {
+            const currentTree = latestTree.current;
+            const selected = (format.text ?? "").replace(/\s+/g, " ").trim()
+              || format.ranges
+                .map((r) => {
+                  const blk = currentTree.by_id[r.blockId];
+                  return blk ? inlinePlainText(sliceInlineContent(blk.content, r.start, r.end)) : "";
+                })
+                .join(" ")
+                .replace(/\s+/g, " ")
+                .trim();
+            const fallbackBlock = currentTree.by_id[format.blockId];
+            const quote = (selected || (fallbackBlock ? inlinePlainText(fallbackBlock.content).trim() : "") || "正文段落").slice(0, 500);
+            setFormat(null);
+            sendExcerptToActiveCanvas({
+              sourcePageId: page.id,
+              sourceBlockId: format.blockId,
+              sourceTitle: pageName(page) || "未命名文档",
+              quote,
+            });
           } : undefined}
           onFormatJson={format.canFormatJson ? formatJson : undefined}
           onClose={() => setFormat(null)}

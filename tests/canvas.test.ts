@@ -391,3 +391,92 @@ test("canvas page API, 5 primitives, partial update, cascading delete, search, G
   }), 200);
   assert.equal(mcpBadEdit.result.isError, true);
 });
+
+test("canvas 2.0: live projection config, excerpt card with source metadata, projected edge & markdown export", async (t) => {
+  const f = await setupFixture(t);
+  const agent = f.browser();
+  const api = (path: string, options: Omit<Options, "token"> = {}) =>
+    agent.request(`/api/v1${path}`, { ...options, token: f.token });
+
+  const rootDoc = ok(await api("/pages", { method: "POST", body: { title: "v0.2 架构总览", text: "核心架构结论" } }), 201);
+  const childDoc = ok(await api("/pages", { method: "POST", body: { title: "ADR-004 规范", parentId: rootDoc.id, text: "单 SQLite 唯一事实源" } }), 201);
+  const canvas = ok(await api("/pages", {
+    method: "POST",
+    body: {
+      kind: "canvas",
+      title: "架构活导图",
+      canvas: {
+        background: "dot",
+        projection: {
+          root_page_id: rootDoc.id,
+          collapsed_ids: [],
+          timeline_ids: [childDoc.id],
+          annotations: { [childDoc.id]: "拍板采用语义 OT" },
+        },
+      },
+    },
+  }), 201);
+  assert.equal(canvas.page.canvas.projection.root_page_id, rootDoc.id);
+  assert.deepEqual(canvas.page.canvas.projection.timeline_ids, [childDoc.id]);
+  assert.equal(canvas.page.canvas.projection.annotations[childDoc.id], "拍板采用语义 OT");
+
+  // Insert an excerpt card linked to the projected node `proj:<childDoc.id>`
+  const blockId = Object.keys(childDoc.page.block_tree.by_id)[0];
+  const opsRes = ok(await api(`/pages/${canvas.id}/operations`, {
+    method: "POST",
+    body: {
+      requestId: randomUUID(),
+      epoch: canvas.collaboration.epoch,
+      baseRevision: canvas.revision,
+      operations: [
+        {
+          type: "insert_block",
+          id: "ex_card_1",
+          kind: "canvas_card",
+          frame: { x: 960, y: 120, w: 264, h: 136, z: 12 },
+          excerpt: { page_id: childDoc.id, block_id: blockId, source_title: "ADR-004 规范", quote: "单 SQLite 唯一事实源" },
+        },
+        {
+          type: "insert_block",
+          id: "ex_edge_1",
+          kind: "canvas_edge",
+          text: "摘录",
+          edge: { from: `proj:${childDoc.id}`, to: "ex_card_1", style: "dashed", arrow: "end" },
+        },
+      ],
+    },
+  }), 200);
+  assert.equal(opsRes.page.block_tree.by_id.ex_card_1.excerpt.page_id, childDoc.id);
+
+  // Markdown export includes excerpt quote, source attribution & projected-endpoint edge
+  const mdRes = ok(await api(`/pages/${canvas.id}/markdown`), 200);
+  assert.match(mdRes.markdown, /单 SQLite 唯一事实源/);
+  assert.match(mdRes.markdown, /摘录自：ADR-004 规范/);
+  assert.match(mdRes.markdown, /ADR-004 规范 → .*（摘录）/);
+
+  // Standalone public share of canvas redacts out-of-share projection & private excerpt ids while keeping display quote
+  const shareRes = ok(await f.owner.request("/api/shares", { method: "POST", body: { pageId: canvas.id } }), 201);
+  const shareToken = shareRes.token ?? String(shareRes.url).replace("/s/", "");
+  const guestDoc = ok(await f.browser().request(`/api/public/${shareToken}`));
+  const sharedCanvas = (guestDoc.pages as Json[]).find((p) => p.id === canvas.id);
+  assert.equal(sharedCanvas.canvas.projection, undefined);
+  assert.equal(sharedCanvas.block_tree.by_id.ex_card_1.excerpt.page_id, "");
+  assert.equal(sharedCanvas.block_tree.by_id.ex_card_1.excerpt.block_id, undefined);
+  assert.equal(sharedCanvas.block_tree.by_id.ex_card_1.excerpt.quote, "单 SQLite 唯一事实源");
+
+  // Cross-space projection rejected at write boundary
+  const kb = ok(await f.owner.request("/api/knowledge-bases", { method: "POST", body: { name: "团队库", requestId: randomUUID() } }), 201);
+  const teamSpaceId = kb.spaceId ?? kb.id;
+  ok(await api("/pages", {
+    method: "POST",
+    body: { kind: "canvas", title: "跨空间画布", spaceId: teamSpaceId, canvas: { projection: { root_page_id: rootDoc.id } } },
+  }), 400);
+
+  // Clearing projection via null preserves free cards
+  const cleared = ok(await api(`/pages/${canvas.id}`, {
+    method: "PATCH",
+    body: { baseRevision: opsRes.revision, canvas: { projection: null } },
+  }), 200);
+  assert.equal(cleared.page.canvas.projection, undefined);
+  assert.ok(cleared.page.block_tree.by_id.ex_card_1);
+});
