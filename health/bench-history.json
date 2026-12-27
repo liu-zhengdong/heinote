@@ -1107,6 +1107,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "1da187b",
+      "fullHash": "1da187b9313921136a624f5b38c2503320b3064b",
+      "tag": "v0.1.151",
+      "ts": 1798414335,
+      "msg": "fix(release): serialize macOS DMG builds to avoid hdiutil resource-busy race",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1136633,
+          "bytes": 20553,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 272075,
+          "bytes": 0,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1217171,
+          "bytes": 59207,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 58533,
+          "bytes": 3536,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 572015,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2248365,
+          "bytes": 177682,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
