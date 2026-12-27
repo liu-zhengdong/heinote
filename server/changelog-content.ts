@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.150",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复跨实例挂载数据库的附件读写（#28）。正文图片、原图、图片列、封面和图标可正确加载，文本附件、PDF 与音视频通过源实例读写。修复挂载库与个人空间之间复制图片块后丢图、离线 HTML 导出缺附件、分享图缺图和独立音频块刷新后无法播放的问题。感谢 @yj1n-dev 的贡献。"
+      }
+    ]
+  },
+  {
     "version": "0.1.149",
     "date": "2026-12-24",
     "items": [
