@@ -1,4 +1,4 @@
-import type { KnowledgeBase, RemoteMountKind, RemoteMountStatus, SpaceRole, SpaceSummary } from "../core/types";
+import type { KnowledgeBase, RemoteMountKind, RemoteMountStatus, SpaceRole, SpaceSummary, StoredFile } from "../core/types";
 import { ApiError, request } from "./http";
 
 /** ITEM-89: Single frontend authority for cross-instance remote mounts.
@@ -97,6 +97,13 @@ export const wireScopeOf = (scope: string): string => {
   const mount = getRemoteMount(scope);
   return mount ? mount.remoteSpaceId : scope;
 };
+
+/** Only use the local mount alias for I/O and cache keys. The source space
+ *  ID in a shared record must remain readable by every other instance. */
+export function fileForRead(file: StoredFile, pageSpace: string | undefined): StoredFile {
+  const mount = getRemoteMount(pageSpace);
+  return mount && mount.remoteSpaceId === file.space ? { ...file, space: mount.localSpaceId } : file;
+}
 
 export const originKeyOfScope = (scope: string | null | undefined): string =>
   isMountScope(scope) ? scope : "local";

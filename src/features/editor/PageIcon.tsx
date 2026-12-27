@@ -3,8 +3,8 @@ import { AppWindow, FileText, Frame, ListTodo, Presentation, Table2, Type, Zap }
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeStoredFile } from "../../core/files";
 import type { NotePage, StoredFile } from "../../core/types";
-import { homeFile, notShown, showFile } from "./file-store";
-import { useFileUrl } from "./MediaBlocks";
+import { homeFile } from "./file-store";
+import { usePageImage } from "./CoverImage";
 import { pageIcon } from "./page-decoration";
 
 /* A page's picture icon: stored with its page the way an image block's
@@ -65,16 +65,14 @@ export function recentsFile(path: string, account: string | undefined): StoredFi
 /** The picture, at icon size: drawn from this session's bytes when it has
  *  them, else once they are read; `fallback` while they are not on screen —
  *  which is also what a file gone or out of reach leaves. */
-export function IconImage({ file, size = 16, className = "page-icon-image", fallback = null }: {
+export function IconImage({ file, pageId, size = 16, className = "page-icon-image", fallback = null }: {
   file: StoredFile;
+  pageId?: string;
   size?: number;
   className?: string;
   fallback?: ReactNode;
 }) {
-  const { platform } = useWorkspace();
-  const { url } = useFileUrl(file, "page", {
-    showFile: (shown, which) => (platform ? showFile(platform.files, shown, which) : notShown()),
-  });
+  const { url } = usePageImage(file, pageId);
   return url
     ? <img className={className} src={url} alt="" width={size} height={size} draggable={false} />
     : <>{fallback}</>;
@@ -93,10 +91,10 @@ function kindFallbackIcon(kind: NotePage["kind"] | undefined, size: number): Rea
   return <FileText size={size} />;
 }
 
-export function PageIconMark({ page, size = 16 }: { page: Pick<NotePage, "icon" | "icon_image" | "kind"> | undefined; size?: number }) {
+export function PageIconMark({ page, size = 16 }: { page: Pick<NotePage, "id" | "icon" | "icon_image" | "kind"> | undefined; size?: number }) {
   const icon = page ? pageIcon(page) : null;
   if (icon?.kind === "image") {
-    return <IconImage file={icon.file} size={size} fallback={kindFallbackIcon(page?.kind, size)} />;
+    return <IconImage pageId={page?.id} file={icon.file} size={size} fallback={kindFallbackIcon(page?.kind, size)} />;
   }
   if (icon?.kind === "emoji") return <>{icon.emoji}</>;
   return <>{kindFallbackIcon(page?.kind, size)}</>;

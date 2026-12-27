@@ -4,8 +4,7 @@ import { createId } from "../../core/ids";
 import { imeComposing } from "../../core/keyboard";
 import { createBlock, orderedBlocks } from "../../core/block-tree";
 import { inlineFromText } from "../../core/inline-content";
-import { copySingleImageBlocks, readBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
-import { readFileBlob } from "./file-store";
+import { type ClipboardSource, readBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
 import { blockKindForKey } from "./block-registry";
 import {
   checkLines,
@@ -25,10 +24,10 @@ import type { Landing } from "./useMedia";
  *  arrows move or grow the selection, Enter edits, Delete and Backspace
  *  delete, ⌘C/⌘X/⌘V copy, cut and paste them whole, ⌘D duplicates, Tab
  *  and Shift+Tab indent, ⌘⇧↑/↓ move them, Escape lets go. */
-export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[], landing: Landing): Promise<void> }): void {
+export function useSelectedBlockKeys(editor: Editor & { clipboardSource: ClipboardSource | null; placeFiles(files: File[], landing: Landing): Promise<void> }): void {
   const {
-    page, platform, readOnly, tree, rows, blocksRef, blockSelection, setBlockSelection, selectedIds, setBlockMenu,
-    executeOnBlocks, titleOf, deleteSelected, duplicateSelected, openMoveTo, anchorFor, pastedBlocks, adoptCutPages,
+    page, clipboardSource, readOnly, tree, rows, blocksRef, blockSelection, setBlockSelection, selectedIds, setBlockMenu,
+    executeOnBlocks, titleOf, deleteSelected, duplicateSelected, openMoveTo, anchorFor, pastedBlocks, adoptPastedBlocks,
     placeFiles,
   } = editor;
   useEffect(() => {
@@ -152,26 +151,17 @@ export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[]
       setBlockSelection(null);
     };
     const copied = (cut: boolean): CopiedBlocks => ({ tree: extractFragment(tree, selectedIds), cut, source: page.id });
-    const upgradeSingleImageCopy = (payload: CopiedBlocks) => {
-      if (!platform) return;
-      const upgraded = copySingleImageBlocks(payload, titleOf, (image) => readFileBlob(platform.files, image.file));
-      void upgraded?.catch(() => {
-        // Synchronous writeBlocks already populated clipboardData for in-app paste.
-      });
-    };
     const onCopy = (event: globalThis.ClipboardEvent) => {
       if (typing(event.target) || !event.clipboardData) return;
       event.preventDefault();
       const payload = copied(false);
-      writeBlocks(event.clipboardData, payload, titleOf);
-      upgradeSingleImageCopy(payload);
+      writeBlocks(event.clipboardData, payload, titleOf, clipboardSource);
     };
     const onCut = (event: globalThis.ClipboardEvent) => {
       if (typing(event.target) || !event.clipboardData) return;
       event.preventDefault();
       const payload = copied(true);
-      writeBlocks(event.clipboardData, payload, titleOf);
-      upgradeSingleImageCopy(payload);
+      writeBlocks(event.clipboardData, payload, titleOf, clipboardSource);
       deleteSelected(selectedIds, { cut: true });
     };
     // Pasted with blocks selected, blocks (or pasted images/files) land after them and are selected.
@@ -194,7 +184,7 @@ export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[]
       if (!pasted) return;
       event.preventDefault();
       if (!Object.keys(pasted.fragment.by_id).length) return;
-      adoptCutPages(pasted.incoming, pasted.fragment, after.id);
+      adoptPastedBlocks(pasted.incoming, pasted.fragment, after.id);
       executeOnBlocks(insertFragmentAfter(tree, after.id, pasted.fragment));
       const roots = orderedBlocks(pasted.fragment);
       const lastRoot = roots.at(-1);
@@ -213,8 +203,8 @@ export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[]
       document.removeEventListener("paste", onPaste);
     };
   }, [
-    adoptCutPages, anchorFor, blockSelection, blocksRef, deleteSelected, duplicateSelected, executeOnBlocks,
-    openMoveTo, page.id, pastedBlocks, placeFiles, platform, readOnly, rows, selectedIds, setBlockMenu,
+    adoptPastedBlocks, anchorFor, blockSelection, blocksRef, deleteSelected, duplicateSelected, executeOnBlocks,
+    openMoveTo, page.id, pastedBlocks, placeFiles, clipboardSource, readOnly, rows, selectedIds, setBlockMenu,
     setBlockSelection, titleOf, tree,
   ]);
 }

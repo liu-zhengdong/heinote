@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeStoredFile } from "../../core/files";
 import type { NotePage, StoredFile } from "../../core/types";
+import { fileForRead } from "../../platform/remote-mounts";
 import { homeFile, notShown, showFile } from "./file-store";
 import { useFileUrl } from "./MediaBlocks";
 import { pageCover } from "./page-decoration";
@@ -14,11 +15,15 @@ type Workspace = Pick<ReturnType<typeof useWorkspace>, "document" | "commitWrite
 
 /** The picture, filling its box: drawn from this session's bytes when it has
  *  them, else once they are read. Until then the box shows its own fill. */
-export function CoverImage({ file, className }: { file: StoredFile; className: string }) {
-  const { platform } = useWorkspace();
-  const { url } = useFileUrl(file, "page", {
+export function usePageImage(file: StoredFile, pageId?: string) {
+  const { platform, spaceOf } = useWorkspace();
+  return useFileUrl(fileForRead(file, pageId ? spaceOf(pageId) : undefined), "page", {
     showFile: (shown, which) => (platform ? showFile(platform.files, shown, which) : notShown()),
   });
+}
+
+export function CoverImage({ file, pageId, className }: { file: StoredFile; pageId: string; className: string }) {
+  const { url } = usePageImage(file, pageId);
   return url ? <img className={className} src={url} alt="" draggable={false} /> : null;
 }
 

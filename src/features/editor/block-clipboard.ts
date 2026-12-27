@@ -17,7 +17,7 @@ import { blobToDataUrl, canCopyImage, copyImageBlob } from "../../core/clipboard
 import { normalizeEmbed } from "../../core/embeds";
 import { escapeHtml, inlinePlainText, inlineToHtml, soleImage } from "../../core/inline-content";
 import { alignOf, colorOf, spanCovering, spansInRect, tableCells, tableGrid, tableToHtml, type CellRect } from "../../core/simple-table";
-import type { Block, BlockKind, BlockTree, Mention } from "../../core/types";
+import type { Block, BlockKind, BlockTree, Mention, StoredFile } from "../../core/types";
 import { blockTreeToMarkdown, markdownToBlockTree, readableTree } from "./adapters";
 import { BLOCK_DEFINITIONS } from "./block-registry";
 
@@ -30,12 +30,11 @@ export interface CopiedBlocks {
   cut: boolean;
   /** The page the blocks came from. */
   source: string;
+  sourceMount?: string;
 }
 
-interface Payload {
+interface Payload extends Omit<CopiedBlocks, "tree"> {
   notes: 1;
-  cut: boolean;
-  source: string;
   blocks: Block[];
 }
 
@@ -112,34 +111,29 @@ export function singleCopiedImage(tree: BlockTree): Extract<Mention, { kind: "im
   return soleImage(block.content)?.mention ?? null;
 }
 
+export interface ClipboardSource {
+  sourceMount?: string;
+  loadImage(file: StoredFile): Promise<Blob>;
+}
+
 export function writeBlocks(
   data: DataTransfer,
   copied: CopiedBlocks,
   titleOf: (pageId: string) => string,
+  origin: ClipboardSource | null,
 ): void {
-  const payload: Payload = { notes: 1, cut: copied.cut, source: copied.source, blocks: Object.values(copied.tree.by_id) };
+  const payload: Payload = { notes: 1, cut: copied.cut, source: copied.source, sourceMount: origin?.sourceMount, blocks: Object.values(copied.tree.by_id) };
   const json = JSON.stringify(payload);
   data.setData(BLOCKS_MIME, json);
   data.setData("text/html", `<meta charset="utf-8"><div data-notes-blocks="${escapeHtml(json)}">${blocksHtml(readableTree(copied.tree, titleOf), null)}</div>`);
-  data.setData("text/plain", blockTreeToMarkdown(copied.tree, titleOf));
-}
-
-/** Upgrades a single-image block copy to carry `image/png` pixels alongside the
- *  HeiNote block payload in `text/html` (with an inline `<img>` for external
- *  rich-text editors) and Markdown in `text/plain`. Returns false if the
- *  selection is not a single image or image clipboard write is unavailable. */
-export function copySingleImageBlocks(
-  copied: CopiedBlocks,
-  titleOf: (pageId: string) => string,
-  loadBlob: (image: Extract<Mention, { kind: "image" }>) => Promise<Blob>,
-): Promise<void> | null {
-  const image = singleCopiedImage(copied.tree);
-  if (!image || !canCopyImage()) return null;
-  const payload: Payload = { notes: 1, cut: copied.cut, source: copied.source, blocks: Object.values(copied.tree.by_id) };
-  const json = JSON.stringify(payload);
   const plain = blockTreeToMarkdown(copied.tree, titleOf);
-  return copyImageBlob(
-    () => loadBlob(image),
+  data.setData("text/plain", plain);
+
+  // Keep the same block payload when upgrading a single image to PNG for other apps.
+  const image = singleCopiedImage(copied.tree);
+  if (!origin || !image || !canCopyImage()) return;
+  void copyImageBlob(
+    () => origin.loadImage(image.file),
     (pngPromise) => ({
       "text/html": pngPromise.then(async (png) => {
         const imgTag = png.size <= MAX_INLINE_HTML_IMAGE_BYTES
@@ -152,7 +146,7 @@ export function copySingleImageBlocks(
       }),
       "text/plain": new Blob([plain], { type: "text/plain" }),
     }),
-  );
+  ).catch(() => undefined);
 }
 
 /* The blocks inside copied HTML: a browser re-serialises it (wrapping it,
@@ -183,7 +177,8 @@ export function readBlocks(data: DataTransfer): CopiedBlocks | null {
     if (block.parent_id && !tree.by_id[block.parent_id]) block.parent_id = null;
   }
   if (!Object.keys(tree.by_id).length) return null;
-  return { tree, cut: payload.cut === true, source: typeof payload.source === "string" ? payload.source : "" };
+  const sourceMount = typeof payload.sourceMount === "string" ? payload.sourceMount : undefined;
+  return { tree, cut: payload.cut === true, source: typeof payload.source === "string" ? payload.source : "", sourceMount };
 }
 
 /** Text of more than one line — or a standalone display equation (`$$...$$` /

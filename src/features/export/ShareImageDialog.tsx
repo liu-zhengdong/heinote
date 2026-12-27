@@ -36,7 +36,8 @@ import "./share-image.css";
 const COPY_FEEDBACK_MS = 2000;
 
 export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose(): void }) {
-  const { document, platform } = useWorkspace();
+  const { document, platform, spaceOf } = useWorkspace();
+  const space = spaceOf(page.id);
   const { toast } = useUi();
   const livePage = usePage(page.id) ?? page;
 
@@ -95,7 +96,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     if (!bodyLoaded || !platform) return;
     let cancelled = false;
     setAssetsReady(false);
-    void prepareShareAssets(livePage, platform.files).then((res) => {
+    void prepareShareAssets(livePage, platform.files, space).then((res) => {
       if (cancelled) return;
       setAssets(res.assets);
       setMissingAssets(res.missing);
@@ -104,7 +105,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     return () => {
       cancelled = true;
     };
-  }, [bodyLoaded, livePage, platform]);
+  }, [bodyLoaded, livePage, platform, space]);
 
   useEffect(() => {
     const el = stageRef.current;

@@ -46,6 +46,7 @@ interface InlineMediaToolsParams {
   historical: boolean;
   mobile: boolean;
   platform: PlatformClient | null;
+  resolveFile(file: StoredFile): StoredFile;
   pictureUploads: Record<string, "uploading" | "failed">;
   uploadProgress: Record<string, number>;
   retries: RefObject<Map<string, () => void>>;
@@ -269,6 +270,7 @@ function handleMentionTokenClick(
 function useInlineMediaActions(
   tree: BlockTree,
   platform: PlatformClient | null,
+  resolveFile: InlineMediaToolsParams["resolveFile"],
   execute: (change: EditorTransaction | null, focus?: PendingFocus) => void,
   toast: (message: string, tone?: ToastTone, options?: { action?: ToastAction }) => void,
   setPreviewingFile: Dispatch<SetStateAction<StoredFile | null>>,
@@ -276,30 +278,30 @@ function useInlineMediaActions(
   const copyPicture = useCallback(async (file: StoredFile): Promise<boolean> => {
     if (!platform) return false;
     try {
-      await copyStoredImage(platform.files, file);
+      await copyStoredImage(platform.files, resolveFile(file));
       toast("图片已复制", "success");
       return true;
     } catch (error) {
       toast(error instanceof Error && error.message ? error.message : "复制图片失败，请尝试下载", "error");
       return false;
     }
-  }, [platform, toast]);
+  }, [platform, resolveFile, toast]);
 
   const downloadPicture = useCallback((file: StoredFile) => {
     if (!platform) return;
-    void downloadFile(platform.files, file)
+    void downloadFile(platform.files, resolveFile(file))
       .then((result) => {
         if (result.status !== "saved") return;
         const feedback = formatExportFeedback(result, { onRevealError: (msg) => toast(msg, "error") });
         if (feedback) toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
       })
       .catch(() => toast("无法下载该文件", "error"));
-  }, [platform, toast]);
+  }, [platform, resolveFile, toast]);
 
   const openFilePreview = useCallback((file: StoredFile) => {
-    if (filePreviewKind(file)) setPreviewingFile(file);
+    if (filePreviewKind(file)) setPreviewingFile(resolveFile(file));
     else downloadPicture(file);
-  }, [downloadPicture, setPreviewingFile]);
+  }, [downloadPicture, resolveFile, setPreviewingFile]);
 
   const toggleInlineFileDisplay = useCallback((blockId: string, offset: number, currentlyCard: boolean) => {
     const block = tree.by_id[blockId];
@@ -414,7 +416,7 @@ function useBlockTokenClickHandlers(params: MentionClickCtx & {
 export function useInlineMediaTools(params: InlineMediaToolsParams) {
   const {
     tree, rows, pagesRef, blocksRef, lastPointerTypeRef, readOnly, historical, mobile,
-    platform, pictureUploads, uploadProgress, retries, selectedToken, setSelectedToken,
+    platform, resolveFile, pictureUploads, uploadProgress, retries, selectedToken, setSelectedToken,
     setEquationEdit, followLink, setShown, execute, toast,
   } = params;
 
@@ -435,12 +437,12 @@ export function useInlineMediaTools(params: InlineMediaToolsParams) {
       if (block.kind === "code" || block.kind === "file") continue;
       let offset = 0;
       for (const run of block.content) {
-        if (run.mention?.kind === "image") list.push({ blockId: block.id, offset, mention: run.mention, file: run.mention.file });
+        if (run.mention?.kind === "image") list.push({ blockId: block.id, offset, mention: run.mention, file: resolveFile(run.mention.file) });
         offset += run.text.length;
       }
     }
     return list;
-  }, [rows]);
+  }, [rows, resolveFile]);
 
   const [viewingTarget, setViewingTarget] = useState<{ blockId: string; offset: number } | null>(null);
   const [pictureMenu, setPictureMenu] = useState<PictureMenuState | null>(null);
@@ -454,12 +456,12 @@ export function useInlineMediaTools(params: InlineMediaToolsParams) {
     [pageImages, viewingTarget],
   );
   const viewingEntry = viewingIndex >= 0 ? pageImages[viewingIndex] : null;
-  const mediaActions = useInlineMediaActions(tree, platform, execute, toast, setPreviewingFile);
+  const mediaActions = useInlineMediaActions(tree, platform, resolveFile, execute, toast, setPreviewingFile);
 
   useInlineEquations(blocksRef);
   usePictures({
     hover: holdPicture, hoverFile: holdFile, root: blocksRef, readOnly, uploads: pictureUploads, progress: uploadProgress,
-    show: (file) => (platform ? showFile(platform.files, file, "page") : notShown()),
+    show: (file) => (platform ? showFile(platform.files, resolveFile(file), "page") : notShown()),
     resize: (token, picture, width) => {
       const link = linkAt(token);
       if (link) execute(updateBlockContent(tree, link.block.id, updateMentionAt(link.block.content, link.offset, () => ({ ...picture, width }))));

@@ -67,11 +67,11 @@ export function soleLinkOffset(content: InlineContent): number {
 
 /** What a row does, by name: each forwarded to the editor's handlers as
  *  they were drawn last (all but those with an answer of their own). */
-export const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showFile" | "writeTable">, true> = {
+export const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showFile" | "fileStreamUrl" | "writeTable">, true> = {
   add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
   openLinkedPage: true, openQuoteBadge: true, hoverQuoteBadge: true, setLanguage: true, formatCodeJson: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
-  pickFile: true, downloadFile: true, previewFile: true, fileStreamUrl: true, deleteFileBlock: true, resizeCard: true,
+  pickFile: true, downloadFile: true, previewFile: true, deleteFileBlock: true, resizeCard: true,
   retryUpload: true, cancelUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
 };
 

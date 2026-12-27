@@ -1,11 +1,11 @@
-import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { ToastTone } from "../../components/Toast";
 import type { Rendered } from "../../core/block-layout";
 import { createBlock, descendantsOf, lineLink, orderedBlocks, pageLine, pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { inTrash, spaceOfPage } from "../../core/page-tree";
 import { tableFromCells } from "../../core/simple-table";
-import type { Block, BlockMutation, BlockTree, NotePage } from "../../core/types";
+import type { Block, BlockMutation, BlockTree, NotePage, StoredFile } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { PlatformClient } from "../../platform/client";
 import type { WorkspaceDocument, WorkspaceMutation } from "../../platform/workspace-document";
@@ -13,6 +13,7 @@ import type { DescribeMention } from "../../core/inline-content";
 import type { WorkspaceStateStore } from "../../app/workspace-store";
 import { databaseFromList, databaseFromTable, isList, listRefusal, type ConversionIds } from "../database/convert";
 import { markFresh } from "../database/fresh";
+import { fileForRead, getRemoteMount } from "../../platform/remote-mounts";
 import { readBlocks, textToBlocks, type CopiedBlocks } from "./block-clipboard";
 import { duplicateSelection, storedFragment, type Composite } from "./composite";
 import {
@@ -200,16 +201,35 @@ function usePasteAndFrameOps(params: Pick<
 >) {
   const { page, tree, composite, store, blocksRef, pendingTextSelection, ownerOf, canMovePage, movePage, execute, toast } = params;
 
-  const adoptCutPages = useCallback((incoming: CopiedBlocks | null, fragment: BlockTree, at: string | null) => {
-    if (!incoming?.cut) return;
+  const sourceMount = getRemoteMount(spaceOfPage(store.getState().pages, page.id))?.localSpaceId;
+  // The source page may be closed or in another tab. Keep its route only for
+  // files actually pasted in this editor, until homeFile writes the local copy.
+  const pasted = useRef(new Map<string, string>());
+  useEffect(() => { pasted.current.clear(); }, [page.id]);
+  const resolveFile = useCallback((file: StoredFile) =>
+    fileForRead(file, pasted.current.get(file.space + "/" + file.path) ?? sourceMount), [sourceMount]);
+
+  const adoptPastedBlocks = useCallback((incoming: CopiedBlocks | null, fragment: BlockTree, at: string | null) => {
+    const mount = incoming?.sourceMount !== sourceMount ? getRemoteMount(incoming?.sourceMount) : undefined;
+    if (!incoming?.cut && !mount) return;
+    const remember = (file?: StoredFile) => {
+      if (mount && file?.space === mount.remoteSpaceId) pasted.current.set(file.space + "/" + file.path, mount.localSpaceId);
+    };
     const pages = store.getState().pages;
     const holder = at ? ownerOf(at) : page.id;
     for (const block of Object.values(fragment.by_id)) {
+      if (mount) {
+        remember(block.file);
+        for (const { mention } of block.content) {
+          if (mention?.kind === "image" || mention?.kind === "file") remember(mention.file);
+        }
+      }
+      if (!incoming?.cut) continue;
       const link = lineLink(block);
       const moved = link?.expanded ? pages[link.page_id] : undefined;
       if (moved && !inTrash(pages, moved.id) && moved.parent_id !== holder) movePage(moved.id, holder);
     }
-  }, [movePage, ownerOf, page.id, store]);
+  }, [movePage, ownerOf, page.id, sourceMount, store]);
 
   const pastedBlocks = useCallback((data: DataTransfer): { incoming: CopiedBlocks | null; fragment: BlockTree } | null => {
     const incoming = readBlocks(data);
@@ -246,7 +266,7 @@ function usePasteAndFrameOps(params: Pick<
     return result.pageId;
   }, [execute, flashFrame, pendingTextSelection, tree]);
 
-  return { adoptCutPages, pastedBlocks, flashFrame, makeBlock };
+  return { adoptPastedBlocks, pastedBlocks, flashFrame, makeBlock, resolveFile, sourceMount };
 }
 
 export function useBlockSelectionOps(params: BlockSelectionOpsParams) {

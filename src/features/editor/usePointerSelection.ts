@@ -14,12 +14,10 @@ import { createBlock } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { inlinePlainText, inlineToHtml, replaceRange, sliceInlineContent } from "../../core/inline-content";
 import type { Block, BlockTree, InlineContent } from "../../core/types";
-import type { PlatformClient } from "../../platform/client";
-import { copySingleImageBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
+import { writeBlocks, type ClipboardSource, type CopiedBlocks } from "./block-clipboard";
 import { blockDefinition } from "./block-registry";
 import { deleteAcrossBlocks, selectionFragment, updateBlockContent, type EditorTransaction } from "./editor-commands";
 import type { PendingFocus } from "./editor-state";
-import { readFileBlob } from "./file-store";
 import type { FormatState } from "./FormatToolbar";
 import {
   caretPointFromViewport,
@@ -38,7 +36,7 @@ import {
 interface PointerSelectionParams {
   pageId: string;
   readOnly: boolean;
-  platform: PlatformClient | null;
+  clipboardSource: ClipboardSource | null;
   latestTree: RefObject<BlockTree>;
   blocksRef: RefObject<HTMLDivElement | null>;
   pointerDown: RefObject<boolean>;
@@ -241,19 +239,8 @@ function useCrossBlockPointerDrag(
   }, [blocksRef, pointerDown, pointerSelection, selectBlocks, updateFormat]);
 }
 
-function useSelectionClipboard(params: {
-  pageId: string;
-  readOnly: boolean;
-  platform: PlatformClient | null;
-  latestTree: RefObject<BlockTree>;
-  blocksRef: RefObject<HTMLDivElement | null>;
-  pointerDown: RefObject<boolean>;
-  blockSelection: { anchor: string; focus: string } | null;
-  setFormat: Dispatch<SetStateAction<FormatState | null>>;
-  titleOf(pageId: string): string;
-  execute(change: EditorTransaction | null, focus?: PendingFocus, options?: { cut?: readonly string[]; fold?: boolean }): void;
-}) {
-  const { pageId, readOnly, platform, latestTree, blocksRef, blockSelection, setFormat, titleOf, execute } = params;
+function useSelectionClipboard(params: PointerSelectionParams) {
+  const { pageId, readOnly, clipboardSource, latestTree, blocksRef, blockSelection, setFormat, titleOf, execute } = params;
 
   const copyTextSelection = useCallback((data: DataTransfer, cut: boolean): boolean => {
     const currentTree = latestTree.current;
@@ -266,10 +253,7 @@ function useSelectionClipboard(params: {
       if (words.some((run) => run.mention)) {
         const lineId = createId("block");
         const payload: CopiedBlocks = { tree: { by_id: { [lineId]: createBlock(lineId, "text", { content: words }) } }, cut, source: pageId };
-        writeBlocks(data, payload, titleOf);
-        if (platform) {
-          void copySingleImageBlocks(payload, titleOf, (image) => readFileBlob(platform.files, image.file))?.catch(() => undefined);
-        }
+        writeBlocks(data, payload, titleOf, clipboardSource);
         return true;
       }
       data.setData("text/plain", inlinePlainText(words));
@@ -279,9 +263,9 @@ function useSelectionClipboard(params: {
       return true;
     }
     if (ranges.length < 2) return false;
-    writeBlocks(data, { tree: selectionFragment(currentTree, ranges), cut, source: pageId }, titleOf);
+    writeBlocks(data, { tree: selectionFragment(currentTree, ranges), cut, source: pageId }, titleOf, clipboardSource);
     return true;
-  }, [blocksRef, latestTree, pageId, platform, titleOf]);
+  }, [blocksRef, latestTree, pageId, clipboardSource, titleOf]);
 
   const onCopySelection = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     if (copyTextSelection(event.clipboardData, false)) event.preventDefault();

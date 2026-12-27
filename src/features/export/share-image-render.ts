@@ -1,6 +1,7 @@
 import { blobToDataUrl } from "../../core/clipboard";
 import type { NotePage, StoredFile } from "../../core/types";
 import { ZipStream } from "../../core/zip";
+import { fileForRead } from "../../platform/remote-mounts";
 import type { PlatformClient } from "../../platform/client";
 import { highlighterReady, isDiagramLanguage, whenHighlighterReady } from "../editor/code-highlight";
 import { mathReady, whenMathReady } from "../editor/math-render";
@@ -452,12 +453,13 @@ function waitWithTimeout(promise: Promise<void>, timeoutMs = 4000): Promise<void
 export async function prepareShareAssets(
   page: NotePage,
   files: PlatformClient["files"],
+  space?: string,
 ): Promise<{ assets: Map<string, string>; missing: number }> {
   const refs = new Map<string, { file: StoredFile; path: string }>();
   const hold = (file: StoredFile | undefined, path?: string) => {
     if (!file) return;
     const target = path || file.path;
-    if (target && !refs.has(target)) refs.set(target, { file, path: target });
+    if (target && !refs.has(target)) refs.set(target, { file: fileForRead(file, space), path: target });
   };
 
   if (page.cover_image) hold(page.cover_image, page.cover_image.path);

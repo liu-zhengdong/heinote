@@ -52,7 +52,7 @@ export function mediaLanding(
  *  from the bytes in hand and saved behind them — each upload's state, a
  *  retry for one that failed, the picture being looked at — and files the
  *  page's readers cannot reach moved to where they can. */
-export function useMedia(editor: Editor) {
+export function useMedia(editor: Editor, resolveFile: (file: StoredFile) => StoredFile) {
   const {
     page, pages, pagesRef, tree, readOnly, platform, workspace, showInPlace, ownerOf, write, execute, selectBlocks,
     toast,
@@ -481,13 +481,13 @@ export function useMedia(editor: Editor) {
       for (const run of block.content) {
         if ((run.mention?.kind !== "image" && run.mention?.kind !== "file") || pictureUploads[run.mention.file.path]) continue;
         const { path } = run.mention.file;
-        homeFile(platform.files, platform.bootstrap.user.id, run.mention.file, space, `media ${block.id} ${path}`, (copy) => settlePicture(path, copy));
+        homeFile(platform.files, platform.bootstrap.user.id, resolveFile(run.mention.file), space, `media ${block.id} ${path}`, (copy) => settlePicture(path, copy));
       }
       const file = normalizeStoredFile(block.file);
       if (block.kind !== "file" || uploads[block.id] || !file) continue;
-      homeFile(platform.files, platform.bootstrap.user.id, file, space, `block ${block.id}`, (copy) => settleFile(block.id, file.path, copy));
+      homeFile(platform.files, platform.bootstrap.user.id, resolveFile(file), space, `block ${block.id}`, (copy) => settleFile(block.id, file.path, copy));
     }
-  }, [ownerOf, pages, pictureUploads, platform, readOnly, settleFile, settlePicture, tree, uploads]);
+  }, [ownerOf, pages, pictureUploads, platform, readOnly, resolveFile, settleFile, settlePicture, tree, uploads]);
 
   /* Files dragged in from the desktop must never be opened by the browser in
      place of the app when they miss a block. */

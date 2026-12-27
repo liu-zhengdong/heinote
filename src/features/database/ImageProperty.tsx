@@ -8,6 +8,7 @@ import { formatFileSize } from "../../core/files";
 import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { formatExportFeedback } from "../../platform/download";
+import { fileForRead } from "../../platform/remote-mounts";
 import type { WorkspaceMutation } from "../../platform/workspace-document";
 import {
   copyStoredImage,
@@ -214,9 +215,16 @@ function FittedThumbs({ files }: { files: StoredFile[] }) {
   );
 }
 
+/** The cells and viewer use the row's mount. Writes use currentFiles
+ *  from the document, which keeps the original space IDs. */
+function useRowImagesForDisplay(row: NotePage, property: DatabaseProperty) {
+  const space = useWorkspace().spaceOf(row.id);
+  return rowImages(row, property.id).map((file) => fileForRead(file, space));
+}
+
 /** A row's pictures in a property, small — for a card or a list line. */
 export function ImageStrip({ row, property, limit = 3 }: { row: NotePage; property: DatabaseProperty; limit?: number }) {
-  const files = rowImages(row, property.id);
+  const files = useRowImagesForDisplay(row, property);
   if (!files.length) return null;
   return <span className="img-thumbs" aria-label={propertyName(property)}><Thumbs files={files} limit={limit} /></span>;
 }
@@ -224,7 +232,7 @@ export function ImageStrip({ row, property, limit = 3 }: { row: NotePage; proper
 /** A gallery card's picture: the first of the row's pictures in the chosen
  *  property, filling the top of the card. */
 export function CardImage({ row, property }: { row: NotePage; property: DatabaseProperty }) {
-  const first = rowImages(row, property.id)[0];
+  const first = useRowImagesForDisplay(row, property)[0];
   if (!first) {
     return (
       <span className="db-card__preview is-blank" aria-hidden="true">
@@ -255,7 +263,7 @@ export function ImageProperty({
   const { toast } = useUi();
   const current = () => currentFiles(workspace, row.id, property.id);
   const write = (next: StoredFile[], record = true) => writeFiles(workspace, row.id, property.id, next, record);
-  const files = rowImages(row, property.id);
+  const files = useRowImagesForDisplay(row, property);
   const [anchor, setAnchor] = useState<AnchorRect | null>(null);
   // The picture open full size, by its place in the cell.
   const [viewing, setViewing] = useState<number | null>(null);

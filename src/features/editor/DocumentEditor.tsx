@@ -26,7 +26,7 @@ import { inlinePlainText } from "../../core/inline-content";
 import type { TypingResume } from "../../core/inline-markdown";
 import { extractOutline } from "../../core/outline";
 import { supportsPageChat } from "../../core/page-chat";
-import type { NotePage } from "../../core/types";
+import type { NotePage, StoredFile } from "../../core/types";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
@@ -52,7 +52,7 @@ import {
 import { insertBlockAfter } from "./editor-commands";
 import { buildRowHandlers } from "./editor-row-actions";
 import type { Editor, EmbedOptions, EquationEditState, MentionState, PendingFocus, SlashState } from "./editor-state";
-import { notShown } from "./file-store";
+import { fileStreamHref, notShown, readFileBlob, showFile } from "./file-store";
 import type { FormatState } from "./FormatToolbar";
 import { mentionDescriber, mentionItems, referenceIndex } from "./mentions";
 import { RemoteCarets } from "./RemoteCarets";
@@ -323,10 +323,6 @@ export function DocumentEditor({
   }, [progressiveRef, showAll]);
 
   const cardOfferOps = useCardOffer({ readOnly, tree, blocksRef, execute, openLink, toast });
-  const pointerSel = usePointerSelection({
-    pageId: page.id, readOnly, platform, latestTree, blocksRef, pointerDown, blockSelection,
-    selectedSet, updateFormat, setFormat, titleOf, selectBlocks, execute,
-  });
   const blockOps = useBlockSelectionOps({
     page, tree, rows, composite, readOnly, platform, workspace, store, spaces, blocksRef,
     pendingTextSelection, describeMention, ownerOf, canEdit, canMovePage, duplicatePage,
@@ -334,6 +330,15 @@ export function DocumentEditor({
     setMoveTo, toast,
   });
 
+  const { resolveFile, sourceMount } = blockOps;
+  const clipboardSource = useMemo(() => platform && ({
+    sourceMount,
+    loadImage: (file: StoredFile) => readFileBlob(platform.files, resolveFile(file)),
+  }), [platform, resolveFile, sourceMount]);
+  const pointerSel = usePointerSelection({
+    pageId: page.id, readOnly, clipboardSource, latestTree, blocksRef, pointerDown, blockSelection,
+    selectedSet, updateFormat, setFormat, titleOf, selectBlocks, execute,
+  });
   const editor: Editor = {
     page, pages, pagesRef, tree, rows, embed, subtreeRootId, readOnly, platform, workspace, blocksRef, caretX,
     slash, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
@@ -346,7 +351,7 @@ export function DocumentEditor({
     runReplace: pointerSel.runReplace, replaceSelection: pointerSel.replaceSelection,
     selectBlocks, deleteSelected: blockOps.deleteSelected, duplicateSelected: blockOps.duplicateSelected,
     openMoveTo: blockOps.openMoveTo, closeMenus, applyMarkToBlocks, openLink,
-    pastedBlocks: blockOps.pastedBlocks, adoptCutPages: blockOps.adoptCutPages,
+    pastedBlocks: blockOps.pastedBlocks, adoptPastedBlocks: blockOps.adoptPastedBlocks,
     offerCard: cardOfferOps.offerCard, toast,
     openEquation: (request) => { if (!readOnly) setEquationEdit(request); },
     pickLinkedView: (blockId, stripped, pick) => {
@@ -355,7 +360,7 @@ export function DocumentEditor({
     },
   };
 
-  const media = useMedia(editor);
+  const media = useMedia(editor, resolveFile);
   pickMediaRef.current = media.pickMedia;
   const standaloneUploading = Boolean(
     standalone && (
@@ -378,7 +383,7 @@ export function DocumentEditor({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [blockSelection, readOnly]);
-  useSelectedBlockKeys({ ...editor, placeFiles: media.placeFiles });
+  useSelectedBlockKeys({ ...editor, placeFiles: media.placeFiles, clipboardSource });
 
   const mountOps = usePageMountOps({
     here, pages, pagesRef, tree, latestTree, composite, references, embed, readOnly, historical,
@@ -389,7 +394,7 @@ export function DocumentEditor({
   });
 
   const inlineMedia = useInlineMediaTools({
-    tree, rows, pagesRef, blocksRef, lastPointerTypeRef, readOnly, historical, mobile, platform,
+    tree, rows, pagesRef, blocksRef, lastPointerTypeRef, readOnly, historical, mobile, platform, resolveFile,
     pictureUploads: media.pictureUploads, uploadProgress: media.uploadProgress, retries: media.retries,
     selectedToken, setSelectedToken, setEquationEdit,
     followLink: mountOps.followLink, setShown: mountOps.setShown, execute, toast,
@@ -412,12 +417,12 @@ export function DocumentEditor({
     setBlockSelection, selectBlocks, executeOnBlocks, placeFiles: media.placeFiles,
   });
 
-  const rowHandlers = useRef<Omit<BlockActions, "describeMention"> | null>(null);
+  const rowHandlers = useRef<ReturnType<typeof buildRowHandlers> | null>(null);
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentionally syncs ref with latest render closures without calling setState
   useLayoutEffect(() => {
     rowHandlers.current = buildRowHandlers({
       page, tree, embed, subtreeRootId, readOnly, effectiveChatOpen: quotes.effectiveChatOpen,
-      platform, workspace, blocksRef, caretX, retries: media.retries, selectedIds, selectedSet,
+      downloadPicture: inlineMedia.downloadPicture, workspace, blocksRef, caretX, retries: media.retries, selectedIds, selectedSet,
       quotesByBlock: quotes.quotesByBlock, showInPlace,
       onDragOver: drag.onDragOver, onDrop: drag.onDrop, startRowDrag: drag.startRowDrag, endDrag: drag.endDrag,
       onBlockChange: typing.onBlockChange, onBlockKeyDown: keys.onBlockKeyDown,
@@ -432,10 +437,11 @@ export function DocumentEditor({
   });
   const actions = useMemo<BlockActions>(() => ({
     ...forwarded(rowHandlers, ROW_ACTIONS),
-    showFile: (file, which) => rowHandlers.current?.showFile(file, which) ?? notShown(),
+    showFile: (file, which) => platform ? showFile(platform.files, resolveFile(file), which) : notShown(),
+    fileStreamUrl: (file, options) => platform ? fileStreamHref(platform.files, resolveFile(file), options) : null,
     writeTable: (block, writes) => rowHandlers.current?.writeTable(block, writes) ?? false,
     describeMention,
-  }), [describeMention]);
+  }), [describeMention, platform, resolveFile]);
 
   const { cover, titleContent, icon, font, uploadCover, uploadIcon } = usePageDecoration({
     page, pages, embed, readOnly, standalone, subtreeRootId, tree, platform, workspace,

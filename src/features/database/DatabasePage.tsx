@@ -95,7 +95,7 @@ export function DatabaseSheet({ database, readOnly: heldReadOnly = false, surfac
               disabled={readOnly}
               onClick={() => updatePage(database.id, { icon: "" })}
             >
-              {icon.kind === "image" ? <IconImage file={icon.file} size={72} className="doc__icon-img" /> : icon.emoji}
+              {icon.kind === "image" ? <IconImage pageId={database.id} file={icon.file} size={72} className="doc__icon-img" /> : icon.emoji}
             </button>
           );
         })()}

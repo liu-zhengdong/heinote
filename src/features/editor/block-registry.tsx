@@ -291,6 +291,6 @@ export { Table2 as DatabaseIcon, FileText as PageIcon };
 /** How a page is marked wherever it is named — its row, its link, a menu:
  *  the picture or emoji it was given, or its glyph, a database's being its
  *  table. A block is marked as a page is. */
-export function pageGlyph(page: Pick<NotePage, "icon" | "icon_image" | "kind"> | undefined, size = 16): ReactNode {
+export function pageGlyph(page: Pick<NotePage, "id" | "icon" | "icon_image" | "kind"> | undefined, size = 16): ReactNode {
   return <PageIconMark page={page} size={size} />;
 }

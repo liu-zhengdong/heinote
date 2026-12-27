@@ -64,7 +64,7 @@ export function DocumentCover({
       className={`doc__cover ${cover.kind === "image" ? "doc__cover--image" : ""}`}
       style={cover.kind === "gradient" ? { background: cover.background } : undefined}
     >
-      {cover.kind === "image" ? <CoverImage file={cover.file} className="doc__cover-image" /> : null}
+      {cover.kind === "image" ? <CoverImage pageId={page.id} file={cover.file} className="doc__cover-image" /> : null}
       {readOnly ? null : (
         <div className="doc__cover-actions">
           <button type="button" className="btn" onClick={(event) => setPicker({ kind: "cover", anchor: rectOf(event.currentTarget) })}>
@@ -166,7 +166,7 @@ export function DocumentHeader({
           disabled={readOnly}
           onClick={(event) => setPicker({ kind: "icon", pageId: page.id, anchor: rectOf(event.currentTarget) })}
         >
-          {icon.kind === "image" ? <IconImage file={icon.file} size={72} className="doc__icon-img" fallback={<PageIcon size={72} />} /> : icon.emoji}
+          {icon.kind === "image" ? <IconImage pageId={page.id} file={icon.file} size={72} className="doc__icon-img" fallback={<PageIcon size={72} />} /> : icon.emoji}
         </button>
       ) : null}
 

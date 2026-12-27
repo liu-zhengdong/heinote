@@ -137,7 +137,7 @@ export interface Editor {
   openLink(): void;
   openEquation(request: EquationEditState): void;
   pastedBlocks(data: DataTransfer): { incoming: CopiedBlocks | null; fragment: BlockTree } | null;
-  adoptCutPages(incoming: CopiedBlocks | null, fragment: BlockTree, at: string | null): void;
+  adoptPastedBlocks(incoming: CopiedBlocks | null, fragment: BlockTree, at: string | null): void;
   /** A YouTube or X link pasted onto a line of its own: offer its card, as
    *  Notion's paste menu offers an embed. */
   offerCard(blockId: string, href: string): void;

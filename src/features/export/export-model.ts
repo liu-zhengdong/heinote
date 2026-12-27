@@ -1,8 +1,9 @@
 import { pageName } from "../../core/block-tree";
-import { descendantPageIds, inTrash } from "../../core/page-tree";
+import { descendantPageIds, inTrash, spaceOfPage } from "../../core/page-tree";
 import { cleanAttachmentPath, Namer, safeName, splitFileName } from "../../core/export-names";
 import { resolveSourceFileExport, type SourceFileSpec } from "../../core/source-file";
 import type { NotePage, StoredFile } from "../../core/types";
+import { fileForRead } from "../../platform/remote-mounts";
 import type { PlatformClient } from "../../platform/client";
 
 /* The export's model of a page tree — what the builders (Markdown, HTML)
@@ -69,15 +70,16 @@ function exportEntries(pages: Record<string, NotePage>, root: NotePage): Entry[]
 /** Every stored file a page mentions — its images, its file blocks, its
  *  covers and icons, its image and file properties. Preview files ship too:
  *  a reader drawing a thumb reads them. */
-function referencedFiles(pages: Map<string, NotePage>): Map<string, StoredFile> {
+function referencedFiles(pages: Map<string, NotePage>, all: Record<string, NotePage>): Map<string, StoredFile> {
   const found = new Map<string, StoredFile>();
-  const hold = (file: StoredFile | undefined) => {
-    if (!file) return;
-    for (const path of [file.path, file.preview]) {
-      if (path) found.set(path, file);
-    }
-  };
   for (const page of pages.values()) {
+    const space = spaceOfPage(all, page.id);
+    const hold = (file: StoredFile | undefined) => {
+      if (!file) return;
+      const ref = fileForRead(file, space);
+      found.set(file.path, ref);
+      if (file.preview) found.set(file.preview, ref);
+    };
     hold(page.cover_image);
     hold(page.icon_image);
     for (const list of Object.values(page.property_files ?? {})) list.forEach(hold);
@@ -119,7 +121,7 @@ export async function exportPages(source: ExportSource, rootId: string): Promise
   const entries = exportEntries(pages, root);
   const reachable = new Map<string, NotePage>();
   for (const { page } of entries) reachable.set(page.id, page);
-  return { root, entries, pages: reachable, files: referencedFiles(reachable) };
+  return { root, entries, pages: reachable, files: referencedFiles(reachable, pages) };
 }
 
 /** The zip path an attachment takes — under attachments/, by its own path. */

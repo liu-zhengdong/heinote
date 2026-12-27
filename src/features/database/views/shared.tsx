@@ -471,7 +471,7 @@ export function CardTop({ row, preview }: { row: NotePage; preview: CardPreview 
     if (cover?.kind === "image") {
       return (
         <span className="db-card__preview db-card__preview--cover" aria-hidden="true">
-          <CoverImage file={cover.file} className="db-card__cover-image" />
+          <CoverImage pageId={row.id} file={cover.file} className="db-card__cover-image" />
         </span>
       );
     }

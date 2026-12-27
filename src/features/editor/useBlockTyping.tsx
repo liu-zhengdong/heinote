@@ -295,7 +295,7 @@ function pasteSingleLineOrBlocks(
   }
   const transaction = pasteFragment(base, target, range, pasted.fragment, () => createId("block"));
   if (!transaction) return;
-  editor.adoptCutPages(pasted.incoming, pasted.fragment, target);
+  editor.adoptPastedBlocks(pasted.incoming, pasted.fragment, target);
   editor.setFormat(null);
   editor.setSlash(null);
   const focus = transaction.focus;

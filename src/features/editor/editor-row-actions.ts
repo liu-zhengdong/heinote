@@ -9,8 +9,6 @@ import { tryFormatJson } from "../../core/json-format";
 import type { TableWrite } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
-import type { PlatformClient } from "../../platform/client";
-import { formatExportFeedback } from "../../platform/download";
 import type { WorkspaceDocument } from "../../platform/workspace-document";
 import type { ChatBlockQuoteItem } from "../../core/page-chat";
 import { setHoveredQuoteAnchor } from "../chat/usePageQuotes";
@@ -21,7 +19,6 @@ import { soleLinkOffset, type PageMenuOpen, type PickerOpen, type QuotePopoverSt
 import { deleteBlocks, insertBlockAfter, insertBlockBefore, updateBlockContent, updateBlockFields, type EditorTransaction } from "./editor-commands";
 import type { EmbedOptions, EquationEditState, PendingFocus, ShownRef, SlashState } from "./editor-state";
 import { readEmbedDetails } from "./embed-details";
-import { downloadFile, fileStreamHref, notShown, showFile } from "./file-store";
 import { editableWithin, placeCaretNear } from "./selection";
 
 export interface RowHandlersContext {
@@ -31,7 +28,7 @@ export interface RowHandlersContext {
   subtreeRootId: string | undefined;
   readOnly: boolean;
   effectiveChatOpen: boolean;
-  platform: PlatformClient | null;
+  downloadPicture(file: StoredFile): void;
   workspace: WorkspaceDocument | null;
   blocksRef: RefObject<HTMLDivElement | null>;
   caretX: RefObject<number>;
@@ -108,7 +105,7 @@ function readEmbedIntoBlock(ctx: RowHandlersContext, block: Block) {
   });
 }
 
-export function buildRowHandlers(ctx: RowHandlersContext): Omit<BlockActions, "describeMention"> {
+export function buildRowHandlers(ctx: RowHandlersContext): Omit<BlockActions, "describeMention" | "showFile" | "fileStreamUrl"> {
   return {
     add: (block, anchor, above) => addBlockWithSlash(ctx, block, anchor, above),
     dragOver: ctx.onDragOver,
@@ -177,19 +174,10 @@ export function buildRowHandlers(ctx: RowHandlersContext): Omit<BlockActions, "d
     compositionCommit: ctx.onBlockCompositionCommit,
     paste: ctx.onBlockPaste,
     pickIcon: (block, anchor) => ctx.setPicker({ kind: "callout", blockId: block.id, anchor }),
-    showFile: (file, which) => (ctx.platform ? showFile(ctx.platform.files, file, which) : notShown()),
-    fileStreamUrl: (file, options) => (ctx.platform ? fileStreamHref(ctx.platform.files, file, options) : null),
     pickFile: ctx.pickFile,
     downloadFile: (block) => {
       const file = normalizeStoredFile(block.file);
-      if (!file || !ctx.platform) return;
-      void downloadFile(ctx.platform.files, file)
-        .then((result) => {
-          if (result.status !== "saved") return;
-          const feedback = formatExportFeedback(result, { onRevealError: (msg) => ctx.toast(msg, "error") });
-          if (feedback) ctx.toast(feedback.message, "success", feedback.action ? { action: feedback.action } : undefined);
-        })
-        .catch(() => ctx.toast("无法下载该文件", "error"));
+      if (file) ctx.downloadPicture(file);
     },
     previewFile: (file) => ctx.openFilePreview(file),
     deleteFileBlock: (block) => {
