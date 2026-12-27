@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2, X } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMountTransition } from "../hooks/useMountTransition";
 import {
@@ -99,6 +99,7 @@ export function BottomSheet({
   children: ReactNode;
 }) {
   const { mounted, shown } = useMountTransition(open, SHEET_EXIT_MS);
+  const sheetId = useId();
   const [expanded, setExpanded] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const scrimRef = useRef<HTMLButtonElement | null>(null);
@@ -395,12 +396,11 @@ export function BottomSheet({
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const wrap = wrapRef.current;
     return () => {
       const fallback = previousFocusRef.current;
       requestAnimationFrame(() => {
         const active = document.activeElement;
-        const focusWasInside = Boolean(wrap && active && wrap.contains(active));
+        const focusWasInside = Boolean(active instanceof Element && active.closest(`[data-sheet-id="${CSS.escape(sheetId)}"]`));
         const focusDropped = !active || active === document.body || active === document.documentElement;
         if (!focusWasInside && !focusDropped) return;
         const target = restoreFocusRef.current?.() ?? fallback;
@@ -409,7 +409,7 @@ export function BottomSheet({
         }
       });
     };
-  }, [open]);
+  }, [open, sheetId]);
 
   useEffect(() => {
     if (!open || !mounted) return;
@@ -432,7 +432,7 @@ export function BottomSheet({
   const isShown = open && shown;
 
   return createPortal(
-    <div ref={wrapRef} className={`bottom-sheet-wrap bottom-sheet-wrap--${size} ${isShown ? "is-shown" : ""}`}>
+    <div ref={wrapRef} data-sheet-id={sheetId} className={`bottom-sheet-wrap bottom-sheet-wrap--${size} ${isShown ? "is-shown" : ""}`}>
       <button
         ref={scrimRef}
         type="button"

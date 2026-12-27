@@ -1562,8 +1562,11 @@ export function CanvasPage({
           <button
             type="button"
             className="canvas-empty-hint__action"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => proj.setPickerOpen(true)}
+            onPointerDown={(e) => {
+              spaceDraggedRef.current = false;
+              if (e.pointerType !== "touch") e.stopPropagation();
+            }}
+            onClick={() => { if (!spaceDraggedRef.current) proj.setPickerOpen(true); }}
           >
             <GitBranch size={13} />投影已有页面树或数据库
           </button>
