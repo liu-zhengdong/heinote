@@ -1025,6 +1025,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "6943546",
+      "fullHash": "69435464c761a9f4150492d7ce9caf3f6229efba",
+      "tag": "",
+      "ts": 1798377327,
+      "msg": "fix(editor): 修复跨实例挂载数据库的图片加载与附件读写",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 622541,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 184088,
+          "bytes": 23780,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 856465,
+          "bytes": 0,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 50368,
+          "bytes": 3626,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 379504,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1900061,
+          "bytes": 149110,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
