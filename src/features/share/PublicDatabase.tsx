@@ -1,5 +1,5 @@
 import "../database/database.css";
-import { Check, ChevronLeft, ChevronRight, FileText, Lock, Search } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, FileText, List, Lock, Search, Table2 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { EMPTY_TREE, orderedBlocks } from "../../core/block-tree";
 import { inlinePlainText, isoDate } from "../../core/inline-content";
@@ -7,6 +7,7 @@ import { imeComposing } from "../../core/keyboard";
 import { inTrash } from "../../core/page-tree";
 import type { DatabaseProperty, DatabaseView as View, NotePage } from "../../core/types";
 import { Avatar } from "../../components/Avatar";
+import { useFold } from "../../hooks/useFold";
 import { pageCover } from "../editor/page-decoration";
 import {
   boardProperty,
@@ -455,13 +456,14 @@ function PublicBoardLayout({ rows, properties, property, context }: {
   );
 }
 
-function PublicListLayout({ rows, properties, groups, groupedBy, interactive, context }: {
+function PublicListLayout({ rows, properties, groups, groupedBy, interactive, context, feed = false }: {
   rows: NotePage[];
   properties: DatabaseProperty[];
   groups: readonly ViewGroup[];
   groupedBy?: DatabaseProperty;
   interactive: boolean;
   context: PublicDbContext;
+  feed?: boolean;
 }) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const toggleFold = (key: string) => setFolded((held) => {
@@ -473,6 +475,21 @@ function PublicListLayout({ rows, properties, groups, groupedBy, interactive, co
 
   const listRow = (row: NotePage) => {
     const title = context.pageTitle(row);
+    if (feed) {
+      return (
+        <div key={row.id} role="listitem" className="db-feed__row" data-page-id={row.id}>
+          <a className="db-feed__trigger" href={context.pageHref(row.id)} aria-label={`Open ${title || "Untitled"}`} />
+          <div className="db-feed__body">
+            <div className="db-feed__head">
+              {context.pageIcon && (row.icon || row.icon_image) ? <span className="db-feed__icon" aria-hidden="true">{context.pageIcon(row)}</span> : null}
+              <span className="db-feed__title" {...(title ? {} : { "data-empty": "" })}>{title}</span>
+            </div>
+            <div className="db-feed__meta"><PublicRowChips row={row} properties={properties} exclude={groupedBy?.id} limit={6} context={context} /></div>
+          </div>
+          <ChevronRight size={15} className="db-feed__chev" aria-hidden="true" />
+        </div>
+      );
+    }
     return (
       <div key={row.id} className="db-list__row" data-page-id={row.id}>
         <span className="db-list__name">
@@ -485,12 +502,12 @@ function PublicListLayout({ rows, properties, groups, groupedBy, interactive, co
   };
 
   return (
-    <div className="db-list">
+    <div className={feed ? "db-feed" : "db-list"} role={feed ? "list" : undefined} aria-label={feed ? "Database items" : undefined}>
       {groups.length > 1 || groupedBy ? groups.map((group) => {
         const isFolded = interactive && folded.has(group.key);
         return (
           <Fragment key={`${groupedBy?.id ?? ""}~${group.key}`}>
-            <div className="db-list__group">
+            <div className={feed ? "db-feed__group" : "db-list__group"}>
               <GroupHead
                 group={group}
                 property={groupedBy}
@@ -502,7 +519,7 @@ function PublicListLayout({ rows, properties, groups, groupedBy, interactive, co
           </Fragment>
         );
       }) : rows.map(listRow)}
-      {!rows.length ? <div className="db-list__row"><span className="db-list__name account-muted">Empty</span></div> : null}
+      {!rows.length ? (feed ? <div className="db-feed__empty">Empty</div> : <div className="db-list__row"><span className="db-list__name account-muted">Empty</span></div>) : null}
     </div>
   );
 }
@@ -699,6 +716,8 @@ export function PublicDatabase({
   ));
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const mobile = useFold();
+  const [mobileGrid, setMobileGrid] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
@@ -756,6 +775,9 @@ export function PublicDatabase({
     }
     if (targetView.kind === "calendar" && dates) {
       return <PublicCalendarLayout rows={rows} property={dates} interactive={interactive} context={context} />;
+    }
+    if (interactive && mobile && !targetView.minimal && !mobileGrid) {
+      return <PublicListLayout rows={rows} properties={properties} groups={groups} groupedBy={groupedBy} interactive={interactive} context={context} feed />;
     }
     return (
       <PublicTableLayout
@@ -847,6 +869,18 @@ export function PublicDatabase({
                 >
                   <Search size={16} />
                 </button>
+                {mobile && view.kind === "table" && !view.minimal ? (
+                  <button
+                    type="button"
+                    className={`db__tool ${mobileGrid ? "is-on" : ""}`}
+                    aria-label={mobileGrid ? "切换为条目流" : "切换为表格视图"}
+                    aria-pressed={mobileGrid}
+                    title={mobileGrid ? "切换为条目流" : "切换为表格视图"}
+                    onClick={() => setMobileGrid((current) => !current)}
+                  >
+                    {mobileGrid ? <List size={15} /> : <Table2 size={15} />}
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>

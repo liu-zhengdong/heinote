@@ -39,6 +39,7 @@ import { formatDay, OptionTag, PropertyEditor, PropertyIcon, TitleIcon } from ".
 import { buildSubItemRows, type SubItemTreeRow } from "../sub-items";
 import { tableEdges } from "../table-edges";
 import {
+  fullPage,
   renameOnFreeSpace,
   RowActions,
   RowGrip,
@@ -213,6 +214,7 @@ export function TableLayout({
   allProperties,
   subItemsParentId,
   onAddSubItem,
+  mobile = false,
 }: LayoutProps & RowRenaming & {
   onAddInline(values?: Record<string, string>): void;
   onSetProperty(row: NotePage, propertyId: string, value: string): void;
@@ -244,6 +246,8 @@ export function TableLayout({
   subItemsParentId?: string;
   /** Creates a child row under `parentRow` when sub-items are enabled. */
   onAddSubItem?: (parentRow: NotePage) => void;
+  /** Compact mobile grid mode: tapping titles opens the row directly without permanent Open buttons. */
+  mobile?: boolean;
 }) {
   /* A column being dragged is drawn at its new width at once and written to
      the view when the drag ends: one step of undo, and nothing sent to
@@ -432,14 +436,29 @@ export function TableLayout({
             around it is where the name is typed — all of it, below a
             short name in a row that another cell's words make tall too. */}
         <td
-          className={`db__name ${readOnly ? "" : "is-renamable"}`}
-          onClick={(event) => renameOnFreeSpace(event, row, readOnly, onStartRename)}
+          className={`db__name ${readOnly || mobile ? "" : "is-renamable"}`}
+          onClick={(event) => {
+            if (mobile) {
+              if ((event.target as Element).closest("a, button, input")) return;
+              onOpen(row.id, fullPage(event));
+              return;
+            }
+            renameOnFreeSpace(event, row, readOnly, onStartRename);
+          }}
         >
           <div
-            className={`db__row-name ${namesWrap ? "is-wrapped" : ""}`}
+            className={`db__row-name ${namesWrap ? "is-wrapped" : ""} ${mobile ? "db__row-name--mobile" : ""}`}
             style={tree?.depth ? { paddingLeft: `${Math.min(tree.depth, 6) * 20}px` } : undefined}
           >
-            {reorderable && row.id !== renamingId ? (
+            {mobile && row.id !== renamingId ? (
+              <button
+                type="button"
+                className="db-feed__trigger"
+                aria-label={`Open ${row.title || "Untitled"}`}
+                onClick={(event) => onOpen(row.id, fullPage(event))}
+              />
+            ) : null}
+            {reorderable && !mobile && row.id !== renamingId ? (
               <RowGrip
                 row={row}
                 ghost="tr"
@@ -477,7 +496,7 @@ export function TableLayout({
               onRename={onRename}
             />
             {tree?.collapsed ? <span className="db__sub-count" title={`${tree.childCount} 个子项`}>{tree.childCount}</span> : null}
-            {row.id === renamingId ? null : (
+            {row.id === renamingId || mobile ? null : (
               <>
                 {!readOnly && onAddSubItem ? (
                   <button
@@ -582,7 +601,7 @@ export function TableLayout({
     );
     /* eslint-disable-next-line react-hooks/exhaustive-deps — the row drag
        helpers are stable refs-and-callbacks closed over the render. */
-  }, [allProperties, bare, collapsedSubs, foldedGroups, groupedBy, groups, minimal, namesWrap, onAddInline, onAddSubItem, onOpen, oneLine, onRename, onSetProperty, onStartRename, onStopRename, peekId, properties, readOnly, renameCaret, renamingId, reorderable, rows, subItemsParentId, titleLabel, view.calcs]);
+  }, [allProperties, bare, collapsedSubs, foldedGroups, groupedBy, groups, minimal, mobile, namesWrap, onAddInline, onAddSubItem, onOpen, oneLine, onRename, onSetProperty, onStartRename, onStopRename, peekId, properties, readOnly, renameCaret, renamingId, reorderable, rows, subItemsParentId, titleLabel, view.calcs]);
 
   return (
     <div ref={tableEdges} className="db__table-wrap" role="region" tabIndex={0} aria-label="Database table">

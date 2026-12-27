@@ -40,6 +40,7 @@ import { Tooltip } from "../../components/Tooltip";
 import { imeComposing } from "../../core/keyboard";
 import { PAGE_FIND_EVENT } from "../editor/landing";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { useFold } from "../../hooks/useFold";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { isoDate } from "../../core/inline-content";
@@ -148,6 +149,7 @@ import { BoardLayout } from "./views/BoardLayout";
 import { CalendarLayout } from "./views/CalendarLayout";
 import { GalleryLayout, GallerySettings } from "./views/GalleryLayout";
 import { ListLayout } from "./views/ListLayout";
+import { MobileFeedLayout } from "./views/MobileFeedLayout";
 import { TableLayout } from "./views/TableLayout";
 import type { CardEditing, LayoutProps, RenameCaret, RowRenaming } from "./views/shared";
 
@@ -227,6 +229,8 @@ export function DatabaseView({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [convertDocOpen, setConvertDocOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const mobile = useFold();
+  const [mobileGrid, setMobileGrid] = useState(false);
   // The row whose name is being typed — a table's or a list's row, or a card.
   const [renaming, setRenaming] = useState<{ id: string; caret: RenameCaret } | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -870,6 +874,20 @@ export function DatabaseView({
     );
   } else if (view.kind === "calendar" && dates) {
     layout = <CalendarLayout {...layoutProps} property={dates} />;
+  } else if (mobile && !minimal && !mobileGrid) {
+    layout = (
+      <MobileFeedLayout
+        rows={rows}
+        properties={shown}
+        peekId={peeked}
+        onOpen={openRow}
+        onAddInline={(values) => addRow(values ?? {}, "peek")}
+        readOnly={readOnly}
+        groups={groups}
+        groupedBy={groupedBy}
+        subItemsParentId={subItems?.parentProp.id}
+      />
+    );
   } else {
     layout = (
       <TableLayout
@@ -878,11 +896,12 @@ export function DatabaseView({
         properties={shown}
         groups={groups}
         groupedBy={groupedBy}
-        onAddInline={(values) => addRow(values ?? {}, "cell")}
+        onAddInline={(values) => addRow(values ?? {}, mobile ? "peek" : "cell")}
         onSetProperty={setProperty}
         onAddProperty={(anchor) => setMenu({ kind: "property", anchor })}
         onCalc={(column, kind) => saveView(withCalc(view, column, kind))}
         minimal={minimal}
+        mobile={mobile}
         view={view}
         titleLabel={titleLabel}
         titleIcon={config.title_icon}
@@ -954,9 +973,7 @@ export function DatabaseView({
               </button>
             </Tooltip>
           )}
-          {/* A table's and a list's rows can stand under the property's
-              values; the chip names the property they group by. */}
-          {readOnly || !groupable.length || (view.kind !== "table" && view.kind !== "list") ? null : (
+          {readOnly || mobile || !groupable.length || (view.kind !== "table" && view.kind !== "list") ? null : (
             <Tooltip label={groupedBy ? `Grouped by ${propertyName(groupedBy)}` : "Group"}>
               <button
                 type="button"
@@ -969,7 +986,7 @@ export function DatabaseView({
               </button>
             </Tooltip>
           )}
-          {readOnly || !properties.length || (view.kind !== "table" && view.kind !== "list" && view.kind !== "gallery") ? null : (
+          {readOnly || mobile || !properties.length || (view.kind !== "table" && view.kind !== "list" && view.kind !== "gallery") ? null : (
             <Tooltip label={hiddenColumns ? `${hiddenColumns} column${hiddenColumns > 1 ? "s" : ""} hidden` : "Columns"}>
               <button
                 type="button"
@@ -982,6 +999,18 @@ export function DatabaseView({
               </button>
             </Tooltip>
           )}
+          {mobile && view.kind === "table" && !minimal ? (
+            <button
+              type="button"
+              className={`db__tool ${mobileGrid ? "is-on" : ""}`}
+              aria-label={mobileGrid ? "切换为条目流" : "切换为表格视图"}
+              aria-pressed={mobileGrid}
+              title={mobileGrid ? "切换为条目流" : "切换为表格视图"}
+              onClick={() => setMobileGrid((current) => !current)}
+            >
+              {mobileGrid ? <List size={15} /> : <Table2 size={15} />}
+            </button>
+          ) : null}
           {/* Search sits right after Sort (Winston, round 60). The box opens
               out of the button. */}
           <input
@@ -1136,6 +1165,17 @@ export function DatabaseView({
                 onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event)) setMenu(null); }}
               /> : null}
               <MenuList label="视图设置" autoFocus={config.views.length <= 1}>
+                {mobile && !readOnly && ((groupable.length && (menuView.kind === "table" || menuView.kind === "list")) || (properties.length && (menuView.kind === "table" || menuView.kind === "list" || menuView.kind === "gallery"))) ? (
+                  <>
+                    {groupable.length && (menuView.kind === "table" || menuView.kind === "list") ? (
+                      <MenuItem icon={<Layers size={16} />} label="分组" hint={groupedBy ? propertyName(groupedBy) : undefined} onSelect={() => { if (menu?.anchor) setMenu({ kind: "group", anchor: menu.anchor }); }} />
+                    ) : null}
+                    {properties.length && (menuView.kind === "table" || menuView.kind === "list" || menuView.kind === "gallery") ? (
+                      <MenuItem icon={<Eye size={16} />} label="列与属性" hint={hiddenColumns ? `${hiddenColumns} 隐藏` : undefined} onSelect={() => { if (menu?.anchor) setMenu({ kind: "columns", anchor: menu.anchor }); }} />
+                    ) : null}
+                    <MenuDivider />
+                  </>
+                ) : null}
                 <div className="menu__section-title">布局</div>
                 {VIEW_KINDS.map((kind) => (
                   <MenuItem

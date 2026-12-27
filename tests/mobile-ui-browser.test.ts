@@ -278,15 +278,30 @@ test("UC-55 AC-03: 数据库适配、触摸排序上下移、底部 Filter/Sort 
   await addRow("uc55-r2", "补充移动端测试", "待办", "20");
 
   await page.goto(`${server.url}?page=${db.id}`);
+  const feed = page.locator(".db-feed");
+  await expect(feed).toBeVisible();
+  await expect(page.locator(".db-feed__row")).toHaveCount(2);
+  await expect(page.locator(".db__open")).toHaveCount(0);
+
+  // Full-width reading feed gives titles >280px of breathing room with zero page overflow.
+  const firstTitleBox = await page.locator(".db-feed__title").first().boundingBox();
+  expect(firstTitleBox).not.toBeNull();
+  expect(firstTitleBox!.width).toBeGreaterThanOrEqual(280);
+  await expect(page.locator(".db-feed__row").first()).toContainText("进行中");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // One-tap toggle switches to the horizontal grid table and back cleanly.
+  await page.getByRole("button", { name: "切换为表格视图", exact: true }).tap();
   const wrap = page.locator(".db__table-wrap");
   await expect(wrap).toBeVisible();
   await expect(wrap).toHaveAttribute("role", "region");
   await expect(wrap).toHaveAttribute("tabindex", "0");
-
+  await expect(page.locator(".db__open")).toHaveCount(0);
   const firstColBox = await page.locator("th.db__name").first().boundingBox();
   expect(firstColBox).not.toBeNull();
   expect(firstColBox!.width).toBeLessThanOrEqual(200);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "切换为条目流", exact: true }).tap();
+  await expect(feed).toBeVisible();
 
   // Filter opens inside a BottomSheet with zero horizontal overflow.
   await page.getByRole("button", { name: "Filter", exact: true }).tap();
@@ -534,6 +549,15 @@ test("UC-55 AC-06: 手机端宽表（含桌面自定义宽标题列）可正常�
   expect(rowRes.status()).toBe(201);
 
   await page.goto(`${server.url}?page=${db.id}`);
+  // Default mobile table opens in full-width reading feed with an uncrushed view switcher.
+  await expect(page.locator(".db-feed")).toBeVisible();
+  const viewSwitchBox = await page.locator(".db__view-switch").boundingBox();
+  expect(viewSwitchBox).not.toBeNull();
+  expect(viewSwitchBox!.width).toBeGreaterThanOrEqual(80);
+  await expect(page.locator(".db__view-switch")).toContainText("宽标题表");
+
+  // Switch to Grid fallback mode and verify wide-table horizontal touch scrolling.
+  await page.getByRole("button", { name: "切换为表格视图", exact: true }).tap();
   const wrap = page.locator(".db__table-wrap");
   await expect(wrap).toBeVisible();
 
@@ -633,6 +657,10 @@ test("UC-55 AC-06: 手机端宽表（含桌面自定义宽标题列）可正常�
   try {
     const reader = await guest.newPage();
     await reader.goto(`${server.url}${shareUrl}`);
+    await expect(reader.locator(".db-feed")).toBeVisible();
+    const pubTitleBox = await reader.locator(".db-feed__title").first().boundingBox();
+    expect(pubTitleBox!.width).toBeGreaterThanOrEqual(280);
+    await reader.getByRole("button", { name: "切换为表格视图", exact: true }).tap();
     const pubWrap = reader.locator(".db__table-wrap");
     await expect(pubWrap).toBeVisible();
     const pubMetrics = await reader.evaluate(() => {
@@ -706,7 +734,7 @@ test("UC-55 AC-07: 手机端筛选/多选弹出层自适应全宽与两行栅格
   expect(rowRes.status()).toBe(201);
 
   await page.goto(`${server.url}?page=${db.id}`);
-  await expect(page.locator(".db__table-wrap")).toBeVisible();
+  await expect(page.locator(".db-feed")).toBeVisible();
 
   const cdp = await page.context().newCDPSession(page);
   const touchDrag = async (x1: number, y1: number, x2: number, y2: number, steps = 12, stepDelayMs = 16) => {
@@ -823,7 +851,8 @@ test("UC-55 AC-07: 手机端筛选/多选弹出层自适应全宽与两行栅格
   await page.keyboard.press("Escape");
   await expect(reopenedFilter).toBeHidden();
 
-  // 3. MultiSelect cell sheet spans full width and dismisses via handle drag down.
+  // 3. MultiSelect cell sheet in Grid mode spans full width and dismisses via handle drag down.
+  await page.getByRole("button", { name: "切换为表格视图", exact: true }).tap();
   await page.locator("tbody .db__multi-cell").first().tap();
   const multiSheet = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
   const multiMenu = multiSheet.locator(".db-multi-menu");
