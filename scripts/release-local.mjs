@@ -205,18 +205,24 @@ async function main() {
     { target: "darwin-x64", cliAsset: `heinote-cli-${tag}-darwin-amd64`, extra: [] },
     { target: "win-x64", cliAsset: `heinote-cli-${tag}-windows-amd64.exe`, extra: [] },
   ];
-  await Promise.all(
-    desktopTargets.map(({ target, cliAsset, extra }) =>
-      runAsync(`desktop installer (${target})`, "node", [
-        "scripts/build-desktop.mjs",
-        "--target", target,
-        "--tag", tag,
-        "--app-bundle", desktopAppArchive,
-        "--cli-bin", join(RELEASE_DIR, cliAsset),
-        ...extra,
-      ]),
-    ),
-  );
+  const runDesktop = ({ target, cliAsset, extra }) =>
+    runAsync(`desktop installer (${target})`, "node", [
+      "scripts/build-desktop.mjs",
+      "--target", target,
+      "--tag", tag,
+      "--app-bundle", desktopAppArchive,
+      "--cli-bin", join(RELEASE_DIR, cliAsset),
+      ...extra,
+    ]);
+  // macOS `hdiutil create -volname HeiNote` fails with "Resource busy" when two
+  // DMG builds run simultaneously; serialize darwin targets alongside win-x64.
+  await Promise.all([
+    runDesktop(desktopTargets[2]),
+    (async () => {
+      await runDesktop(desktopTargets[0]);
+      await runDesktop(desktopTargets[1]);
+    })(),
+  ]);
   console.log(`  Build & packaging finished in ${((Date.now() - tBuild) / 1000).toFixed(1)}s`);
 
   const releaseAssets = [
