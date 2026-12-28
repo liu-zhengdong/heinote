@@ -238,8 +238,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
     root.style.setProperty(
       "--mobile-bottom-offset",
       overlayActive
-        ? "calc(max(12px, env(safe-area-inset-bottom, 0px)) + 16px)"
-        : "calc(max(12px, env(safe-area-inset-bottom, 0px)) + 68px)",
+        ? "calc(max(12px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) + 16px)"
+        : "calc(max(12px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) + 68px)",
     );
   }, [accountSettingsOpen, adminOpen, drawerOpen, historyOpen, mobile, mobileEditing, peekPageId, quickFindOpen, shareImagePageId, sharePageId]);
 

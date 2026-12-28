@@ -98,6 +98,7 @@
 
 - **Windows**：`HeiNote-Setup-<版本>-win-x64.exe`（安装器会自动配置内网防火墙放行规则；无管理员权限可选便携版 `.zip`）
 - **macOS**：`HeiNote-<版本>-macos-arm64.dmg`（Apple Silicon）或 `x64.dmg`（Intel），拖入「应用程序」即可
+- **Android**：`HeiNote-<版本>-android.apk`（Android 8.0+ 极薄原生壳，支持扫码/手动连接自托管或局域网桌面服务、多站点切换、系统分享直通闪念与导出直存下载目录；源码构建见 [android/README.md](android/README.md)）
 
 启动后程序常驻系统托盘 / macOS 菜单栏，自动在 `0.0.0.0:3000` 启动本机服务（默认关闭开放注册，首次注册的账号自动成为管理员）：
 - **原生独立窗口与 `heinote://` 协议复用**：基于 Wails v3 嵌入系统原生 WebView（macOS `WKWebView` / Windows `WebView2`），具备原生应用图标、Dock / 任务栏归属与系统托盘；关闭窗口默认缩进托盘保持局域网服务在线，外链自动交由系统默认浏览器打开（老旧 Windows 10 未安装 WebView2 时会弹窗引导安装）；已注册系统级 `heinote://` 协议（如 `heinote://open?page=<id>`、`heinote://memos`、`heinote://todos`）与 `.md` 文件打开关联，触发时在当前窗口原地切页并置顶。

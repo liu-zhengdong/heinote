@@ -178,13 +178,14 @@ async function main() {
       runAsync("server tests", "node", ["scripts/run-server-tests.mjs"]),
       runAsync("go test (cli)", "go", ["test", "./..."], { cwd: join(ROOT, "cli") }),
       runAsync("go test (desktop)", "go", ["test", "./..."], { cwd: join(ROOT, "desktop") }),
+      runAsync("android unit tests", "node", ["scripts/build-android.mjs", "--test-only"]),
     ]);
   } else {
     console.log("\n[1/4] Skipping tests (--skip-tests)");
   }
 
   // 2. Build once & package all platforms in parallel
-  console.log("\n[2/4] Building web, runtime, CLI (6 targets), and desktop installers (3 targets)...");
+  console.log("\n[2/4] Building web, runtime, CLI (6 targets), desktop installers (3 targets), and signed Android APK...");
   const tBuild = Date.now();
   await runAsync("npm run build", "npm", ["run", "build"]);
 
@@ -218,6 +219,12 @@ async function main() {
   // DMG builds run simultaneously; serialize darwin targets alongside win-x64.
   await Promise.all([
     runDesktop(desktopTargets[2]),
+    runAsync("android release APK (signed)", "node", [
+      "scripts/build-android.mjs",
+      "--variant", "release",
+      "--require-signing",
+      "--tag", tag,
+    ]),
     (async () => {
       await runDesktop(desktopTargets[0]);
       await runDesktop(desktopTargets[1]);
@@ -238,6 +245,8 @@ async function main() {
     `HeiNote-${tag}-win-x64.zip.sha256`,
     `HeiNote-Setup-${tag}-win-x64.exe`,
     `HeiNote-Setup-${tag}-win-x64.exe.sha256`,
+    `HeiNote-${tag}-android.apk`,
+    `HeiNote-${tag}-android.apk.sha256`,
   ].map((name) => join(RELEASE_DIR, name));
 
   const missing = releaseAssets.filter((p) => !existsSync(p));

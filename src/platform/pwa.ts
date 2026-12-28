@@ -2,6 +2,7 @@ import type { Person, SpaceSummary } from "../core/types";
 import { ApiError } from "./http";
 import { registerServiceWorkerUpdater, reportServiceWorkerUpdate } from "./app-update";
 import { isDesktopWcoActive, onWcoVisibilityChange, syncDesktopWindowTheme } from "./desktop-shell";
+import { syncAndroidSystemBars } from "./android-bridge";
 
 export type OfflineSessionUser = Person & { siteRole: "admin" | "user" };
 
@@ -118,6 +119,7 @@ export function isStandalonePwa(): boolean {
 export function syncThemeColor(theme: "light" | "dark"): void {
   lastSyncedTheme = theme;
   syncDesktopWindowTheme(theme);
+  syncAndroidSystemBars(theme, THEME_COLORS[theme]);
   if (typeof document === "undefined") return;
   const color = isDesktopWcoActive() ? DESKTOP_TRAY_THEME_COLORS[theme] : THEME_COLORS[theme];
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');

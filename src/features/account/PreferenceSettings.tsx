@@ -12,6 +12,7 @@ import {
   type ChatBadgeScope,
 } from "../../platform/desktop-alerts";
 import { getPwaState, subscribePwaState, triggerPwaInstall } from "../../platform/pwa";
+import { getAndroidHostInfo, openAndroidServerSwitcher } from "../../platform/android-bridge";
 import type { AccountPanelProps } from "./account-panel";
 import { api, errorMessage } from "./api";
 
@@ -213,34 +214,54 @@ export function PreferenceSettings({ onBusyChange }: AccountPanelProps) {
     </section>
 
     <section className="settings-group" aria-label="安装应用" data-setting="pwa-install" tabIndex={-1}>
-      <h2>安装应用</h2>
-      <div className="settings-row">
-        <div className="settings-row__text">
-          <label>独立窗口与离线访问</label>
-          {pwa.standalone || pwa.installed ? (
-            <p>已作为独立应用运行。支持独立窗口、快速启动与离线读取已缓存笔记。</p>
-          ) : pwa.isIosSafari ? (
-            <p>在 Safari 底部点「分享」按钮，然后选择「添加到主屏幕」即可像原生应用一样打开小黑笔记。</p>
-          ) : canDirectInstall ? (
-            <p>将小黑笔记安装到桌面或主屏幕，获得独立窗口、图标快捷方式与断网冷启动能力。</p>
-          ) : (
-            <p>在 HTTPS 下的 Chrome、Edge 或 Safari 浏览器中可将小黑笔记安装为独立应用。</p>
-          )}
-        </div>
-        {pwa.standalone || pwa.installed ? (
-          <span className="settings-row__hint">已安装</span>
-        ) : canDirectInstall ? (
-          <button
-            type="button"
-            className="btn btn--primary"
-            aria-disabled={installingPwa || undefined}
-            onClick={() => void handleInstallPwa()}
-          >
-            {installingPwa ? "安装中…" : "安装小黑笔记"}
-          </button>
-        ) : null}
-      </div>
-      {installNotice ? <p className="settings-saved" role="status">{installNotice}</p> : null}
+      <h2>{getAndroidHostInfo() ? "Android 客户端" : "安装应用"}</h2>
+      {(() => {
+        const androidInfo = getAndroidHostInfo();
+        if (androidInfo) {
+          return (
+            <div className="settings-row">
+              <div className="settings-row__text">
+                <label>小黑笔记 Android v{androidInfo.appVersion}</label>
+                <p>当前连接：{androidInfo.serverUrl || window.location.origin}。支持多服务器切换、系统分享直通闪念与离线扫码。</p>
+              </div>
+              <button type="button" className="btn btn--secondary" onClick={() => openAndroidServerSwitcher()}>
+                切换服务器
+              </button>
+            </div>
+          );
+        }
+        return (
+          <>
+            <div className="settings-row">
+              <div className="settings-row__text">
+                <label>独立窗口与离线访问</label>
+                {pwa.standalone || pwa.installed ? (
+                  <p>已作为独立应用运行。支持独立窗口、快速启动与离线读取已缓存笔记。</p>
+                ) : pwa.isIosSafari ? (
+                  <p>在 Safari 底部点「分享」按钮，然后选择「添加到主屏幕」即可像原生应用一样打开小黑笔记。</p>
+                ) : canDirectInstall ? (
+                  <p>将小黑笔记安装到桌面或主屏幕，获得独立窗口、图标快捷方式与断网冷启动能力。</p>
+                ) : (
+                  <p>在 HTTPS 下的 Chrome、Edge 或 Safari 浏览器中可将小黑笔记安装为独立应用。</p>
+                )}
+              </div>
+              {pwa.standalone || pwa.installed ? (
+                <span className="settings-row__hint">已安装</span>
+              ) : canDirectInstall ? (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  aria-disabled={installingPwa || undefined}
+                  onClick={() => void handleInstallPwa()}
+                >
+                  {installingPwa ? "安装中…" : "安装小黑笔记"}
+                </button>
+              ) : null}
+            </div>
+            {installNotice ? <p className="settings-saved" role="status">{installNotice}</p> : null}
+          </>
+        );
+      })()}
     </section>
   </>;
 }

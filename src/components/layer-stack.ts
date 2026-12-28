@@ -79,6 +79,14 @@ export function isTopLayer(id: string): boolean {
   return stack.at(-1)?.id === id;
 }
 
+/** Dismisses the current top-most escape-capable layer (used by Android back gesture). */
+export function dismissTopLayer(): boolean {
+  const top = topEscapeLayer();
+  if (!top) return false;
+  top.dismiss();
+  return true;
+}
+
 export function clearLayersForTest(): void {
   stack.length = 0;
   syncListeners();

@@ -1,5 +1,6 @@
-/** Unified file save/download layer across Wails Desktop WebView, File System
- *  Access API browsers, and standard `<a download>` browsers. */
+/** Unified file save/download layer across Wails Desktop WebView, Android WebView,
+ *  File System Access API browsers, and standard `<a download>` browsers. */
+import { isAndroidApp, saveAndroidExportBlob } from "./android-bridge";
 
 export interface ExportSaveResult {
   status: "saved" | "downloaded" | "cancelled";
@@ -120,6 +121,12 @@ export async function saveExportFile(body: Blob, name: string): Promise<ExportSa
     return parseDesktopExportResponse(res, name);
   }
 
+  if (isAndroidApp()) {
+    const res = await saveAndroidExportBlob(body, name);
+    if (!res.saved) throw new Error(res.error || "保存文件失败");
+    return { status: "saved", fileName: name, ...(res.path ? { path: res.path } : {}) };
+  }
+
   const picker = getBrowserSaveFilePicker();
   if (picker) {
     try {
@@ -208,6 +215,11 @@ export async function downloadHrefFile(
     if (parsed) {
       return saveDesktopStoredFile({ scope: parsed.scope, path: parsed.path, name: fileName });
     }
+    const res = await fetch(href, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(`下载文件失败（HTTP ${res.status}）`);
+    return saveExportFile(await res.blob(), fileName);
+  }
+  if (isAndroidApp()) {
     const res = await fetch(href, { credentials: "same-origin" });
     if (!res.ok) throw new Error(`下载文件失败（HTTP ${res.status}）`);
     return saveExportFile(await res.blob(), fileName);

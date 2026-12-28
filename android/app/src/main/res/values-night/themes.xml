@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HeiNote" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/heinote_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <color name="heinote_bg">#FF191919</color>
+    <color name="heinote_surface">#FF191919</color>
+    <color name="heinote_card">#FF232322</color>
+    <color name="heinote_ink">#FFF2F2F0</color>
+    <color name="heinote_ink_muted">#FFA3A39E</color>
+    <color name="heinote_border">#22FFFFFF</color>
+    <color name="heinote_accent">#FF62A865</color>
+</resources>

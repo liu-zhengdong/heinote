@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="memo"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_memo_short"
+        android:shortcutLongLabel="@string/shortcut_memo_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.babelgo.heinote"
+            android:targetClass="cn.babelgo.heinote.MainActivity"
+            android:data="heinote://memos" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="new_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_short"
+        android:shortcutLongLabel="@string/shortcut_new_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="cn.babelgo.heinote"
+            android:targetClass="cn.babelgo.heinote.MainActivity"
+            android:data="heinote://new" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="switch_server"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_server_short"
+        android:shortcutLongLabel="@string/shortcut_server_long">
+        <intent
+            android:action="cn.babelgo.heinote.ACTION_SWITCH_SERVER"
+            android:targetPackage="cn.babelgo.heinote"
+            android:targetClass="cn.babelgo.heinote.MainActivity" />
+    </shortcut>
+</shortcuts>

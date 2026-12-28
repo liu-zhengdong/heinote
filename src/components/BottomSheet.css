@@ -42,7 +42,7 @@
   width: 100%;
   max-height: min(92dvh, calc(100dvh - 24px));
   flex-direction: column;
-  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(12px, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   border-radius: 16px 16px 0 0;
   background: var(--elevated);
   box-shadow: var(--shadow-pop);

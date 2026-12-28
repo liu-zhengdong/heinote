@@ -28,6 +28,7 @@ import { linkedPageId } from "../features/editor/mentions";
 import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store";
 import { WorkspacePane } from "./WorkspacePane";
 import { consumePendingShare } from "../platform/pwa";
+import { useAndroidShell } from "./useAndroidShell";
 import { useClaimDesktopChrome, useDesktopShell } from "../platform/desktop-shell";
 import { DesktopTrayStrip } from "../components/DesktopWindowControls";
 import { resolveIncomingAppRoute } from "../core/deep-link";
@@ -821,6 +822,7 @@ export function App() {
       setFullscreenPane(tabLayout.left.activePageId ? "left" : null);
     }
   }, [adminOpen, exitPaneFullscreen, fullscreenPane, inPersonalFeed, mobile, splitVisible, tabLayout.left.activePageId]);
+  useAndroidShell();
   useLayer(Boolean(fullscreenPane), exitPaneFullscreen, { phase: "bubble" });
 
   if (loading) {

@@ -9,6 +9,8 @@
    HTML exports); app-chrome tokens and dark overrides live below. */
 :root {
   color-scheme: light dark;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
 
   /* App-chrome surfaces */
   --sidebar: #f4f4f1;

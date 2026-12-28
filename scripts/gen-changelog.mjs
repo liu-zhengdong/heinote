@@ -176,7 +176,7 @@ function formatDesktopDownloadSection(version, repoUrl) {
   const tag = `v${normalizeVersion(version)}`;
   const base = `${repoUrl}/releases/download/${tag}`;
   return [
-    "### 桌面客户端下载",
+    "### 客户端下载",
     "",
     "| 平台 | 安装包 | 说明 |",
     "| --- | --- | --- |",
@@ -184,6 +184,7 @@ function formatDesktopDownloadSection(version, repoUrl) {
     `| **Windows 便携版** | [HeiNote-${tag}-win-x64.zip](${base}/HeiNote-${tag}-win-x64.zip) | 解压即用，无需管理员权限 |`,
     `| **macOS（Apple Silicon）** | [HeiNote-${tag}-macos-arm64.dmg](${base}/HeiNote-${tag}-macos-arm64.dmg) | M1 / M2 / M3 / M4 芯片 |`,
     `| **macOS（Intel）** | [HeiNote-${tag}-macos-x64.dmg](${base}/HeiNote-${tag}-macos-x64.dmg) | Intel 芯片 |`,
+    `| **Android** | [HeiNote-${tag}-android.apk](${base}/HeiNote-${tag}-android.apk) | Android 8.0+ 通用安装包（支持自托管/内网连接、系统分享收闪念与离线扫码） |`,
     "",
     "> 下方 Assets 中的 `heinote-desktop-app-*.tar.gz`、`heinote-runtime-*.tar.gz` 与 `.sha256` 为应用内自动更新与服务端部署使用，普通用户无需手动下载。命令行工具 `heinote` CLI 请通过已部署站点的一键脚本安装（`/api/v1/cli/install.sh` 或 `/api/v1/cli/install.ps1`）。",
   ].join("\n");

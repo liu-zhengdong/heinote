@@ -92,17 +92,18 @@ test("GET /api/changelog serves embedded history and range slices without auth",
   assert.deepEqual(delta.releases.map((r) => r.version), ["0.1.90", "0.1.89", "0.1.88", "0.1.87"]);
 });
 
-test("gen-changelog.mjs --release-notes prepends desktop download links and honors --repo", async () => {
+test("gen-changelog.mjs --release-notes prepends client download links and honors --repo", async () => {
   const { stdout: notes102 } = await execFileAsync(
     process.execPath,
     ["scripts/gen-changelog.mjs", "--release-notes", "v0.1.102"],
     { cwd: REPO_ROOT },
   );
-  assert.ok(notes102.startsWith("### 桌面客户端下载\n"));
+  assert.ok(notes102.startsWith("### 客户端下载\n"));
   assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-Setup-v0\.1\.102-win-x64\.exe/);
   assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-win-x64\.zip/);
   assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-macos-arm64\.dmg/);
   assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-macos-x64\.dmg/);
+  assert.match(notes102, /https:\/\/github\.com\/liu-zhengdong\/heinote\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-android\.apk/);
   assert.match(notes102, /heinote-desktop-app-\*\.tar\.gz/);
   assert.match(notes102, /\/api\/v1\/cli\/install\.sh/);
   assert.match(notes102, /### 新功能/);
@@ -114,6 +115,7 @@ test("gen-changelog.mjs --release-notes prepends desktop download links and hono
     { cwd: REPO_ROOT },
   );
   assert.match(forkNotes, /https:\/\/github\.com\/example\/fork\/releases\/download\/v0\.1\.102\/HeiNote-Setup-v0\.1\.102-win-x64\.exe/);
+  assert.match(forkNotes, /https:\/\/github\.com\/example\/fork\/releases\/download\/v0\.1\.102\/HeiNote-v0\.1\.102-android\.apk/);
   assert.doesNotMatch(forkNotes, /liu-zhengdong\/heinote/);
 
   const { stdout: futureNotes } = await execFileAsync(
@@ -121,8 +123,9 @@ test("gen-changelog.mjs --release-notes prepends desktop download links and hono
     ["scripts/gen-changelog.mjs", "--release-notes", "v99.99.99"],
     { cwd: REPO_ROOT },
   );
-  assert.ok(futureNotes.startsWith("### 桌面客户端下载\n"));
+  assert.ok(futureNotes.startsWith("### 客户端下载\n"));
   assert.match(futureNotes, /HeiNote-Setup-v99\.99\.99-win-x64\.exe/);
+  assert.match(futureNotes, /HeiNote-v99\.99\.99-android\.apk/);
   assert.doesNotMatch(futureNotes, /### 新功能/);
 
   const { stdout: invalidNotes } = await execFileAsync(

@@ -20,3 +20,12 @@ tools/onenote-wasm/target/
 # Design prototypes and test-captured evidence stay local, not in git
 .prototypes/
 .evidence/
+
+# Android Gradle, build artifacts & release keystores
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/build/
+android/app/build/
+*.jks
+*.keystore

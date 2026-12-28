@@ -218,6 +218,50 @@ jobs:
             release/HeiNote-Setup-*.exe
             release/HeiNote-Setup-*.exe.sha256
 
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Run Android unit tests
+        run: node scripts/build-android.mjs --test-only
+      - name: Build signed Android release APK (when signing secrets are configured)
+        env:
+          HEINOTE_ANDROID_KEYSTORE_BASE64: ${{ secrets.HEINOTE_ANDROID_KEYSTORE_BASE64 }}
+          HEINOTE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.HEINOTE_ANDROID_KEYSTORE_PASSWORD }}
+          HEINOTE_ANDROID_KEY_ALIAS: ${{ secrets.HEINOTE_ANDROID_KEY_ALIAS }}
+          HEINOTE_ANDROID_KEY_PASSWORD: ${{ secrets.HEINOTE_ANDROID_KEY_PASSWORD }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HEINOTE_ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::notice::HEINOTE_ANDROID_KEYSTORE_BASE64 secret not set; skipping cloud signed Android APK."
+            exit 0
+          fi
+          KS_PATH="$(mktemp /tmp/heinote-android-XXXXXX.jks)"
+          trap 'rm -f "$KS_PATH"' EXIT
+          printf '%s' "$HEINOTE_ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          HEINOTE_ANDROID_KEYSTORE="$KS_PATH" node scripts/build-android.mjs --variant release --require-signing --tag "$TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          retention-days: 1
+          if-no-files-found: ignore
+          path: |
+            release/HeiNote-*-android.apk
+            release/HeiNote-*-android.apk.sha256
+
   deploy:
     needs: [prepare, test-web, test-server, test-go, build-web]
     runs-on: ubuntu-latest
@@ -244,7 +288,7 @@ jobs:
         run: node scripts/deploy-update.mjs
 
   publish:
-    needs: [prepare, test-web, test-server, test-go, build-web, build-cli, desktop]
+    needs: [prepare, test-web, test-server, test-go, build-web, build-cli, desktop, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -277,6 +321,8 @@ jobs:
             release/HeiNote-"$TAG"-*.zip.sha256
             release/HeiNote-Setup-"$TAG"-*.exe
             release/HeiNote-Setup-"$TAG"-*.exe.sha256
+            release/HeiNote-"$TAG"-android.apk
+            release/HeiNote-"$TAG"-android.apk.sha256
           )
           NOTES_FILE="$(mktemp)"
           node scripts/gen-changelog.mjs --release-notes "$TAG" --repo "https://github.com/${{ github.repository }}" > "$NOTES_FILE" || true

@@ -10,6 +10,7 @@
     "backups/**",
     "cli/**",
     "desktop/**",
+    "android/**",
     "node_modules/**",
     "playwright-report/**",
     "test-results/**"

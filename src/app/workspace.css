@@ -55,11 +55,11 @@
   overflow-x: hidden;
   overflow-y: auto;
   scroll-padding-top: 8px;
-  scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(96px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 .app-shell--mobile :is(.doc, .db) {
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(96px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 /* The seam follows the pointer, not an easing curve. */
@@ -296,9 +296,9 @@
 
 .topbar--mobile {
   height: auto;
-  min-height: calc(44px + env(safe-area-inset-top, 0px));
+  min-height: calc(44px + var(--safe-top, env(safe-area-inset-top, 0px)));
   justify-content: space-between;
-  padding: max(4px, env(safe-area-inset-top, 0px)) 10px 4px 12px;
+  padding: max(4px, var(--safe-top, env(safe-area-inset-top, 0px))) 10px 4px 12px;
 }
 
 .topbar--mobile .icon-btn {

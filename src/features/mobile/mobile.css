@@ -5,7 +5,7 @@
   z-index: var(--z-dock);
   left: 14px;
   right: 14px;
-  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  bottom: max(12px, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
   display: flex;
   justify-content: center;
   pointer-events: none;
