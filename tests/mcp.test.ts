@@ -666,3 +666,64 @@ test("AC-05: MCP Streamable HTTP 协议与全部 9 个工具端到端", async (t
   assert.equal(activity.status, 200);
   assert.ok((activity.body as Array<Json>).length >= 5);
 });
+
+test("OAuth client_secret_post、凭据冲突、不支持 grant_type 与 Bearer 禁止确认授权", async (t) => {
+  const f = await fixture(t);
+  const alice = f.browser();
+  await registerUser(alice, "alice");
+
+  // client_secret_post happy path
+  const flow = await completeOAuthFlow(f.server, alice, {
+    clientName: "PostClient",
+    authMethod: "client_secret_post",
+    decisionAccess: "read",
+  });
+  assert.equal(flow.tokens.scope, "mcp:read");
+
+  // Wrong client_secret rejected with 401 invalid_client
+  const badSecret = await fetch(`${f.server.url}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: flow.tokens.refresh_token,
+      client_id: flow.client.client_id,
+      client_secret: "wrong-secret",
+    }).toString(),
+  });
+  assert.equal(badSecret.status, 401);
+  assert.equal(((await badSecret.json()) as Json).error, "invalid_client");
+
+  // Basic header vs body client_id conflict -> 400 invalid_request
+  const conflictBasic = Buffer.from(`${encodeURIComponent(flow.client.client_id)}:${encodeURIComponent(flow.client.client_secret!)}`).toString("base64");
+  const conflictRes = await fetch(`${f.server.url}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: `Basic ${conflictBasic}` },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: flow.tokens.refresh_token,
+      client_id: "different_client_id",
+    }).toString(),
+  });
+  assert.equal(conflictRes.status, 400);
+  assert.equal(((await conflictRes.json()) as Json).error, "invalid_request");
+
+  // Unsupported grant_type -> 400 unsupported_grant_type
+  const badGrant = await fetch(`${f.server.url}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: flow.client.client_id,
+      client_secret: flow.client.client_secret!,
+    }).toString(),
+  });
+  assert.equal(badGrant.status, 400);
+  assert.equal(((await badGrant.json()) as Json).error, "unsupported_grant_type");
+
+  // Consent endpoints forbid Bearer auth (must use browser cookie session)
+  const bearerConsent = await fetch(`${f.server.url}/api/oauth/requests/any-id`, {
+    headers: { Authorization: `Bearer ${flow.tokens.access_token}` },
+  });
+  assert.equal(bearerConsent.status, 403);
+});

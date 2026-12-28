@@ -495,11 +495,29 @@ test("GET /spaces, lightweight GET /pages summary/filters, and lifecycle trash/u
     body: { requestId: crypto.randomUUID(), pageIds: [child.id] },
   })).status, 409);
 
+  // Already-trashed page is skipped with a new requestId, and cannot be archived while trashed
+  const trashAgain = ok(await fx.agent.request("/pages/trash", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [root.id] },
+  }));
+  assert.deepEqual(trashAgain.trashedIds, []);
+  assert.equal(trashAgain.skipped, 1);
+  assert.equal((await fx.agent.request("/pages/archive", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [root.id] },
+  })).status, 409);
+
   const untrashed = ok(await fx.agent.request("/pages/untrash", {
     method: "POST",
     body: { requestId: crypto.randomUUID(), pageIds: [root.id, child.id] },
   }));
   assert.deepEqual(untrashed.restoredIds, [root.id]);
+
+  // Untrashing a non-trashed page fails with 409
+  assert.equal((await fx.agent.request("/pages/untrash", {
+    method: "POST",
+    body: { requestId: crypto.randomUUID(), pageIds: [root.id] },
+  })).status, 409);
 
   // 5. CLI subcommands: spaces, pages, trash, untrash, archive, duplicate, set-app --db
   const cliSpaces = await runCli(fx.server.url, fx.agent.token, ["spaces"]);
