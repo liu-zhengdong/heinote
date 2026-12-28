@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.155",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "category": "feature",
+        "text": "新增手机扫码连接与一次性扫码免密登录：在「设置」中可直接展示当前站点访问二维码，并一键生成限时有效的单次免密登录二维码（即用即毁、支持状态回显与主动撤销），Android 客户端与手机浏览器扫码即可直连并完成登录。"
+      },
+      {
+        "category": "improvement",
+        "text": "账号与设置弹窗升级为浅色画布分组卡片布局，重整个人资料、偏好设置、数据导入导出、空间附件与 Agent 令牌等面板的视觉层次与移动端体验。"
+      },
+      {
+        "category": "improvement",
+        "text": "校准全局字体回退栈、正文自适应行宽与讨论区中英文混排间距，减少界面多余分割线，提升长文与设置页阅读舒适度。"
+      }
+    ]
+  },
+  {
     "version": "0.1.154",
     "date": "2026-12-28",
     "items": [
