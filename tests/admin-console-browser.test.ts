@@ -130,6 +130,32 @@ test("UC-16 console: overview, users, teams and quota settings render", async ({
   await expect(page.locator(".ac-update")).toContainText(/发现新版本|已是最新版本|重试/, { timeout: 20000 });
   await shots("about");
 
+  // The initial idle read has finished. Apply must restart polling, survive a
+  // disconnect, and stop on rollback, then allow a successful retry.
+  const card = page.locator(".ac-update");
+  const tag = "v9.8.7";
+  const running = { status: "running", version: tag, step: "switch" };
+  await page.route("**/api/admin/update-check", (r) => r.fulfill({ json: { tag, asset: "bundle", newer: true } }));
+  await page.route("**/api/admin/update-apply", (r) => r.fulfill({ status: 202, json: running }));
+  await page.route("**/api/admin/update-status", (r) => r.fulfill({ json: { status: "failed", error: "已自动回滚" } }));
+  await page.route("**/api/admin/update-status", (r) => r.abort(), { times: 1 });
+  await card.getByText("重新检查").click();
+  const apply = card.getByRole("button", { name: `更新到 ${tag}` });
+  await apply.click();
+  await expect(card.getByRole("progressbar")).toBeVisible();
+  await expect(card).toContainText("正在重新连接");
+  await expect(card).toContainText("已自动回滚", { timeout: 8000 });
+  await page.route("**/api/admin/update-status", (r) => r.fulfill({ json: { status: "idle", version: tag } }));
+  await page.route("**/api/admin/about", async (r) => {
+    const response = await r.fetch();
+    await r.fulfill({ json: { ...await response.json(), version: tag.slice(1) } });
+  });
+  await apply.click();
+  await expect(card).toContainText(`已更新到 ${tag}`);
+  await expect(card).toContainText(`当前 ${tag}`);
+  await expect(page.locator(".ac-about__value").first()).toHaveText(tag);
+  await expect(apply).toHaveCount(0);
+
   // The console has its own URL: a reload stays on it, 返回笔记 returns.
   await expect(page).toHaveURL(/\/admin$/);
   await page.reload();

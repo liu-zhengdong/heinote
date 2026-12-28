@@ -412,27 +412,22 @@ async function safeFlush(flush: () => Promise<unknown>): Promise<void> {
 
 async function probeVersionMeta(): Promise<{
   version: string;
-  buildId: string;
-  startedAt: string;
   desktopUpdate?: DesktopUpdatePayload;
 } | null> {
   try {
     const response = await fetch("/api/version", {
       cache: "no-store",
+      signal: AbortSignal.timeout(5000),
       credentials: "same-origin",
       headers: { Accept: "application/json" },
     });
     if (!response.ok) return null;
     const payload = (await response.json()) as {
       version?: unknown;
-      buildId?: unknown;
-      startedAt?: unknown;
       desktopUpdate?: DesktopUpdatePayload;
     };
     return {
       version: typeof payload?.version === "string" ? payload.version.trim() : "",
-      buildId: typeof payload?.buildId === "string" ? payload.buildId.trim() : "",
-      startedAt: typeof payload?.startedAt === "string" ? payload.startedAt.trim() : "",
       desktopUpdate: payload?.desktopUpdate,
     };
   } catch {
@@ -463,24 +458,17 @@ async function applyDesktopAppUpdate(): Promise<void> {
   const timeoutMs = mode === "installer" ? DESKTOP_INSTALLER_RELOAD_TIMEOUT_MS : DESKTOP_HOT_RELOAD_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const prevVersion = before?.version || currentState.currentVersion;
-  const prevBuildId = before?.buildId || currentState.currentBuildId;
-  const prevStartedAt = before?.startedAt || "";
 
   while (Date.now() < deadline) {
     await new Promise<void>((resolve) => setTimeout(resolve, DESKTOP_RELOAD_POLL_MS));
     const probed = await probeVersionMeta();
     if (!probed) continue;
-    const restarted = Boolean(
-      (prevVersion && probed.version && probed.version !== prevVersion)
-      || (prevBuildId && probed.buildId && probed.buildId !== prevBuildId)
-      || (prevStartedAt && probed.startedAt && probed.startedAt !== prevStartedAt),
-    );
-    if (restarted) {
-      window.location.reload();
-      return;
-    }
     if (probed.desktopUpdate?.state === "error") {
       throw new Error(probed.desktopUpdate.error || "桌面端更新失败，请查看运行日志");
+    }
+    if (prevVersion && probed.version && probed.version !== prevVersion) {
+      window.location.reload();
+      return;
     }
   }
   throw new Error("更新等待超时，请稍后刷新页面或查看托盘菜单状态。");

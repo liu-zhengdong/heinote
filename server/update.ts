@@ -169,9 +169,7 @@ const spawnRunner = (config: UpdateConfig, state: UpdateState, localArchivePath?
     HEINOTE_UPDATE_PORT: String(state.port ?? 0),
     HEINOTE_UPDATE_IN_CONTAINER: inContainer() ? "1" : "",
     HEINOTE_UPDATE_PPID: String(process.pid),
-    // JSON keeps argv intact for paths containing spaces.
-    HEINOTE_RESPAWN_COMMAND: inContainer() ? "" : JSON.stringify(process.argv),
-    HEINOTE_RESPAWN_CWD: process.cwd(),
+    HEINOTE_RESPAWN_CWD: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     HEINOTE_UPDATE_TEST_MODE: process.env.HEINOTE_UPDATE_TEST_MODE ?? "",
     HEINOTE_UPDATE_SKIP_NPM: process.env.HEINOTE_UPDATE_SKIP_NPM ?? "",
   };

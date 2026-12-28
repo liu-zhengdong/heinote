@@ -13,7 +13,7 @@
  *   HEINOTE_UPDATE_TAG          release tag, used as versions/<tag> (required)
  *   HEINOTE_UPDATE_PORT         service port for the post-restart health check
  *   HEINOTE_UPDATE_IN_CONTAINER "1" → Docker restarts the process; no respawn
- *   HEINOTE_RESPAWN_COMMAND     source-deploy command to respawn after exit
+ *   HEINOTE_RESPAWN_CWD         original runtime for rollback outside Docker
  *   HEINOTE_UPDATE_TEST_MODE    "no-restart" → skip exit/respawn/health wait
  */
 import { spawnSync, spawn } from "node:child_process";
@@ -31,8 +31,7 @@ const SHA256 = env.HEINOTE_UPDATE_SHA256 ?? "";
 const TAG = env.HEINOTE_UPDATE_TAG ?? "";
 const PORT = Number(env.HEINOTE_UPDATE_PORT ?? 0);
 const IN_CONTAINER = env.HEINOTE_UPDATE_IN_CONTAINER === "1";
-const RESPAWN = env.HEINOTE_RESPAWN_COMMAND ?? "";   // JSON argv array
-const RESPAWN_CWD = env.HEINOTE_RESPAWN_CWD ?? process.cwd();
+const ORIGINAL = env.HEINOTE_RESPAWN_CWD;
 const TEST_MODE = env.HEINOTE_UPDATE_TEST_MODE ?? "";
 const PPID = Number(env.HEINOTE_UPDATE_PPID ?? 0);
 
@@ -105,26 +104,30 @@ const pidAlive = (pid) => {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
 };
-const processAlive = (pid) => pidAlive(pid);
 acquireLock();
 process.on("exit", releaseLock);
 
 const waitForExit = async (pid, timeoutMs) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!processAlive(pid)) return true;
+    if (!pidAlive(pid)) return true;
     await sleep(250);
   }
   return false;
 };
 
-const waitForHealth = async (port, timeoutMs) => {
+const waitForHealth = async (port, timeoutMs, child, version) => {
   const deadline = Date.now() + timeoutMs;
-  const url = `http://127.0.0.1:${port}/api/health`;
+  const url = `http://127.0.0.1:${port}/api`;
   while (Date.now() < deadline) {
+    if (child && !pidAlive(child.pid)) return false;
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) return true;
+      const signal = AbortSignal.timeout(2_000);
+      if ((await fetch(`${url}/health`, { signal })).ok) {
+        if (!version) return true;
+        const live = await (await fetch(`${url}/version`, { signal })).json();
+        return live.version === version.replace(/^v/i, "");
+      }
     } catch { /* still starting */ }
     await sleep(500);
   }
@@ -140,7 +143,7 @@ const newestMigrationSnapshot = () => {
 };
 
 /** Rolls current back and restores the pre-migration database snapshot. */
-const rollback = (previousLink) => {
+const rollback = (previousLink, priorSnapshot) => {
   const link = join(DATA_DIR, "current");
   try {
     if (previousLink && existsSync(previousLink)) {
@@ -152,7 +155,7 @@ const rollback = (previousLink) => {
     logLine(`current rolled back to ${previousLink ?? "built-in"}`);
   } catch (error) { logLine(`rollback of current failed: ${error}`); }
   const snapshot = newestMigrationSnapshot();
-  if (snapshot) {
+  if (snapshot && snapshot !== priorSnapshot) {
     try {
       const databasePath = join(DATA_DIR, "notes.sqlite");
       run("cp", [snapshot, databasePath]);
@@ -183,21 +186,23 @@ const downloadAsset = async (target) => {
   await downloadFromUrl(ASSET, target, 120_000);
 };
 
-const killParent = () => {
-  if (!PPID || !processAlive(PPID)) return;
-  try { process.kill(PPID, "SIGTERM"); } catch { /* parent already gone */ }
+const stop = async (pid) => {
+  if (!pidAlive(pid)) return;
+  try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+  if (!await waitForExit(pid, 30_000)) throw new Error("等待服务退出超时");
 };
 
-const respawn = () => {
-  if (IN_CONTAINER || !RESPAWN) return;
-  let parts;
-  try { parts = JSON.parse(RESPAWN); } catch { parts = RESPAWN.split(" ").filter(Boolean); }
-  if (!Array.isArray(parts) || !parts.length) return;
-  const child = spawn(parts[0], parts.slice(1), {
-    detached: true, stdio: "ignore", cwd: RESPAWN_CWD, env: process.env,
+// Use the selected runtime's entry point and dependencies. process.argv points
+// at the old checkout and omits the --import tsx required by server/index.ts.
+const respawn = (cwd) => {
+  if (IN_CONTAINER || !ORIGINAL) return;
+  const child = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+    detached: true, stdio: "ignore", cwd, env: { ...env, DATA_DIR, PORT: String(PORT) },
   });
+  child.on("error", (error) => logLine(`respawn failed: ${error.message}`));
   child.unref();
-  logLine(`respawned: ${parts.join(" ")} (pid ${child.pid})`);
+  logLine(`respawned: ${cwd} (pid ${child.pid})`);
+  return child;
 };
 
 const main = async () => {
@@ -263,20 +268,19 @@ const main = async () => {
 
     currentStep = "restart";
     step("restart");
-    killParent();
-    await waitForExit(PPID, 30_000);
-    respawn();
+    const priorSnapshot = newestMigrationSnapshot();
+    await stop(PPID);
+    const child = respawn(versionDir);
 
     currentStep = "check";
     step("check");
-    const healthy = PORT ? await waitForHealth(PORT, 300_000) : true;
+    const healthy = PORT ? await waitForHealth(PORT, 300_000, child, TAG) : true;
     if (!healthy) {
-      logLine("health check timed out; rolling back");
-      rollback(previousLink);
-      killParent();
-      await waitForExit(PPID, 30_000);
-      respawn();
-      const recovered = PORT ? await waitForHealth(PORT, 120_000) : true;
+      logLine("health or version check failed; rolling back");
+      await stop(child?.pid);
+      rollback(previousLink, priorSnapshot);
+      const restored = respawn(ORIGINAL);
+      const recovered = PORT ? await waitForHealth(PORT, 120_000, restored) : true;
       fail("check", `新版本启动失败，已回滚。旧版本恢复${recovered ? "成功" : "状态未知"}。`);
       process.exit(1);
     }

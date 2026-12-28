@@ -380,7 +380,7 @@ describe("platform/app-update", () => {
     expect(reloadSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("surfaces staged desktop update from /api/version and applies it with flush and reload", async () => {
+  it.each([false, true])("staged desktop update reloads only after a version change (rollback=%s)", async (rollback) => {
     vi.useFakeTimers();
     let versionCalls = 0;
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
@@ -418,7 +418,8 @@ describe("platform/app-update", () => {
         ok: true,
         status: 200,
         json: async () => ({
-          version: "0.1.98",
+          version: rollback ? "0.1.68" : "0.1.98",
+          desktopUpdate: rollback ? { state: "error", error: "已回滚" } : undefined,
           buildId: "build-new999",
           startedAt: "2026-12-10T01:05:00.000Z",
         }),
@@ -438,6 +439,13 @@ describe("platform/app-update", () => {
 
     const flush = vi.fn().mockResolvedValue(undefined);
     const applyPromise = applyAppUpdate(flush);
+    if (rollback) {
+      const failed = expect(applyPromise).rejects.toThrow("已回滚");
+      await vi.advanceTimersByTimeAsync(2000);
+      await failed;
+      expect(reloadSpy).not.toHaveBeenCalled();
+      return;
+    }
     await vi.advanceTimersByTimeAsync(2000);
     await applyPromise;
 

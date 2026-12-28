@@ -24,6 +24,10 @@ test("desktop update bridge: gates visibility & actions to admin, merges staged 
   let applyCount = 0;
   let checkCount = 0;
 
+  const desktop = {
+    managed: true, currentVersion: "0.1.97", launcherVersion: "0.1.97", state: "ready",
+    available: true, latestVersion: "0.1.98", mode: "hot_update", staged: true, error: undefined as string | undefined,
+  };
   const mockControl = createServer((req, res) => {
     if (req.headers["x-desktop-secret"] !== secret) {
       res.writeHead(403).end("forbidden");
@@ -31,16 +35,7 @@ test("desktop update bridge: gates visibility & actions to admin, merges staged 
     }
     res.setHeader("content-type", "application/json");
     if (req.method === "GET" && req.url === "/desktop/update/status") {
-      res.writeHead(200).end(JSON.stringify({
-        managed: true,
-        currentVersion: "0.1.97",
-        launcherVersion: "0.1.97",
-        state: "ready",
-        available: true,
-        latestVersion: "0.1.98",
-        mode: "hot_update",
-        staged: true,
-      }));
+      res.writeHead(200).end(JSON.stringify(desktop));
       return;
     }
     if (req.method === "GET" && req.url === "/desktop/update/changelog") {
@@ -62,16 +57,8 @@ test("desktop update bridge: gates visibility & actions to admin, merges staged 
     }
     if (req.method === "POST" && req.url === "/desktop/update/apply") {
       applyCount += 1;
-      res.writeHead(202).end(JSON.stringify({
-        managed: true,
-        currentVersion: "0.1.97",
-        launcherVersion: "0.1.97",
-        state: "applying",
-        available: true,
-        latestVersion: "0.1.98",
-        mode: "hot_update",
-        staged: true,
-      }));
+      desktop.state = "applying";
+      res.writeHead(202).end(JSON.stringify(desktop));
       return;
     }
     res.writeHead(404).end();
@@ -153,10 +140,23 @@ test("desktop update bridge: gates visibility & actions to admin, merges staged 
   assert.equal(checkRes.status, 202);
   assert.equal(checkCount, 1);
 
-  const applyRes = await fetch(`${baseUrl}/api/admin/desktop-update/apply`, {
-    method: "POST",
-    headers: { cookie: adminCookie },
+  const request = (path: string, method = "GET") => fetch(`${baseUrl}/api/admin/${path}`, {
+    method, headers: { cookie: adminCookie },
   });
+  const progress = async () => (await request("update-status")).json();
+  assert.deepEqual(await progress(), { status: "idle", version: "v0.1.97" });
+  const applyRes = await request("desktop-update/apply", "POST");
   assert.equal(applyRes.status, 202);
   assert.equal(applyCount, 1);
+  for (const staged of [true, false]) {
+    desktop.staged = staged;
+    const { startedAt, ...initial } = await (await request("update-apply", "POST")).json();
+    assert.ok(startedAt);
+    const expected = { status: "running", version: "v0.1.98", step: staged ? "switch" : "download" };
+    assert.deepEqual(initial, expected);
+    assert.deepEqual(await progress(), expected);
+  }
+  desktop.state = "error";
+  desktop.error = "已自动回滚";
+  assert.deepEqual(await progress(), { status: "failed", error: desktop.error });
 });

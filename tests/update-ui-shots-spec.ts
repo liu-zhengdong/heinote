@@ -27,14 +27,9 @@ test.afterAll(async () => {
 });
 
 async function gotoAbout(page: Page) {
+  const login = await page.request.post(`${server.url}/api/auth/login`, { data: { handle: "admin", password } });
+  expect(login.status()).toBe(200);
   await page.goto(`${server.url}/admin`);
-  // First visit needs a login; the console keeps the session cookie afterwards.
-  const handle = page.locator('input[name="handle"]');
-  if (await handle.isVisible().catch(() => false)) {
-    await handle.fill("admin");
-    await page.locator('input[name="password"]').fill(password);
-    await page.getByRole("button", { name: "登录", exact: true }).click();
-  }
   await page.getByRole("tab", { name: "关于", exact: true }).click();
   await expect(page.locator(".ac-update")).toBeVisible();
 }
@@ -42,8 +37,7 @@ async function gotoAbout(page: Page) {
 const checkBody = (body: object) => async (route: { fulfill: (opts: object) => Promise<void> }) =>
   route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
 
-// A status (running/failed) is only read on mount, so set the route before
-// loading the about tab.
+// Install the fixture before the first status read on mount.
 async function stubStatus(page: Page, body: object) {
   await page.route("**/api/admin/update-status", checkBody(body));
 }

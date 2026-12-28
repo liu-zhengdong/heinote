@@ -231,6 +231,15 @@ func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
 	if downloads.Load() != 1 {
 		t.Fatalf("expected second check to reuse staged bundle (1 download), got %d", downloads.Load())
 	}
+
+	// An apply failure must outrank both the staged and retryable release.
+	app.lastUpdateErr = "已自动回滚"
+	for _, staged := range []*PendingAppRecord{pending, nil} {
+		app.stagedUpdate = staged
+		if got := app.desktopUpdateStatus(); got.State != "error" || got.Error != app.lastUpdateErr || !got.Available {
+			t.Fatalf("update error hidden by available release: %+v", got)
+		}
+	}
 }
 
 func TestCheckUpdateSilentDoesNotRedownloadWhenLauncherTooOld(t *testing.T) {

@@ -21,15 +21,16 @@ function status(reply: Reply, expected: number): Json {
   return reply.body;
 }
 
-const makeArchive = (dir: string, tag: string, version = tag.replace(/^v/i, "")): string => {
+const makeArchive = (dir: string, tag: string, entry = ""): string => {
   const staging = mkdtempSync(join(dir, `pkg-${tag}-`));
-  for (const file of ["package.json", "package-lock.json", "runtime-manifest.json", "dist/app.js", "server/index.ts", "src/main.ts"]) {
-    const path = join(staging, file);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, file === "runtime-manifest.json"
-      ? JSON.stringify({ name: "heinote", version, files: ["package.json", "runtime-manifest.json", "dist/app.js"] })
-      : `// ${file}`);
-  }
+  const version = tag.replace(/^v/i, "");
+  const files = {
+    "package.json": JSON.stringify({ name: "heinote", type: "module", version }),
+    "runtime-manifest.json": JSON.stringify({ name: "heinote", version, files: ["package.json", "server/index.ts"] }),
+    "server/index.ts": entry,
+  };
+  mkdirSync(join(staging, "server"));
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(staging, file), text);
   const archive = join(dir, `heinote-runtime-${tag}.tar.gz`);
   const result = spawnSync("tar", ["-czf", archive, "-C", staging, "."]);
   assert.equal(result.status, 0, result.stderr?.toString());
@@ -201,6 +202,33 @@ test("update-apply with corrupt archive records failed state and keeps built-in"
   assert.equal(state.step, "verify");
   assert.match(String(state.error), /SHA-256/);
   assert.equal(existsSync(join(f.directory, "current")), false, "current link untouched");
+});
+
+test("source update boots the selected TypeScript entry and verifies its live version", async (t) => {
+  // Reuse this checkout's tsx without installing dependencies in the archive.
+  const dir = mkdtempSync(resolve(".tmp-update-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const socket = createServer();
+  await new Promise<void>((done) => socket.listen(0, "127.0.0.1", done));
+  const port = (socket.address() as { port: number }).port;
+  await new Promise<void>((done) => socket.close(() => done()));
+  const archive = makeArchive(dir, "v9.9.9", `
+    import { createServer } from "node:http";
+    import { readFileSync } from "node:fs";
+    const server = createServer((req, res) => {
+      res.end(readFileSync("package.json"));
+      if (req.url === "/api/version") server.close();
+    }).listen(Number(process.env.PORT), "127.0.0.1");
+    setTimeout(() => process.exit(1), 8000).unref();
+  `);
+  const result = spawnSync(process.execPath, ["scripts/update-runner.mjs"], {
+    timeout: 15_000, encoding: "utf8",
+    env: { ...process.env, HEINOTE_DATA_DIR: dir, HEINOTE_UPDATE_LOCAL_ARCHIVE: archive,
+      HEINOTE_UPDATE_TAG: "v9.9.9", HEINOTE_UPDATE_PORT: String(port), HEINOTE_RESPAWN_CWD: dir,
+      HEINOTE_UPDATE_SKIP_NPM: "1", HEINOTE_UPDATE_PPID: "", HEINOTE_UPDATE_IN_CONTAINER: "", HEINOTE_UPDATE_TEST_MODE: "" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readState(dir).status, "applied");
 });
 
 test("switchCurrent moves the link and keeps the previous version for rollback", (t) => {

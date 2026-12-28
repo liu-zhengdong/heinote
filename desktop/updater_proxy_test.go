@@ -201,6 +201,12 @@ func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
 		t.Fatalf("expected ErrLauncherUpdateRequired for old launcher, got %v", err)
 	}
 
+	wrong := check
+	wrong.LatestVersion = "0.1.89"
+	if _, _, err := DownloadAndStageAppUpdate(client, baseDir, wrong, "0.1.87"); err == nil {
+		t.Fatal("must reject an archive for another version")
+	}
+
 	// Compatible launcher stages update cleanly.
 	stagedDir, manifest, err := DownloadAndStageAppUpdate(client, baseDir, check, "0.1.87")
 	if err != nil {

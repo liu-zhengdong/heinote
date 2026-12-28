@@ -852,31 +852,14 @@ func DownloadAndStageAppUpdate(client *http.Client, baseDir string, check Update
 		return "", DesktopAppManifest{}, fmt.Errorf("解压更新包失败: %w", err)
 	}
 
-	// Verify essential runtime files exist.
-	for _, rel := range []string{
-		filepath.Join("server", "index.mjs"),
-		filepath.Join("dist", "index.html"),
-		"package.json",
-		"desktop-app-manifest.json",
-	} {
-		if !fileExists(filepath.Join(extractDir, rel)) {
-			return "", DesktopAppManifest{}, fmt.Errorf("更新包缺少必要文件: %s", rel)
-		}
-	}
-
-	manifestRaw, err := os.ReadFile(filepath.Join(extractDir, "desktop-app-manifest.json"))
-	if err != nil {
-		return "", DesktopAppManifest{}, fmt.Errorf("读取更新清单失败: %w", err)
-	}
-	var manifest DesktopAppManifest
-	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
-		return "", DesktopAppManifest{}, fmt.Errorf("解析更新清单失败: %w", err)
-	}
-	if manifest.MinLauncherVersion != "" && CompareSemver(launcherVersion, manifest.MinLauncherVersion) < 0 {
-		return "", manifest, ErrLauncherUpdateRequired
-	}
-
 	versionLabel := normalizeVersion(check.LatestVersion)
+	manifest, ready := IsStagedAppReady(extractDir, versionLabel, launcherVersion)
+	if !ready {
+		if manifest.MinLauncherVersion != "" && CompareSemver(launcherVersion, manifest.MinLauncherVersion) < 0 {
+			return "", manifest, ErrLauncherUpdateRequired
+		}
+		return "", manifest, errors.New("更新包文件不完整或版本不匹配")
+	}
 	if versionLabel == "" {
 		versionLabel = normalizeVersion(manifest.Version)
 	}

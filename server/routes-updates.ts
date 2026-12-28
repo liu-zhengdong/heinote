@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import type { ActivityTracker } from "./admin.ts";
 import type { Backups } from "./backups.ts";
 import type { createDesktopStorageBridge } from "./desktop-storage.ts";
-import type { createDesktopUpdateBridge } from "./desktop-update.ts";
+import type { createDesktopUpdateBridge, DesktopUpdateStatus } from "./desktop-update.ts";
 import { importActive } from "./import.ts";
 import { fail, HttpError, type Actor } from "./store.ts";
 import { applyUpdate, applyUploadedUpdate, checkUpdate, updateStatus, validateUploadHeaders, type UpdateConfig } from "./update.ts";
@@ -136,6 +136,12 @@ function attachDesktopStorageRoutes(app: Express, deps: UpdateRoutesDeps): void 
   });
 }
 
+function desktopProgress(status: DesktopUpdateStatus, appVersion: string) {
+  if (status.state === "error") return { status: "failed", error: status.error };
+  if (status.state !== "applying") return { status: "idle", version: `v${appVersion}` };
+  return { status: "running", step: status.staged ? "switch" : "download", version: status.latestVersion && `v${status.latestVersion}` };
+}
+
 export function attachUpdateRoutes(app: Express, deps: UpdateRoutesDeps): void {
   const { admin, tracker, appVersion, updateConfig, desktopUpdate, getServerPort } = deps;
 
@@ -173,15 +179,16 @@ export function attachUpdateRoutes(app: Express, deps: UpdateRoutesDeps): void {
     } catch (error) { next(error); }
   });
 
-  app.post("/api/admin/desktop-update/apply", async (req, res, next) => {
-    try {
-      const who = admin(req);
-      res.set("Cache-Control", "no-store");
-      const { status, httpStatus } = await desktopUpdate.triggerApply();
-      if (httpStatus === 409) fail(409, "桌面端正在执行更新，请稍候。", "conflict");
-      tracker.audit(who, "site.update", "site", "update", "桌面端版本更新", status.latestVersion ? `更新到 v${status.latestVersion}` : "发起桌面端更新");
-      res.status(202).json(status);
-    } catch (error) { next(error); }
+  async function applyDesktop(who: Actor) {
+    const { status, httpStatus } = await desktopUpdate.triggerApply();
+    if (httpStatus === 409) fail(409, "桌面端正在执行更新，请稍候。", "conflict");
+    tracker.audit(who, "site.update", "site", "update", "桌面端版本更新", status.latestVersion ? `更新到 v${status.latestVersion}` : "发起桌面端更新");
+    return status;
+  }
+
+  app.post("/api/admin/desktop-update/apply", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.status(202).json(await applyDesktop(admin(req)));
   });
 
   attachDesktopStorageRoutes(app, deps);
@@ -190,15 +197,8 @@ export function attachUpdateRoutes(app: Express, deps: UpdateRoutesDeps): void {
     try {
       const who = admin(req);
       if (desktopUpdate.enabled) {
-        const { status, httpStatus } = await desktopUpdate.triggerApply();
-        if (httpStatus === 409) fail(409, "已有更新任务进行中。", "conflict");
-        tracker.audit(who, "site.update", "site", "update", "桌面端版本更新", status.latestVersion ? `更新到 v${status.latestVersion}` : "发起桌面端更新");
-        res.status(202).json({
-          status: "running",
-          step: status.staged ? "switch" : "download",
-          version: status.latestVersion ? `v${status.latestVersion}` : undefined,
-          startedAt: new Date().toISOString(),
-        });
+        const status = await applyDesktop(who);
+        res.status(202).json({ ...desktopProgress(status, appVersion), startedAt: new Date().toISOString() });
         return;
       }
       const result = await applyUpdate(updateConfig, getServerPort());
@@ -212,8 +212,15 @@ export function attachUpdateRoutes(app: Express, deps: UpdateRoutesDeps): void {
     catch (error) { next(error); }
   });
 
-  app.get("/api/admin/update-status", (req, res) => {
+  app.get("/api/admin/update-status", async (req, res) => {
     admin(req);
+    res.set("Cache-Control", "no-store");
+    if (desktopUpdate.enabled) {
+      const status = await desktopUpdate.getStatus();
+      if (!status) fail(503, "无法连接桌面启动器控制服务。", "desktop_control_unreachable");
+      res.json(desktopProgress(status, appVersion));
+      return;
+    }
     res.json(updateStatus(updateConfig));
   });
 }

@@ -79,6 +79,9 @@ func (a *DesktopApp) desktopUpdateStatus() DesktopUpdateStatus {
 	switch {
 	case a.updating:
 		status.State = "applying"
+	case a.lastUpdateErr != "":
+		status.State = "error"
+		status.Error = a.lastUpdateErr
 	case status.Staged:
 		status.State = "ready"
 	case status.Available && status.Mode == "installer":
@@ -89,9 +92,6 @@ func (a *DesktopApp) desktopUpdateStatus() DesktopUpdateStatus {
 		status.State = "ready"
 	case a.checkingUpdate:
 		status.State = "checking"
-	case a.lastUpdateErr != "":
-		status.State = "error"
-		status.Error = a.lastUpdateErr
 	}
 	return status
 }
@@ -418,8 +418,8 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 		a.stagedUpdate = nil
 		a.mu.Unlock()
 		ClearPendingAppRecord(a.baseDir)
-		a.appendUpdateLog("switch to v%s failed (rolled back): %v", check.LatestVersion, err)
-		a.setTemporaryUpdateNote("新版本启动失败，已自动回滚", 5*time.Second)
+		a.appendUpdateLog("switch to v%s failed: %v", check.LatestVersion, err)
+		a.setTemporaryUpdateNote(err.Error(), 5*time.Second)
 		return
 	}
 
