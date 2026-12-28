@@ -107,7 +107,7 @@ test("Select closes before its parent dialog and parent popover", async ({ page 
   await expect(panel).toBeHidden();
 });
 
-test("real account panel uses the shared field in both themes", async ({ page }, testInfo) => {
+test("real admin console uses the shared field in both themes", async ({ page }, testInfo) => {
   await page.goto(server.url);
   await page.getByRole("button", { name: "创建账号", exact: true }).click();
   await page.locator('input[name="handle"]').fill("select_owner");
@@ -117,17 +117,19 @@ test("real account panel uses the shared field in both themes", async ({ page },
   await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "切换空间", exact: true }).locator(".space-switcher__user")).toHaveText("Select 示例");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("tab", { name: "偏好", exact: true }).click();
-  const field = page.getByRole("combobox", { name: "外观", exact: true });
+  await page.getByRole("dialog", { name: "账号设置", exact: true }).getByRole("button", { name: "后台管理", exact: true }).click();
+  await page.getByRole("tab", { name: "用户", exact: true }).click();
+  await page.locator(".ac-item", { hasText: "Select 示例" }).click();
+  const field = page.getByRole("combobox", { name: "站点角色", exact: true });
   await field.click();
-  const list = page.getByRole("listbox", { name: "外观", exact: true });
+  const list = page.getByRole("listbox", { name: "站点角色", exact: true });
   for (const theme of ["light", "dark"] as const) {
     await page.evaluate((next) => { document.documentElement.dataset.theme = next; }, theme);
     await expect(list).toHaveCSS("background-color", theme === "dark" ? "rgb(37, 37, 37)" : "rgb(255, 255, 255)");
     await page.screenshot({ path: testInfo.outputPath(`notes-account-select-${theme}.png`), animations: "disabled" });
   }
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("tab", { name: "偏好", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "用户", exact: true })).toBeVisible();
 });
 
 test("short-window lists scroll internally and close on viewport changes", async ({ page }) => {

@@ -488,8 +488,7 @@ test("ITEM-80 desktop alerts: PWA app badge, tab title, badged favicon, settings
     const alertsSection = settingsDialog.locator('section[data-setting="desktop-notifications"]');
     await expect(alertsSection).toBeVisible();
 
-    await alertsSection.getByRole("combobox", { name: "图标未读角标", exact: true }).click();
-    await page.getByRole("listbox", { name: "图标未读角标", exact: true }).getByRole("option", { name: "仅提到我 (@)", exact: true }).click();
+    await alertsSection.getByRole("radiogroup", { name: "图标未读角标", exact: true }).getByRole("radio", { name: "仅 @我", exact: true }).click();
 
     await expect(page).toHaveTitle("小黑笔记");
     await expect.poll(async () => page.evaluate(() => {

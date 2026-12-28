@@ -1,4 +1,4 @@
-import { Copy, Laptop, Plus } from "lucide-react";
+import { Bot, ChevronDown, Copy, Laptop, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { TokenAvatar } from "../../components/AgentMark";
 import { subscribeChatEvents } from "../../collaboration/client";
@@ -16,14 +16,73 @@ import { ListStatus } from "./ListStatus";
 import { useAccountList } from "./useAccountList";
 import {
   buildDeviceGroups,
+  formatTokenTime,
   resolveAgentOrigin,
-  resolveEffectiveKey,
   type AgentToken,
   type DeviceGroup,
   type RunnerAgentItem,
   type RunnerDevice,
   type SpaceOption,
 } from "./agent-tokens-model";
+
+type AgentTab = "devices" | "tokens" | "connect";
+
+function TokenSecretCard({
+  secret,
+  onCopy,
+  onDismiss,
+}: {
+  secret: TokenSecret;
+  onCopy(value: string, label: string): void;
+  onDismiss(): void;
+}) {
+  return (
+    <section className="settings-card settings-card--pad account-secret-card" aria-label="新令牌">
+      <div className="account-secret__head">
+        <strong>{secret.name}</strong>
+        <span className="settings-pill settings-pill--blue">新令牌</span>
+      </div>
+      <div className="account-secret__line">
+        <input
+          className="account-secret__value"
+          aria-label="令牌"
+          value={secret.value}
+          readOnly
+          spellCheck={false}
+          onFocus={(event) => event.target.select()}
+        />
+        <button type="button" className="account-icon-btn" aria-label="复制令牌" onClick={() => onCopy(secret.value, "令牌")}>
+          <Copy size={14} aria-hidden="true" />
+        </button>
+      </div>
+      {secret.webhookSecret ? (
+        <>
+          <div className="account-secret__head" style={{ marginTop: 12 }}>
+            <strong>Webhook 签名密钥</strong>
+            <span className="account-muted">HMAC-SHA256</span>
+          </div>
+          <div className="account-secret__line">
+            <input
+              className="account-secret__value"
+              aria-label="Webhook 签名密钥"
+              value={secret.webhookSecret}
+              readOnly
+              spellCheck={false}
+              onFocus={(event) => event.target.select()}
+            />
+            <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => onCopy(secret.webhookSecret!, "Webhook 密钥")}>
+              <Copy size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </>
+      ) : null}
+      <div className="account-secret__foot">
+        <span className="account-muted">密钥只显示这一次，请妥善保存。</span>
+        <button type="button" className="btn btn--soft" onClick={onDismiss}>已保存</button>
+      </div>
+    </section>
+  );
+}
 
 export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setSecret, onOpenPage }: AccountPanelProps & {
   secret: TokenSecret | null;
@@ -39,15 +98,15 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [notice, setNotice] = useState("");
   const [runnerDevices, setRunnerDevices] = useState<RunnerDevice[]>([]);
   const [runnerAgents, setRunnerAgents] = useState<RunnerAgentItem[]>([]);
-  const [selectedKey, setSelectedKey] = useState("");
+  const [manualTab, setManualTab] = useState<AgentTab | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [expandedTokenId, setExpandedTokenId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     void api<SpaceOption[]>("/api/spaces", { signal: controller.signal })
-      .then((list) => {
-        if (!controller.signal.aborted) setSpaceOptions(Array.isArray(list) ? list : []);
-      })
+      .then((list) => { if (!controller.signal.aborted) setSpaceOptions(Array.isArray(list) ? list : []); })
       .catch(() => undefined);
     return () => controller.abort();
   }, [active]);
@@ -59,9 +118,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
         setRunnerDevices(Array.isArray(res.devices) ? res.devices : []);
         setRunnerAgents(Array.isArray(res.agents) ? res.agents : []);
       }
-    } catch {
-      /* Ignore transient refresh failures. */
-    }
+    } catch { /* Ignore transient refresh failures. */ }
   }, []);
 
   useEffect(() => {
@@ -71,10 +128,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     const stop = subscribeChatEvents((evt) => {
       if (evt.action === "agents_changed") void fetchRunners();
     });
-    return () => {
-      controller.abort();
-      stop();
-    };
+    return () => { controller.abort(); stop(); };
   }, [active, fetchRunners]);
 
   const shareInfo = getShareOriginInfo();
@@ -104,17 +158,9 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const reloadAfterUncertainCreate = async () => {
     try {
       setItems(await api<AgentToken[]>("/api/tokens"));
-    } catch {
-      retry();
-    }
-  };
-
-  const updateToken = (next: AgentToken) => {
-    setItems((current) => current.map((token) => (token.id === next.id ? next : token)));
-  };
-
-  const removeToken = (id: string) => {
-    setItems((current) => current.filter((token) => token.id !== id));
+      setCreating(false);
+      setManualTab("tokens");
+    } catch { retry(); }
   };
 
   const regularTokens = items.filter((item) => !item.deviceId);
@@ -128,9 +174,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     setError("");
     setNotice("");
     try {
-      for (const tok of dev.tokens) {
-        await api(`/api/tokens/${encodeURIComponent(tok.id)}`, { method: "DELETE" });
-      }
+      for (const tok of dev.tokens) await api(`/api/tokens/${encodeURIComponent(tok.id)}`, { method: "DELETE" });
       const revokedIds = new Set(dev.tokens.map((t) => t.id));
       setItems((current) => current.filter((token) => !revokedIds.has(token.id)));
       await fetchRunners();
@@ -146,161 +190,96 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     }
   };
 
-  const effectiveKey = resolveEffectiveKey(selectedKey, deviceGroups, regularTokens);
-  const selectedDevice = effectiveKey.startsWith("device:")
-    ? deviceGroups.find((g) => g.deviceId === effectiveKey.slice("device:".length)) ?? null
-    : null;
-  const selectedToken = effectiveKey.startsWith("token:")
-    ? regularTokens.find((t) => t.id === effectiveKey.slice("token:".length)) ?? null
-    : null;
+  const activeTab: AgentTab = manualTab ?? (deviceGroups.length > 0 ? "devices" : regularTokens.length > 0 ? "tokens" : "connect");
 
   return (
-    <div className={`agent-workbench${effectiveKey === "create" || secret ? " is-creating" : ""}`}>
-      <aside className="agent-wb-index" aria-label="设备与 Agent 索引">
-        <div className="agent-wb-index__head">
-          <h2>Agent</h2>
+    <div className="settings-stack agent-single">
+      <div className="agent-bar">
+        <div className="settings-seg" role="tablist" aria-label="Agent 分类">
           <button
             type="button"
-            className="account-icon-btn"
-            title="接入新设备或 Agent"
-            aria-label="接入新设备或 Agent"
-            onClick={() => setSelectedKey("connect")}
+            role="tab"
+            data-agent-tab="devices"
+            aria-selected={!creating && !secret && activeTab === "devices"}
+            className={!creating && !secret && activeTab === "devices" ? "is-on" : ""}
+            onClick={() => { setCreating(false); setManualTab("devices"); }}
           >
-            <Plus size={15} aria-hidden="true" />
+            本机电脑 ({deviceGroups.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-agent-tab="tokens"
+            aria-selected={!creating && !secret && activeTab === "tokens"}
+            className={!creating && !secret && activeTab === "tokens" ? "is-on" : ""}
+            onClick={() => { setCreating(false); setManualTab("tokens"); }}
+          >
+            API 令牌 ({regularTokens.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-agent-tab="connect"
+            aria-selected={!creating && !secret && activeTab === "connect"}
+            className={!creating && !secret && activeTab === "connect" ? "is-on" : ""}
+            onClick={() => { setCreating(false); setManualTab("connect"); }}
+          >
+            接入指引
           </button>
         </div>
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={Boolean(pending) || Boolean(secret)}
+          onClick={() => setCreating(true)}
+        >
+          <Plus size={14} aria-hidden="true" />新建令牌
+        </button>
+      </div>
 
-        <div className="agent-wb-index__body">
-          <div className="agent-wb-group">
-            <div className="agent-wb-group__title">
-              <span>我的电脑</span>
-              <span>{deviceGroups.length}</span>
-            </div>
-            {deviceGroups.length > 0 ? (
-              deviceGroups.map((dev) => (
-                <button
-                  key={dev.deviceId}
-                  type="button"
-                  className={`agent-wb-item${effectiveKey === `device:${dev.deviceId}` ? " is-selected" : ""}`}
-                  onClick={() => setSelectedKey(`device:${dev.deviceId}`)}
-                >
-                  <span className={`chat-agent-dot ${dev.online ? "is-online" : "is-offline"}`} aria-hidden="true" />
-                  <span className="agent-wb-item__name">{dev.deviceName}</span>
-                  <span className="agent-wb-item__count">{dev.agents.length}</span>
-                </button>
-              ))
-            ) : (
-              <button
-                type="button"
-                className={`agent-wb-item${effectiveKey === "connect" ? " is-selected" : ""}`}
-                onClick={() => setSelectedKey("connect")}
-              >
-                <Laptop size={14} aria-hidden="true" />
-                <span className="agent-wb-item__name">连接电脑…</span>
-              </button>
-            )}
-          </div>
+      <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
 
-          <div className="agent-wb-group">
-            <div className="agent-wb-group__title">
-              <span>API 令牌</span>
-              <span>{regularTokens.length}</span>
-            </div>
-            {regularTokens.length > 0 ? (
-              <ul className="agent-wb-tokens" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
-                {regularTokens.map((item) => {
-                  const activeConn = Boolean(item.sseOnline) || Boolean(item.webhook?.enabled);
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        className={`agent-wb-item${effectiveKey === `token:${item.id}` ? " is-selected" : ""}`}
-                        aria-label={`令牌「${item.name}」`}
-                        aria-current={effectiveKey === `token:${item.id}` ? "true" : undefined}
-                        onClick={() => setSelectedKey(`token:${item.id}`)}
-                      >
-                        <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={20} />
-                        <span className="agent-wb-item__name">{item.displayName || item.name}</span>
-                        {activeConn ? <span className="chat-agent-dot is-online" aria-hidden="true" /> : null}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-            <button
-              type="button"
-              className={`agent-wb-item agent-wb-item--add${effectiveKey === "create" ? " is-selected" : ""}`}
-              disabled={Boolean(pending) || Boolean(secret)}
-              onClick={() => setSelectedKey("create")}
-            >
-              <Plus size={14} aria-hidden="true" />
-              <span className="agent-wb-item__name">新建令牌</span>
-            </button>
-          </div>
-        </div>
-      </aside>
+      <AgentPendingRequests
+        active={active}
+        busy={Boolean(pending)}
+        onBusyChange={onBusyChange}
+        onApproved={retry}
+        onError={setError}
+        onNotice={setNotice}
+      />
 
-      <div className="agent-wb-detail">
-        <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
-        <AgentPendingRequests
-          active={active}
-          busy={Boolean(pending)}
+      {secret ? (
+        <TokenSecretCard
+          secret={secret}
+          onCopy={(val, label) => void copyValue(val, label)}
+          onDismiss={() => { setSecret(null); setNotice(""); setManualTab("tokens"); }}
+        />
+      ) : creating ? (
+        <AgentTokenCreateForm
+          isSiteAdmin={isSiteAdmin}
+          pending={pending}
+          hasSecret={Boolean(secret)}
+          onPendingChange={setPending}
           onBusyChange={onBusyChange}
-          onApproved={retry}
+          onCreated={(metadata, createdSecret) => {
+            setSecret(createdSecret);
+            setItems((current) => [metadata, ...current]);
+            setCreating(false);
+            setManualTab("tokens");
+            setExpandedTokenId(metadata.id);
+          }}
+          onUncertainCreate={reloadAfterUncertainCreate}
+          onCancel={() => setCreating(false)}
           onError={setError}
           onNotice={setNotice}
         />
-        {secret ? (
-          <section className="account-secret" aria-label="新令牌">
-            <div className="account-secret__head">
-              <strong>{secret.name}</strong>
-              <span className="account-muted">新令牌</span>
-            </div>
-            <div className="account-secret__line">
-              <input className="account-secret__value" aria-label="令牌" value={secret.value} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
-              <button type="button" className="account-icon-btn" aria-label="复制令牌" onClick={() => void copyValue(secret.value, "令牌")}><Copy size={14} aria-hidden="true" /></button>
-            </div>
-            {secret.webhookSecret ? (
-              <>
-                <div className="account-secret__head" style={{ marginTop: 10 }}>
-                  <strong>Webhook 签名密钥</strong>
-                  <span className="account-muted">HMAC-SHA256</span>
-                </div>
-                <div className="account-secret__line">
-                  <input className="account-secret__value" aria-label="Webhook 签名密钥" value={secret.webhookSecret} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
-                  <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(secret.webhookSecret!, "Webhook 密钥")}><Copy size={14} aria-hidden="true" /></button>
-                </div>
-              </>
-            ) : null}
-            <div className="account-secret__foot">
-              <span className="account-muted">密钥只显示这一次，请妥善保存。</span>
-              <button type="button" className="btn" onClick={() => { setSecret(null); setNotice(""); }}>已保存</button>
-            </div>
-          </section>
-        ) : (
-          effectiveKey === "create" ? (
-            <AgentTokenCreateForm
-              isSiteAdmin={isSiteAdmin}
-              pending={pending}
-              hasSecret={Boolean(secret)}
-              onPendingChange={setPending}
-              onBusyChange={onBusyChange}
-              onCreated={(metadata, createdSecret) => {
-                setSecret(createdSecret);
-                setItems((current) => [metadata, ...current]);
-                setSelectedKey(`token:${metadata.id}`);
-              }}
-              onUncertainCreate={reloadAfterUncertainCreate}
-              onCancel={() => setSelectedKey("")}
-              onError={setError}
-              onNotice={setNotice}
-            />
-          ) : selectedDevice ? (
+      ) : activeTab === "devices" ? (
+        deviceGroups.length > 0 ? (
+          deviceGroups.map((dev) => (
             <AgentDeviceDetail
-              key={selectedDevice.deviceId}
-              device={selectedDevice}
-              liveDevice={runnerDevices.find((d) => d.deviceId === selectedDevice.deviceId)}
+              key={dev.deviceId}
+              device={dev}
+              liveDevice={runnerDevices.find((d) => d.deviceId === dev.deviceId)}
               agentOrigin={agentOrigin}
               pending={pending}
               onCopy={(val, label) => void copyValue(val, label)}
@@ -309,37 +288,101 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
               onError={setError}
               onNotice={setNotice}
             />
-          ) : selectedToken ? (
-            <AgentTokenDetail
-              key={selectedToken.id}
-              item={selectedToken}
-              isSiteAdmin={isSiteAdmin}
-              spaceOptions={spaceOptions}
-              pending={pending}
-              onPendingChange={setPending}
-              onBusyChange={onBusyChange}
-              onTokenUpdated={updateToken}
-              onTokenRevoked={removeToken}
-              onRefreshTokens={refreshTokens}
-              onRetryList={retry}
-              onCopy={(val, label) => void copyValue(val, label)}
-              onError={setError}
-              onNotice={setNotice}
-              onOpenPage={onOpenPage}
-            />
-          ) : (
-            <AgentConnectPanel
-              agentOrigin={agentOrigin}
-              primaryLocalOrigin={primaryLocalOrigin}
-              canToggleOrigin={canToggleOrigin}
-              addressScope={addressScope}
-              onAddressScopeChange={setAddressScope}
-              onCopy={(val, label) => void copyValue(val, label)}
-            />
-          )
-        )}
-        {notice ? <p className="account-muted agent-wb-notice" role="status">{notice}</p> : null}
-      </div>
+          ))
+        ) : (
+          <div className="settings-card agent-empty-card">
+            <span className="settings-row__ico" aria-hidden="true"><Laptop size={16} /></span>
+            <p className="agent-empty-card__title">暂未连接本机电脑</p>
+            <p className="agent-empty-card__sub">在装有 Claude Code、Codex 或 Gemini CLI 的电脑上启动中转，即可在聊天室直接 @ 唤醒。</p>
+            <button type="button" className="btn btn--soft" onClick={() => setManualTab("connect")}>查看接入指引</button>
+          </div>
+        )
+      ) : activeTab === "tokens" ? (
+        regularTokens.length > 0 ? (
+          <div className="settings-card">
+            <ul className="account-list" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
+              {regularTokens.map((item) => {
+                const open = expandedTokenId === item.id;
+                const wh = item.webhook;
+                const whPaused = Boolean(wh && !wh.enabled && wh.pausedReason);
+                return (
+                  <li key={item.id} className="agent-token-acc">
+                    <button
+                      type="button"
+                      className={`settings-row settings-row--nav agent-token-acc__trigger${open ? " is-open" : ""}`}
+                      aria-label={`令牌「${item.name}」`}
+                      aria-expanded={open}
+                      onClick={() => setExpandedTokenId(open ? null : item.id)}
+                    >
+                      <div className="settings-row__lead">
+                        <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={28} />
+                        <div className="settings-row__text">
+                          <div className="settings-row__title">
+                            <span>{item.displayName || item.name}</span>
+                            <span className="settings-pill">{item.access === "write" ? "读写" : "只读"}</span>
+                            {item.sseOnline ? <span className="settings-pill settings-pill--blue">实时在线</span> : null}
+                            {wh ? (
+                              <span className={`settings-pill${whPaused ? " settings-pill--danger" : wh.enabled ? " settings-pill--blue" : ""}`}>
+                                {whPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="settings-row__sub">
+                            {item.lastUsedAt ? `最近使用 ${formatTokenTime(item.lastUsedAt)}` : "尚未使用"}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronDown size={15} className={`agent-token-acc__chev${open ? " is-open" : ""}`} aria-hidden="true" />
+                    </button>
+                    {open ? (
+                      <div className="agent-token-acc__body">
+                        <AgentTokenDetail
+                          key={item.id}
+                          item={item}
+                          isSiteAdmin={isSiteAdmin}
+                          spaceOptions={spaceOptions}
+                          pending={pending}
+                          onPendingChange={setPending}
+                          onBusyChange={onBusyChange}
+                          onTokenUpdated={(next) => setItems((current) => current.map((tok) => (tok.id === next.id ? next : tok)))}
+                          onTokenRevoked={(id) => {
+                            setItems((current) => current.filter((tok) => tok.id !== id));
+                            if (expandedTokenId === id) setExpandedTokenId(null);
+                          }}
+                          onRefreshTokens={refreshTokens}
+                          onRetryList={retry}
+                          onCopy={(val, label) => void copyValue(val, label)}
+                          onError={setError}
+                          onNotice={setNotice}
+                          onOpenPage={onOpenPage}
+                        />
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : (
+          <div className="settings-card agent-empty-card">
+            <span className="settings-row__ico" aria-hidden="true"><Bot size={16} /></span>
+            <p className="agent-empty-card__title">暂无 API 令牌</p>
+            <p className="agent-empty-card__sub">创建长期 API 令牌供脚本、外部 Agent 或 Webhook 机器人读写笔记。</p>
+            <button type="button" className="btn btn--soft" onClick={() => setCreating(true)}>新建第一个令牌</button>
+          </div>
+        )
+      ) : (
+        <AgentConnectPanel
+          agentOrigin={agentOrigin}
+          primaryLocalOrigin={primaryLocalOrigin}
+          canToggleOrigin={canToggleOrigin}
+          addressScope={addressScope}
+          onAddressScopeChange={setAddressScope}
+          onCopy={(val, label) => void copyValue(val, label)}
+        />
+      )}
+
+      {notice ? <p className="settings-saved" role="status">{notice}</p> : null}
     </div>
   );
 }

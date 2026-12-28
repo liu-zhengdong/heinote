@@ -67,8 +67,7 @@ async function openConsole(page: Page) {
   // lazy chunk a moment to mount before deciding.
   if (await page.locator(".admin").first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false)) return;
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("tab", { name: "后台管理", exact: true }).click();
-  await page.getByRole("button", { name: "打开后台管理", exact: true }).click();
+  await page.getByRole("dialog", { name: "账号设置", exact: true }).getByRole("button", { name: "后台管理", exact: true }).click();
   await expect(page.locator(".admin__brand")).toHaveText("小黑笔记");
 }
 

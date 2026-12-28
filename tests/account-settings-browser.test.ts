@@ -87,9 +87,12 @@ async function openSettings(page: Page) {
   await expect(settings(page)).toBeVisible();
 }
 async function chooseTheme(page: Page, theme: "system" | "light" | "dark") {
-  await settings(page).getByRole("combobox", { name: "外观", exact: true }).click();
   const label = { system: "跟随系统", light: "浅色", dark: "深色" }[theme];
-  await page.getByRole("listbox", { name: "外观", exact: true }).getByRole("option", { name: label, exact: true }).click();
+  await settings(page).getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: label, exact: true }).click();
+}
+function themeRadio(page: Page, theme: "system" | "light" | "dark") {
+  const label = { system: "跟随系统", light: "浅色", dark: "深色" }[theme];
+  return settings(page).getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: label, exact: true });
 }
 async function noSavedNotice(page: Page) {
   await expect(settings(page).getByRole("status").filter({ hasText: /^已保存$/ })).toHaveCount(0);
@@ -122,7 +125,7 @@ async function readableSecondaryText(page: Page) {
       const channel = value / 255;
       return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
     }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
-    const pairs = [[".settings-heading p", ".settings-main"], [".settings-nav__group", ".settings-nav"]];
+    const pairs = [[".settings-sec__title", ".settings-body"], [".settings-nav__title", ".settings-nav"]];
     return pairs.map(([textSelector, backgroundSelector]) => {
       const text = root.querySelector(textSelector)!;
       const background = root.querySelector(backgroundSelector)!;
@@ -329,7 +332,7 @@ test("AC-09: pending profile save blocks navigation, Escape, close, logout, and 
   expect((await sessionUser(page, app)).displayName).toBe("等待服务端确认");
   expect(patches).toBe(1);
   await category(page, "偏好").click();
-  await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toBeEnabled();
+  await expect(themeRadio(page, "light")).toBeEnabled();
   await settings(page).getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(settings(page)).toBeHidden();
 });
@@ -346,7 +349,7 @@ test("AC-04: all themes persist, follow the OS, and use preferences from the sid
     await expectIdentity(page, account.displayName);
     await openSettings(page);
     await category(page, "偏好").click();
-    await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toHaveText({ dark: "深色", light: "浅色", system: "跟随系统" }[theme]);
+    await expect(themeRadio(page, theme)).toBeChecked();
   }
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -360,7 +363,7 @@ test("AC-04: all themes persist, follow the OS, and use preferences from the sid
   await settings(page).getByRole("button", { name: "关闭设置", exact: true }).click();
   await openSettings(page);
   await category(page, "偏好").click();
-  await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toHaveText("深色");
+  await expect(themeRadio(page, "dark")).toBeChecked();
   await chooseTheme(page, "light");
   await expect.poll(() => savedTheme(page, app)).toBe("light");
   await settings(page).getByRole("button", { name: "关闭设置", exact: true }).click();
@@ -371,7 +374,7 @@ test("AC-04: all themes persist, follow the OS, and use preferences from the sid
   await settings(page).getByRole("button", { name: "关闭设置", exact: true }).click();
   await openSettings(page);
   await category(page, "偏好").click();
-  await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toHaveText("跟随系统");
+  await expect(themeRadio(page, "system")).toBeChecked();
 });
 
 test("AC-04: preference write failure is visible and does not become a confirmed save", async ({ page, app }) => {
@@ -391,7 +394,7 @@ test("AC-04: preference write failure is visible and does not become a confirmed
   expect(rejected).toBeGreaterThan(0);
   expect(await savedTheme(page, app)).toBe("light");
   await expect(category(page, "偏好")).toHaveAttribute("aria-selected", "true");
-  await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toBeEnabled();
+  await expect(themeRadio(page, "dark")).toBeEnabled();
   await page.unroute("**/api/records/batch");
   await chooseTheme(page, "light");
   await chooseTheme(page, "dark");
@@ -400,29 +403,20 @@ test("AC-04: preference write failure is visible and does not become a confirmed
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
-test("AC-01/08: search locates appearance, restores empty results, and hides administration from a normal user", async ({ page, app, account, browser }) => {
+test("AC-01/08: concise navigation shows five categories and hides administration from a normal user", async ({ page, app, account, browser }) => {
   await openSettings(page);
-  for (const name of ["我的账号", "偏好", "邀请", "Agent 令牌", "数据", "后台管理"]) await expect(category(page, name)).toBeVisible();
-  for (const name of ["邮箱", "修改密码", "通行密钥", "双重身份验证", "通知", "计费"]) await expect(settings(page).getByRole("tab", { name, exact: true })).toHaveCount(0);
-  const search = settings(page).getByPlaceholder("搜索设置", { exact: true });
-  await search.fill("主题");
-  await category(page, "偏好").click();
-  await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toBeFocused();
-  await search.fill("不存在的设置xyz");
-  await expect(settings(page).getByText("未找到设置", { exact: true })).toBeVisible();
-  await settings(page).getByRole("button", { name: /清空/ }).first().click();
-  await expect(search).toHaveValue("");
-  for (const name of ["我的账号", "偏好", "邀请", "Agent 令牌", "数据", "后台管理"]) await expect(category(page, name)).toBeVisible();
+  for (const name of ["我的账号", "偏好", "Agent 令牌", "数据", "邀请"]) await expect(category(page, name)).toBeVisible();
+  await expect(settings(page).getByRole("button", { name: "后台管理", exact: true })).toBeVisible();
+  for (const name of ["邮箱", "修改密码", "通行密钥", "双重身份验证", "通知", "计费", "后台管理"]) {
+    await expect(settings(page).getByRole("tab", { name, exact: true })).toHaveCount(0);
+  }
   expect((await sessionUser(page, app)).id).toBe(account.id);
   const memberContext = await browser.newContext();
   try {
     const member = await memberContext.newPage();
     await register(member, app, "settings_member", "普通设置用户");
     await openSettings(member);
-    await expect(category(member, "后台管理")).toHaveCount(0);
-    await settings(member).getByPlaceholder("搜索设置", { exact: true }).fill("后台管理");
-    await expect(settings(member).getByText("未找到设置", { exact: true })).toBeVisible();
-    await expect(category(member, "后台管理")).toHaveCount(0);
+    await expect(settings(member).getByRole("button", { name: "后台管理", exact: true })).toHaveCount(0);
     expect((await member.request.get(`${app.url}/api/admin/users`)).status()).toBe(403);
   } finally { await memberContext.close(); }
 });
@@ -432,10 +426,9 @@ test("AC-07: preserve the last administrator and return to account after self-de
   try {
     const member = await memberContext.newPage();
     const other = await register(member, app, "settings_admin_peer", "另一位管理员");
-    // Site administration lives in the /admin console behind the 后台管理 tab.
+    // Site administration launches directly from the footer shortcut in settings.
     await openSettings(page);
-    await category(page, "后台管理").click();
-    await settings(page).getByRole("button", { name: "打开后台管理", exact: true }).click();
+    await settings(page).getByRole("button", { name: "后台管理", exact: true }).click();
     await expect(page.locator(".admin__brand")).toHaveText("小黑笔记");
     await page.getByRole("tab", { name: "用户", exact: true }).click();
     const inspector = page.locator(".ac-ins__inner");
@@ -530,10 +523,6 @@ test.describe("one-time Agent secrets", () => {
     await expect(prompt).toContainText(/令牌仍有效/);
     await prompt.getByRole("button", { name: "继续保存", exact: true }).click();
     expect(await settings(page).getByLabel("令牌", { exact: true }).inputValue() === secret).toBe(true);
-    await settings(page).getByPlaceholder("搜索设置", { exact: true }).fill("主题");
-    await category(page, "偏好").click();
-    await expect(prompt).toBeVisible();
-    await prompt.getByRole("button", { name: "继续保存", exact: true }).click();
     await settings(page).getByRole("button", { name: "关闭设置", exact: true }).click();
     await expect(prompt).toBeVisible();
     await prompt.getByRole("button", { name: "离开并隐藏", exact: true }).click();
@@ -606,11 +595,11 @@ test("AC-09: vertical tab keys and Select Escape preserve the parent and restore
   await expect(category(page, "偏好")).toBeFocused();
   await expect(category(page, "偏好")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
-  await expect(category(page, "后台管理")).toBeFocused();
+  await expect(category(page, "邀请")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(own).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(category(page, "后台管理")).toBeFocused();
+  await expect(category(page, "邀请")).toBeFocused();
   await category(page, "Agent 令牌").click();
   await settings(page).getByRole("button", { name: "新建令牌", exact: true }).click();
   const field = settings(page).getByRole("radio", { name: "只读", exact: true });

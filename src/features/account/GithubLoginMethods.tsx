@@ -76,40 +76,47 @@ export function GithubLoginMethods({ onBusyChange, active = true, refreshKey = 0
   }, [notice, noticeError, toast]);
 
   const identity = status?.identity ?? null;
+  const subText = identity
+    ? status && !status.canUnlink
+      ? `已绑定 @${identity.login} · 当前唯一登录方式，无法解绑`
+      : `已绑定 @${identity.login}`
+    : status && !status.enabled
+      ? "GitHub 登录已在服务端停用"
+      : "未绑定 · 绑定后可直接用 GitHub 登录";
+
   return (
-    <>
-      <ListStatus loading={loading} error={error} retry={retry} empty={!status} emptyText="无法读取 GitHub 登录状态" />
+    <div className="settings-card-split">
+      {loading || error || !status ? (
+        <div className="settings-row">
+          <ListStatus loading={loading} error={error} retry={retry} empty={!status} emptyText="无法读取 GitHub 登录状态" />
+        </div>
+      ) : null}
       {status ? (
         <ul className="account-list" aria-label="GitHub 登录方式" aria-busy={Boolean(pending)}>
-          <li className="account-row">
-            <span className="account-github__mark"><GithubMark size={20} /></span>
-            <span className="account-row__text">
-              <strong>GitHub</strong>
-              <small>{identity ? `已绑定 @${identity.login}` : "未绑定"}</small>
-            </span>
-            {identity ? (
-              status.canUnlink ? (
-                <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => void unlink()}>
-                  {pending === "unlink" ? "解除中…" : "解除绑定"}
+          <li className="settings-row">
+            <div className="settings-row__lead">
+              <span className="settings-row__ico" aria-hidden="true"><GithubMark size={17} /></span>
+              <div className="settings-row__text">
+                <div className="settings-row__title">GitHub</div>
+                <div className="settings-row__sub">{subText}</div>
+              </div>
+            </div>
+            <div className="settings-row__right">
+              {identity ? (
+                status.canUnlink ? (
+                  <button type="button" className="btn btn--soft" disabled={Boolean(pending)} onClick={() => void unlink()}>
+                    {pending === "unlink" ? "解除中…" : "解除绑定"}
+                  </button>
+                ) : null
+              ) : status.enabled ? (
+                <button type="button" className="btn btn--soft" aria-label="绑定 GitHub" disabled={Boolean(pending)} onClick={() => requestExternal(() => void link())}>
+                  {pending === "link" ? "正在跳转…" : "绑定"}
                 </button>
-              ) : null
-            ) : status.enabled ? (
-              <button type="button" className="btn" aria-label="绑定 GitHub" disabled={Boolean(pending)} onClick={() => requestExternal(() => void link())}>
-                {pending === "link" ? "正在跳转…" : "绑定"}
-              </button>
-            ) : null}
+              ) : null}
+            </div>
           </li>
         </ul>
       ) : null}
-      {status && !status.enabled ? (
-        <p className="account-muted">GitHub 登录已在服务端停用。{identity ? "已保存的绑定仍有效。" : "重新启用后，可以在这里绑定。"}</p>
-      ) : null}
-      {status && identity && !status.canUnlink ? (
-        <p className="account-muted">GitHub 是该账号目前唯一的登录方式，不能解除绑定。</p>
-      ) : null}
-      {status && !identity && status.enabled ? (
-        <p className="account-muted">绑定后可直接使用 GitHub 登录该账号。</p>
-      ) : null}
-    </>
+    </div>
   );
 }

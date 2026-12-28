@@ -109,8 +109,7 @@ test("UC-68 AC-01: global default full-width preference + per-page TopBar overri
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "账号设置", exact: true });
   await dialog.getByRole("tab", { name: "偏好", exact: true }).click();
-  await dialog.getByRole("combobox", { name: "默认页面宽度", exact: true }).click();
-  await page.getByRole("listbox", { name: "默认页面宽度", exact: true }).getByRole("option", { name: "全宽铺满", exact: true }).click();
+  await dialog.getByRole("radiogroup", { name: "默认页面宽度", exact: true }).getByRole("radio", { name: /全宽铺满/ }).click();
   await expect(dialog.locator(".settings-saved")).toHaveText("已保存");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

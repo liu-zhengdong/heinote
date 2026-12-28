@@ -1,6 +1,6 @@
 import { ImagePlus, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AVATAR_PRESETS, AgentMark, TokenAvatar } from "../../components/AgentMark";
+import { AVATAR_PRESETS, AgentMark } from "../../components/AgentMark";
 import { AgentTokenWebhookSection } from "./AgentTokenWebhookSection";
 import { api, ApiError, errorMessage } from "./api";
 import { formatDate } from "./useAccountList";
@@ -56,20 +56,13 @@ export function AgentTokenDetail({
     const controller = new AbortController();
     setActivityLoading(true);
     void api<TokenEvent[]>(`/api/tokens/${encodeURIComponent(item.id)}/activity`, { signal: controller.signal })
-      .then((list) => {
-        if (!controller.signal.aborted) setActivities(list);
-      })
+      .then((list) => { if (!controller.signal.aborted) setActivities(list); })
       .catch(() => undefined)
-      .finally(() => {
-        if (!controller.signal.aborted) setActivityLoading(false);
-      });
+      .finally(() => { if (!controller.signal.aborted) setActivityLoading(false); });
     return () => controller.abort();
   }, [item.id]);
 
-  const patchToken = async (
-    payload: Record<string, unknown>,
-    successMsg: string,
-  ) => {
+  const patchToken = async (payload: Record<string, unknown>, successMsg: string) => {
     if (pending) return;
     onPendingChange(item.id);
     onBusyChange(true);
@@ -130,33 +123,19 @@ export function AgentTokenDetail({
     }
   };
 
-  const wh = item.webhook;
-  const isPaused = Boolean(wh && !wh.enabled && wh.pausedReason);
   const disabled = Boolean(pending);
 
   return (
-    <div className="agent-wb-section">
-      <div className="agent-wb-entity">
-        <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={36} />
-        <div className="agent-wb-entity__meta">
-          <div className="agent-wb-entity__title-row">
-            <h2 className="agent-wb-head__title">{item.displayName || item.name}</h2>
-            <span className="tag">{item.access === "write" ? "读写" : "只读"}</span>
-            {item.sseOnline ? <span className="tag token-row__wh-tag is-active">实时在线</span> : null}
-            {wh ? (
-              <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
-                {isPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}
-              </span>
-            ) : null}
-          </div>
-          <p className="agent-wb-head__sub">
-            API 令牌 · {item.lastUsedAt ? `最近使用 ${formatTokenTime(item.lastUsedAt)}` : `创建于 ${formatDate(item.createdAt)}`}
-          </p>
-        </div>
-        <div className="agent-wb-entity__actions">
+    <div className="agent-token-detail">
+      <div className="agent-token-detail__bar">
+        <span className="settings-row__hint">
+          创建于 {formatDate(item.createdAt)}
+          {item.lastUsedAt ? ` · 最近使用 ${formatTokenTime(item.lastUsedAt)}` : ""}
+        </span>
+        <div className="settings-row__right">
           <button
             type="button"
-            className="account-icon-btn"
+            className="btn btn--soft"
             title={editing ? `完成编辑「${item.name}」` : `编辑身份「${item.name}」`}
             aria-label={editing ? `完成编辑「${item.name}」` : `编辑身份「${item.name}」`}
             disabled={disabled}
@@ -165,25 +144,25 @@ export function AgentTokenDetail({
               setDraft(item.displayName || item.name);
             }}
           >
-            <Pencil size={14} aria-hidden="true" />
+            <Pencil size={13} aria-hidden="true" />{editing ? "完成" : "编辑身份"}
           </button>
           <button
             type="button"
-            className="account-icon-btn"
+            className="btn btn--danger"
             title={`撤销令牌「${item.name}」`}
             aria-label={`撤销令牌「${item.name}」`}
             disabled={disabled}
             onClick={() => setConfirming(true)}
           >
-            <Trash2 size={14} aria-hidden="true" />
+            <Trash2 size={13} aria-hidden="true" />撤销
           </button>
         </div>
       </div>
 
       {confirming ? (
         <div className="confirm-strip">
-          <span>撤销「{item.name}」？该令牌及关联 Webhook 将立即失效，页面历史中的署名保留。</span>
-          <button type="button" className="btn" disabled={disabled} onClick={() => setConfirming(false)}>取消</button>
+          <span>撤销「{item.name}」？令牌及关联 Webhook 将立即失效，历史署名保留。</span>
+          <button type="button" className="btn btn--soft" disabled={disabled} onClick={() => setConfirming(false)}>取消</button>
           <button type="button" className="btn btn--danger" aria-label={`确认撤销令牌「${item.name}」`} disabled={disabled} onClick={() => void revoke()}>
             {pending === item.id ? "撤销中…" : "确认撤销"}
           </button>
@@ -266,7 +245,7 @@ export function AgentTokenDetail({
                 event.target.checked ? `「${item.name}」已允许嵌入工作台` : `「${item.name}」已关闭嵌入，已有嵌入会话随即失效`,
               )}
             />
-            <span>允许嵌入工作台<span className="account-muted">（iframe 中打开小黑笔记；关闭后已有嵌入会话随即失效）</span></span>
+            <span>允许嵌入工作台<span className="account-muted">（iframe 中打开小黑笔记）</span></span>
           </label>
         </div>
         {isSiteAdmin ? (
@@ -282,7 +261,7 @@ export function AgentTokenDetail({
                   event.target.checked ? `「${item.name}」已开启只读运维数据权限` : `「${item.name}」已关闭只读运维数据权限`,
                 )}
               />
-              <span>允许只读访问站点运维数据<span className="account-muted">（供 Agent/CLI 读取概览、数据透视、用户画像与审计日志）</span></span>
+              <span>允许只读访问站点运维数据<span className="account-muted">（概览、数据透视与审计日志）</span></span>
             </label>
           </div>
         ) : null}
@@ -303,7 +282,7 @@ export function AgentTokenDetail({
                 );
               }}
             />
-            <span>限制可访问空间（空间白名单）<span className="account-muted">（未勾选时可访问账号全部空间）</span></span>
+            <span>限制可访问空间<span className="account-muted">（未勾选时可访问账号全部空间）</span></span>
           </label>
           {item.allowedScopes != null ? (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", paddingLeft: 24 }}>
@@ -347,7 +326,7 @@ export function AgentTokenDetail({
       />
 
       <div className="token-detail__feed">
-        <div className="group-title">最近写操作与审计 <span className="account-muted">创建于 {formatDate(item.createdAt)}</span></div>
+        <div className="group-title">最近写操作与审计</div>
         {activityLoading ? <p className="feed__empty">读取中…</p>
           : (activities.length ? (
             <ul className="feed">

@@ -158,7 +158,8 @@ test("UC-13 browser: create from the username menu and keep the Notes views and 
   await expect(body(page)).toHaveText("通过真实编辑器保存团队内容");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await expect(settings(page)).toBeVisible();
-  for (const section of ["我的账号", "偏好", "邀请", "Agent 令牌", "数据", "后台管理"]) await expect(settings(page).getByRole("tab", { name: section, exact: true })).toBeVisible();
+  for (const section of ["我的账号", "偏好", "Agent 令牌", "数据", "邀请"]) await expect(settings(page).getByRole("tab", { name: section, exact: true })).toBeVisible();
+  await expect(settings(page).getByRole("button", { name: "后台管理", exact: true })).toBeVisible();
   await settings(page).getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(title(page)).toHaveText("团队主题");
   await screenshot(page, info, "knowledge-base-desktop");

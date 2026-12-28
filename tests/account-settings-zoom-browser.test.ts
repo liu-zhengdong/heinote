@@ -59,8 +59,7 @@ test("AC-11: real Chromium 200 percent page zoom keeps settings operable", async
     const settings = page.getByRole("dialog", { name: "账号设置", exact: true });
     await expect(settings).toBeVisible();
     await settings.getByRole("tab", { name: "偏好", exact: true }).click();
-    await settings.getByRole("combobox", { name: "外观", exact: true }).click();
-    await page.getByRole("option", { name: "深色", exact: true }).click();
+    await settings.getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: "深色", exact: true }).click();
     await expect(settings.getByRole("status").filter({ hasText: /^已保存$/ })).toBeVisible();
     await settings.getByRole("tab", { name: "我的账号", exact: true }).click();
     await settings.getByLabel("显示名", { exact: true }).fill("200% 下保存成功");

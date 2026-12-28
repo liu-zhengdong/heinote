@@ -38,8 +38,7 @@ test("capture admin console screenshots", async () => {
   await page.locator('input[name="password"]').fill("password-2026");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("tab", { name: "后台管理", exact: true }).click();
-  await page.getByRole("button", { name: "打开后台管理", exact: true }).click();
+  await page.getByRole("dialog", { name: "账号设置", exact: true }).getByRole("button", { name: "后台管理", exact: true }).click();
   await page.locator(".ac-tile").first().waitFor();
   await page.screenshot({ path: ".evidence/admin-console/admin-overview@2x.png" });
   await page.getByRole("tab", { name: "用户", exact: true }).click();

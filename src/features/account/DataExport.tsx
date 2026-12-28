@@ -14,7 +14,7 @@ interface SavedExportInfo {
   revealToken?: string;
 }
 
-/* 数据：把账号的笔记打包成 zip 带走，或从 Obsidian / Notion 导入。
+/* 数据：把账号的笔记打包成 zip 带走，或从本地 / Obsidian / Notion / OneNote 导入。
    桌面端走原生另存为直写磁盘；浏览器端交由浏览器流式下载。 */
 export function DataExport({ onBusyChange, onOpenPage }: AccountPanelProps & { onOpenPage?(pageId: string): void }) {
   const desktop = isDesktopWebView();
@@ -55,8 +55,6 @@ export function DataExport({ onBusyChange, onOpenPage }: AccountPanelProps & { o
     setError(null);
     onBusyChange(true);
     setStarted(true);
-    // The download itself is the browser's; give the request a beat to begin
-    // so a second click cannot fire two exports at once.
     window.setTimeout(() => { setPending(false); onBusyChange(false); }, 3000);
     const link = document.createElement("a");
     link.href = "/api/account/export";
@@ -76,42 +74,58 @@ export function DataExport({ onBusyChange, onOpenPage }: AccountPanelProps & { o
     }
   };
 
-  return <>
-    <section className="settings-group" aria-label="导出笔记">
-      <h2>导出</h2>
-      <div className="settings-row">
-        <span className="settings-row__icon" aria-hidden="true"><Download size={15} /></span>
-        <div className="settings-row__text">
-          <label>导出笔记数据</label>
-          <p>全部笔记打包成 zip：每页一个 Markdown、图片与文件附件、无损原始记录（含历史版本）。回收站一并导出。</p>
-        </div>
-        <button type="button" className="btn settings-row__action" disabled={pending} onClick={start} data-setting="export-download">
-          {pending ? "导出中…" : "导出"}
-        </button>
+  const hasStatus = Boolean((desktop && (pending || saved)) || (!desktop && started) || error);
+
+  return (
+    <section className="settings-sec" aria-label="导出与迁移">
+      <div className="settings-sec__head">
+        <h2 className="settings-sec__title">导出与迁移</h2>
       </div>
-      {desktop && pending ? <p className="account-muted" role="status">正在选择保存位置并生成导出包…</p> : null}
-      {desktop && !pending && saved ? (
-        <div className="data-export__saved" role="status" data-testid="desktop-export-saved">
-          <span className="data-export__path" title={saved.path}>
-            已保存到 <code>{saved.path}</code>
-          </span>
-          {saved.revealToken ? (
-            <button
-              type="button"
-              className="btn btn--outline data-export__reveal"
-              onClick={() => void handleReveal()}
-              data-testid="desktop-export-reveal"
-            >
-              <FolderOpen size={14} aria-hidden="true" />
-              打开所在文件夹
+      <div className="settings-card">
+        <div className="settings-row">
+          <div className="settings-row__lead">
+            <span className="settings-row__ico settings-row__ico--blue" aria-hidden="true"><Download size={15} /></span>
+            <div className="settings-row__text">
+              <div className="settings-row__title">导出全部笔记</div>
+              <div className="settings-row__sub">打包为 zip：每页 Markdown、图片与附件、无损原始记录（含历史版本与回收站）</div>
+            </div>
+          </div>
+          <div className="settings-row__right">
+            <button type="button" className="btn btn--soft" disabled={pending} onClick={start} data-setting="export-download">
+              {pending ? "导出中…" : "导出 zip"}
             </button>
-          ) : null}
+          </div>
         </div>
-      ) : null}
-      {!desktop && started && !pending ? <p className="account-muted" role="status">下载已开始，请在浏览器下载列表查看。</p> : null}
-      {!desktop && started && pending ? <p className="account-muted" role="status">正在生成导出包…</p> : null}
-      {error ? <p className="account-error" role="alert">{error}</p> : null}
+        {hasStatus ? (
+          <div className="settings-row" style={{ paddingTop: 0, minHeight: 0 }}>
+            <div style={{ width: "100%" }}>
+              {desktop && pending ? <p className="settings-saved" role="status">正在选择保存位置并生成导出包…</p> : null}
+              {desktop && !pending && saved ? (
+                <div className="data-export__saved" role="status" data-testid="desktop-export-saved">
+                  <span className="data-export__path" title={saved.path}>
+                    已保存到 <code>{saved.path}</code>
+                  </span>
+                  {saved.revealToken ? (
+                    <button
+                      type="button"
+                      className="btn btn--outline data-export__reveal"
+                      onClick={() => void handleReveal()}
+                      data-testid="desktop-export-reveal"
+                    >
+                      <FolderOpen size={14} aria-hidden="true" />
+                      打开所在文件夹
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {!desktop && started && !pending ? <p className="settings-saved" role="status">下载已开始，请在浏览器下载列表查看。</p> : null}
+              {!desktop && started && pending ? <p className="settings-saved" role="status">正在生成导出包…</p> : null}
+              {error ? <p className="account-error" role="alert">{error}</p> : null}
+            </div>
+          </div>
+        ) : null}
+        <DataImport onBusyChange={onBusyChange} onOpenPage={onOpenPage} />
+      </div>
     </section>
-    <DataImport onBusyChange={onBusyChange} onOpenPage={onOpenPage} />
-  </>;
+  );
 }

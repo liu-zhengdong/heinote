@@ -409,7 +409,7 @@ test("AC-17: upload and session refresh both block editing, navigation, close, l
   expect(puts).toBe(1); expect(patches).toBe(0);
   await syncedPhotos(page, (await sessionUser(page, app))!.avatarUrl!);
   await navigate(page, "偏好");
-  await expect(settings(page).getByRole("combobox", { name: "外观", exact: true })).toBeEnabled();
+  await expect(settings(page).getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: "浅色", exact: true })).toBeEnabled();
 });
 
 test("AC-14/17: mobile picker cancellation preserves the photo and draft; light/dark desktop/mobile fit at 2x", async ({ page, app, photos }, info) => {
@@ -424,8 +424,7 @@ test("AC-14/17: mobile picker cancellation preserves the photo and draft; light/
     for (const theme of ["light", "dark"] as const) {
       await openSettings(page);
       await navigate(page, "偏好");
-      await settings(page).getByRole("combobox", { name: "外观", exact: true }).click();
-      await page.getByRole("option", { name: theme === "light" ? "浅色" : "深色", exact: true }).click();
+      await settings(page).getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: theme === "light" ? "浅色" : "深色", exact: true }).click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await navigate(page, "我的账号");
       if (viewport.width === 390) {

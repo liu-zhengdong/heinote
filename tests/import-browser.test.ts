@@ -80,8 +80,7 @@ test("导入组呈现品牌行，Notion 向导跑完并建立页面树", async (
   await openData(page);
 
   const dialog = settings(page);
-  await expect(dialog.getByRole("heading", { name: "导出", exact: true })).toBeVisible();
-  await expect(dialog.getByRole("heading", { name: "导入", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "导出与迁移", exact: true })).toBeVisible();
   const obsidian = dialog.locator('[data-setting="import-obsidian"]');
   const notion = dialog.locator('[data-setting="import-notion"]');
   await expect(obsidian).toBeVisible();
@@ -125,9 +124,9 @@ test("深色与窄屏下导入行不破版", async ({ page, app }) => {
   await expect(settings(page)).toBeVisible();
   const dialog = settings(page);
   await dialog.getByRole("tab", { name: "偏好", exact: true }).or(dialog.getByRole("button", { name: "偏好", exact: true })).click();
-  await expect(dialog.getByRole("combobox", { name: "外观", exact: true })).toBeEnabled();
-  await dialog.getByRole("combobox", { name: "外观", exact: true }).click();
-  await page.getByRole("listbox", { name: "外观", exact: true }).getByRole("option", { name: "深色", exact: true }).click();
+  const darkTheme = dialog.getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: "深色", exact: true });
+  await expect(darkTheme).toBeEnabled();
+  await darkTheme.click();
   await dialog.getByRole("tab", { name: "数据", exact: true }).or(dialog.getByRole("button", { name: "数据", exact: true })).click();
   await expect(dialog.locator('[data-setting="import-obsidian"]')).toBeVisible();
   await screenshot(page, "import-rows-dark-1440x900");

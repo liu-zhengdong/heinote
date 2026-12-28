@@ -55,7 +55,7 @@ export interface ToastOptions {
   action?: ToastAction;
 }
 
-export type AccountSettingsSection = "profile" | "preferences" | "invitations" | "tokens" | "data" | "users";
+export type AccountSettingsSection = "profile" | "preferences" | "invitations" | "tokens" | "data";
 
 export interface UiContextValue {
   toast(message: string, tone?: ToastTone, options?: ToastOptions): void;

@@ -109,8 +109,7 @@ test("Web UI OneNote 向导导入 .onepkg 并正确渲染智能判定的画布�
   // Switch to Dark theme and inspect canvas rendering + settings import wizard contrast
   const dlgDark = await openDataTab(page);
   await dlgDark.getByRole("tab", { name: "偏好", exact: true }).or(dlgDark.getByRole("button", { name: "偏好", exact: true })).click();
-  await dlgDark.getByRole("combobox", { name: "外观", exact: true }).click();
-  await page.getByRole("listbox", { name: "外观", exact: true }).getByRole("option", { name: "深色", exact: true }).click();
+  await dlgDark.getByRole("radiogroup", { name: "外观", exact: true }).getByRole("radio", { name: "深色", exact: true }).click();
   await dlgDark.getByRole("tab", { name: "数据", exact: true }).or(dlgDark.getByRole("button", { name: "数据", exact: true })).click();
   await dlgDark.locator('[data-setting="import-onenote"]').click();
   await page.locator('input[type="file"][accept*=".onepkg"]').setInputFiles(FIXTURE_PKG);

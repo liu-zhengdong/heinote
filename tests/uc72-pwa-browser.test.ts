@@ -123,8 +123,7 @@ test("AC-01/AC-02/AC-04: manifest、SW 壳层缓存边界与动态 theme-color",
   await expect.poll(() => page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#ffffff");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "偏好" }).click();
-  await page.getByRole("combobox", { name: "外观" }).click();
-  await page.getByRole("option", { name: "深色" }).click();
+  await page.getByRole("radiogroup", { name: "外观" }).getByRole("radio", { name: "深色" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect.poll(() => page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#191919");
 });

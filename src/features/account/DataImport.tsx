@@ -27,10 +27,10 @@ const NOTION_PATH = "M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 
 
 const Brand = ({ source }: { source: Source }) => (
   source === "folder"
-    ? <span className="settings-row__icon" aria-hidden="true"><FolderUp size={18} /></span>
+    ? <span className="settings-row__ico" aria-hidden="true"><FolderUp size={16} /></span>
     : source === "onenote"
-      ? <span className="settings-row__icon ico-brand ico-brand--onenote" aria-hidden="true"><BookOpen size={18} /></span>
-      : <span className={`settings-row__icon ico-brand ico-brand--${source}`} aria-hidden="true">
+      ? <span className="settings-row__ico ico-brand ico-brand--onenote" aria-hidden="true"><BookOpen size={16} /></span>
+      : <span className={`settings-row__ico ico-brand ico-brand--${source}`} aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d={source === "obsidian" ? OBSIDIAN_PATH : NOTION_PATH} /></svg>
         </span>
 );
@@ -492,27 +492,26 @@ export function DataImport({ onBusyChange, onOpenPage }: {
 }) {
   const [open, setOpen] = useState<Source | null>(null);
   const sources = useMemo(() => ([
-    { id: "folder" as Source, label: "导入本地文件 / 文件夹", desc: "选整个本地文件夹、单个或多个 .md / .txt / .html / 代码文件或 zip，自动兼容编码并保留目录层级。" },
-    { id: "obsidian" as Source, label: "从 Obsidian 导入", desc: "选一个库文件夹或它的 zip：双链、附件、frontmatter 一并迁移。" },
+    { id: "folder" as Source, label: "导入本地文件 / 文件夹", desc: "支持多级目录与 .md / .txt / .html / 代码文件或 zip，自动兼容编码。" },
+    { id: "obsidian" as Source, label: "从 Obsidian 导入", desc: "选一个库文件夹或 zip：双链、附件、frontmatter 一并迁移。" },
     { id: "notion" as Source, label: "从 Notion 导入", desc: "上传 Notion 的「Markdown & CSV」导出 zip：页面树、表格、块样式一并迁移。" },
-    { id: "onenote" as Source, label: "从 OneNote 导入", desc: "上传离线笔记本包（.onepkg）、单分区（.one）或本地笔记本文件夹：文本、附件与手写画布一并迁移。" },
+    { id: "onenote" as Source, label: "从 OneNote 导入", desc: "上传 .onepkg / .one 或本地笔记本文件夹：文本、附件与手写画布一并迁移。" },
   ]), []);
-  return <section className="settings-group" aria-label="导入笔记">
-    <h2>导入</h2>
-    {open
-      ? <Wizard source={open} onClose={() => setOpen(null)} onOpenPage={onOpenPage} onBusyChange={onBusyChange} />
-      : <>
-        {sources.map((source) => (
-          <button key={source.id} type="button" className="settings-row settings-row--nav" onClick={() => setOpen(source.id)} data-setting={`import-${source.id}`}>
+  if (open) return <Wizard source={open} onClose={() => setOpen(null)} onOpenPage={onOpenPage} onBusyChange={onBusyChange} />;
+  return (
+    <div className="settings-card-split" role="group" aria-label="导入笔记">
+      {sources.map((source) => (
+        <button key={source.id} type="button" className="settings-row settings-row--nav" onClick={() => setOpen(source.id)} data-setting={`import-${source.id}`}>
+          <div className="settings-row__lead">
             <Brand source={source.id} />
             <div className="settings-row__text">
-              <label>{source.label}</label>
-              <p>{source.desc}</p>
+              <div className="settings-row__title">{source.label}</div>
+              <div className="settings-row__sub">{source.desc}</div>
             </div>
-            <ChevronRight size={16} className="settings-row__chev" aria-hidden="true" />
-          </button>
-        ))}
-        <p className="settings-group__note">选一个来源开始导入向导。</p>
-      </>}
-  </section>;
+          </div>
+          <ChevronRight size={15} className="settings-row__chev" aria-hidden="true" />
+        </button>
+      ))}
+    </div>
+  );
 }

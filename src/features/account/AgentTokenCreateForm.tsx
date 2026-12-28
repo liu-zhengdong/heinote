@@ -120,11 +120,11 @@ export function AgentTokenCreateForm({
   const disabled = Boolean(pending);
 
   return (
-    <form className="create-block agent-wb-form" onSubmit={(event) => void handleSubmit(event)}>
+    <form className="settings-card settings-card--pad create-block agent-wb-form" onSubmit={(event) => void handleSubmit(event)}>
       <div className="agent-wb-head">
         <div>
           <h2 className="agent-wb-head__title">新建长期令牌</h2>
-          <p className="agent-wb-head__sub">适合云端服务、脚本自动化或配置 Webhook 驻场 Bot；所有令牌均可在聊天室直接被 @。</p>
+          <p className="agent-wb-head__sub">适合云端服务、脚本自动化或 Webhook 驻场 Bot；所有令牌均可在聊天室直接被 @。</p>
         </div>
       </div>
       <div className="account-field">

@@ -1,5 +1,5 @@
 import { Pencil } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
 import { useSession } from "./AuthGate";
 import { api, ApiError, errorMessage } from "./api";
@@ -8,14 +8,23 @@ const photoTypes = ["image/jpeg", "image/png", "image/webp"];
 const maxPhotoBytes = 5 * 1024 * 1024;
 const isUploadedAvatar = (url: string | null | undefined) => Boolean(url?.startsWith("/api/account/avatars/"));
 
-export function AvatarSettings({ disabled, onBusyChange, children }: { disabled: boolean; onBusyChange(busy: boolean): void; children?: ReactNode }) {
+export function AvatarSettings({
+  disabled,
+  onBusyChange,
+  children,
+  footer,
+}: {
+  disabled: boolean;
+  onBusyChange(busy: boolean): void;
+  children?: ReactNode;
+  footer?: ReactNode;
+}) {
   const { user, refresh } = useSession();
   const [pending, setPending] = useState<"" | "upload" | "remove">("");
   const [retryFile, setRetryFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const id = useId();
   if (!user) return null;
   const busy = Boolean(pending) || disabled;
   const hasUploadedAvatar = isUploadedAvatar(user.avatarUrl);
@@ -44,6 +53,7 @@ export function AvatarSettings({ disabled, onBusyChange, children }: { disabled:
       onBusyChange(false);
     }
   };
+
   const remove = async () => {
     if (busy || !hasUploadedAvatar) return;
     setPending("remove");
@@ -74,30 +84,60 @@ export function AvatarSettings({ disabled, onBusyChange, children }: { disabled:
     }
   };
 
-  return <section className="settings-hero" aria-label="个人照片" data-setting="avatar" tabIndex={-1}>
-    <div className="settings-hero__frame">
-      <div className="settings-avatar__wrap">
-        <ProfileAvatar src={user.avatarUrl} name={personName(user)} size={72} />
-        <button type="button" className="settings-avatar__pick" title={user.avatarUrl ? "更换照片" : "上传照片"}
-          aria-label={user.avatarUrl ? "更换照片" : "上传照片"} disabled={busy} onClick={() => input.current?.click()}>
-          <Pencil size={12} aria-hidden="true" />
-        </button>
-        <input ref={input} type="file" accept={photoTypes.join(",")} hidden aria-label="选择头像照片" aria-describedby={`${id}-help`} disabled={busy}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void upload(file);
-          }} />
+  const hasMeta = Boolean(retryFile || pending || notice || error);
+
+  return (
+    <section className="settings-hero settings-card" aria-label="个人照片" data-setting="avatar" tabIndex={-1}>
+      <div className="settings-hero__body">
+        <div className="settings-hero__frame">
+          <div className="settings-avatar__wrap">
+            <ProfileAvatar src={user.avatarUrl} name={personName(user)} size={56} />
+            <button
+              type="button"
+              className="settings-avatar__pick"
+              title={`${user.avatarUrl ? "更换照片" : "上传照片"}（JPG、PNG 或 WebP，最大 5 MB）`}
+              aria-label={user.avatarUrl ? "更换照片" : "上传照片"}
+              disabled={busy}
+              onClick={() => input.current?.click()}
+            >
+              <Pencil size={11} aria-hidden="true" />
+            </button>
+            <input
+              ref={input}
+              type="file"
+              accept={photoTypes.join(",")}
+              hidden
+              aria-label="选择头像照片"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void upload(file);
+              }}
+            />
+          </div>
+          {children}
+          {hasUploadedAvatar ? (
+            <button
+              type="button"
+              className="btn btn--soft settings-avatar__remove"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              移除照片
+            </button>
+          ) : null}
+        </div>
+        {hasMeta ? (
+          <div className="settings-avatar__meta">
+            {retryFile ? <button type="button" className="btn btn--soft" disabled={busy} onClick={() => void upload(retryFile)}>重试上传</button> : null}
+            {pending ? <span className="settings-saved" role="status">{pending === "upload" ? "上传中…" : "正在移除…"}</span> : null}
+            {notice ? <span className="settings-saved" role="status">{notice}</span> : null}
+            {error ? <p className="account-error" role="alert">{error}</p> : null}
+          </div>
+        ) : null}
       </div>
-      {children}
-    </div>
-    <div className="settings-avatar__meta">
-      <p id={`${id}-help`}>JPG、PNG 或 WebP，最大 5 MB。选择后自动保存。</p>
-      {hasUploadedAvatar ? <button type="button" className="btn" disabled={busy} onClick={() => void remove()}>移除照片</button> : null}
-      {retryFile ? <button type="button" className="btn" disabled={busy} onClick={() => void upload(retryFile)}>重试上传</button> : null}
-      {pending ? <span className="settings-saved" role="status">{pending === "upload" ? "上传中…" : "正在移除…"}</span> : null}
-      {notice ? <span className="settings-saved" role="status">{notice}</span> : null}
-      {error ? <p className="account-error" role="alert">{error}</p> : null}
-    </div>
-  </section>;
+      {footer}
+    </section>
+  );
 }

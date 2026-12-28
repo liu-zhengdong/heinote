@@ -37,28 +37,16 @@ export function PasswordLoginMethod({ onBusyChange, onPasswordChanged }: Account
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
-    if (hasPassword && !currentPassword) {
-      setError("请输入当前密码");
-      return;
-    }
-    if (newPassword.length < 10) {
-      setError("新密码至少需要 10 位");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError("两次输入的新密码不一致");
-      return;
-    }
+    if (hasPassword && !currentPassword) { setError("请输入当前密码"); return; }
+    if (newPassword.length < 10) { setError("新密码至少需要 10 位"); return; }
+    if (newPassword !== confirmPassword) { setError("两次输入的新密码不一致"); return; }
     setPending(true);
     onBusyChange(true);
     setError("");
     try {
       await api<{ ok: boolean; hasPassword: boolean }>("/api/account/password", {
         method: "PUT",
-        body: JSON.stringify({
-          ...(hasPassword ? { currentPassword } : {}),
-          newPassword,
-        }),
+        body: JSON.stringify({ ...(hasPassword ? { currentPassword } : {}), newPassword }),
       });
       await refresh();
       onPasswordChanged?.();
@@ -73,31 +61,34 @@ export function PasswordLoginMethod({ onBusyChange, onPasswordChanged }: Account
   };
 
   return (
-    <div className="account-password-method" data-setting="password">
+    <div className="settings-card-split" data-setting="password">
       <ul className="account-list" aria-label="密码登录方式" aria-busy={pending}>
-        <li className="account-row">
-          <span className="account-github__mark"><KeyRound size={19} aria-hidden="true" /></span>
-          <span className="account-row__text">
-            <strong>密码登录</strong>
-            <small>{hasPassword ? "已设置密码" : "未设置密码"}</small>
-          </span>
-          <button
-            type="button"
-            className="btn"
-            disabled={pending}
-            onClick={() => { if (editing) resetForm(); else { setEditing(true); setError(""); } }}
-          >
-            {editing ? "取消" : hasPassword ? "修改密码" : "设置密码"}
-          </button>
+        <li className="settings-row">
+          <div className="settings-row__lead">
+            <span className="settings-row__ico" aria-hidden="true"><KeyRound size={16} /></span>
+            <div className="settings-row__text">
+              <div className="settings-row__title">密码登录</div>
+              <div className="settings-row__sub">
+                {hasPassword
+                  ? "已设置密码"
+                  : desktopMode
+                    ? "本机桌面端免密进入；跨设备登录需先设置密码"
+                    : "未设置密码"}
+              </div>
+            </div>
+          </div>
+          <div className="settings-row__right">
+            <button
+              type="button"
+              className="btn btn--soft"
+              disabled={pending}
+              onClick={() => { if (editing) resetForm(); else { setEditing(true); setError(""); } }}
+            >
+              {editing ? "取消" : hasPassword ? "修改密码" : "设置密码"}
+            </button>
+          </div>
         </li>
       </ul>
-      {!hasPassword && !editing ? (
-        <p className="account-muted">
-          {desktopMode
-            ? "当前可从本机桌面端直接免密进入；如需在手机或其他电脑登录此账号，请先设置登录密码。"
-            : "设置密码后，可使用账号名和密码登录。"}
-        </p>
-      ) : null}
       {editing ? (
         <form className="account-form account-password-form" onSubmit={(event) => void submit(event)} noValidate>
           <p className="account-hint">
@@ -128,7 +119,7 @@ export function PasswordLoginMethod({ onBusyChange, onPasswordChanged }: Account
                   disabled={pending}
                   onClick={() => setShowCurrent(!showCurrent)}
                 >
-                  {showCurrent ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                  {showCurrent ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
                 </button>
               </div>
             </div>
@@ -157,7 +148,7 @@ export function PasswordLoginMethod({ onBusyChange, onPasswordChanged }: Account
                 disabled={pending}
                 onClick={() => setShowNew(!showNew)}
               >
-                {showNew ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                {showNew ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
               </button>
             </div>
             <small id={`${fieldId}-hint`} className="account-hint">至少 10 位</small>
@@ -180,7 +171,7 @@ export function PasswordLoginMethod({ onBusyChange, onPasswordChanged }: Account
             <button type="submit" className="btn btn--primary" disabled={pending}>
               {pending ? "保存中…" : hasPassword ? "更新密码" : "保存密码"}
             </button>
-            <button type="button" className="btn" disabled={pending} onClick={resetForm}>取消</button>
+            <button type="button" className="btn btn--soft" disabled={pending} onClick={resetForm}>取消</button>
           </div>
         </form>
       ) : null}
