@@ -22,7 +22,7 @@ jobs:
           node-version: "24"
       - name: Anti-rot complexity ratchet gate
         run: |
-          node --test scripts/health/check.test.mjs
+          node --test scripts/health/check.test.mjs scripts/health/collect.test.mjs
           node scripts/health/check.mjs --github-summary
       - name: Check generated onboarding & changelog sync
         run: |

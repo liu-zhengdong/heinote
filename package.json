@@ -24,7 +24,7 @@
     "health:bundle": "node scripts/health/bundle_budget.mjs",
     "health:hotspots": "node scripts/health/check.mjs --hotspots",
     "health:ratchet": "node scripts/health/check.mjs --ratchet",
-    "health:report": "node scripts/health/collect.mjs --out dist/health --bench-history dist/health/bench-history.json",
+    "health:report": "node scripts/health/collect.mjs --out dist/health --bench-history dist/health/bench-history.json --inline",
     "bench": "node scripts/bench/run.mjs",
     "bench:compare": "node scripts/bench/run.mjs --compare",
     "bench:web": "node scripts/bench/web_perf.mjs",
@@ -36,7 +36,7 @@
     "lint": "oxlint --type-aware --deny-warnings",
     "lint:fix": "oxlint --type-aware --fix",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "test": "node --test scripts/health/check.test.mjs && npm run health:check && npm run lint && vitest run src && npm run test:server",
+    "test": "node --test scripts/health/check.test.mjs scripts/health/collect.test.mjs && npm run health:check && npm run lint && vitest run src && npm run test:server",
     "test:server": "node scripts/run-server-tests.mjs",
     "test:watch": "vitest src"
   },

@@ -11,7 +11,7 @@ on:
     types:
       - completed
   schedule:
-    - cron: "0 * * * *"
+    - cron: "0 3 * * 0"
   workflow_dispatch:
 
 concurrency:
@@ -24,6 +24,11 @@ permissions:
 
 jobs:
   publish:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main (full history)
@@ -31,6 +36,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -42,21 +48,19 @@ jobs:
         if: github.event_name != 'schedule'
         run: npm ci
 
-      - name: Prepare gh-pages workspace (preserve root site & other subdirs)
+      - name: Prepare gh-pages workspace (preserve existing health data)
         run: |
           set -euo pipefail
           rm -rf /tmp/gh-pages
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
-            git clone --depth 1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/gh-pages
+            git clone --depth 1 --branch gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/gh-pages
           else
             mkdir -p /tmp/gh-pages
             git -C /tmp/gh-pages init -b gh-pages
-            git -C /tmp/gh-pages remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git -C /tmp/gh-pages remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           fi
           mkdir -p /tmp/gh-pages/health
           touch /tmp/gh-pages/.nojekyll
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Record server hot-path benchmarks for HEAD commit (skipped on schedule or if cached)
         if: github.event_name != 'schedule'
@@ -81,12 +85,33 @@ jobs:
             --ci-limit 100 \
             --repo "${GITHUB_REPOSITORY}"
 
+      - name: Validate health output before publishing
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          const dir = "/tmp/gh-pages/health";
+          const metricsPath = `${dir}/metrics.json`;
+          const htmlPath = `${dir}/index.html`;
+          if (!fs.existsSync(metricsPath) || !fs.existsSync(htmlPath)) {
+            throw new Error("missing metrics.json or index.html in collected health output");
+          }
+          const metrics = JSON.parse(fs.readFileSync(metricsPath, "utf8"));
+          if (!Array.isArray(metrics.commits) || metrics.commits.length === 0) {
+            throw new Error("metrics.json has no commits; refusing to overwrite last good dashboard");
+          }
+          const html = fs.readFileSync(htmlPath, "utf8");
+          if (!html.trim()) throw new Error("index.html is empty; refusing to overwrite last good dashboard");
+          console.log(`[health] validated ${metrics.commits.length} commits (head ${metrics.commits.at(-1).hash?.slice(0, 8)})`);
+          JS
+
       - name: Commit & push only /health/ to gh-pages if content changed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           cd /tmp/gh-pages
 
-          # Skip pushing on hourly cron if neither HEAD commit nor CI/bench counts changed
           NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+(d.benchCount||0)+":"+d.commits.length)')"
           OLD_FP="$(cat health/.fingerprint 2>/dev/null || true)"
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$NEW_FP" = "$OLD_FP" ]; then
@@ -103,4 +128,4 @@ jobs:
             exit 0
           fi
           git commit -m "chore(health): update dashboard (${NEW_FP})"
-          git push origin gh-pages
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

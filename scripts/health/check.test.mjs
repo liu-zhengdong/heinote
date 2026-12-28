@@ -15,6 +15,7 @@ import {
 } from "./analyzer.mjs";
 import { evaluateBundleBudget, measureEntryBundle } from "./bundle_budget.mjs";
 import { loadNormalizedBenchHistory } from "./collect.mjs";
+import { buildAuthorRunPins, layoutAvatarPins, pinLabelForRun } from "../../site/health/shared.js";
 import { mergeBenchRecord } from "../bench/record.mjs";
 import {
   DEFAULT_LIMITS,
@@ -293,21 +294,7 @@ test("buildHotspotReport filters accurately by directory and returns line ranges
   }
 });
 
-function loadAuthorRunPinHelpers() {
-  const tplPath = path.join(path.dirname(new URL(import.meta.url).pathname), "template.html");
-  const html = fs.readFileSync(tplPath, "utf8");
-  const startMarker = "// --- author-run-pins:start ---";
-  const endMarker = "// --- author-run-pins:end ---";
-  const s = html.indexOf(startMarker);
-  const e = html.indexOf(endMarker);
-  assert.ok(s >= 0 && e > s, "template.html must contain author-run-pins marker block");
-  const code = html.slice(s, e) + "\nreturn { buildAuthorRunPins, pinLabelForRun, layoutAvatarPins };";
-  // oxlint-disable-next-line typescript/no-implied-eval -- test extracts pure helper snippet from static template.html
-  return new Function(code)();
-}
-
 test("author run pins anchor at each run tail with cumulative batch delta and degrade overlapping pills to avatar dots", () => {
-  const { buildAuthorRunPins, pinLabelForRun, layoutAvatarPins } = loadAuthorRunPinHelpers();
   const allCommits = [
     { i: 1, a: "zd", total: 1000, complexity: 1.0, testSec: null },
     { i: 2, a: "zd", total: 1500, complexity: 1.1, testSec: 60 },
