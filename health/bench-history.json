@@ -1148,6 +1148,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "40f5b5f",
+      "fullHash": "40f5b5f52559345c02bfd40ba74f2a59f5e11f09",
+      "tag": "",
+      "ts": 1798416921,
+      "msg": "feat(android): add thin Kotlin WebView shell, native bridge, signed APK build, and release pipeline",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 726221,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 205289,
+          "bytes": 5585,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 935827,
+          "bytes": 0,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45892,
+          "bytes": 3326,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 412022,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2095024,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
