@@ -90,11 +90,17 @@ test("churn, review_warn, compat sunset, bench memRegressions, and rsi_probe pro
       records: [
         { hash: "aaa", ts: 100, server: { SQLiteListPages300: { ns: 1000, bytes: 1000 } } },
         { hash: "bbb", ts: 200, server: { SQLiteListPages300: { ns: 1000, bytes: 1400 } } },
+        { hash: "ccc", ts: 300, memEpoch: 2, server: { SQLiteListPages300: { ns: 900, bytes: 50000 } } },
+        { hash: "ddd", ts: 400, memEpoch: 2, server: { SQLiteListPages300: { ns: 900, bytes: 70000 } } },
       ],
     }));
     const norm = loadNormalizedBenchHistory(benchPath);
     assert.equal(norm[1].memWorstRatio, 1.4);
     assert.equal(norm[1].memRegressions.length, 1);
+    assert.equal(norm[2].memWorstRatio, 1);
+    assert.equal(norm[2].memRegressions.length, 0);
+    assert.equal(norm[3].memWorstRatio, 1.4);
+    assert.equal(norm[3].memRegressions.length, 1);
 
     const { candidates } = collectProbeCandidates({
       benchHistory: norm,

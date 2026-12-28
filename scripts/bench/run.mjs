@@ -90,8 +90,9 @@ function runCli() {
   }
 
   const outFile = opts.save || path.join(os.tmpdir(), `heinote-srv-bench-${Date.now()}.json`);
-  const tsxBin = process.platform === "win32" ? "npx.cmd" : "npx";
   const args = [
+    "--expose-gc",
+    "--import",
     "tsx",
     path.join(__dirname, "server_bench.ts"),
     "--count",
@@ -103,7 +104,7 @@ function runCli() {
   ];
   if (opts.filter) args.push("--bench", opts.filter);
 
-  const res = spawnSync(tsxBin, args, { cwd: ROOT, stdio: "inherit" });
+  const res = spawnSync(process.execPath, args, { cwd: ROOT, stdio: "inherit" });
   if (res.status !== 0) {
     if (!opts.save) try { fs.rmSync(outFile, { force: true }); } catch {}
     process.exit(res.status ?? 1);

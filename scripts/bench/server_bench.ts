@@ -9,7 +9,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
+import { performance, PerformanceObserver } from "node:perf_hooks";
 import { startServer } from "../../server/index.ts";
 import { Store, type Actor } from "../../server/store.ts";
 import { applyTextOps, diffRichText, transformTextPair } from "../../src/collaboration/ot/text.ts";
@@ -17,7 +17,6 @@ import type { RichText } from "../../src/core/types.ts";
 
 interface BenchSample {
   ns: number;
-  bytes: number;
   iters: number;
 }
 
@@ -45,6 +44,53 @@ function median(vals: number[]): number {
   return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
+/**
+ * Measures deterministic gross heap bytes allocated per op with zero mid-loop GC aliasing.
+ * Runs a tiny batch after explicit GC while watching `gc` performance entries; halves batch
+ * size whenever V8 collects mid-probe so faster/leaner code never looks worse than GC-masked noise.
+ */
+async function measureBytesPerOp(fn: () => void | Promise<void>, probes = 3): Promise<number> {
+  const hasGc = typeof globalThis.gc === "function";
+  const gcTimes: number[] = [];
+  const obs = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) gcTimes.push(entry.startTime);
+  });
+  obs.observe({ entryTypes: ["gc"] });
+
+  const readings: number[] = [];
+  let batch = 8;
+  try {
+    for (let p = 0; p < probes; p++) {
+      let measured: number | null = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (hasGc) {
+          globalThis.gc!();
+          globalThis.gc!();
+        }
+        const probeStart = performance.now();
+        const memBefore = process.memoryUsage().heapUsed;
+        for (let i = 0; i < batch; i++) {
+          await fn();
+        }
+        const memAfter = process.memoryUsage().heapUsed;
+        const probeEnd = performance.now();
+        // Let Node deliver any GC PerformanceEntry recorded during [probeStart, probeEnd].
+        await new Promise<void>((r) => setTimeout(r, 5));
+        const gcInProbe = gcTimes.some((t) => t >= probeStart && t <= probeEnd);
+        if (!gcInProbe && memAfter >= memBefore) {
+          measured = Math.round((memAfter - memBefore) / batch);
+          break;
+        }
+        if (batch > 1) batch = Math.max(1, Math.floor(batch / 2));
+      }
+      if (measured !== null) readings.push(measured);
+    }
+  } finally {
+    obs.disconnect();
+  }
+  return readings.length ? Math.round(median(readings)) : 0;
+}
+
 async function runOne(
   fn: () => void | Promise<void>,
   count: number,
@@ -66,20 +112,18 @@ async function runOne(
   const samples: BenchSample[] = [];
   for (let s = 0; s < count; s++) {
     if (typeof globalThis.gc === "function") globalThis.gc();
-    const memBefore = process.memoryUsage().heapUsed;
     const t0 = process.hrtime.bigint();
     for (let i = 0; i < targetIters; i++) {
       await fn();
     }
     const elapsedNs = Number(process.hrtime.bigint() - t0);
-    const memAfter = process.memoryUsage().heapUsed;
-    const bytesPerOp = Math.max(0, Math.round((memAfter - memBefore) / targetIters));
-    samples.push({ ns: elapsedNs / targetIters, bytes: bytesPerOp, iters: targetIters });
+    samples.push({ ns: elapsedNs / targetIters, iters: targetIters });
   }
 
+  const bytes = await measureBytesPerOp(fn, Math.max(3, count));
   return {
     ns: Math.round(median(samples.map((s) => s.ns))),
-    bytes: Math.round(median(samples.map((s) => s.bytes))),
+    bytes,
     samples: samples.length,
   };
 }
@@ -251,6 +295,7 @@ async function main() {
 
   const payload = {
     version: 1,
+    memEpoch: typeof globalThis.gc === "function" ? 2 : 1,
     ts: Math.floor(Date.now() / 1000),
     node: process.version,
     platform: `${process.platform}/${process.arch}`,

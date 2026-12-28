@@ -79,23 +79,35 @@ export function loadNormalizedBenchHistory(filePath) {
 
   const baseSrv = list.find((r) => hasCoreServerMeasurement(r?.server))?.server || null;
   const baseWeb = list.find((r) => hasCoreWebMeasurement(r?.web))?.web || null;
-  let carriedSrv = null, carriedWeb = null;
+  // Server heap allocation baselines are scoped per `memEpoch` (1 = legacy GC-aliased loop delta,
+  // 2 = deterministic `--expose-gc` gross allocation) so ruler upgrades never invent false regressions.
+  const baseMemByEpoch = new Map();
+  for (const r of list) {
+    if (!hasCoreServerMeasurement(r?.server)) continue;
+    const ep = Number(r?.memEpoch) || 1;
+    if (!baseMemByEpoch.has(ep)) baseMemByEpoch.set(ep, r.server);
+  }
+  let carriedSrv = null, carriedWeb = null, carriedMemEpoch = 1;
 
   return list.map((rec) => {
     const server = rec.server && typeof rec.server === "object" ? rec.server : {};
     const web = rec.web && typeof rec.web === "object" ? rec.web : {};
-    if (hasCoreServerMeasurement(server)) carriedSrv = server;
+    if (hasCoreServerMeasurement(server)) {
+      carriedSrv = server;
+      carriedMemEpoch = Number(rec.memEpoch) || 1;
+    }
     if (hasCoreWebMeasurement(web)) carriedWeb = web;
     const effSrv = carriedSrv || server, effWeb = carriedWeb || web;
+    const baseMemSrv = baseMemByEpoch.get(carriedMemEpoch) || null;
 
     const perfRatios = [
       ...(baseSrv ? CORE_BENCH_CPU_KEYS.filter((k) => effSrv[k]?.ns > 0 && baseSrv[k]?.ns > 0).map((k) => effSrv[k].ns / baseSrv[k].ns) : []),
       ...(baseWeb ? ["bootTtiMs", "switchMedianMs"].filter((k) => effWeb[k] > 0 && baseWeb[k] > 0).map((k) => effWeb[k] / baseWeb[k]) : []),
     ];
     const memEntries = [
-      ...(baseSrv ? CORE_BENCH_MEM_KEYS.filter((k) => effSrv[k]?.bytes > 0 && baseSrv[k]?.bytes > 0).map((k) => ({
-        key: k, ratio: effSrv[k].bytes / baseSrv[k].bytes,
-        baseBytes: baseSrv[k].bytes, curBytes: effSrv[k].bytes, deltaBytes: effSrv[k].bytes - baseSrv[k].bytes,
+      ...(baseMemSrv ? CORE_BENCH_MEM_KEYS.filter((k) => effSrv[k]?.bytes > 0 && baseMemSrv[k]?.bytes > 0).map((k) => ({
+        key: k, ratio: effSrv[k].bytes / baseMemSrv[k].bytes,
+        baseBytes: baseMemSrv[k].bytes, curBytes: effSrv[k].bytes, deltaBytes: effSrv[k].bytes - baseMemSrv[k].bytes,
       })) : []),
       ...(baseWeb && effWeb.bootHeapMB > 0 && baseWeb.bootHeapMB > 0 ? [{
         key: "web:bootHeapMB", ratio: effWeb.bootHeapMB / baseWeb.bootHeapMB,
@@ -114,7 +126,7 @@ export function loadNormalizedBenchHistory(filePath) {
 
     return {
       hash: rec.hash || "", fullHash: rec.fullHash || rec.hash || "", tag: rec.tag || "",
-      ts: Number(rec.ts) || 0, msg: rec.msg || "", env: rec.env || "",
+      ts: Number(rec.ts) || 0, msg: rec.msg || "", env: rec.env || "", memEpoch: carriedMemEpoch,
       perfIdx: geoMean2(perfRatios), memIdx: geoMean2(memEntries.map((e) => e.ratio)),
       memWorstRatio: worstMem ? Number(worstMem.ratio.toFixed(2)) : null,
       memWorstKey: worstMem?.key ?? null,

@@ -53,6 +53,7 @@ export function mergeBenchRecord(history, entry) {
       ts: entry.ts || Math.floor(Date.now() / 1000),
       msg: entry.msg || "",
       env: entry.env || "",
+      ...(Number(entry.memEpoch) > 1 ? { memEpoch: Number(entry.memEpoch) } : {}),
       server: entry.server || {},
       web: entry.web || {},
     });
@@ -130,7 +131,7 @@ function runServerBenchToTemp(count, benchMs) {
   }
   const parsed = JSON.parse(fs.readFileSync(tmpFile, "utf8"));
   try { fs.rmSync(tmpFile, { force: true }); } catch {}
-  return parsed.metrics || {};
+  return { metrics: parsed.metrics || {}, memEpoch: Number(parsed.memEpoch) || 1 };
 }
 
 function runWebBenchToTemp() {
@@ -167,11 +168,15 @@ function main() {
   }
 
   let serverMetrics = {};
+  let memEpoch;
   if (opts.serverFile) {
     const raw = JSON.parse(fs.readFileSync(opts.serverFile, "utf8"));
     serverMetrics = raw.metrics || raw || {};
+    if (Number(raw.memEpoch) > 1) memEpoch = Number(raw.memEpoch);
   } else if (opts.runServer) {
-    serverMetrics = runServerBenchToTemp(opts.count, opts.benchMs);
+    const ran = runServerBenchToTemp(opts.count, opts.benchMs);
+    serverMetrics = ran.metrics;
+    if (ran.memEpoch > 1) memEpoch = ran.memEpoch;
   }
 
   let webMetrics = {};
@@ -191,6 +196,7 @@ function main() {
     ...meta,
     tag: opts.tag || meta.tag,
     env: opts.env || detectEnvLabel(),
+    ...(memEpoch ? { memEpoch } : {}),
     server: serverMetrics,
     web: webMetrics,
   });
