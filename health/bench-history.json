@@ -1396,6 +1396,48 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "5942f1f",
+      "fullHash": "5942f1fa6658476fbdf7ac031de7aa2091ed171e",
+      "tag": "",
+      "ts": 1798441585,
+      "msg": "fix(editor): do not treat Tab-indented JSON or code as pasted TSV tables",
+      "env": "linux/x64 · CI",
+      "memEpoch": 2,
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 358893,
+          "bytes": 567750,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 113863,
+          "bytes": 143510,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 594057,
+          "bytes": 58173,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45038,
+          "bytes": 3358,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 356827,
+          "bytes": 1278444,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1592035,
+          "bytes": 288918,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
