@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.152",
+    "date": "2026-12-28",
+    "items": [
+      {
+        "category": "feature",
+        "text": "推出首个 Android 原生客户端（Android 8.0+）：支持手填或纯离线扫码连接自托管与局域网桌面服务、多站点快速切换、系统深浅色状态栏与安全区避让、物理返回键逐层退栈、系统「分享到小黑笔记」直通闪念，以及文档与图片导出直存手机下载目录。"
+      },
+      {
+        "category": "improvement",
+        "text": "升级工程防腐化监控台并上线 GitHub Pages（/health/）：支持工程结构、性能基准与进化闭环三舱视角、两层模块耦合弦图拓扑与确定性进化靶点巡检，并接入 Android APK 自动构建与正式签名发布链路。"
+      }
+    ]
+  },
+  {
     "version": "0.1.151",
     "date": "2026-12-28",
     "items": [
