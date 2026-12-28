@@ -104,11 +104,17 @@ export function gridFromMarkdown(text: string): InlineContent[][] | null {
   return rows.map((row) => row.map((cell) => normalizeCell(markdownInlineToContent(cell))));
 }
 
+export interface ReadGridOptions {
+  /** Fallback to one cell per line for plain text (pasting over selected cells). */
+  anyText?: boolean;
+  /** Accept a single tab-separated row (`a\tb\tc`) when pasting inside a table. */
+  singleRow?: boolean;
+}
+
 /** What the clipboard holds as a grid: an HTML table, a Markdown table, or
- *  tab-separated lines — more than one cell of them. `anyText`: text that is
- *  none of these is a grid too — one cell a line — as it is when pasted over
- *  cells selected as cells. */
-export function readGrid(data: DataTransfer, anyText: boolean): ReadGrid | null {
+ *  tab-separated lines — more than one cell of them. */
+export function readGrid(data: DataTransfer, options: ReadGridOptions = {}): ReadGrid | null {
+  const { anyText = false, singleRow = false } = options;
   const html = data.getData("text/html");
   const fromHtml = html ? gridFromHtml(html) : null;
   if (fromHtml && (fromHtml.rows.length > 1 || fromHtml.rows[0].length > 1 || anyText)) return fromHtml;
@@ -116,14 +122,9 @@ export function readGrid(data: DataTransfer, anyText: boolean): ReadGrid | null 
   if (!text) return anyText ? fromHtml : null;
   const fromMarkdown = gridFromMarkdown(text);
   if (fromMarkdown) return { rows: fromMarkdown, header: true, spans: [], aligns: {}, colors: {} };
-  const tabbed = tabbedRows(text);
+  const tabbed = tabbedRows(text, { singleRow });
   if (tabbed) return { rows: tabbed.map((row) => row.map((cell) => normalizeCell(inlineFromText(cell)))), header: false, spans: [], aligns: {}, colors: {} };
   if (!anyText) return null;
   const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
   return { rows: lines.map((line) => [normalizeCell(inlineFromText(line))]), header: false, spans: [], aligns: {}, colors: {} };
-}
-
-/** The grid's rows and merges — what a paste over cells lays down. */
-export function gridFromClipboard(data: DataTransfer, anyText: boolean): ReadGrid | null {
-  return readGrid(data, anyText);
 }

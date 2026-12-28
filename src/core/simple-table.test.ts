@@ -21,6 +21,7 @@ import {
   setAligns,
   setColors,
   splitCells,
+  tabbedRows,
   tableCells,
   tableFromCells,
   tableGrid,
@@ -465,5 +466,43 @@ describe("wide table sizing & auto-fit", () => {
     const fitted = after(crushed, [write!]);
     expect(hasSqueezedColumns(fitted)).toBe(false);
     expect(fitTableColumns(fitted)).toBeNull();
+  });
+});
+
+describe("tabbedRows", () => {
+  it.each([
+    ["standard TSV", "姓名\t年龄\t城市\n张三\t28\t北京\n李四\t32\t上海", [["姓名", "年龄", "城市"], ["张三", "28", "北京"], ["李四", "32", "上海"]]],
+    ["grouped TSV with blank leading/trailing cells", "部门\t姓名\t备注\n研发\t张三\t\n\t李四\t核心\n", [["部门", "姓名", "备注"], ["研发", "张三", ""], ["", "李四", "核心"]]],
+    ["TSV with sparse 2-column rows and blank row", "A\tB\tC\n1\t2\t3\n\t\t\n4\t5\t6", [["A", "B", "C"], ["1", "2", "3"], ["", "", ""], ["4", "5", "6"]]],
+    ["KV table with mostly empty second column", "字段\t说明\nid\t主键\nname\t\nage\t", [["字段", "说明"], ["id", "主键"], ["name", ""], ["age", ""]]],
+    ["ragged trailing-trimmed TSV", "a\tb\tc\n1\t2\n3\t4\t5", [["a", "b", "c"], ["1", "2"], ["3", "4", "5"]]],
+  ])("parses genuine tabular text: %s", (_label, input, expected) => {
+    expect(tabbedRows(input)).toEqual(expected);
+  });
+
+  it.each([
+    ["Tab-indented JSON (Issue #33)", "{\n\t\"a\": {\n\t\t\"PageNo\": 1,\n\t\t\"ItemSize\": 4\n\t}\n}"],
+    ["Tab-indented JSON slice without braces", "\t\"PageNo\": 1,\n\t\"PageCount\": 1,\n\t\"ItemSize\": 4,"],
+    ["deeply indented code slice", "\t\tconst a = 1;\n\t\tconst b = 2;\n\t\treturn a + b;"],
+    ["mixed space+tab indentation", "  \tconst a = 1;\n  \tconst b = 2;"],
+    ["Go struct with inline tab alignment", "type S struct {\n\tID\tint\n\tName\tstring\n}"],
+    ["indented Go struct fields only", "\tID\tint\t`json:\"id\"`\n\tName\tstring\t`json:\"name\"`"],
+    ["Tab-indented Markdown nested list", "- parent\n\t- child 1\n\t- child 2"],
+    ["fenced code block with tabs", "```go\nfunc main() {\n\tfmt.Println(1)\n}\n```"],
+    ["inline-comment header followed by indented body", "{\t// root\n\t\"a\": 1,\n\t\"b\": 2,\n\t\"c\": 3"],
+    ["prose with incidental tab", "第一段正文\n第二段\t偶发制表符\n第三段正文"],
+    ["single-row tab text in page context", "alpha\tbeta\tgamma"],
+    ["whitespace-only tabs", "\t\t\n\t\t"],
+  ])("rejects non-tabular text in page context: %s", (_label, input) => {
+    expect(tabbedRows(input)).toBeNull();
+  });
+
+  it("handles singleRow mode for pasting inside an existing table", () => {
+    expect(tabbedRows("alpha\tbeta\tgamma", { singleRow: true })).toEqual([["alpha", "beta", "gamma"]]);
+    expect(tabbedRows("alpha\t\tgamma", { singleRow: true })).toEqual([["alpha", "", "gamma"]]);
+    expect(tabbedRows("\t\"PageNo\": 1,", { singleRow: true })).toBeNull();
+    expect(tabbedRows("\tID\tint", { singleRow: true })).toBeNull();
+    expect(tabbedRows("alpha\t", { singleRow: true })).toBeNull();
+    expect(tabbedRows("\t\t", { singleRow: true })).toBeNull();
   });
 });

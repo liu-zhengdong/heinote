@@ -1188,10 +1188,22 @@ export function markdownTableLines(lines: readonly string[], start: number): { r
 }
 
 /** Text that is a grid — tab-separated lines, as a spreadsheet copies them —
- *  as its rows, or null for text that is not one (at least two cells). */
-export function tabbedRows(text: string): string[][] | null {
+ *  as its rows, or null for non-tabular text such as Tab-indented JSON/code.
+ *  Requires at least two rows by default (for turning a page paste into a new
+ *  table); pass `{ singleRow: true }` inside an existing table so pasting one
+ *  tab-separated row (`a\tb\tc`) still fills across columns. */
+export function tabbedRows(text: string, options: { singleRow?: boolean } = {}): string[][] | null {
   const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
-  if (!lines.some((line) => line.includes("\t"))) return null;
+  if (lines.length < (options.singleRow ? 1 : 2)) return null;
   const rows = lines.map((line) => line.split("\t"));
-  return rows.length * Math.max(...rows.map((row) => row.length)) >= 2 ? rows : null;
+  if (!rows.every((row) => row.length >= 2) || !rows.some((row) => row[0].trim().length > 0)) return null;
+  let multiCellRows = 0;
+  let indentedOnlyRows = 0;
+  for (const row of rows) {
+    let filled = 0;
+    for (const cell of row) if (cell.trim().length > 0) filled += 1;
+    if (filled >= 2) multiCellRows += 1;
+    else if (filled === 1 && row[0].trim().length === 0) indentedOnlyRows += 1;
+  }
+  return multiCellRows > 0 && multiCellRows >= indentedOnlyRows ? rows : null;
 }

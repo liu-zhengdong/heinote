@@ -68,7 +68,7 @@ import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosit
 import { tableEdges } from "../database/table-edges";
 import { CELL_GRAMMAR, RichField } from "./RichField";
 import { focusRange, caretOnFirstLine, caretOnLastLine, caretOffset, placeCaretNear, selectionOffsets } from "./selection";
-import { gridFromClipboard, type ReadGrid } from "./table-clipboard";
+import { readGrid, type ReadGrid } from "./table-clipboard";
 import { markForKey, MARKS } from "./marks";
 import { ColorMenu } from "./ColorMenu";
 
@@ -700,7 +700,7 @@ export const SimpleTable = memo(function SimpleTable({
   const onFramePaste = (event: ClipboardEvent<HTMLDivElement>) => {
     if (!range || event.target !== frameRef.current || readOnly) return;
     event.preventDefault();
-    const pasted = gridFromClipboard(event.clipboardData, true);
+    const pasted = readGrid(event.clipboardData, { anyText: true, singleRow: true });
     if (pasted) pasteAt({ row: Math.min(range.anchor.row, range.focus.row), column: Math.min(range.anchor.column, range.focus.column) }, pasted);
   };
 
@@ -1462,7 +1462,7 @@ export const SimpleTable = memo(function SimpleTable({
                         onKeyDown={(event) => onCellKey(event, { row: rowIndex, column: columnIndex })}
                         onPasteFirst={(event) => {
                           if (readOnly) return false;
-                          const pasted = gridFromClipboard(event.clipboardData, false);
+                          const pasted = readGrid(event.clipboardData, { singleRow: true });
                           if (!pasted) return false;
                           event.preventDefault();
                           pasteAt({ row: rowIndex, column: columnIndex }, pasted);

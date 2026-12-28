@@ -10,7 +10,14 @@ const password = "Table-test-password-2026";
 
 test.beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "notes-table-browser-"));
-  server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
+  const prevLimit = process.env.REGISTER_RATE_LIMIT_PER_10MIN;
+  process.env.REGISTER_RATE_LIMIT_PER_10MIN = "100";
+  try {
+    server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
+  } finally {
+    if (prevLimit === undefined) delete process.env.REGISTER_RATE_LIMIT_PER_10MIN;
+    else process.env.REGISTER_RATE_LIMIT_PER_10MIN = prevLimit;
+  }
 });
 test.afterAll(async () => {
   await server?.close();
@@ -545,4 +552,65 @@ test("long-document chunked wide table is not clipped by .blocks__chunk in publi
   await page.mouse.move(paraBox!.x + 40, paraBox!.y + 24, { steps: 6 });
   await expect(page.locator(".marquee")).toBeVisible();
   await page.mouse.up();
+});
+
+test("Issue #33: Tab-indented JSON pastes as complete text while real TSV still pastes as tables", async ({ page }) => {
+  await register(page, "tab_json_paste");
+
+  const pastePlain = async (locator: ReturnType<Page["locator"]>, text: string) => {
+    await locator.click();
+    await locator.evaluate((el, payload) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", payload);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, text);
+  };
+
+  // 1. Blank page: paste 240+ line Tab-indented JSON (exceeding MAX_TABLE_ROWS=200).
+  await page.getByRole("button", { name: "New page", exact: true }).first().click();
+  const items = Array.from({ length: 60 }, (_, i) => ({
+    StationID: String(i + 1),
+    StationName: `充电站-${i + 1}`,
+    Status: 50,
+  }));
+  const tabJson = JSON.stringify({ 解密结果: { StationInfos: items }, 结尾标记: "TAIL_OK" }, null, "\t");
+  const expectedLines = tabJson.split("\n").length;
+  expect(expectedLines).toBeGreaterThan(220);
+
+  await pastePlain(page.locator('.block__editable[contenteditable="true"]').first(), tabJson);
+  await expect(page.locator(".stbl__table")).toHaveCount(0);
+
+  const pageId = new URL(page.url()).searchParams.get("page")!;
+  await expect.poll(async () => {
+    const rows = await (await page.request.get(`${server.url}/api/records/personal/blocks`)).json();
+    const lines = rows
+      .filter((row: { value?: { page?: string; kind?: string } }) => row.value?.page === pageId && row.value?.kind === "text")
+      .map((row: { value?: { content?: Array<{ text?: string }> } }) => (row.value?.content ?? []).map((r) => r.text ?? "").join(""));
+    return { count: lines.length, hasHead: lines.includes("{"), hasTail: lines.some((l: string) => l.includes("TAIL_OK")) };
+  }, { timeout: 10_000 }).toEqual({ count: expectedLines, hasHead: true, hasTail: true });
+
+  // 2. Blank page: genuine multi-row TSV still becomes a table, and inside that table
+  //    single-row TSV fills across columns while Tab-indented JSON stays in the focused cell.
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("page")).not.toBe(pageId);
+  await pastePlain(
+    page.locator('.block__editable[contenteditable="true"]').first(),
+    "部门\t姓名\t备注\n研发\t张三\t\n\t李四\t核心",
+  );
+  const table = page.locator(".stbl__table").first();
+  await expect(table).toBeVisible();
+  await expect(table.locator("tr")).toHaveCount(3);
+  await expect(table.locator("tr").first().locator("td")).toHaveCount(3);
+  const cell = (r: number, c: number) => table.locator(`td[data-row-index="${r}"][data-column-index="${c}"] .stbl__text`);
+  await expect(cell(2, 1)).toHaveText("李四");
+  await expect(cell(2, 2)).toHaveText("核心");
+
+  await pastePlain(cell(1, 0), "产品\t王五\t新增");
+  await expect(cell(1, 0)).toHaveText("产品");
+  await expect(cell(1, 1)).toHaveText("王五");
+  await expect(cell(1, 2)).toHaveText("新增");
+
+  await pastePlain(cell(2, 0), "{\n\t\"k\": 1\n}");
+  await expect(table.locator("tr").first().locator("td")).toHaveCount(3);
+  await expect(cell(2, 0)).toContainText('"k": 1');
 });

@@ -233,7 +233,7 @@ function usePasteAndFrameOps(params: Pick<
 
   const pastedBlocks = useCallback((data: DataTransfer): { incoming: CopiedBlocks | null; fragment: BlockTree } | null => {
     const incoming = readBlocks(data);
-    const grid = incoming ? null : readGrid(data, false);
+    const grid = incoming ? null : readGrid(data);
     const tableId = createId("block");
     const table = grid ? { by_id: { [tableId]: createBlock(tableId, "table", {
       table: tableFromCells(grid.rows, (kind) => createId(kind === "column" ? "col" : "row"), { headerRow: grid.header, spans: grid.spans, aligns: grid.aligns, colors: grid.colors }),
