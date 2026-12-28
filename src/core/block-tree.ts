@@ -411,7 +411,7 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
     : undefined;
   const out: Record<string, unknown> = {};
   for (const key in candidate) {
-    if (key === "block_tree" || key === "title_content" || !Object.hasOwn(candidate, key)) continue;
+    if (key === "block_tree" || key === "title_content" || key === "source_file" || !Object.hasOwn(candidate, key)) continue;
     out[key] = candidate[key];
   }
   out.id = id;
@@ -426,7 +426,6 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
   if (todo_order !== undefined) out.todo_order = todo_order;
   if (color !== undefined) out.color = color;
   if (source_file !== undefined) out.source_file = source_file;
-  else delete out.source_file;
   if (pageId === undefined && candidate.title_content !== undefined) out.title_content = candidate.title_content;
   return out as unknown as Omit<NotePage, "block_tree">;
 }

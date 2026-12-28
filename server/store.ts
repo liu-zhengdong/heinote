@@ -10,7 +10,7 @@ import { isPurging } from "../src/core/page-tree.ts";
 import { emptyPlane, Projector, type PlaneRecords, type RecordValue } from "../src/platform/records.ts";
 import { historyParts, versionOfParts } from "../src/platform/history-record.ts";
 import { blockRecordId, eventId, parseBlockRecordId, parseHistoryId } from "../src/platform/record-ids.ts";
-import type { LoadedNotePage, LoadedWorkspaceState, NotePage, PageEvent, PageVersion, Person, SpaceRole, StoredFile } from "../src/core/types.ts";
+import type { LoadedNotePage, LoadedWorkspaceState, NotePage, PageEvent, PageVersion, Person, SpaceRole, StoredFile, WorkspaceState } from "../src/core/types.ts";
 import { CollaborationStore } from "./collaboration.ts";
 import { FileStore } from "./files.ts";
 import { AvatarStore } from "./avatars.ts";
@@ -59,6 +59,7 @@ export const writeSchema = z.object({ scope: z.string().min(1).max(256), collect
 
 const object = (value: unknown): value is Row => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const now = () => new Date().toISOString();
+const EMPTY_LOADED_PAGES: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
 // Compare only fields touched by a JSON Merge Patch. Missing fields are distinct.
 export function patched(current: Row, patch: Row, base: Row): Row {
@@ -178,17 +179,25 @@ export class Store {
   }
   all(sql: string, ...params: Array<string | number>): Row[] { return this.stmt(sql).all(...params) as Row[]; }
   private readonly prepared = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
-  stmt(sql: string): ReturnType<DatabaseSync["prepare"]> {
-    let stmt = this.prepared.get(sql);
+  stmt(sql: string, returnArrays = false): ReturnType<DatabaseSync["prepare"]> {
+    const key = returnArrays ? `\0a\0${sql}` : sql;
+    let stmt = this.prepared.get(key);
     if (!stmt) {
       if (this.prepared.size >= 256) {
         const oldest = this.prepared.keys().next();
         if (!oldest.done) this.prepared.delete(oldest.value);
       }
       stmt = this.db.prepare(sql);
-      this.prepared.set(sql, stmt);
+      if (returnArrays) stmt.setReturnArrays(true);
+      this.prepared.set(key, stmt);
     }
     return stmt;
+  }
+  private allArrays<T extends readonly unknown[]>(sql: string, ...params: Array<string | number>): T[] {
+    return this.stmt(sql, true).all(...params) as unknown as T[];
+  }
+  private getArray<T extends readonly unknown[]>(sql: string, ...params: Array<string | number>): T | undefined {
+    return this.stmt(sql, true).get(...params) as unknown as T | undefined;
   }
   private selectOne(sql: string, ...params: Array<string | number>): Row | undefined { return this.stmt(sql).get(...params) as Row | undefined; }
   one(sql: string, ...params: Array<string | number>): Row | undefined { return this.stmt(sql).get(...params) as Row | undefined; }
@@ -311,29 +320,26 @@ export class Store {
     if (role !== "owner" && role !== "admin") fail(403, "需要空间管理权限。", "forbidden");
     return role;
   }
-  private rawRecordsRows(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Row[] {
+  private rawRecordsRows(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Array<[string, string]> {
     const excluded = [...(options.excludeKinds ?? []), ...(options.excludeKind ? [options.excludeKind] : [])];
-    if (excluded.length) {
-      const marks = excluded.map(() => "?").join(",");
-      return this.all(
-        `SELECT id,value FROM records WHERE scope=? AND collection=? AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${marks}) ORDER BY id`,
-        scope, collection, ...excluded,
-      );
-    }
-    return this.all("SELECT id,value FROM records WHERE scope=? AND collection=? ORDER BY id", scope, collection);
+    const filter = excluded.length ? ` AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${excluded.map(() => "?").join(",")})` : "";
+    return this.allArrays<[string, string]>(`SELECT id,value FROM records WHERE scope=? AND collection=?${filter} ORDER BY id`, scope, collection, ...excluded);
   }
   records(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Array<{ id: string; value: Row }> {
-    return this.rawRecordsRows(scope, collection, options).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
-  }
-  /** Pre-serialized JSON array of `{id, value}` directly from stored JSON values without parse+stringify round-trip. */
-  recordsRawJson(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): string {
     const rows = this.rawRecordsRows(scope, collection, options);
-    let out = "[";
-    for (let i = 0; i < rows.length; i += 1) {
-      if (i > 0) out += ",";
-      out += `{"id":${JSON.stringify(String(rows[i].id))},"value":${String(rows[i].value)}}`;
-    }
-    return `${out}]`;
+    const out: Array<{ id: string; value: Row }> = [];
+    for (let i = 0; i < rows.length; i += 1) out.push({ id: rows[i][0], value: JSON.parse(rows[i][1]) as Row });
+    return out;
+  }
+  /** Pre-serialized JSON array of `{id, value}` assembled inside SQLite without JS row/string churn. */
+  recordsRawJson(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): string {
+    const excluded = [...(options.excludeKinds ?? []), ...(options.excludeKind ? [options.excludeKind] : [])];
+    const filter = excluded.length ? ` AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${excluded.map(() => "?").join(",")})` : "";
+    const row = this.getArray<[string]>(
+      `SELECT '[' || coalesce(group_concat('{"id":' || json_quote(id) || ',"value":' || value || '}', ',' ORDER BY id), '') || ']' FROM records WHERE scope=? AND collection=?${filter}`,
+      scope, collection, ...excluded,
+    );
+    return row ? row[0] : "[]";
   }
   recordsColdDeltaRawJson(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): string {
     const { latest } = this.watermarkState(scope, collection);
@@ -461,9 +467,13 @@ export class Store {
    *  keeps SQLite on `records_page` instead of falling back to a full-plane PK scan, while
    *  sorting the matched page rows in JS preserves identical BINARY id ordering. */
   blocksOf(scope: string, pageId: string): Array<{ id: string; value: Row }> {
-    return this.all("SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=?", scope, pageId)
-      .map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }))
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const rows = this.allArrays<[string, string]>(
+      "SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=?",
+      scope, pageId,
+    );
+    const out: Array<{ id: string; value: Row }> = [];
+    for (let i = 0; i < rows.length; i += 1) out.push({ id: rows[i][0], value: JSON.parse(rows[i][1]) as Row });
+    return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
   /** The changelog fingerprint of one page's rows: the pages record's seq
    *  plus the newest block seq (block ids carry the len_pageId_ prefix,
@@ -512,34 +522,38 @@ export class Store {
   private partialPlane(scope: string, collections: ReadonlySet<keyof PlaneRecords>): PlaneRecords {
     const plane = emptyPlane();
     for (const collection of collections) {
-      (plane as Record<keyof PlaneRecords, Map<string, RecordValue>>)[collection] = new Map(
-        this.records(scope, collection).map((row) => [row.id, row.value as RecordValue]),
-      );
+      const target = (plane as Record<keyof PlaneRecords, Map<string, RecordValue>>)[collection];
+      const rows = this.rawRecordsRows(scope, collection);
+      for (let i = 0; i < rows.length; i += 1) target.set(rows[i][0], JSON.parse(rows[i][1]) as RecordValue);
     }
     return plane;
   }
   /** Project only the requested collections (and optionally a single scope)
    *  so narrow read paths avoid deserializing blocks/versions/events across the
    *  entire vault (UC-59). */
-  projectScopes(actor: Actor, collections: ReadonlyArray<keyof PlaneRecords>, onlyScope?: string): LoadedWorkspaceState {
+  projectScopes(actor: Actor, collections: readonly ["pages"], onlyScope?: string): WorkspaceState;
+  projectScopes(actor: Actor, collections: ReadonlyArray<keyof PlaneRecords>, onlyScope?: string): LoadedWorkspaceState;
+  projectScopes(actor: Actor, collections: ReadonlyArray<keyof PlaneRecords>, onlyScope?: string): WorkspaceState {
     const wanted = new Set(collections);
     const personal = `user:${actor.user.id}`;
     const planes = new Map<string, PlaneRecords>();
     if ((!onlyScope || onlyScope === personal) && this.scopeAllowed(actor, "personal")) {
       planes.set("personal", this.partialPlane(personal, wanted));
     }
-    for (const member of this.all("SELECT space_id FROM members WHERE user_id=?", actor.user.id)) {
-      const spaceId = String(member.space_id);
+    const members = this.allArrays<[string]>("SELECT space_id FROM members WHERE user_id=?", actor.user.id);
+    for (let i = 0; i < members.length; i += 1) {
+      const spaceId = members[i][0];
       if (!this.scopeAllowed(actor, spaceId)) continue;
       if (onlyScope && onlyScope !== spaceId) continue;
       planes.set(spaceId, this.partialPlane(spaceId, wanted));
     }
-    return new Projector({ ephemeral: true }).project(planes) as LoadedWorkspaceState;
+    const loaded = wanted.has("blocks") ? undefined : EMPTY_LOADED_PAGES;
+    return new Projector({ ephemeral: true }).project(planes, loaded);
   }
   /** Projected page metadata across all visible scopes without loading bodies,
    *  versions, or timeline events. */
-  pagesState(actor: Actor): Record<string, LoadedNotePage> {
-    return this.projectScopes(actor, ["pages"]).pages;
+  pagesState(actor: Actor, onlyScope?: string): Record<string, NotePage> {
+    return this.projectScopes(actor, ["pages"], onlyScope).pages;
   }
   /** Versions for a single page, loaded by indexed prefix instead of full vault. */
   pageVersions(actor: Actor, pageId: string): Record<string, PageVersion> {

@@ -389,14 +389,18 @@ export class Projector {
     const personal = planes.get(PERSONAL) ?? emptyPlane();
     const chosen = new Map<string, { plane: string; fields: Omit<NotePage, "block_tree"> }>();
     for (const [id, value] of personal.pages) {
-      const fields = this.reuse(this.pages, `${PERSONAL}|${id}`, value, () => pageFieldsOfRecord(id, value));
+      const fields = this.ephemeral
+        ? pageFieldsOfRecord(id, value)
+        : this.reuse(this.pages, `${PERSONAL}|${id}`, value, () => pageFieldsOfRecord(id, value));
       if (fields) chosen.set(id, { plane: PERSONAL, fields });
     }
     for (const [plane, records] of planes) {
       if (plane === PERSONAL) continue;
       const read = new Map<string, Omit<NotePage, "block_tree">>();
       for (const [id, value] of records.pages) {
-        const fields = this.reuse(this.pages, `${plane}|${id}`, value, () => pageFieldsOfRecord(id, value));
+        const fields = this.ephemeral
+          ? pageFieldsOfRecord(id, value)
+          : this.reuse(this.pages, `${plane}|${id}`, value, () => pageFieldsOfRecord(id, value));
         if (fields) read.set(id, fields);
       }
       // A page this member has already — their own, or another space's —
@@ -430,65 +434,76 @@ export class Projector {
     const partsByPage = new Map<string, Map<string, Map<string, Array<readonly [string, unknown]>>>>();
     const eventsByPage = new Map<string, Map<string, Array<readonly [string, RecordValue]>>>();
     for (const [plane, records] of planes) {
-      const blocks = new Map<string, Array<[string, RecordValue]>>();
-      for (const [id, value] of records.blocks) {
-        const parsed = parseBlockRecordId(id);
-        if (!parsed) continue;
-        const list = blocks.get(parsed.pageId);
-        if (list) list.push([parsed.blockId, value]);
-        else blocks.set(parsed.pageId, [[parsed.blockId, value]]);
+      if (records.blocks.size) {
+        const blocks = new Map<string, Array<[string, RecordValue]>>();
+        for (const [id, value] of records.blocks) {
+          const parsed = parseBlockRecordId(id);
+          if (!parsed) continue;
+          const list = blocks.get(parsed.pageId);
+          if (list) list.push([parsed.blockId, value]);
+          else blocks.set(parsed.pageId, [[parsed.blockId, value]]);
+        }
+        blocksByPage.set(plane, blocks);
       }
-      blocksByPage.set(plane, blocks);
-      const parts = new Map<string, Map<string, Array<readonly [string, unknown]>>>();
-      for (const [id, value] of records.versions) {
-        const parsed = parseHistoryId(id);
-        if (!parsed) continue;
-        let page = parts.get(parsed.pageId);
-        if (!page) parts.set(parsed.pageId, page = new Map());
-        const list = page.get(parsed.versionId);
-        if (list) list.push([id, value]);
-        else page.set(parsed.versionId, [[id, value]]);
+      if (records.versions.size) {
+        const parts = new Map<string, Map<string, Array<readonly [string, unknown]>>>();
+        for (const [id, value] of records.versions) {
+          const parsed = parseHistoryId(id);
+          if (!parsed) continue;
+          let page = parts.get(parsed.pageId);
+          if (!page) parts.set(parsed.pageId, page = new Map());
+          const list = page.get(parsed.versionId);
+          if (list) list.push([id, value]);
+          else page.set(parsed.versionId, [[id, value]]);
+        }
+        partsByPage.set(plane, parts);
       }
-      partsByPage.set(plane, parts);
-      const events = new Map<string, Array<readonly [string, RecordValue]>>();
-      for (const [id, value] of records.page_events) {
-        const parsed = parseEventId(id);
-        if (!parsed) continue;
-        const list = events.get(parsed.pageId);
-        if (list) list.push([parsed.eventId, value]);
-        else events.set(parsed.pageId, [[parsed.eventId, value]]);
+      if (records.page_events.size) {
+        const events = new Map<string, Array<readonly [string, RecordValue]>>();
+        for (const [id, value] of records.page_events) {
+          const parsed = parseEventId(id);
+          if (!parsed) continue;
+          const list = events.get(parsed.pageId);
+          if (list) list.push([parsed.eventId, value]);
+          else events.set(parsed.pageId, [[parsed.eventId, value]]);
+        }
+        eventsByPage.set(plane, events);
       }
-      eventsByPage.set(plane, events);
     }
 
     const pages: Record<string, NotePage> = {};
-    const kept = new Set<string>();
-    this.pagePlanes.clear();
+    const kept = this.ephemeral ? null : new Set<string>();
+    if (!this.ephemeral) this.pagePlanes.clear();
     for (const [id, { plane, fields }] of chosen) {
-      this.pagePlanes.set(id, plane);
-      const blocks: Block[] = [];
-      for (const [blockId, value] of blocksByPage.get(plane)?.get(id) ?? []) {
-        const block = this.reuse(this.blocks, `${plane}|${id}|${blockId}`, value, () => blockOfRecord(blockId, value));
-        if (block) blocks.push(block);
+      if (!this.ephemeral) this.pagePlanes.set(id, plane);
+      const rawBlocks = blocksByPage.get(plane)?.get(id);
+      let blocks: Block[] | undefined;
+      if (rawBlocks) {
+        blocks = [];
+        for (const [blockId, value] of rawBlocks) {
+          const block = this.ephemeral
+            ? blockOfRecord(blockId, value)
+            : this.reuse(this.blocks, `${plane}|${id}|${blockId}`, value, () => blockOfRecord(blockId, value));
+          if (block) blocks.push(block);
+        }
       }
       // UC-48: an unloaded page keeps no tree; rows held for it mean its
       // content is here even when the pull arrived indirectly.
-      const isLoaded = loaded === undefined || loaded.get(plane)?.has(id) === true || (loaded !== undefined && blocks.length > 0);
+      const isLoaded = loaded === undefined || loaded.get(plane)?.has(id) === true || Boolean(blocks?.length);
       if (loaded !== undefined && !isLoaded) {
         if (this.ephemeral) {
-          pages[id] = { ...fields } as NotePage;
+          pages[id] = fields as NotePage;
           continue;
         }
         const held = this.trees.get(id);
         const sameFields = held && (held.fields === fields || json(held.fields) === json(fields));
-        const page = held && sameFields && held.page.block_tree === undefined
-          ? held.page
-          : { ...fields } as NotePage;
+        const page = held && sameFields && held.page.block_tree === undefined ? held.page : { ...fields } as NotePage;
         this.trees.set(id, { blocks: [], fields, page });
         pages[id] = page;
-        kept.add(id);
+        kept!.add(id);
         continue;
       }
+      blocks ??= [];
       // A page with no paragraph yet shows one to write in (empty canvases remain empty).
       if (!blocks.length && fields.kind !== "canvas" && fields.kind !== "slides") {
         let blank = this.blankBlocks.get(id);
@@ -499,7 +514,8 @@ export class Projector {
         blocks.push(blank);
       }
       if (this.ephemeral) {
-        pages[id] = { ...fields, block_tree: { by_id: byIdRecord(blocks) } } as NotePage;
+        (fields as NotePage).block_tree = { by_id: byIdRecord(blocks) };
+        pages[id] = fields as NotePage;
         continue;
       }
       const held = this.trees.get(id);
@@ -510,40 +526,44 @@ export class Projector {
         : { ...fields, block_tree: held && sameBlocks && held.page.block_tree ? held.page.block_tree : { by_id: byIdRecord(blocks) } } as NotePage;
       this.trees.set(id, { blocks, fields, page });
       pages[id] = page;
-      kept.add(id);
+      kept!.add(id);
     }
     if (!this.ephemeral) {
-      for (const id of this.trees.keys()) if (!kept.has(id)) this.trees.delete(id);
+      for (const id of this.trees.keys()) if (!kept!.has(id)) this.trees.delete(id);
     }
 
     const versions: WorkspaceState["versions"] = {};
-    for (const [id, { plane }] of chosen) {
-      for (const [versionId, parts] of partsByPage.get(plane)?.get(id) ?? []) {
-        if (this.ephemeral) {
-          const version = versionOfParts(parts);
+    if (partsByPage.size) {
+      for (const [id, { plane }] of chosen) {
+        for (const [versionId, parts] of partsByPage.get(plane)?.get(id) ?? []) {
+          if (this.ephemeral) {
+            const version = versionOfParts(parts);
+            if (version) (versions[id] ??= {})[version.id] = version;
+            continue;
+          }
+          const cacheKey = `${plane}|${id}|${versionId}`;
+          const held = this.versions.get(cacheKey);
+          const values = parts.map(([, value]) => value);
+          const version = held && held.parts.length === values.length && held.parts.every((value, index) => value === values[index])
+            ? held.version
+            : versionOfParts(parts);
+          this.versions.set(cacheKey, { parts: values, version });
           if (version) (versions[id] ??= {})[version.id] = version;
-          continue;
         }
-        const cacheKey = `${plane}|${id}|${versionId}`;
-        const held = this.versions.get(cacheKey);
-        const values = parts.map(([, value]) => value);
-        const version = held && held.parts.length === values.length && held.parts.every((value, index) => value === values[index])
-          ? held.version
-          : versionOfParts(parts);
-        this.versions.set(cacheKey, { parts: values, version });
-        if (version) (versions[id] ??= {})[version.id] = version;
       }
     }
 
     const pageEvents: WorkspaceState["pageEvents"] = {};
-    for (const [id, { plane }] of chosen) {
-      for (const [, value] of eventsByPage.get(plane)?.get(id) ?? []) {
-        const record = value as EventRecord;
-        (pageEvents[id] ??= {})[record.event] = {
-          id: record.event, page_id: id,
-          author_id: record.author_id, author_name: record.author_name, author_avatar_url: record.author_avatar_url ?? null,
-          label: record.label, targets: [...record.targets], merged: record.merged, created_at: record.created_at,
-        };
+    if (eventsByPage.size) {
+      for (const [id, { plane }] of chosen) {
+        for (const [, value] of eventsByPage.get(plane)?.get(id) ?? []) {
+          const record = value as EventRecord;
+          (pageEvents[id] ??= {})[record.event] = {
+            id: record.event, page_id: id,
+            author_id: record.author_id, author_name: record.author_name, author_avatar_url: record.author_avatar_url ?? null,
+            label: record.label, targets: [...record.targets], merged: record.merged, created_at: record.created_at,
+          };
+        }
       }
     }
 

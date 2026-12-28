@@ -116,15 +116,33 @@ export function spaceOfPage(pages: Record<string, NotePage>, pageId: string | nu
  *  the way, lead into a space they are no longer in — a page of theirs moved
  *  into a shared one lives there, and went with it. */
 export function isHomed(pages: Record<string, NotePage>, pageId: string): boolean {
-  const trail = pageAncestry(pages, pageId);
-  return trail.length > 0 && (!trail[0].parent_id || trail.some((page) => page.share_space_id));
+  const page = pages[pageId];
+  if (!page?.id) return false;
+  if (!page.parent_id || page.share_space_id) return true;
+  const parent = pages[page.parent_id];
+  if (!parent?.id) return false;
+  if (!parent.parent_id || parent.share_space_id) return true;
+  if (parent.id === page.id) return false;
+  const seen = new Set<string>([page.id, parent.id]);
+  let cur: NotePage | undefined = pages[parent.parent_id];
+  while (cur?.id) {
+    if (seen.has(cur.id)) return false;
+    if (!cur.parent_id || cur.share_space_id) return true;
+    seen.add(cur.id);
+    cur = pages[cur.parent_id];
+  }
+  return false;
 }
 
 /** The workspace without the pages that have no home in it (`isHomed`) —
  *  the same workspace when every page has one. */
 export function withoutUnhomed(state: WorkspaceState): WorkspaceState {
-  const lost = Object.keys(state.pages).filter((id) => !isHomed(state.pages, id));
-  if (!lost.length) return state;
+  let lost: string[] | undefined;
+  for (const id in state.pages) {
+    if (!Object.hasOwn(state.pages, id)) continue;
+    if (!isHomed(state.pages, id)) (lost ??= []).push(id);
+  }
+  if (!lost) return state;
   const pages = { ...state.pages };
   for (const id of lost) delete pages[id];
   return { ...state, pages };

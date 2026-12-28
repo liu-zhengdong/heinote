@@ -315,3 +315,65 @@ test("expression indexes for children, memos, and todos stay active in EXPLAIN Q
     );
   }
 });
+
+test("findBlockMatches bitmask aggregation, recordsRawJson parity, and metadata-only pagesState preserve contracts", (t) => {
+  const f = seedScaleFixture(t, 5);
+  const { store, actor, scope } = f;
+  const now = new Date().toISOString();
+
+  store.bulkTransaction(() => {
+    for (const pid of ["p-both", "p-file-only", 'p-quote"\\中文', "p-orphan"]) {
+      store.put(scope, "pages", pid, {
+        id: pid,
+        title_content: [{ text: pid }],
+        icon: "",
+        kind: "document",
+        ...(pid === "p-orphan" ? { parent_id: "missing-parent" } : {}),
+        created_at: now,
+        updated_at: now,
+        created_by: "User",
+        updated_by: "User",
+      });
+    }
+    // Same page with two text blocks and one file block matching "zx_tok" / "zx"
+    store.put(scope, "blocks", `${"p-both".length}_p-both_t1`, {
+      id: `${"p-both".length}_p-both_t1`, page: "p-both", kind: "text", order: 1024, content: [{ text: "first zx_tok hit" }],
+    });
+    store.put(scope, "blocks", `${"p-both".length}_p-both_t2`, {
+      id: `${"p-both".length}_p-both_t2`, page: "p-both", kind: "text", order: 2048, content: [{ text: "second zx_tok hit" }],
+    });
+    store.put(scope, "blocks", `${"p-both".length}_p-both_f1`, {
+      id: `${"p-both".length}_p-both_f1`, page: "p-both", kind: "file", order: 3072, content: [], file: { name: "report_zx_tok.pdf" },
+    });
+    store.put(scope, "blocks", `${"p-file-only".length}_p-file-only_f1`, {
+      id: `${"p-file-only".length}_p-file-only_f1`, page: "p-file-only", kind: "file", order: 1024, content: [], file: { name: "only_zx_tok.png" },
+    });
+  });
+  store.searchIndex.sync([scope]);
+
+  const bothKey = `${scope}\0p-both`;
+  const fileKey = `${scope}\0p-file-only`;
+  for (const q of ["zx_tok", "zx"]) {
+    const res = store.searchIndex.findBlockMatches([scope], q);
+    assert.deepEqual([...res.textKeys], [bothKey], `textKeys for "${q}"`);
+    assert.deepEqual([...res.fileKeys].sort(), [bothKey, fileKey].sort(), `fileKeys for "${q}"`);
+    assert.deepEqual([...store.searchIndex.findBlockMatchedPageKeys([scope], q, { includeFileNames: false })], [bothKey]);
+    assert.deepEqual([...store.searchIndex.findBlockMatchedPageKeys([scope], q, { includeFileNames: true })].sort(), [bothKey, fileKey].sort());
+  }
+
+  // recordsRawJson must match JSON.stringify(records(...)) including empty collections, exclusions, and escaped ids.
+  assert.equal(store.recordsRawJson(scope, "versions"), "[]");
+  assert.equal(
+    store.recordsRawJson(scope, "pages", { excludeKinds: ["memo", "todo"] }),
+    JSON.stringify(store.records(scope, "pages", { excludeKinds: ["memo", "todo"] })),
+  );
+
+  // pagesState projects metadata only (no synthetic empty block_tree) and drops unhomed pages.
+  const metaPages = store.pagesState(actor);
+  const fullPages = store.projectScopes(actor, ["pages", "blocks"]).pages;
+  assert.equal(metaPages["p-orphan"], undefined);
+  assert.deepEqual(Object.keys(metaPages).sort(), Object.keys(fullPages).sort());
+  assert.equal(metaPages["p-both"].block_tree, undefined);
+  assert.ok(fullPages["p-both"].block_tree);
+  assert.equal(metaPages["p-both"].title, fullPages["p-both"].title);
+});

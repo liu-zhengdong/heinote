@@ -256,17 +256,23 @@ export class SearchIndex {
     this.inTx = inTransaction;
   }
 
-  private stmt(sql: string): ReturnType<DatabaseSync["prepare"]> {
-    let prepared = this.stmts.get(sql);
+  private stmt(sql: string, returnArrays = false): ReturnType<DatabaseSync["prepare"]> {
+    const key = returnArrays ? `\0a\0${sql}` : sql;
+    let prepared = this.stmts.get(key);
     if (!prepared) {
       if (this.stmts.size >= 128) {
         const oldest = this.stmts.keys().next();
         if (!oldest.done) this.stmts.delete(oldest.value);
       }
       prepared = this.db.prepare(sql);
-      this.stmts.set(sql, prepared);
+      if (returnArrays) prepared.setReturnArrays(true);
+      this.stmts.set(key, prepared);
     }
     return prepared;
+  }
+
+  private allArrays<T extends readonly unknown[]>(sql: string, ...params: Array<string | number>): T[] {
+    return this.stmt(sql, true).all(...params) as unknown as T[];
   }
 
   private withTransaction<T>(fn: () => T): T {
@@ -646,10 +652,10 @@ export class SearchIndex {
     // Fast path check outside a write transaction: skip opening BEGIN IMMEDIATE
     // when every requested scope's watermark matches `search_cursors` and chat queue is empty.
     const marks = pageScopes.map(() => "?").join(",");
-    const seqRows = this.db.prepare(
+    const seqRows = this.stmt(
       `SELECT scope, collection, seq, pruned_before FROM record_seq WHERE collection IN ('pages', 'blocks') AND scope IN (${marks})`,
     ).all(...pageScopes) as Array<{ scope: string; collection: string; seq: number; pruned_before: number }>;
-    const cursorRows = this.db.prepare(
+    const cursorRows = this.stmt(
       `SELECT scope, collection, seq FROM search_cursors WHERE collection IN ('pages', 'blocks') AND scope IN (${marks})`,
     ).all(...pageScopes) as Array<{ scope: string; collection: string; seq: number }>;
 
@@ -817,21 +823,20 @@ export class SearchIndex {
     if (!scopes.length || !foldedQuery) return { textKeys, fileKeys };
     const marks = scopes.map(() => "?").join(",");
 
-    let rows: Array<{ scope: string; page_id: string; text_hit: number; file_hit: number }>;
+    let rows: Array<[string, number]>;
     if (canUseTrigram(foldedQuery)) {
       const phrase = ftsPhrase(foldedQuery);
       try {
-        rows = this.stmt(`
-          SELECT b.scope, b.page_id,
-                 (instr(b.folded_text, ?) > 0) AS text_hit,
-                 (b.file_name_folded != '' AND instr(b.file_name_folded, ?) > 0) AS file_hit
+        rows = this.allArrays<[string, number]>(`
+          SELECT b.scope || char(0) || b.page_id,
+                 MAX(instr(b.folded_text, ?) > 0)
+                   | (MAX(b.file_name_folded != '' AND instr(b.file_name_folded, ?) > 0) << 1)
           FROM search_blocks_fts f
           JOIN search_blocks b ON b.rowid = f.rowid
           WHERE search_blocks_fts MATCH ?
             AND b.scope IN (${marks})
-        `).all(foldedQuery, foldedQuery, phrase, ...scopes) as Array<{
-          scope: string; page_id: string; text_hit: number; file_hit: number;
-        }>;
+          GROUP BY b.scope, b.page_id
+        `, foldedQuery, foldedQuery, phrase, ...scopes);
       } catch {
         rows = this.scanBlockMatchesByInstr(scopes, marks, foldedQuery);
       }
@@ -839,11 +844,11 @@ export class SearchIndex {
       rows = this.scanBlockMatchesByInstr(scopes, marks, foldedQuery);
     }
 
-    for (const row of rows) {
-      if (!row.text_hit && !row.file_hit) continue;
-      const key = `${row.scope}\0${row.page_id}`;
-      if (row.text_hit) textKeys.add(key);
-      if (row.file_hit) fileKeys.add(key);
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const mask = row[1];
+      if (mask & 1) textKeys.add(row[0]);
+      if (mask & 2) fileKeys.add(row[0]);
     }
     return { textKeys, fileKeys };
   }
@@ -852,17 +857,16 @@ export class SearchIndex {
     scopes: readonly string[],
     marks: string,
     foldedQuery: string,
-  ): Array<{ scope: string; page_id: string; text_hit: number; file_hit: number }> {
-    return this.stmt(`
-      SELECT scope, page_id,
-             (instr(folded_text, ?) > 0) AS text_hit,
-             (file_name_folded != '' AND instr(file_name_folded, ?) > 0) AS file_hit
+  ): Array<[string, number]> {
+    return this.allArrays<[string, number]>(`
+      SELECT scope || char(0) || page_id,
+             MAX(instr(folded_text, ?) > 0)
+               | (MAX(file_name_folded != '' AND instr(file_name_folded, ?) > 0) << 1)
       FROM search_blocks
       WHERE scope IN (${marks})
         AND (instr(folded_text, ?) > 0 OR (file_name_folded != '' AND instr(file_name_folded, ?) > 0))
-    `).all(foldedQuery, foldedQuery, ...scopes, foldedQuery, foldedQuery) as Array<{
-      scope: string; page_id: string; text_hit: number; file_hit: number;
-    }>;
+      GROUP BY scope, page_id
+    `, foldedQuery, foldedQuery, ...scopes, foldedQuery, foldedQuery);
   }
 
   /** Return `scope\0pageId` keys whose blocks match `foldedQuery` in `folded_text`
@@ -877,28 +881,28 @@ export class SearchIndex {
     const marks = scopes.map(() => "?").join(",");
     const includeFiles = Boolean(options.includeFileNames);
 
-    let rows: Array<{ scope: string; page_id: string }>;
+    let rows: Array<[string]>;
     if (canUseTrigram(foldedQuery)) {
       const phrase = ftsPhrase(foldedQuery);
       try {
         if (includeFiles) {
-          rows = this.stmt(`
-            SELECT DISTINCT b.scope, b.page_id
+          rows = this.allArrays<[string]>(`
+            SELECT DISTINCT b.scope || char(0) || b.page_id
             FROM search_blocks_fts f
             JOIN search_blocks b ON b.rowid = f.rowid
             WHERE search_blocks_fts MATCH ?
               AND b.scope IN (${marks})
               AND (instr(b.folded_text, ?) > 0 OR instr(b.file_name_folded, ?) > 0)
-          `).all(phrase, ...scopes, foldedQuery, foldedQuery) as Array<{ scope: string; page_id: string }>;
+          `, phrase, ...scopes, foldedQuery, foldedQuery);
         } else {
-          rows = this.stmt(`
-            SELECT DISTINCT b.scope, b.page_id
+          rows = this.allArrays<[string]>(`
+            SELECT DISTINCT b.scope || char(0) || b.page_id
             FROM search_blocks_fts f
             JOIN search_blocks b ON b.rowid = f.rowid
             WHERE search_blocks_fts MATCH ?
               AND b.scope IN (${marks})
               AND instr(b.folded_text, ?) > 0
-          `).all(`folded_text : ${phrase}`, ...scopes, foldedQuery) as Array<{ scope: string; page_id: string }>;
+          `, `folded_text : ${phrase}`, ...scopes, foldedQuery);
         }
       } catch {
         rows = this.scanBlocksByInstr(scopes, marks, foldedQuery, includeFiles);
@@ -907,8 +911,8 @@ export class SearchIndex {
       rows = this.scanBlocksByInstr(scopes, marks, foldedQuery, includeFiles);
     }
 
-    for (const row of rows) {
-      out.add(`${row.scope}\0${row.page_id}`);
+    for (let i = 0; i < rows.length; i += 1) {
+      out.add(rows[i][0]);
     }
     return out;
   }
@@ -918,21 +922,21 @@ export class SearchIndex {
     marks: string,
     foldedQuery: string,
     includeFiles: boolean,
-  ): Array<{ scope: string; page_id: string }> {
+  ): Array<[string]> {
     if (includeFiles) {
-      return this.stmt(`
-        SELECT DISTINCT scope, page_id
+      return this.allArrays<[string]>(`
+        SELECT DISTINCT scope || char(0) || page_id
         FROM search_blocks
         WHERE scope IN (${marks})
           AND (instr(folded_text, ?) > 0 OR instr(file_name_folded, ?) > 0)
-      `).all(...scopes, foldedQuery, foldedQuery) as Array<{ scope: string; page_id: string }>;
+      `, ...scopes, foldedQuery, foldedQuery);
     }
-    return this.stmt(`
-      SELECT DISTINCT scope, page_id
+    return this.allArrays<[string]>(`
+      SELECT DISTINCT scope || char(0) || page_id
       FROM search_blocks
       WHERE scope IN (${marks})
         AND instr(folded_text, ?) > 0
-    `).all(...scopes, foldedQuery) as Array<{ scope: string; page_id: string }>;
+    `, ...scopes, foldedQuery);
   }
 
   /** Return `page_id`s inside a single scope whose blocks match `foldedQuery`. */
@@ -986,7 +990,7 @@ export class SearchIndex {
     if (canUseTrigram(foldedQuery)) {
       const phrase = ftsPhrase(foldedQuery);
       try {
-        return this.db.prepare(`
+        return this.stmt(`
           SELECT c.message_id, c.scope, c.page_id, c.created_at
           FROM search_chat_fts f
           JOIN search_chat c ON c.rowid = f.rowid
@@ -999,7 +1003,7 @@ export class SearchIndex {
         // Fall back to direct instr scan if FTS syntax rejects an exotic query.
       }
     }
-    return this.db.prepare(`
+    return this.stmt(`
       SELECT message_id, scope, page_id, created_at
       FROM search_chat
       WHERE scope IN (${marks})
