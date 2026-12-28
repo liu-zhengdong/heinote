@@ -725,8 +725,6 @@
 .ico-brand svg { width: 20px; height: 20px; }
 .ico-brand--obsidian { color: var(--obsidian, #7c3aed); }
 .ico-brand--notion { color: var(--ink); }
-.ico-brand--onenote { color: var(--onenote, #7719aa); }
-[data-theme="dark"] .ico-brand--onenote { color: #c084fc; }
 
 .import-wizard { padding: 16px; border-top: 1px solid var(--hairline); background: color-mix(in srgb, var(--settings-canvas) 45%, var(--settings-card)); }
 .import-wizard__head { display: flex; align-items: center; gap: 10px; }
