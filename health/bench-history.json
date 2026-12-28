@@ -1230,6 +1230,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "b0d0d4d",
+      "fullHash": "b0d0d4d628faef8691596f244ac89fae0acc89b3",
+      "tag": "",
+      "ts": 1798418846,
+      "msg": "chore(health): tighten ratchet after observatory perf and structure refactors",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 632798,
+          "bytes": 0,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 219591,
+          "bytes": 0,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1197847,
+          "bytes": 58402,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 107508,
+          "bytes": 3870,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 619070,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2302374,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
