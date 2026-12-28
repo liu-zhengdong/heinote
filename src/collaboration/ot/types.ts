@@ -1,5 +1,7 @@
 import type { RichText } from "../../platform/schema";
 
+export type { RichText };
+
 export type JsonRecord = Record<string, unknown>;
 export type Marks = Record<string, unknown>;
 /** Mark delta: `null` explicitly removes a mark; non-null sets it. */
