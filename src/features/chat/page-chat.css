@@ -457,6 +457,9 @@
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  text-wrap: pretty;
 }
 
 .chat-quote-card__hl {
@@ -476,6 +479,9 @@
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  text-wrap: pretty;
 }
 
 .chat-quote-card__foot {
@@ -535,12 +541,16 @@
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  text-wrap: pretty;
 }
 
 .chat-msg__link {
   color: var(--blue);
   text-decoration: underline;
   text-underline-offset: 2px;
+  text-autospace: no-autospace;
 }
 
 .chat-mention {
@@ -553,6 +563,7 @@
   font-size: 12.5px;
   line-height: 1.45;
   vertical-align: baseline;
+  text-autospace: no-autospace;
 }
 
 .chat-mention--page {
@@ -980,6 +991,7 @@
   font: inherit;
   font-size: 13.5px;
   line-height: 1.48;
+  text-wrap: stable;
   resize: none;
   outline: none;
   overflow-y: auto;

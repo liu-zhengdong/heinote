@@ -272,3 +272,25 @@ test("style guard: unify all monospace CSS declarations on --heinote-font-code (
       + violations.join("\n"),
   );
 });
+
+test("style guard: Web CSS stacks forbid Microsoft YaHei, calibrate font fallbacks, and enable chat autospace", () => {
+  const yaheiViolations: string[] = [];
+  for (const file of collectFiles(SRC_ROOT, (n) => n.endsWith(".css"))) {
+    const rel = relative(SRC_ROOT, file).replace(/\\/g, "/");
+    if (/Microsoft YaHei|微软雅黑/i.test(readFileSync(file, "utf8"))) {
+      yaheiViolations.push(rel);
+    }
+  }
+  const shareImageCss = readFileSync(join(SRC_ROOT, "features/export/share-image-render.ts"), "utf8");
+  if (/Microsoft YaHei|微软雅黑/i.test(shareImageCss)) {
+    yaheiViolations.push("features/export/share-image-render.ts");
+  }
+  assert.deepEqual(yaheiViolations, [], `Web CSS must not fall back to Microsoft YaHei: ${yaheiViolations.join(", ")}`);
+
+  const tokensCss = readFileSync(join(SRC_ROOT, "styles/content-tokens.css"), "utf8");
+  assert.match(tokensCss, /@font-face\s*\{[^}]*font-family:\s*"Noto Sans SC Fallback"[^}]*size-adjust:/s);
+  assert.match(tokensCss, /@font-face\s*\{[^}]*font-family:\s*"Noto Sans Mono Fallback"[^}]*size-adjust:/s);
+
+  const chatCss = readFileSync(join(SRC_ROOT, "features/chat/page-chat.css"), "utf8");
+  assert.match(chatCss, /\.chat-msg__body\s*\{[^}]*text-autospace:\s*normal;[^}]*text-wrap:\s*pretty;/s);
+});

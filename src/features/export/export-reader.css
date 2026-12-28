@@ -17,6 +17,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --doc-body-weight: 400;
     --ink-strong: #ffffff;
     --ink: #dcdad6;
     --ink-2: #bcbab6;
@@ -100,6 +101,7 @@
 }
 
 :root[data-theme="dark"] {
+  --doc-body-weight: 400;
   --ink-strong: #ffffff;
   --ink: #dcdad6;
   --ink-2: #bcbab6;
@@ -695,8 +697,11 @@ html:not(.has-js) .offline-page:target {
 
 .public-reader__document { min-width: 0; padding-bottom: 64px; }
 .public-reader__cover { display: block; width: 100%; height: clamp(120px, 22vw, 240px); object-fit: cover; }
-.public-reader__content { max-width: 708px; margin: 0 auto; padding: 40px clamp(20px, 4vw, 48px); font-size: 16px; line-height: 1.7; overflow-wrap: break-word; line-break: strict; text-autospace: normal; text-spacing-trim: normal; hanging-punctuation: allow-end last; }
+.public-reader__content { max-width: 704px; max-width: 44ric; margin: 0 auto; padding: 40px clamp(20px, 4vw, 48px); font-size: 16px; font-weight: var(--doc-body-weight, 400); line-height: 1.7; overflow-wrap: break-word; line-break: strict; text-autospace: normal; text-spacing-trim: normal; hanging-punctuation: allow-end last; }
 .public-reader__document--wide .public-reader__content { max-width: none; }
+@media (min-width: 900px) {
+  .public-reader__document--wide .public-reader__content { line-height: 1.78; }
+}
 .public-reader__content--serif { font-family: var(--heinote-font-serif); }
 .public-reader__content--mono { font-family: var(--heinote-font-code); }
 .public-reader__icon { font-size: 42px; line-height: 1.4; margin-bottom: 12px; }

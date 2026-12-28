@@ -59,6 +59,14 @@
   --column: 100%;
 }
 
+/* Wider full-width columns need slightly looser leading so eyes track cleanly
+   across long line returns without doubling back. */
+@container doc (min-width: 840px) {
+  .doc--full > .doc__inner {
+    --lead: 1.78;
+  }
+}
+
 .doc__inner {
   max-width: var(--column);
   margin: 0 auto;
@@ -1304,7 +1312,7 @@
   outline: 0;
   overflow-wrap: break-word;
   font-size: var(--read);
-  font-weight: inherit;
+  font-weight: var(--doc-body-weight, 400);
   line-height: var(--lead);
   white-space: pre-wrap;
 }

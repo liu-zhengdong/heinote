@@ -1,12 +1,46 @@
 /* Single source of truth for content-level design tokens shared between the
    live app (`index.css`) and static HTML exports (`export-html.tsx`). Dark
    theme overrides live in `index.css` under `:root[data-theme="dark"]`. */
+/* Metric-calibrated fallback faces derived from the bundled Noto Sans SC/Mono
+   OpenType tables (`hhea`/`OS/2` + latin average advance width) so system
+   fallbacks match line height and wrap points before variable fonts swap in. */
+@font-face {
+  font-family: "Noto Sans SC Fallback";
+  src: local("Arial"), local("Helvetica Neue"), local("Segoe UI");
+  size-adjust: 101%;
+  ascent-override: 114.85%;
+  descent-override: 28.51%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+
+@font-face {
+  font-family: "Noto Sans SC Fallback";
+  src: local("PingFang SC"), local("Hiragino Sans GB"), local("Noto Sans CJK SC");
+  size-adjust: 100%;
+  ascent-override: 116%;
+  descent-override: 28.8%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Noto Sans Mono Fallback";
+  src: local("SF Mono"), local("Menlo"), local("Consolas"), local("Liberation Mono"), local("Courier New");
+  size-adjust: 99.65%;
+  ascent-override: 107.28%;
+  descent-override: 29.4%;
+  line-gap-override: 0%;
+}
+
 :root {
-  --heinote-font-body: "Noto Sans SC Variable", "Noto Sans SC", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --heinote-font-body: "Noto Sans SC Variable", "Noto Sans SC", "Noto Sans CJK SC", "Noto Sans SC Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "PingFang SC", "Hiragino Sans GB", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   --heinote-font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif;
-  --heinote-font-code: "Noto Sans Mono Variable", "Noto Sans Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", ui-monospace, monospace;
+  --heinote-font-code: "Noto Sans Mono Variable", "Noto Sans Mono", "Noto Sans Mono Fallback", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", ui-monospace, monospace;
   --heinote-font-body-italic: var(--heinote-font-body);
   --heinote-font-serif-italic: var(--heinote-font-serif);
+  /* Compensate macOS antialiased light-mode thinness via variable font weight;
+     dark mode resets to 400 to avoid bright-on-dark optical halation. */
+  --doc-body-weight: 430;
 
   /* Ink */
   --ink-strong: #111110;

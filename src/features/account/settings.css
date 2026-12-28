@@ -56,7 +56,7 @@
 .settings-close { position: absolute; z-index: 1; top: 12px; right: 12px; width: 32px; height: 32px; }
 .settings-panel[hidden] { display: none; }
 .settings-group + .settings-group { margin-top: 36px; }
-.settings-group h2 { margin: 0; padding: 0 0 12px; border-bottom: 1px solid var(--hairline); color: var(--ink); font-size: 15px; line-height: 22px; font-weight: 600; }
+.settings-group h2 { margin: 0 0 10px; padding: 0; color: var(--ink); font-size: 15px; line-height: 22px; font-weight: 600; }
 /* 身份主体：大头像 + 可编辑显示名 + handle，照片控件同一区域。 */
 .settings-hero { outline: none; }
 .settings-hero + .settings-group { margin-top: 36px; }
@@ -90,12 +90,11 @@
 .settings-avatar__meta .account-error { flex-basis: 100%; margin: 4px 0 0; }
 .settings-saved { margin: 10px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 20px; }
 .settings-hero__actions .settings-saved, .settings-avatar__meta .settings-saved { margin: 0; }
-.settings-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 0; }
-.settings-row + .settings-row { border-top: 1px solid var(--hairline); }
+.settings-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; }
 .settings-row__icon { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: 6px; background: var(--blue-tint); color: var(--blue); }
 .settings-row__text { min-width: 0; flex: 1; }
 .settings-row__text label { font-size: 14px; font-weight: 500; }
-.settings-row__text p { margin: 5px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
+.settings-row__text p { margin: 4px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
 .settings-row__action { flex: none; color: var(--blue); font-size: 14px; }
 .settings-row__action.btn { min-height: 0; padding: 0; }
 .settings-row__action:hover:not(:disabled) { color: var(--blue-press); }
@@ -164,7 +163,8 @@
 }
 
 /* 导入：整块行是入口（chevron），点开为三步向导。 */
-.settings-row--nav { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
+.settings-row--nav { width: calc(100% + 20px); margin: 0 -10px; padding: 12px 10px; border: 0; border-radius: var(--r-md); background: none; text-align: left; cursor: pointer; transition: background var(--t-fast) var(--e-out); }
+.settings-row--nav:hover { background: var(--fill-hover); }
 .settings-row--nav:hover .settings-row__text label { color: var(--blue); }
 .settings-row--nav:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: var(--r-sm); }
 .settings-row__chev { flex: none; color: var(--ink-3); }

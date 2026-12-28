@@ -11,7 +11,7 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-canvas {
     --font-sans: "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
     --font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
-    --font-mono: "Noto Sans Mono Variable", "Noto Sans Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", ui-monospace, monospace;
+    --font-mono: "Noto Sans Mono Variable", "Noto Sans Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", ui-monospace, monospace;
     position: relative;
     color: var(--ink);
     background: var(--canvas);

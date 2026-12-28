@@ -65,7 +65,8 @@
   --sidebar-w: 216px;
   --sidebar-rail: 46px;
   --sidebar-drawer: 232px;
-  --column: 708px;
+  --column: 704px;
+  --column: 44ric;
   --gutter: 28px;
   --topbar-h: 44px;
 
@@ -95,6 +96,7 @@
    concrete attribute, so there is no second copy of this block behind a media
    query to keep in step. */
 :root[data-theme="dark"] {
+  --doc-body-weight: 400;
   --ink-strong: #ffffff;
   --ink: #dcdad6;
   --ink-2: #bcbab6;
