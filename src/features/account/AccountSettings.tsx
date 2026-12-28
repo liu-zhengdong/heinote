@@ -1,10 +1,11 @@
-import { Archive, ArrowUpRight, Bot, ChevronLeft, Inbox, LogOut, Settings2, ShieldCheck, X } from "lucide-react";
+import { Archive, ArrowUpRight, Bot, ChevronLeft, ChevronRight, Inbox, LogOut, QrCode, Settings2, ShieldCheck, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
 import { useWorkspace } from "../../app/workspace-context";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { applyAppUpdate, getAppUpdateState, subscribeAppUpdateState } from "../../platform/app-update";
+import { isAndroidApp } from "../../platform/android-bridge";
 import { useSession } from "./AuthGate";
 import { useUi, type AccountSettingsSection } from "../../app/ui-context";
 import { errorMessage } from "./api";
@@ -57,6 +58,7 @@ function SettingsPanelBody({
   onRequestExternal,
   onSecretChange,
   onOpenPage,
+  onOpenMobileConnect,
 }: {
   sectionKey: SectionId;
   active: boolean;
@@ -70,6 +72,7 @@ function SettingsPanelBody({
   onRequestExternal(run: () => void): void;
   onSecretChange(secret: TokenSecret | null): void;
   onOpenPage(pageId: string): void;
+  onOpenMobileConnect(): void;
 }) {
   if (sectionKey === "profile") {
     return (
@@ -89,6 +92,18 @@ function SettingsPanelBody({
               notice={notice ? githubMessages[notice] : undefined}
               noticeError={notice !== "linked"}
             />
+            {!isAndroidApp() ? (
+              <button type="button" className="settings-row settings-row--nav" onClick={onOpenMobileConnect}>
+                <div className="settings-row__lead">
+                  <span className="settings-row__ico settings-row__ico--blue" aria-hidden="true"><QrCode size={15} /></span>
+                  <div className="settings-row__text">
+                    <div className="settings-row__title">手机扫码连接</div>
+                    <div className="settings-row__sub">生成站点地址或一次性免密登录二维码，手机扫完直连</div>
+                  </div>
+                </div>
+                <ChevronRight size={15} className="settings-row__chev" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
         </section>
       </>
@@ -275,6 +290,16 @@ export function AccountSettings({
 
   if (!user) return null;
   const openPageAndClose = (pageId: string) => { selectPage(pageId); perform({ type: "close" }); };
+  const openMobileConnect = () => {
+    request({ type: "section", id: "preferences" });
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = content.current?.querySelector<HTMLElement>('[data-setting="mobile-connect"]');
+        el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        el?.focus({ preventScroll: true });
+      });
+    });
+  };
 
   return (
     <>
@@ -388,6 +413,7 @@ export function AccountSettings({
                           onRequestExternal={(run) => request({ type: "external", run })}
                           onSecretChange={setSecret}
                           onOpenPage={openPageAndClose}
+                          onOpenMobileConnect={openMobileConnect}
                         />
                       ) : null}
                     </section>

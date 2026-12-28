@@ -6,6 +6,7 @@ import type { attachDesktopAuth, LoginMethod } from "./desktop-auth.ts";
 import type { createDesktopUpdateBridge } from "./desktop-update.ts";
 import { clearEmbedCookie } from "./embed.ts";
 import { fileUploadLimits } from "./files.ts";
+import { attachQrAuthRoutes } from "./qr-auth.ts";
 import { BoundedRateLimiter, clientIpFromRequest } from "./rate-limit.ts";
 import type { EmbedService, PackageMeta } from "./server-middleware.ts";
 import { fail, hash, id, type Actor, type Store, type User } from "./store.ts";
@@ -51,6 +52,7 @@ export interface AuthRoutesDeps {
   secure: boolean;
   getListenPort: () => number;
   shareOriginForRequest: (req: Request) => { shareOrigin: string | null; lanOrigins: string[] };
+  qrLoginTtlMs?: number;
 }
 
 function createAuthLimiters() {
@@ -103,6 +105,7 @@ async function handleChangePassword(
   deps: AuthRoutesDeps,
   passwordChangeLimiter: BoundedRateLimiter,
   clearLoginThrottle: (userHandle: string) => void,
+  revokeUserQrTickets: (userId: string) => void,
   req: Request,
   res: Response,
 ): Promise<void> {
@@ -140,6 +143,7 @@ async function handleChangePassword(
     store.collaboration.notifyPermissionChange({ sessionHash: revoked });
   }
   clearLoginThrottle(who.user.handle);
+  revokeUserQrTickets(who.user.id);
   res.json({ ok: true, hasPassword: true });
 }
 
@@ -180,6 +184,13 @@ export function attachAuthRoutes(app: Express, deps: AuthRoutesDeps): { clearLog
   } = deps;
 
   const limiters = createAuthLimiters();
+  const { revokeUserTickets: revokeUserQrTickets } = attachQrAuthRoutes(app, {
+    store,
+    sessionUser,
+    establish,
+    embed,
+    qrLoginTtlMs: deps.qrLoginTtlMs,
+  });
   const canRegister = (req?: Request) => {
     if (isRegistrationOpen()) return true;
     if (store.one("SELECT id FROM users LIMIT 1")) return false;
@@ -235,7 +246,7 @@ export function attachAuthRoutes(app: Express, deps: AuthRoutesDeps): { clearLog
   });
 
   app.put("/api/account/password", async (req, res) => {
-    await handleChangePassword(deps, limiters.passwordChangeLimiter, limiters.clearLoginThrottle, req, res);
+    await handleChangePassword(deps, limiters.passwordChangeLimiter, limiters.clearLoginThrottle, revokeUserQrTickets, req, res);
   });
 
   app.post("/api/auth/register", async (req, res) => {

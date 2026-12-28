@@ -21,6 +21,7 @@ import { setShareOriginInfo, type ShareOriginInfo } from "../../core/share-origi
 import { OAuthAuthorize } from "./OAuthAuthorize";
 import { GithubMark, GithubSignupChoice } from "./Github";
 import { PeerIdentityHandoff, PeerLoginBox, type PeerHandoffParams } from "./PeerIdentityHandoff";
+import { AndroidQrLoginActions, extractQrLoginCodeFromHash } from "./qr-login";
 
 export type SessionUser = Person & { siteRole: "admin" | "user" };
 interface SessionResponse extends Partial<ShareOriginInfo> {
@@ -292,6 +293,56 @@ export function AuthGate({ children }: { children: ReactNode }) {
     finally { setLoading(false); }
   }, [refresh]);
 
+  const redeemQrCode = useCallback((code: string) => {
+    setPeerNotice("");
+    setPeerBusy(true);
+    void api<{ user?: SessionUser }>("/api/auth/qr/redeem", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    })
+      .then((reply) => {
+        if (!reply?.user) return;
+        const switchedAccount = Boolean(identity.current && identity.current !== reply.user.id);
+        writeOfflineSession(reply.user);
+        if (switchedAccount) {
+          window.location.replace("/");
+          return;
+        }
+        ++requestId.current;
+        identity.current = reply.user.id;
+        setOfflineSession(false);
+        setLoading(false);
+        prefetchSpaces(reply.user.id);
+        setSession((previous) => ({
+          ...previous,
+          user: reply.user!,
+          registrationOpen: previous?.registrationOpen ?? false,
+          githubEnabled: previous?.githubEnabled,
+        }));
+        void refresh().catch(() => undefined);
+      })
+      .catch((reason) => {
+        setPeerNotice(errorMessage(reason));
+      })
+      .finally(() => setPeerBusy(false));
+  }, [refresh]);
+
+  // Consume `#qr_login=<code>` both on cold load and on in-place hash navigation
+  // (e.g. Android WebView reloading same-origin with a fresh one-time QR fragment).
+  useEffect(() => {
+    const consumeHashQrLogin = () => {
+      const qrCode = extractQrLoginCodeFromHash(window.location.hash);
+      if (!qrCode) return;
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.hash = "";
+      window.history.replaceState(null, "", cleanUrl);
+      redeemQrCode(qrCode);
+    };
+    consumeHashQrLogin();
+    window.addEventListener("hashchange", consumeHashQrLogin);
+    return () => window.removeEventListener("hashchange", consumeHashQrLogin);
+  }, [redeemQrCode]);
+
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!offlineSession) return;
@@ -547,7 +598,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <section className="account-gate__card" aria-label={signupMode ? "GitHub 登录选择" : desktopSetupMode ? "首次使用小黑笔记" : registering ? "创建小黑笔记账号" : "登录小黑笔记"} aria-busy={loading || busy}>
           <div className="account-gate__brand"><span className="account-gate__mark"><img src="/brand/heinote-icon-64.png" width="34" height="34" alt="" /></span>小黑笔记</div>
           <h1>{loading || peerBusy ? "正在连接" : signupMode ? "GitHub 登录" : desktopSetupMode ? "欢迎使用小黑笔记" : registering ? "创建账号" : "登录"}</h1>
-          {loading || peerBusy ? <p className="account-muted" role="status">{peerBusy ? "正在验证跨实例小黑身份…" : "正在读取登录状态…"}</p> : !session ? (
+          {loading || peerBusy ? <p className="account-muted" role="status">{peerBusy ? "正在验证身份…" : "正在读取登录状态…"}</p> : !session ? (
             <>
               <p className="account-error" role="alert">{error || "无法连接服务器"}</p>
               <button type="button" className="btn btn--primary account-gate__submit" onClick={() => void load()}>重试</button>
@@ -607,6 +658,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 onClick={(event) => { if (busy) event.preventDefault(); }}><GithubMark />使用 GitHub 登录</a>
             ) : null}
             <PeerLoginBox authRequest={authRequest} oauthRequest={oauthRequest} disabled={busy} />
+            {!registering ? (
+              <AndroidQrLoginActions disabled={busy} onRedeem={redeemQrCode} onNotice={setPeerNotice} />
+            ) : null}
             </>
           )}
         </section>

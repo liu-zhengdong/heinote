@@ -794,6 +794,104 @@
 .spin { animation: import-spin 1s linear infinite; }
 @keyframes import-spin { to { transform: rotate(360deg); } }
 
+/* ── Mobile QR connect card ────────────────────────────────────────────── */
+.settings-qr {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  padding: 16px;
+}
+
+.settings-qr__stage { display: flex; justify-content: center; }
+
+.settings-qr__frame {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.08);
+}
+
+.settings-qr__frame svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.settings-qr__placeholder {
+  width: 100%;
+  height: 100%;
+  background: #f5f5f3;
+}
+
+.settings-qr__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 12px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1f1f1d;
+}
+
+.settings-qr__overlay-text { font-size: 12px; font-weight: 560; line-height: 1.35; }
+.settings-qr__ok-ico { color: var(--green); }
+
+.settings-qr__info {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.settings-qr__desc {
+  margin: 0;
+  color: var(--settings-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.settings-qr__controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-qr__origin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-qr__origin,
+.settings-qr__select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--settings-canvas);
+  color: var(--ink-2);
+  font-family: var(--heinote-font-code);
+  font-size: 11.5px;
+  line-height: 26px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-qr__select { color: var(--ink); cursor: pointer; }
+
 /* ── Confirmation overlay & mobile back ────────────────────────────────── */
 .settings-back {
   display: inline-flex;
@@ -847,6 +945,8 @@
   .settings-vis-grid-3 { gap: 7px; }
   .settings-vis-opt { padding: 6px; }
   .settings-vis-thumb { height: 36px; }
+  .settings-qr { grid-template-columns: 1fr; justify-items: center; gap: 14px; }
+  .settings-qr__info { width: 100%; }
   .import-mode__options { grid-template-columns: 1fr; }
   .account-settings .account-field input { min-height: 44px; font-size: 16px; }
   .account-settings .btn { min-height: 36px; }

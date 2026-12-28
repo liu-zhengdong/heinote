@@ -118,6 +118,18 @@ export function openAndroidServerSwitcher(): boolean {
   }
 }
 
+export function openAndroidQrScanner(): boolean {
+  const bridge = getNativeBridge();
+  if (!bridge) return false;
+  ensureAndroidBridgeReady();
+  try {
+    bridge.openQrScanner();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function dispatchEvent(ev: AndroidNativeEvent): void {
   if (ev.type === "insets_changed") {
     applyAndroidSafeInsets(ev.top, ev.bottom);

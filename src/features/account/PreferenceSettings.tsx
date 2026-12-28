@@ -15,6 +15,7 @@ import { getPwaState, subscribePwaState, triggerPwaInstall } from "../../platfor
 import { getAndroidHostInfo, openAndroidServerSwitcher } from "../../platform/android-bridge";
 import type { AccountPanelProps } from "./account-panel";
 import { api, errorMessage } from "./api";
+import { MobileConnectCard } from "./MobileConnectCard";
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: "light", label: "浅色" },
@@ -97,36 +98,39 @@ function AppInstallSection({
   }
 
   return (
-    <section className="settings-sec" aria-label="安装应用" data-setting="pwa-install" tabIndex={-1}>
-      <div className="settings-sec__head"><h2 className="settings-sec__title">应用</h2></div>
-      <div className="settings-card">
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <div className="settings-row__title">
-              独立应用
-              {pwa.standalone || pwa.installed ? <span className="settings-pill settings-pill--green">已安装</span> : null}
+    <>
+      <MobileConnectCard />
+      <section className="settings-sec" aria-label="安装应用" data-setting="pwa-install" tabIndex={-1}>
+        <div className="settings-sec__head"><h2 className="settings-sec__title">应用</h2></div>
+        <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-row__text">
+              <div className="settings-row__title">
+                独立应用
+                {pwa.standalone || pwa.installed ? <span className="settings-pill settings-pill--green">已安装</span> : null}
+              </div>
+              <div className="settings-row__sub">
+                {pwa.standalone || pwa.installed
+                  ? "独立窗口运行，支持断网离线读取已缓存笔记"
+                  : pwa.isIosSafari
+                    ? "在 Safari 底部点「分享」→「添加到主屏幕」即可作为独立应用打开"
+                    : canDirectInstall
+                      ? "安装到桌面或主屏幕，获得独立窗口与断网冷启动能力"
+                      : "在 HTTPS 下的 Chrome、Edge 或 Safari 中可安装为独立应用"}
+              </div>
             </div>
-            <div className="settings-row__sub">
-              {pwa.standalone || pwa.installed
-                ? "独立窗口运行，支持断网离线读取已缓存笔记"
-                : pwa.isIosSafari
-                  ? "在 Safari 底部点「分享」→「添加到主屏幕」即可作为独立应用打开"
-                  : canDirectInstall
-                    ? "安装到桌面或主屏幕，获得独立窗口与断网冷启动能力"
-                    : "在 HTTPS 下的 Chrome、Edge 或 Safari 中可安装为独立应用"}
-            </div>
+            {canDirectInstall ? (
+              <div className="settings-row__right">
+                <button type="button" className="btn btn--primary" aria-disabled={installing || undefined} onClick={onInstall}>
+                  {installing ? "安装中…" : "安装小黑笔记"}
+                </button>
+              </div>
+            ) : null}
           </div>
-          {canDirectInstall ? (
-            <div className="settings-row__right">
-              <button type="button" className="btn btn--primary" aria-disabled={installing || undefined} onClick={onInstall}>
-                {installing ? "安装中…" : "安装小黑笔记"}
-              </button>
-            </div>
-          ) : null}
+          {notice ? <div className="settings-row"><p className="settings-saved" role="status">{notice}</p></div> : null}
         </div>
-        {notice ? <div className="settings-row"><p className="settings-saved" role="status">{notice}</p></div> : null}
-      </div>
-    </section>
+      </section>
+    </>
   );
 }
 

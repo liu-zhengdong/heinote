@@ -29,6 +29,32 @@ class ShellCoreTest {
     }
 
     @Test
+    fun parseConnectTargetPreservesAllowlistedQrLoginFragmentOnly() {
+        val code = "AbCdEf0123456789-_XYZ9876543210a"
+        assertEquals(
+            UrlGuard.ConnectTarget("https://heinote.shrc.babelgo.cn", "/#qr_login=$code"),
+            UrlGuard.parseConnectTarget("https://heinote.shrc.babelgo.cn/#qr_login=$code"),
+        )
+        assertEquals(
+            UrlGuard.ConnectTarget("http://192.168.1.10:3000", "/#qr_login=$code"),
+            UrlGuard.parseConnectTarget("http://192.168.1.10:3000/#qr_login=$code"),
+        )
+        assertEquals(
+            UrlGuard.ConnectTarget("https://heinote.shrc.babelgo.cn", "/"),
+            UrlGuard.parseConnectTarget("https://heinote.shrc.babelgo.cn"),
+        )
+        assertEquals(
+            UrlGuard.ConnectTarget("https://heinote.shrc.babelgo.cn", "/"),
+            UrlGuard.parseConnectTarget("https://heinote.shrc.babelgo.cn/admin#qr_login=short"),
+        )
+        assertEquals(
+            UrlGuard.ConnectTarget("https://heinote.shrc.babelgo.cn", "/"),
+            UrlGuard.parseConnectTarget("https://heinote.shrc.babelgo.cn/#qr_login=../evil/path012345"),
+        )
+        assertNull(UrlGuard.parseConnectTarget("javascript:alert(1)#qr_login=$code"))
+    }
+
+    @Test
     fun originBoundaryAndExternalLinkGuardsEnforceIsolation() {
         assertTrue(UrlGuard.isSameOrigin("https://notes.example.com/api/records", "https://notes.example.com"))
         assertFalse(UrlGuard.isSameOrigin("https://evil.example.com/", "https://notes.example.com"))

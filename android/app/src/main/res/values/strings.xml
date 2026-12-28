@@ -7,7 +7,7 @@
     <string name="shortcut_new_long">新建笔记页面</string>
     <string name="shortcut_server_short">切换服务器</string>
     <string name="shortcut_server_long">切换小黑笔记服务器</string>
-    <string name="scanner_hint">将小黑笔记站点二维码放入框内</string>
+    <string name="scanner_hint">将电脑端小黑笔记连接二维码放入框内</string>
     <string name="scanner_close">关闭</string>
     <string name="scanner_torch">照明</string>
     <string name="press_back_again">再滑一次退出小黑笔记</string>
@@ -16,7 +16,7 @@
     <string name="setup_url_hint">例如 https://notes.example.com 或 192.168.1.10:3000</string>
     <string name="setup_connect">连接站点</string>
     <string name="setup_connecting">正在连接…</string>
-    <string name="setup_scan_qr">扫码填入</string>
+    <string name="setup_scan_qr">扫码连接</string>
     <string name="setup_saved_header">历史站点</string>
     <string name="setup_back_current">返回当前站点</string>
     <string name="setup_delete">移除</string>

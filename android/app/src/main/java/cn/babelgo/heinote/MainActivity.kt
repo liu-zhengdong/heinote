@@ -142,7 +142,11 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             context = this,
             store = serverStore,
             ioExecutor = ioExecutor,
-            onConnect = { origin -> loadServerOrigin(origin, pendingPathAfterSetup ?: "/"); pendingPathAfterSetup = null },
+            onConnect = { origin, initialPath ->
+                val targetPath = if (initialPath != "/") initialPath else (pendingPathAfterSetup ?: "/")
+                pendingPathAfterSetup = null
+                loadServerOrigin(origin, targetPath)
+            },
             onScanQr = { qrForServerSetup = true; qrLauncher.launch(Intent(this, QrScannerActivity::class.java)) },
             onDismiss = { hideSetupView() },
         )

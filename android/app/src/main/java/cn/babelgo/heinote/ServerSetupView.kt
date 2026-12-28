@@ -27,7 +27,7 @@ internal class ServerSetupView(
     context: Context,
     private val store: ServerStore,
     private val ioExecutor: ExecutorService,
-    private val onConnect: (String) -> Unit,
+    private val onConnect: (String, String) -> Unit,
     private val onScanQr: () -> Unit,
     private val onDismiss: () -> Unit,
 ) : ScrollView(context) {
@@ -39,6 +39,8 @@ internal class ServerSetupView(
     private val savedHeader: TextView
     private val backBtn: TextView
     private var checking = false
+    private var pendingQrOrigin: String? = null
+    private var pendingQrPath: String? = null
 
     init {
         isFillViewport = true
@@ -227,7 +229,16 @@ internal class ServerSetupView(
     }
 
     fun prefillAndConnect(rawUrl: String) {
-        inputField.setText(rawUrl)
+        val target = UrlGuard.parseConnectTarget(rawUrl)
+        if (target != null) {
+            pendingQrOrigin = target.origin
+            pendingQrPath = target.initialPath
+            inputField.setText(target.origin)
+        } else {
+            pendingQrOrigin = null
+            pendingQrPath = null
+            inputField.setText(rawUrl)
+        }
         submitInput()
     }
 
@@ -269,8 +280,10 @@ internal class ServerSetupView(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
+                    pendingQrOrigin = null
+                    pendingQrPath = null
                     store.selectServer(url)
-                    onConnect(url)
+                    onConnect(url, "/")
                 }
             }
             val delBtn = TextView(context).apply {
@@ -293,9 +306,18 @@ internal class ServerSetupView(
         if (checking) return
         val normalized = UrlGuard.normalizeServerUrl(inputField.text?.toString())
         if (normalized == null) {
+            pendingQrOrigin = null
+            pendingQrPath = null
             showStatus("请输入有效的 HTTP/HTTPS 地址，例如 https://notes.example.com 或 192.168.1.10:3000")
             return
         }
+        val initialPath = if (normalized == pendingQrOrigin && !pendingQrPath.isNullOrBlank()) {
+            pendingQrPath!!
+        } else {
+            "/"
+        }
+        pendingQrOrigin = null
+        pendingQrPath = null
         checking = true
         connectBtn.text = context.getString(R.string.setup_connecting)
         connectBtn.alpha = 0.7f
@@ -311,7 +333,7 @@ internal class ServerSetupView(
                     showStatus("无法连接到 $normalized：$probeErr")
                 } else {
                     store.selectServer(normalized)
-                    onConnect(normalized)
+                    onConnect(normalized, initialPath)
                 }
             }
         }

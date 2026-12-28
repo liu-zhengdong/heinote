@@ -5,7 +5,7 @@
 ## 核心能力
 
 - **多站点连接与切换（`ServerStore` + `ServerSetupView`）**：
-  - 首次打开可手动输入或离线扫码填入自托管地址（支持 HTTPS 公网与 HTTP 局域网桌面服务），自动探测连通性并记住历史站点；
+  - 首次打开可手动输入或离线扫码连接自托管地址（支持 HTTPS 公网与 HTTP 局域网桌面服务，并支持识别电脑端一次性免密登录二维码直入账号），自动探测连通性并记住历史站点；
   - 可在「账号设置 → 应用」或长按桌面图标快捷方式一键切换服务器。
 - **同源隔离原生桥（`AndroidBridge` ↔ `src/platform/android-bridge.ts`）**：
   - 仅在当前已配置受信任站点顶层页面通过 `DOCUMENT_START_SCRIPT` + 单次随机密钥懒绑定 `window.__heinoteAndroid`，不暴露给 iframe 或外链；

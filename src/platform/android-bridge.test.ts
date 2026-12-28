@@ -4,6 +4,7 @@ import {
   getAndroidHostInfo,
   isAndroidApp,
   materializeAndroidShare,
+  openAndroidQrScanner,
   openAndroidServerSwitcher,
   saveAndroidExportBlob,
   setAndroidBackHandler,
@@ -87,6 +88,7 @@ describe("platform/android-bridge", () => {
     expect(isAndroidApp()).toBe(false);
     expect(getAndroidHostInfo()).toBeNull();
     expect(openAndroidServerSwitcher()).toBe(false);
+    expect(openAndroidQrScanner()).toBe(false);
     const res = await saveAndroidExportBlob(new Blob(["hi"]), "hi.txt");
     expect(res.saved).toBe(false);
   });
@@ -107,6 +109,8 @@ describe("platform/android-bridge", () => {
     expect(bridge.setSystemBars).toHaveBeenCalledWith("#191919", true);
     expect(openAndroidServerSwitcher()).toBe(true);
     expect(bridge.openServerSwitcher).toHaveBeenCalledTimes(1);
+    expect(openAndroidQrScanner()).toBe(true);
+    expect(bridge.openQrScanner).toHaveBeenCalledTimes(1);
 
     const clearBack = setAndroidBackHandler(() => true);
     const win = window as Window & { __heinoteAndroidBack?: () => boolean };

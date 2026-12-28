@@ -74,6 +74,7 @@ export interface StartServerOptions {
   update?: Pick<UpdateConfig, "apiBase" | "runnerPath">;
   backupRetryDelays?: number[];
   authRequestTtlMs?: number;
+  qrLoginTtlMs?: number;
   cimdFetcher?: CimdFetcher;
   webhooks?: WebhookManagerOptions;
   cliDistribution?: Partial<Omit<CliDistributionOptions, "dataDir" | "appVersion">>;
@@ -312,6 +313,7 @@ function attachCoreApiRoutes(
     publicUrl, secure,
     getListenPort: core.getListenPort,
     shareOriginForRequest: core.shareOriginForRequest,
+    qrLoginTtlMs: options.qrLoginTtlMs,
   });
   attachChangelogRoute(app, {
     getCurrentVersion: () => appVersion,

@@ -8,15 +8,17 @@ import java.net.URI
  * Pure URL normalization, origin trust boundary, deep-link routing, and multi-server persistence.
  */
 object UrlGuard {
+    data class ConnectTarget(
+        val origin: String,
+        val initialPath: String = "/",
+    )
+
     private val IPV4_RE = Regex("""^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:/.*)?$""")
     private val LOCAL_HOST_RE = Regex("""^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|[^/]+\.local)(?::\d+)?(?:/.*)?$""", RegexOption.IGNORE_CASE)
     private val CONTROL_RE = Regex("""[\u0000-\u001F\u007F]""")
+    private val QR_LOGIN_CODE_RE = Regex("""^[A-Za-z0-9_-]{16,128}$""")
 
-    /**
-     * Normalizes a user-typed or QR-scanned HeiNote server URL into `scheme://host[:port]`.
-     * Rejects non-HTTP(S) schemes, embedded credentials, and malformed inputs.
-     */
-    fun normalizeServerUrl(raw: String?): String? {
+    private fun toHttpUri(raw: String?): URI? {
         if (raw.isNullOrBlank() || CONTROL_RE.containsMatchIn(raw)) return null
         val trimmed = raw.trim()
         val withScheme = when {
@@ -25,7 +27,15 @@ object UrlGuard {
             IPV4_RE.matches(trimmed) || LOCAL_HOST_RE.matches(trimmed) -> "http://$trimmed"
             else -> "https://$trimmed"
         }
-        val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
+        return runCatching { URI(withScheme) }.getOrNull()
+    }
+
+    /**
+     * Normalizes a user-typed or QR-scanned HeiNote server URL into `scheme://host[:port]`.
+     * Rejects non-HTTP(S) schemes, embedded credentials, and malformed inputs.
+     */
+    fun normalizeServerUrl(raw: String?): String? {
+        val uri = toHttpUri(raw) ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "http" && scheme != "https") return null
         if (!uri.rawUserInfo.isNullOrEmpty()) return null
@@ -35,6 +45,29 @@ object UrlGuard {
         val defaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
         val portSuffix = if (port > 0 && !defaultPort) ":$port" else ""
         return "$scheme://$host$portSuffix"
+    }
+
+    /**
+     * Parses a server connect QR payload into a canonical origin plus an optional
+     * allowlisted one-time QR login fragment (`/#qr_login=<code>`).
+     * The login code is never persisted by `ServerStore`.
+     */
+    fun parseConnectTarget(raw: String?): ConnectTarget? {
+        val origin = normalizeServerUrl(raw) ?: return null
+        val fragment = toHttpUri(raw)?.rawFragment.orEmpty()
+        if (fragment.isNotEmpty()) {
+            for (part in fragment.split("&")) {
+                val eq = part.indexOf('=')
+                if (eq <= 0) continue
+                if (part.substring(0, eq) == "qr_login") {
+                    val code = part.substring(eq + 1)
+                    if (QR_LOGIN_CODE_RE.matches(code)) {
+                        return ConnectTarget(origin = origin, initialPath = "/#qr_login=$code")
+                    }
+                }
+            }
+        }
+        return ConnectTarget(origin = origin, initialPath = "/")
     }
 
     fun originOf(raw: String?): String? = normalizeServerUrl(raw)

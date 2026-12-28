@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Express, Request } from "express";
+import type { LoginMethod } from "./desktop-auth.ts";
 import { clientIpFromRequest } from "./rate-limit.ts";
 import { id, type Actor, type Row, type Store } from "./store.ts";
 import { attachAdminAnalyticsRoutes, attachAdminOverviewRoutes } from "./admin-analytics.ts";
@@ -127,7 +128,7 @@ export class ActivityTracker {
     this.throttleMs = Math.max(0, options.throttleMs ?? 5 * 60_000);
   }
 
-  recordLogin(userId: string, method: "password" | "github" | "register" | "desktop" | "peer", req: Request): void {
+  recordLogin(userId: string, method: LoginMethod, req: Request): void {
     if (!this.store.db.isOpen) return;
     try {
       const nowIso = currentTime();

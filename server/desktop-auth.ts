@@ -15,7 +15,7 @@ const MAX_PENDING_ENTRIES = 128;
 const SETUP_COOKIE = "notes_desktop_setup";
 const OWNER_SETTING_KEY = "desktopOwnerUserId";
 
-export type LoginMethod = "password" | "github" | "register" | "desktop" | "peer";
+export type LoginMethod = "password" | "github" | "register" | "desktop" | "peer" | "qr";
 
 export interface DesktopAuthDeps {
   store: Store;
