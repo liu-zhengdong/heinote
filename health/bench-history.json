@@ -1312,6 +1312,48 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "a314f91",
+      "fullHash": "a314f9184b395e77cec704458038164e5141fd2d",
+      "tag": "",
+      "ts": 1798419893,
+      "msg": "chore(health): tighten ratchet after Wave 2 refactors (4 files, 4 funcs, last high-state component graduated)",
+      "env": "linux/x64 · CI",
+      "memEpoch": 2,
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 450799,
+          "bytes": 567757,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 140005,
+          "bytes": 143510,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 776082,
+          "bytes": 58173,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 46789,
+          "bytes": 3222,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 428074,
+          "bytes": 1279430,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 1974729,
+          "bytes": 300500,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
