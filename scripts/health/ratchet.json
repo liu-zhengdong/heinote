@@ -21,7 +21,7 @@
     "cli/cmd_events.go": 1445,
     "cli/cmd_pages.go": 969,
     "cli/profiles.go": 916,
-    "desktop/updater.go": 1292,
+    "desktop/updater.go": 1275,
     "server/agent-runners.ts": 1745,
     "server/app-connections.ts": 913,
     "server/file-uploads.ts": 908,
@@ -34,16 +34,12 @@
     "server/store.ts": 1585,
     "server/todos.ts": 974,
     "src/app/workspace-context.tsx": 1277,
-    "src/collaboration/ot/page.ts": 1289,
-    "src/collaboration/ot/text.ts": 865,
     "src/core/onenote.ts": 1230,
     "src/core/simple-table.ts": 1197,
-    "src/features/account/AgentTokens.tsx": 1692,
     "src/features/canvas/CanvasPage.tsx": 1725,
     "src/features/chat/PageChatDrawer.tsx": 1712,
     "src/features/chat/usePageChat.ts": 848,
     "src/features/database/database-model.ts": 1857,
-    "src/features/database/DatabaseView.tsx": 1471,
     "src/features/editor/editor-commands.ts": 1074,
     "src/features/editor/RichField.tsx": 839,
     "src/features/editor/SimpleTable.tsx": 1804,
@@ -69,7 +65,6 @@
     "server/agent-auth-requests.ts::attachAgentAuthRequests": 227,
     "server/agent-databases.ts::attachAgentDatabases": 228,
     "server/agent-operations.ts::translateOperations": 266,
-    "server/agent-organize.ts::attachAgentOrganize": 569,
     "server/agent-runners.ts::buildContextForRun": 188,
     "server/agent-runners.ts::handleChatMessage": 189,
     "server/agent-search.ts::searchPages": 481,
@@ -84,7 +79,6 @@
     "server/github-auth.ts::attachGithubAuth": 198,
     "server/import-onenote.ts::runOneNoteServerImport": 226,
     "server/import.ts::importObsidian": 247,
-    "server/mcp-oauth.ts::attachMcpOAuth": 612,
     "server/memos.ts::attachMemos": 263,
     "server/peer-auth.ts::attachPeerAuth": 201,
     "server/public-app.ts::attachPublicApp": 285,
@@ -92,8 +86,6 @@
     "server/store.ts::applyBatch": 331,
     "server/tree-transfer.ts::transferPageTree": 414,
     "src/app/workspace-spaces-hook.ts::useWorkspaceSpaces": 216,
-    "src/collaboration/ot/page.ts::applyPageOp": 400,
-    "src/collaboration/ot/page.ts::transformPageOpAgainstCommitted": 217,
     "src/features/chat/usePageChat.ts::usePublicPageChat": 176,
     "src/features/chat/usePageChat.ts::useWorkspacePageChat": 280,
     "src/features/editor/composite.ts::extractSinglePageOps": 170,
@@ -109,7 +101,6 @@
     "src/platform/records.ts::project": 171
   },
   "webStates": {
-    "src/app/ui-context.tsx": 25,
-    "src/features/account/AgentTokens.tsx": 34
+    "src/app/ui-context.tsx": 25
   }
 }
