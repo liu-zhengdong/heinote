@@ -407,3 +407,95 @@ test("ITEM-89 AC-02: 队长个人 Database 自动升格共享、需审批挂载�
   const afterSelfRevoke = await mountFetch(instB.server.url, mountToken, instA.server.url, "/api/mount/bootstrap");
   assert.equal(afterSelfRevoke.status, 401);
 });
+
+test("ITEM-89 AC-03: 链接更新轮换与级联吊销、拒绝申请、票据续签及 A 端指针 CRUD", async (t) => {
+  const instA = await fixture(t, "crudA");
+  const instB = await fixture(t, "crudB");
+
+  const userA = instA.browser();
+  const ownerB = instB.browser();
+  const anonB = instB.browser();
+
+  await register(userA, "guest", "访客");
+  await register(ownerB, "host", "房主");
+
+  const kb = status(await ownerB.request("/api/knowledge-bases", {
+    method: "POST",
+    body: { requestId: randomUUID(), name: "测试共享库" },
+  }), 201);
+
+  // Create link with approval required, then inspect list and rotate token.
+  const created = status(await ownerB.request("/api/v1/mount-links", {
+    method: "POST",
+    body: { spaceId: kb.spaceId, defaultRole: "viewer", requireApproval: true },
+  }), 201);
+  const allLinks = status(await ownerB.request("/api/v1/mount-links"), 200);
+  assert.equal(allLinks.links.length, 1);
+  const byPage = status(await ownerB.request(`/api/v1/mount-links?page=${encodeURIComponent(kb.knowledgeBase.homePageId)}`), 200);
+  assert.equal(byPage.spaceId, kb.spaceId);
+
+  const rotated = status(await ownerB.request("/api/v1/mount-links", {
+    method: "POST",
+    body: { spaceId: kb.spaceId, rotateToken: true, requireApproval: true },
+  }), 201);
+  assert.notEqual(rotated.link.token, created.link.token);
+
+  // Invalid assertion on async /api/mount/complete returns clean 4xx via Express error handler.
+  const badComplete = await anonB.request("/api/mount/complete", {
+    method: "POST",
+    body: { assertion: "invalid-assertion-payload-that-fails-verification-0123456789" },
+  });
+  assert.equal(badComplete.status, 400);
+
+  // Pending request -> owner rejects.
+  const pending = await performMountHandshake(userA, instA.server.url, anonB, String(rotated.link.token), "初次申请");
+  assert.equal(pending.status, "pending");
+  const rejected = status(await ownerB.request(`/api/mount-links/join-requests/${encodeURIComponent(pending.requestId)}/resolve`, {
+    method: "POST",
+    body: { decision: "reject" },
+  }), 200);
+  assert.equal(rejected.status, "rejected");
+
+  // Switch link to instant-join, grant token, mint fresh tickets, and exercise A-side pointer CRUD.
+  status(await ownerB.request("/api/v1/mount-links", {
+    method: "POST",
+    body: { spaceId: kb.spaceId, requireApproval: false },
+  }), 201);
+  const granted = await performMountHandshake(userA, instA.server.url, anonB, String(rotated.link.token));
+  assert.equal(granted.status, "granted");
+  const token = String(granted.mount.mountToken);
+
+  const tickets = await mountFetch(instB.server.url, token, instA.server.url, "/api/mount/ticket", { method: "POST" });
+  assert.equal(tickets.status, 200);
+  assert.ok(tickets.body.wsTicket && tickets.body.mediaTicket && tickets.body.expiresAt);
+
+  const saved = status(await userA.request("/api/remote-mounts", {
+    method: "POST",
+    body: {
+      remoteOrigin: granted.mount.remoteOrigin,
+      remoteSpaceId: granted.mount.remoteSpaceId,
+      remoteRootPageId: granted.mount.remoteRootPageId,
+      spaceName: granted.mount.spaceName,
+      spaceKind: granted.mount.spaceKind,
+      remoteRole: granted.mount.remoteRole,
+      remoteUserId: granted.mount.remoteUserId,
+      mountToken: token,
+    },
+  }), 201);
+  const listed = status(await userA.request("/api/remote-mounts"), 200);
+  assert.equal(listed.mounts.length, 1);
+  const patched = status(await userA.request(`/api/remote-mounts/${encodeURIComponent(saved.mount.id)}`, {
+    method: "PATCH",
+    body: { spaceName: "重命名后的远端库", allowAgent: true },
+  }), 200);
+  assert.equal(patched.mount.spaceName, "重命名后的远端库");
+  assert.equal(patched.mount.allowAgent, true);
+  status(await userA.request(`/api/remote-mounts/${encodeURIComponent(saved.mount.id)}`, { method: "DELETE" }), 200);
+  assert.equal(status(await userA.request("/api/remote-mounts"), 200).mounts.length, 0);
+
+  // Deleting mount link with revokeGrants=1 immediately revokes active mount token.
+  status(await ownerB.request(`/api/v1/mount-links/${encodeURIComponent(rotated.link.id)}?revokeGrants=1`, { method: "DELETE" }), 200);
+  const afterDelete = await mountFetch(instB.server.url, token, instA.server.url, "/api/mount/ticket", { method: "POST" });
+  assert.equal(afterDelete.status, 401);
+  assert.equal(afterDelete.body.code, "mount_revoked");
+});
