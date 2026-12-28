@@ -1271,6 +1271,47 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "6911159",
+      "fullHash": "6911159faaabb370da568268d201c44587d05823",
+      "tag": "",
+      "ts": 1798419696,
+      "msg": "fix(update): follow desktop and server upgrades through restart and rollback",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 740966,
+          "bytes": 26346,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 224216,
+          "bytes": 0,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1187111,
+          "bytes": 58297,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 91751,
+          "bytes": 3857,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 625283,
+          "bytes": 0,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2578396,
+          "bytes": 0,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
