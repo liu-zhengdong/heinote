@@ -1,7 +1,21 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { StartServerOptions } from "./index.ts";
+
+let cachedPkg: { version?: string; repository?: string | { url?: string }; author?: string | { email?: string } } | undefined;
+function readPackageMeta() {
+  if (!cachedPkg) {
+    try { cachedPkg = JSON.parse(readFileSync(resolve("package.json"), "utf8")); }
+    catch { cachedPkg = {}; }
+  }
+  const version = cachedPkg?.version ?? "";
+  const rawRepo = cachedPkg?.repository;
+  const repo = typeof rawRepo === "string" ? rawRepo : (rawRepo?.url ?? "");
+  const rawAuthor = cachedPkg?.author;
+  const contact = typeof rawAuthor === "string" ? (/<([^>\s]+@[^>\s]+)>/.exec(rawAuthor)?.[1] ?? "") : (rawAuthor?.email ?? "");
+  return { version, repo, contact };
+}
 
 /**
  * Test-time black-box bridge activated ONLY when `HEINOTE_BACKEND=go`.
@@ -14,17 +28,20 @@ export async function startGoServerBridge(options: StartServerOptions) {
   if (!existsSync(binPath)) {
     throw new Error(`HEINOTE_BACKEND=go requires compiled binary at ${binPath}`);
   }
+  const pkg = readPackageMeta();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     DATA_DIR: options.dataDir ?? process.env.DATA_DIR ?? "data",
     HOST: options.host ?? process.env.HOST ?? "127.0.0.1",
     PORT: String(options.port ?? process.env.PORT ?? 0),
     REGISTRATION_OPEN: options.registrationOpen === false ? "false" : "true",
+    APP_VERSION: options.appVersion ?? pkg.version,
+    APP_REPOSITORY: pkg.repo,
+    APP_CONTACT: pkg.contact,
     HEINOTE_EXIT_ON_STDIN_EOF: "1",
   };
   if (options.publicUrl === null) delete env.PUBLIC_URL;
   else if (options.publicUrl) env.PUBLIC_URL = options.publicUrl;
-  if (options.appVersion) env.APP_VERSION = options.appVersion;
   if (options.buildId !== undefined) env.BUILD_ID = options.buildId;
   if (options.trustProxy !== undefined) env.TRUST_PROXY = String(options.trustProxy);
   if (options.desktopSecret) env.HEINOTE_DESKTOP_SECRET = options.desktopSecret;

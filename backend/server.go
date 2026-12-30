@@ -24,6 +24,8 @@ type Config struct {
 	Port             int
 	PublicURL        string
 	AppVersion       string
+	AppRepository    string
+	AppContact       string
 	BuildID          string
 	RegistrationOpen bool
 	TrustProxy       bool
@@ -81,6 +83,8 @@ func Start(cfg Config) (*Server, error) {
 		Store:            st,
 		AppName:          "heinote",
 		AppVersion:       cfg.AppVersion,
+		AppRepository:    cfg.AppRepository,
+		AppContact:       cfg.AppContact,
 		BuildID:          cfg.BuildID,
 		StartedAt:        time.Now().UTC(),
 		PublicURL:        cfg.PublicURL,

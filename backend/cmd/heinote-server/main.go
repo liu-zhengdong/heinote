@@ -49,6 +49,8 @@ func main() {
 		Port:             port,
 		PublicURL:        strings.TrimSpace(os.Getenv("PUBLIC_URL")),
 		AppVersion:       envOr("APP_VERSION", Version),
+		AppRepository:    strings.TrimSpace(os.Getenv("APP_REPOSITORY")),
+		AppContact:       strings.TrimSpace(os.Getenv("APP_CONTACT")),
 		BuildID:          strings.TrimSpace(os.Getenv("BUILD_ID")),
 		RegistrationOpen: regOpen,
 		TrustProxy:       trustProxy,

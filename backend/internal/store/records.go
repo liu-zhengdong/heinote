@@ -648,6 +648,76 @@ func (s *Store) assertPageLocationQ(q querier, scope, pageID string, actor *Acto
 	return nil
 }
 
+func (s *Store) canManageSpaceVersionsQ(q querier, actor Actor, scope string) bool {
+	if scope == "user:"+actor.User.ID {
+		return true
+	}
+	if strings.HasPrefix(scope, "user:") {
+		return false
+	}
+	role, err := s.RoleQ(q, actor, scope)
+	return err == nil && (role == "owner" || role == "admin")
+}
+
+func (s *Store) assertCanModifyVersionRecordQ(q querier, actor Actor, scope string, current Row) error {
+	pinned, _ := current["pinned"].(bool)
+	if !pinned || s.canManageSpaceVersionsQ(q, actor, scope) {
+		return nil
+	}
+	pageID, _ := current["page"].(string)
+	verID, _ := current["version"].(string)
+	rows, err := q.Query(
+		"SELECT value FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=? AND json_extract(value,'$.version')=?",
+		scope, pageID, verID,
+	)
+	if err != nil {
+		return err
+	}
+	type partItem struct {
+		part    int
+		payload string
+	}
+	var parts []partItem
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			var m Row
+			if json.Unmarshal([]byte(raw), &m) == nil {
+				p, _ := m["payload"].(string)
+				parts = append(parts, partItem{part: intFromAny(m["part"]), payload: p})
+			}
+		}
+	}
+	rows.Close()
+	sort.Slice(parts, func(i, j int) bool { return parts[i].part < parts[j].part })
+	var sb strings.Builder
+	for _, p := range parts {
+		sb.WriteString(p.payload)
+	}
+	var full struct {
+		AuthorID string `json:"author_id"`
+	}
+	if json.Unmarshal([]byte(sb.String()), &full) != nil || full.AuthorID != actor.User.ID {
+		return httpx.Fail(403, "只能删除自己保存的版本，或由空间管理员删除。", "forbidden")
+	}
+	return nil
+}
+
+func (s *Store) eventPageOfQ(q querier, scope, recordID string, deleted bool, prior Row) (eventPage string, isRow bool) {
+	page := prior
+	if !deleted {
+		page, _ = s.recordQ(q, scope, "pages", recordID)
+	}
+	if page != nil {
+		if parentID, ok := page["parent_id"].(string); ok && parentID != "" {
+			if parent, _ := s.recordQ(q, scope, "pages", parentID); parent != nil && parent["kind"] == "database" {
+				return parentID, true
+			}
+		}
+	}
+	return recordID, false
+}
+
 func (s *Store) hasPendingPurgeQ(q querier, scope string) bool {
 	var ok int
 	_ = q.QueryRow("SELECT EXISTS(SELECT 1 FROM purge_queue WHERE scope=? LIMIT 1)", scope).Scan(&ok)
@@ -942,6 +1012,11 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOp
 					return err
 				}
 			case "delete":
+				if w.Collection == "versions" && current != nil {
+					if err := s.assertCanModifyVersionRecordQ(tx, actor, scope, current); err != nil {
+						return err
+					}
+				}
 				if current != nil && !JSONDeepEqual(comparableRow(w.Collection, current), comparableRow(w.Collection, w.Base)) {
 					return httpx.Fail(409, "记录已修改，无法删除。", "conflict")
 				}
@@ -953,6 +1028,11 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOp
 			if next != nil {
 				if err := validateStrictFields(w.Collection, next); err != nil {
 					return err
+				}
+				if w.Collection == "versions" && current != nil {
+					if err := s.assertCanModifyVersionRecordQ(tx, actor, scope, current); err != nil {
+						return err
+					}
 				}
 				if w.Collection == "pages" {
 					kind, _ := next["kind"].(string)
@@ -1051,20 +1131,36 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOp
 			}
 			b.NoteScope(scope)
 
-			// Track timeline page_events.
+			// Track timeline page_events (routing database row writes to their parent database).
 			if w.Collection == "pages" {
+				eventPage, isRow := s.eventPageOfQ(tx, scope, w.ID, next == nil, current)
 				if next != nil {
 					label := "修改了页面属性"
+					if isRow {
+						label = "修改了行属性"
+					}
 					if current == nil {
-						label = "创建了页面"
+						if isRow {
+							label = "新增了一行"
+						} else {
+							label = "创建了页面"
+						}
 					} else if w.Patch != nil {
 						if _, ok := w.Patch["title_content"]; ok {
-							label = "修改了标题"
+							if isRow {
+								label = "修改了行名"
+							} else {
+								label = "修改了标题"
+							}
 						}
 					}
-					addEventTouch(scope, w.ID, w.ID, label, false)
+					addEventTouch(scope, eventPage, w.ID, label, false)
 				} else if current != nil {
-					addEventTouch(scope, w.ID, w.ID, "删除了页面", true)
+					if isRow {
+						addEventTouch(scope, eventPage, w.ID, "删除了一行", false)
+					} else {
+						addEventTouch(scope, w.ID, w.ID, "删除了页面", true)
+					}
 				}
 			} else if w.Collection == "blocks" {
 				if pid, bid, ok := ParseBlockRecordID(w.ID); ok {

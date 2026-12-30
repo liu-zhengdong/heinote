@@ -16,6 +16,8 @@ type Config struct {
 	Store            *store.Store
 	AppName          string
 	AppVersion       string
+	AppRepository    string
+	AppContact       string
 	BuildID          string
 	StartedAt        time.Time
 	PublicURL        string
@@ -96,6 +98,8 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service
 		AdminDeps: workspace.AdminDeps{
 			AppName:            cfg.AppName,
 			AppVersion:         cfg.AppVersion,
+			Repository:         cfg.AppRepository,
+			Contact:            cfg.AppContact,
 			StartedAt:          cfg.StartedAt,
 			OnPasswordReset:    r.clearLoginThrottle,
 			IsRegistrationOpen: r.isRegistrationOpen,
