@@ -1522,6 +1522,48 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "27d3566",
+      "fullHash": "27d3566da18d4108139c1395800a2921f3d238a0",
+      "tag": "",
+      "ts": 1798619648,
+      "msg": "fix(bench): use bare block id inside block value payload",
+      "env": "linux/x64 · CI",
+      "memEpoch": 2,
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 3199121,
+          "bytes": 325664,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4186976,
+          "bytes": 210415,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 11257809,
+          "bytes": 145641,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 5250226,
+          "bytes": 206765,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 692691,
+          "bytes": 1274344,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2740623,
+          "bytes": 177298,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
