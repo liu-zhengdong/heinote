@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import express from "express";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import vm from "node:vm";
 import { startServer } from "../server/index.ts";
+import { attachPublicSiteRoutes } from "../server/routes-public-site.ts";
 
 type RunningServer = Awaited<ReturnType<typeof startServer>>;
 
@@ -242,4 +245,44 @@ test("UC-72: 构建产物 sw.js 预缓存不再包含大量碎小图标 chunk", 
     return existsSync(fp) && statSync(fp).size < 2048;
   }).length;
   assert.ok(tinyCount <= 8, `expected <= 8 tiny (<2KB) precache chunks after Lucide bundling, got ${tinyCount}`);
+});
+
+test("UC-72: 服务端位于隐藏父目录（如 ~/.local/share）时 sendFile 仍正常返回 SPA 与 PWA 资源", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "heinote-dotdir-"));
+  const hiddenAppRoot = join(base, ".hidden-install");
+  const serverDir = join(hiddenAppRoot, "server");
+  const distDir = join(hiddenAppRoot, "dist");
+  const publicDir = join(hiddenAppRoot, "public");
+  mkdirSync(serverDir, { recursive: true });
+  mkdirSync(distDir, { recursive: true });
+  mkdirSync(publicDir, { recursive: true });
+  writeFileSync(join(distDir, "index.html"), "<!doctype html><html><body>ok</body></html>");
+  writeFileSync(join(distDir, "sw.js"), "// sw");
+  writeFileSync(join(publicDir, "manifest.webmanifest"), '{"name":"HeiNote"}');
+
+  const app = express();
+  await attachPublicSiteRoutes(app, {
+    store: { siteHomeShare: () => null } as never,
+    embed: { resolve: () => null } as never,
+    publicUrl: "",
+    dev: false,
+    serveStatic: true,
+    serverDir,
+    publicDir,
+    sessionUser: () => null,
+  });
+  const httpServer = createServer(app);
+  await new Promise<void>((res) => httpServer.listen(0, "127.0.0.1", () => res()));
+  t.after(async () => {
+    await new Promise<void>((res) => httpServer.close(() => res()));
+    await rm(base, { recursive: true, force: true });
+  });
+  const addr = httpServer.address();
+  assert.ok(addr && typeof addr === "object");
+  const url = `http://127.0.0.1:${addr.port}`;
+
+  for (const path of ["/", "/sw.js", "/manifest.webmanifest"]) {
+    const res = await fetch(`${url}${path}`, { headers: { Accept: "text/html" } });
+    assert.equal(res.status, 200, `${path} under dot-prefixed parent dir returned ${res.status}`);
+  }
 });

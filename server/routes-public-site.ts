@@ -64,20 +64,20 @@ function attachShareTargetRoutes(app: Express): void {
 }
 
 function attachPwaMetadataRoutes(app: Express, primaryDir: string, publicDir: string): void {
-  const resolveAsset = (file: string) => {
-    const primary = resolve(primaryDir, file);
-    return existsSync(primary) ? primary : resolve(publicDir, file);
+  const sendAsset = (res: Response, file: string) => {
+    const dir = existsSync(resolve(primaryDir, file)) ? primaryDir : publicDir;
+    res.sendFile(file, { root: dir });
   };
   app.get("/sw.js", (_req, res) => {
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Content-Type", "application/javascript; charset=utf-8");
     res.setHeader("Service-Worker-Allowed", "/");
-    res.sendFile(resolveAsset("sw.js"));
+    sendAsset(res, "sw.js");
   });
   app.get("/manifest.webmanifest", (_req, res) => {
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
-    res.sendFile(resolveAsset("manifest.webmanifest"));
+    sendAsset(res, "manifest.webmanifest");
   });
 }
 
@@ -246,7 +246,7 @@ export async function attachPublicSiteRoutes(
         res.send(deps.htmlTemplate);
         return;
       }
-      res.sendFile(indexPath);
+      res.sendFile("index.html", { root });
     });
     return {};
   }
