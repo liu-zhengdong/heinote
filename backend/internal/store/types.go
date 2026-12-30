@@ -1,5 +1,7 @@
 package store
 
+import "github.com/liu-zhengdong/heinote/backend/internal/ot"
+
 // Row is an arbitrary JSON object record.
 type Row = map[string]any
 
@@ -83,11 +85,8 @@ type SpaceSummary struct {
 	KnowledgeBase    *KnowledgeBase `json:"knowledgeBase,omitempty"`
 }
 
-// RecordRow is a `{id, value}` item returned in record queries.
-type RecordRow struct {
-	ID    string `json:"id"`
-	Value Row    `json:"value"`
-}
+// RecordRow aliases ot.RecordRow so Store and OT share zero-copy block slices.
+type RecordRow = ot.RecordRow
 
 // RecordsDelta is the incremental sync payload for `/api/records/:scope/:collection?after=...`.
 type RecordsDelta struct {

@@ -9,37 +9,25 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
+	"github.com/liu-zhengdong/heinote/backend/internal/ot"
 )
 
 func pageScopedID(pageID, rest string) string {
-	return fmt.Sprintf("%d_%s_%s", len(pageID), pageID, rest)
+	return ot.BlockRecordID(pageID, rest)
 }
 
 func parsePageScopedID(id string) (pageID, rest string, ok bool) {
-	idx := strings.IndexByte(id, '_')
-	if idx <= 0 {
-		return "", "", false
-	}
-	n, err := strconv.Atoi(id[:idx])
-	if err != nil || n < 0 {
-		return "", "", false
-	}
-	start := idx + 1
-	if start+n >= len(id) || id[start+n] != '_' {
-		return "", "", false
-	}
-	pageID = id[start : start+n]
-	rest = id[start+n+1:]
-	if rest == "" {
-		return "", "", false
-	}
-	return pageID, rest, true
+	return ot.ParseBlockRecordID(id)
 }
 
-func BlockRecordID(pageID, blockID string) string { return pageScopedID(pageID, blockID) }
+func BlockRecordID(pageID, blockID string) string { return ot.BlockRecordID(pageID, blockID) }
 
 func ParseBlockRecordID(id string) (pageID, blockID string, ok bool) {
-	return parsePageScopedID(id)
+	return ot.ParseBlockRecordID(id)
+}
+
+func PageScopedPrefix(pageID string) string {
+	return fmt.Sprintf("%d_%s_", ot.UTF16Len(pageID), pageID)
 }
 
 func HistoryID(pageID, versionID string, part int) string {
@@ -108,7 +96,7 @@ func PageRevision(page Row, blocks []RecordRow) string {
 		}
 		items[i] = unsignedBlock{ID: b.ID, Value: val}
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	sort.Slice(items, func(i, j int) bool { return ot.CompareIDs(items[i].ID, items[j].ID) < 0 })
 
 	raw, _ := MarshalCanonicalJSON([]any{content, items})
 	return httpx.SHA256BytesHex(raw)

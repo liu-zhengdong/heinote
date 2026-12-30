@@ -401,7 +401,7 @@ func (s *Store) RecordsSincePages(scope, collection string, pageIDs []string, af
 		globArgs = append(globArgs, scope, collection)
 		for i, pid := range pageIDs {
 			globs[i] = "id GLOB ?"
-			globArgs = append(globArgs, fmt.Sprintf("%d_%s_*", len(pid), pid))
+			globArgs = append(globArgs, PageScopedPrefix(pid)+"*")
 		}
 		qExtra, err := s.DB.Query("SELECT id, value FROM records WHERE scope=? AND collection=? AND ("+strings.Join(globs, " OR ")+")", globArgs...)
 		if err != nil {
