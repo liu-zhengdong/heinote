@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { activePage } from "./mutation.ts";
@@ -14,6 +15,9 @@ import { validateWebhookUrl, verifyTargetHostBeforeSend } from "./webhooks.ts";
  *  Security invariants:
  *  - Secret headers live only in `app_connections.headers_json`, never in
  *    `records`, WebSocket sync, public share payloads, HTML source, or API GETs.
+ *  - Changing a connection's `base_url` origin (scheme, host, or port) never
+ *    carries over previously stored secret headers unless the caller explicitly
+ *    provides `headers` (or `{}` to clear them).
  *  - Every outbound request is constrained to its connection's `base_url`
  *    origin + path prefix, validated against SSRF / DNS rebinding via
  *    `verifyTargetHostBeforeSend`, and runs with `redirect: "manual"`.
@@ -285,8 +289,26 @@ function syncJobDto(row: SyncJobRow): SyncJobDto {
   };
 }
 
+function sameOrigin(a: string, b: string): boolean {
+  try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
+}
+
+function resolveConnectionHeaders(
+  existing: ConnectionRow | undefined,
+  nextUrl: string,
+  inputHeaders: Record<string, string> | undefined,
+): Record<string, string> {
+  if (inputHeaders !== undefined) return inputHeaders;
+  if (!existing) return {};
+  const current = parseHeaders(existing.headers_json);
+  if (Object.keys(current).length > 0 && !sameOrigin(existing.base_url, nextUrl)) {
+    fail(400, "连接地址已跨域，请重新提供 headers 或传入空对象清除旧凭据。", "bad_request");
+  }
+  return current;
+}
+
 /** Resolves a relative path against a connection's `baseUrl` while strictly
- *  forbidding protocol/origin escape (`//evil.com`, `https://...`, `../`). */
+ *  forbidding protocol/origin escape (`//evil.com`, `https://...`, `../`, `%2e%2e`). */
 export function resolveConnectionUrl(baseUrl: string, rawPath: string): string {
   const base = new URL(baseUrl);
   const path = rawPath.trim();
@@ -306,8 +328,24 @@ export function resolveConnectionUrl(baseUrl: string, rawPath: string): string {
       : `${base.origin}${base.pathname}/`;
     resolved = new URL(stripped, joinBase);
   }
+  let decodedResolved: string;
+  let decodedBase: string;
+  try {
+    decodedResolved = posix.normalize(decodeURIComponent(resolved.pathname));
+    decodedBase = posix.normalize(decodeURIComponent(base.pathname));
+  } catch {
+    fail(400, "请求路径包含无效的百分号编码。", "invalid_path");
+  }
+  if (decodedResolved.includes("\\")) {
+    fail(400, "请求路径必须是相对路径，不能包含协议、主机名或反斜杠。", "invalid_path");
+  }
   const requiredPrefix = base.pathname.endsWith("/") ? base.pathname : `${base.pathname}/`;
-  if (resolved.origin !== base.origin || (resolved.pathname !== base.pathname && !resolved.pathname.startsWith(requiredPrefix))) {
+  const decodedPrefix = decodedBase.endsWith("/") ? decodedBase : `${decodedBase}/`;
+  if (
+    resolved.origin !== base.origin
+    || (resolved.pathname !== base.pathname && !resolved.pathname.startsWith(requiredPrefix))
+    || (decodedResolved !== decodedBase && !decodedResolved.startsWith(decodedPrefix))
+  ) {
     fail(400, "请求路径超出了连接允许的基址范围。", "path_out_of_scope");
   }
   return resolved.toString();
@@ -689,7 +727,7 @@ export function attachAppConnections(app: Express, options: AttachAppConnections
       }
     }
     const methods = [...new Set(input.methods ?? (existing ? parseMethods(existing.methods_json) : ["GET"]))];
-    const headers = input.headers !== undefined ? input.headers : (existing ? parseHeaders(existing.headers_json) : {});
+    const headers = resolveConnectionHeaders(existing, normalizedUrl, input.headers);
     const allowPublic = input.allowPublic ?? (existing ? existing.allow_public === 1 : false);
     const cacheSeconds = input.cacheSeconds ?? (existing ? existing.cache_seconds : 0);
     const timeoutMs = input.timeoutMs ?? (existing ? existing.timeout_ms : 15000);

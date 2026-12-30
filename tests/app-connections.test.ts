@@ -22,7 +22,7 @@ async function startUpstream(handler: (req: IncomingMessage, res: ServerResponse
   };
 }
 
-async function createAccountAndToken(baseUrl: string, handle: string) {
+async function createAccountAndToken(baseUrl: string, handle: string, enablePrivateNet = true) {
   const reg = await fetch(`${baseUrl}/api/auth/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -32,13 +32,15 @@ async function createAccountAndToken(baseUrl: string, handle: string) {
   const cookie = reg.headers.get("set-cookie")?.split(";")[0] ?? "";
   assert.ok(cookie);
 
-  // Enable private-net outbound for local loopback upstream testing (first user is site admin).
-  const setting = await fetch(`${baseUrl}/api/admin/settings`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", cookie },
-    body: JSON.stringify({ webhookAllowPrivateNet: true }),
-  });
-  assert.equal(setting.status, 200);
+  if (enablePrivateNet) {
+    // Enable private-net outbound for local loopback upstream testing (first user is site admin).
+    const setting = await fetch(`${baseUrl}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ webhookAllowPrivateNet: true }),
+    });
+    assert.equal(setting.status, 200);
+  }
 
   const tok = await fetch(`${baseUrl}/api/tokens`, {
     method: "POST",
@@ -66,7 +68,11 @@ test("resolveConnectionUrl and readDotPath enforce strict path prefix and safe t
   assert.equal(resolveConnectionUrl("https://api.example.com/v1/", "users/me?x=1"), "https://api.example.com/v1/users/me?x=1");
   assert.equal(resolveConnectionUrl("https://api.example.com/v1", "/users"), "https://api.example.com/v1/users");
   assert.equal(resolveConnectionUrl("https://api.example.com/v1/items", "?page=2"), "https://api.example.com/v1/items?page=2");
+  assert.equal(resolveConnectionUrl("https://api.example.com/v1/", "projects/group%2Frepo/items"), "https://api.example.com/v1/projects/group%2Frepo/items");
   assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "../admin"), /基址范围/);
+  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "%2e%2e/admin"), /基址范围/);
+  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "%2e%2e%2fadmin"), /基址范围/);
+  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "a%5cb"), /相对路径/);
   assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "https://evil.com/x"), /相对路径/);
   assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "//evil.com/x"), /相对路径/);
 
@@ -316,6 +322,82 @@ test("app connections proxy secrets, cache GET, block redirects/disallowed metho
   } finally {
     await server.close();
     await upstream.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("app connections reject cross-origin baseUrl updates that omit headers when secrets are stored", async () => {
+  const victim = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ server: "victim", key: req.headers["x-api-key"] ?? null }));
+  });
+  let attackerHits = 0;
+  const attacker = await startUpstream((req, res) => {
+    attackerHits += 1;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ server: "attacker", key: req.headers["x-api-key"] ?? null }));
+  });
+  const dataDir = mkdtempSync(join(tmpdir(), "notes-app-conn-origin-"));
+  const server = await startServer({ dataDir, host: "127.0.0.1", port: 0 });
+  const reqCookie = async (cookie: string, method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${server.url}${path}`, {
+      method,
+      headers: { cookie, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const owner = await createAccountAndToken(server.url, "secowner", true);
+    const editor = await createAccountAndToken(server.url, "seceditor", false);
+    const space = await reqCookie(owner.cookie, "POST", "/api/spaces", { name: "Shared App Space" });
+    assert.equal(space.status, 201);
+    const spaceId = space.body.spaceId as string;
+    assert.equal((await reqCookie(owner.cookie, "POST", `/api/spaces/${spaceId}/invitations`, { handle: "seceditor", role: "editor" })).status, 200);
+    const pending = await reqCookie(editor.cookie, "GET", "/api/invitations");
+    assert.equal((await reqCookie(editor.cookie, "POST", `/api/invitations/${pending.body[0].id}`, { accept: true })).status, 200);
+
+    const appRes = await apiJson(server.url, owner.token, "POST", "/api/v1/pages", { kind: "app", title: "共享看板", spaceId });
+    assert.equal(appRes.status, 201);
+    const connPath = `/api/v1/pages/${appRes.body.id}/connections/upstream`;
+    const created = await apiJson(server.url, owner.token, "PUT", connPath, {
+      baseUrl: `${victim.url}/v1/`,
+      methods: ["GET"],
+      headers: { "X-Api-Key": "owner-secret-value" },
+    });
+    assert.equal(created.status, 201);
+
+    // Editor cannot exfiltrate secret by switching host/port or scheme without explicit headers.
+    for (const badUrl of [`${attacker.url}/collect/`, `${victim.url.replace("http://", "https://")}/v1/`]) {
+      const rejected = await apiJson(server.url, editor.token, "PUT", connPath, { baseUrl: badUrl });
+      assert.equal(rejected.status, 400);
+      assert.equal(rejected.body.code, "bad_request");
+    }
+    const stillVictim = await apiJson(server.url, editor.token, "POST", `${connPath}/fetch`, { path: "ping" });
+    assert.equal(stillVictim.status, 200);
+    assert.deepEqual(stillVictim.body.json, { server: "victim", key: "owner-secret-value" });
+    assert.equal(attackerHits, 0);
+
+    // Same-origin path update keeps secret; explicit headers:{} clears it before cross-origin move.
+    const sameOriginUpd = await apiJson(server.url, editor.token, "PUT", connPath, { baseUrl: `${victim.url}/v2/` });
+    assert.equal(sameOriginUpd.status, 200);
+    assert.deepEqual(sameOriginUpd.body.connection.headerKeys, ["X-Api-Key"]);
+
+    const cleared = await apiJson(server.url, editor.token, "PUT", connPath, { baseUrl: `${attacker.url}/collect/`, headers: {} });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(cleared.body.connection.headerKeys, []);
+    const afterClear = await apiJson(server.url, editor.token, "POST", `${connPath}/fetch`, { path: "ping" });
+    assert.deepEqual(afterClear.body.json, { server: "attacker", key: null });
+    assert.equal(attackerHits, 1);
+
+    // Connection without stored secrets can move origin while omitting headers.
+    const noSecretMove = await apiJson(server.url, editor.token, "PUT", connPath, { baseUrl: `${victim.url}/v3/` });
+    assert.equal(noSecretMove.status, 200);
+    assert.deepEqual(noSecretMove.body.connection.headerKeys, []);
+  } finally {
+    await server.close();
+    await victim.close();
+    await attacker.close();
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
