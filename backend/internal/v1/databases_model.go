@@ -14,6 +14,7 @@ var (
 	propertyTypeLabels = map[string]string{
 		"text": "Text", "number": "Number", "select": "Select", "multi_select": "Multi-select",
 		"status": "Status", "date": "Date", "checkbox": "Checkbox", "url": "URL",
+		"email": "Email", "phone": "Phone",
 		"person": "Person", "image": "Files & media", "relation": "Relation", "formula": "Formula",
 		"created_time": "Created time", "last_edited_time": "Last edited time",
 		"created_by": "Created by", "last_edited_by": "Last edited by", "id": "ID",
@@ -31,6 +32,8 @@ var (
 	filterOpsByType = map[string][]string{
 		"text":             {"contains", "not_contains", "is", "is_not", "is_empty", "is_not_empty"},
 		"url":              {"contains", "not_contains", "is", "is_not", "is_empty", "is_not_empty"},
+		"email":            {"contains", "not_contains", "is", "is_not", "is_empty", "is_not_empty"},
+		"phone":            {"contains", "not_contains", "is", "is_not", "is_empty", "is_not_empty"},
 		"person":           {"contains", "not_contains", "is", "is_not", "is_empty", "is_not_empty"},
 		"number":           {"eq", "neq", "gt", "gte", "lt", "lte", "is_empty", "is_not_empty"},
 		"select":           {"is", "is_not", "is_empty", "is_not_empty"},

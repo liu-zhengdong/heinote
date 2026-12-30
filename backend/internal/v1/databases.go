@@ -196,6 +196,12 @@ func applyMirrorDelta(cfg core.DatabaseConfig, d *mirrorDelta) core.DatabaseConf
 }
 
 func configToRowMap(cfg core.DatabaseConfig) store.Row {
+	if cfg.Properties == nil {
+		cfg.Properties = []core.DatabaseProperty{}
+	}
+	if cfg.Views == nil {
+		cfg.Views = []core.DatabaseView{}
+	}
 	b, _ := core.MarshalJSONNoEscape(cfg)
 	var m store.Row
 	_ = json.Unmarshal(b, &m)
@@ -421,7 +427,7 @@ func (s *Service) handleCreateDatabase(w http.ResponseWriter, r *http.Request) e
 	}
 	reqID := strVal(raw["requestId"])
 	if reqID == "" {
-		return badReq("缺少 requestId。")
+		return fieldBadReq("requestId", "缺少 requestId。")
 	}
 	title := strVal(raw["title"])
 	parentID := strVal(raw["parentId"])
@@ -460,6 +466,10 @@ func (s *Service) handleCreateDatabase(w http.ResponseWriter, r *http.Request) e
 					return nil, badReq("父页面与指定空间不一致。")
 				}
 			}
+			kb := st.KnowledgeBaseQ(b.Tx, scope)
+			if parent == nil && !strings.HasPrefix(scope, "user:") && kb == nil && !st.OwnsScopeQ(b.Tx, actor, scope) {
+				return nil, httpx.Fail(403, "只有所有者可以在共享空间顶层创建数据库。", "owner_required")
+			}
 			return scope, nil
 		},
 		func(b *collab.Batch, target any) (Reply, error) {
@@ -467,9 +477,18 @@ func (s *Service) handleCreateDatabase(w http.ResponseWriter, r *http.Request) e
 			tx := b.Tx
 			supplied := core.DatabaseConfig{Properties: []core.DatabaseProperty{}}
 			if dbRaw, ok := raw["database"]; ok && dbRaw != nil {
-				dbBytes, _ := core.MarshalJSONNoEscape(dbRaw)
-				if err := json.Unmarshal(dbBytes, &supplied); err != nil {
+				dbMap, isObj := dbRaw.(map[string]any)
+				if !isObj {
 					return Reply{}, badReq("database 配置格式无效。")
+				}
+				if err := decodeStrictValue(dbRaw, &supplied); err != nil {
+					return Reply{}, err
+				}
+				if _, hasViews := dbMap["views"]; hasViews && len(supplied.Views) == 0 {
+					return Reply{}, badReq("数据库至少需要一个视图。")
+				}
+				if supplied.Properties == nil {
+					supplied.Properties = []core.DatabaseProperty{}
 				}
 			}
 			propIDs := make([]string, len(supplied.Properties))

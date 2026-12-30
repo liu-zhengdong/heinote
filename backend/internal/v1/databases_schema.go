@@ -2,9 +2,7 @@ package v1
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
@@ -12,261 +10,6 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
-
-func checkDistinctStrings(vals []string, label string) error {
-	seen := map[string]bool{}
-	for _, v := range vals {
-		if seen[v] {
-			return badReq(label + "不能重复。")
-		}
-		seen[v] = true
-	}
-	return nil
-}
-
-func checkProperty(p core.DatabaseProperty) error {
-	if !isSafeKey(p.ID) || p.ID == core.TitleColumn {
-		return badReq("属性标识无效，或 name 保留给标题列。")
-	}
-	if _, ok := propertyTypeLabels[p.Type]; !ok {
-		return badReq("无效的属性类型：" + p.Type)
-	}
-	if len(p.Options) > 100 || len(core.StatusOptions(p)) > 100 {
-		return badReq("单个属性最多包含 100 个选项。")
-	}
-	if len(p.Options) > 0 {
-		if err := checkDistinctStrings(p.Options, "选项名称"); err != nil {
-			return err
-		}
-	}
-	if len(p.StatusOptions) > 0 {
-		ids := make([]string, len(p.StatusOptions))
-		names := make([]string, len(p.StatusOptions))
-		for i, o := range p.StatusOptions {
-			if !isSafeKey(o.ID) || strings.TrimSpace(o.Name) == "" {
-				return badReq("状态选项无效。")
-			}
-			ids[i] = o.ID
-			names[i] = strings.ToLower(strings.TrimSpace(o.Name))
-		}
-		if err := checkDistinctStrings(ids, "状态标识"); err != nil {
-			return err
-		}
-		if err := checkDistinctStrings(names, "状态名称"); err != nil {
-			return err
-		}
-	}
-	for name, col := range p.OptionColors {
-		if !slices.Contains(p.Options, name) {
-			return badReq("选项颜色引用了不存在的选项。")
-		}
-		if !optionColorSet[col] {
-			return badReq("无效的选项颜色。")
-		}
-	}
-	if p.DefaultStatus != "" {
-		found := false
-		for _, o := range core.StatusOptions(p) {
-			if o.ID == p.DefaultStatus {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return badReq("默认状态不存在。")
-		}
-	}
-	if p.Type == "relation" {
-		if p.RelationDatabase == "" {
-			return badReq("关联属性必须指定目标数据库。")
-		}
-		if p.RelationOrigin != "" && (p.RelationTwoWay != nil || p.RelationLimit != "" || p.RelationBacklinkName != "") {
-			return badReq("镜像属性不持有方向字段。")
-		}
-		if p.RelationOrigin == "" && p.RelationBacklinkName != "" && (p.RelationTwoWay == nil || !*p.RelationTwoWay) {
-			return badReq("relation_backlink_name 属于双向关联。")
-		}
-	} else if p.RelationDatabase != "" || p.RelationOrigin != "" {
-		return badReq("关联字段仅属于关联属性。")
-	}
-	if p.Formula != "" {
-		if p.Type != "formula" {
-			return badReq("formula 字段仅属于公式属性。")
-		}
-		if ok, errMsg := core.ValidateFormula(p.Formula); !ok {
-			return badReq("公式语法错误：" + errMsg)
-		}
-	}
-	return nil
-}
-
-func findProp(cfg core.DatabaseConfig, propID string) *core.DatabaseProperty {
-	for i := range cfg.Properties {
-		if cfg.Properties[i].ID == propID {
-			return &cfg.Properties[i]
-		}
-	}
-	return nil
-}
-
-func checkLegacyFilter(f *core.LegacyFilter, cfg core.DatabaseConfig) error {
-	p := findProp(cfg, f.PropertyID)
-	if p == nil || (p.Type != "select" && p.Type != "status") {
-		return badReq("筛选只支持当前数据库的 Select 或 Status 属性。")
-	}
-	if f.Value != "" && !slices.Contains(core.PropertyOptions(*p), f.Value) {
-		return badReq("筛选选项不存在。")
-	}
-	return nil
-}
-
-func checkCondition(c core.FilterCondition, cfg core.DatabaseConfig) error {
-	p := findProp(cfg, c.PropertyID)
-	if p == nil || !core.Filterable(*p) {
-		return badReq("筛选只支持当前数据库的属性，图片属性除外。")
-	}
-	op := c.Op
-	if op == "" {
-		op = core.DefaultFilterOp(p.Type)
-	}
-	if !slices.Contains(filterOpsByType[p.Type], op) {
-		return badReq(fmt.Sprintf("该运算符不适用于 %s 属性。", p.Type))
-	}
-	if core.FilterNeedsValue(op) && c.Value == nil {
-		return badReq("该筛选条件缺少比较值。")
-	}
-	val := ""
-	if c.Value != nil {
-		val = *c.Value
-	}
-	if (p.Type == "select" || p.Type == "status" || p.Type == "multi_select") && core.FilterNeedsValue(op) {
-		if !slices.Contains(core.PropertyOptions(*p), val) {
-			return badReq("筛选选项不存在。")
-		}
-	}
-	if p.Type == "checkbox" && val != "true" && val != "false" {
-		return badReq("勾选筛选的值必须是 true 或 false。")
-	}
-	return nil
-}
-
-func checkFilters(filters []core.ViewFilter, cfg core.DatabaseConfig) error {
-	groups := 0
-	for _, item := range filters {
-		if item.IsGroup() {
-			groups++
-			if groups > 1 {
-				return badReq("筛选最多包含一个条件组。")
-			}
-			for _, c := range item.Conditions {
-				if err := checkCondition(c, cfg); err != nil {
-					return err
-				}
-			}
-		} else if item.IsCondition() {
-			if err := checkCondition(item.AsCondition(), cfg); err != nil {
-				return err
-			}
-		} else {
-			return badReq("筛选条件无效。")
-		}
-	}
-	return nil
-}
-
-func checkSorts(sorts []core.ViewSort, cfg core.DatabaseConfig) error {
-	ids := make([]string, len(sorts))
-	for i, s := range sorts {
-		ids[i] = s.PropertyID
-		if s.PropertyID != core.TitleColumn {
-			p := findProp(cfg, s.PropertyID)
-			if p == nil || !core.Sortable(*p) {
-				return badReq("排序列不存在，或是图片属性。")
-			}
-		}
-	}
-	return checkDistinctStrings(ids, "排序列")
-}
-
-func checkView(view core.DatabaseView, cfg core.DatabaseConfig) error {
-	if view.Filter != nil {
-		if err := checkLegacyFilter(view.Filter, cfg); err != nil {
-			return err
-		}
-	}
-	if len(view.Filters) > 0 {
-		if err := checkFilters(view.Filters, cfg); err != nil {
-			return err
-		}
-	}
-	if len(view.Sorts) > 0 {
-		if err := checkSorts(view.Sorts, cfg); err != nil {
-			return err
-		}
-	}
-	if view.GroupBy != "" {
-		p := findProp(cfg, view.GroupBy)
-		ok := false
-		if p != nil {
-			if view.Kind == "board" {
-				ok = len(boardGroupableProperties([]core.DatabaseProperty{*p})) > 0
-			} else if view.Kind == "table" || view.Kind == "list" {
-				ok = len(core.GroupableProperties([]core.DatabaseProperty{*p})) > 0
-			}
-		}
-		if !ok {
-			if view.Kind == "board" {
-				return badReq("分组列必须是有选项的 Select 或 Status。")
-			}
-			return badReq("分组列必须属于可分组类型（Status、Select、Multi-select、Person、Checkbox、Date）。")
-		}
-	}
-	if view.DateBy != "" {
-		p := findProp(cfg, view.DateBy)
-		if p == nil || p.Type != "date" {
-			return badReq("日历列必须是日期属性。")
-		}
-	}
-	if view.CardPreview != "" && view.CardPreview != "cover" && view.CardPreview != "content" && view.CardPreview != "none" {
-		p := findProp(cfg, view.CardPreview)
-		if p == nil || p.Type != "image" {
-			return badReq("卡片预览必须是图片属性、cover、content 或 none。")
-		}
-	}
-	for _, k := range view.Hidden {
-		if k == core.TitleColumn {
-			return badReq("标题列不能隐藏。")
-		}
-		if findProp(cfg, k) == nil {
-			return badReq("视图引用了不存在的属性。")
-		}
-	}
-	for _, k := range view.CardProperties {
-		if k != core.TitleColumn && findProp(cfg, k) == nil {
-			return badReq("视图引用了不存在的属性。")
-		}
-	}
-	for k := range view.Widths {
-		if k != core.TitleColumn && findProp(cfg, k) == nil {
-			return badReq("视图引用了不存在的属性。")
-		}
-	}
-	for k := range view.Wrap {
-		if k != core.TitleColumn && findProp(cfg, k) == nil {
-			return badReq("视图引用了不存在的属性。")
-		}
-	}
-	for k, fn := range view.Calcs {
-		p := findProp(cfg, k)
-		if k != core.TitleColumn && p == nil {
-			return badReq("汇总行引用了不存在的属性。")
-		}
-		if !slices.Contains(calcKinds(k, p), fn) {
-			return badReq("该列不支持此汇总函数。")
-		}
-	}
-	return nil
-}
 
 func mergeViewFields(base, over core.DatabaseView) core.DatabaseView {
 	out := base
@@ -321,14 +64,22 @@ func (s *Service) handleAddDatabaseProperty(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
+	if err := checkAllowedKeys(raw, map[string]bool{"requestId": true, "baseRevision": true, "property": true}); err != nil {
+		return err
+	}
 	reqID, baseRev := strVal(raw["requestId"]), strVal(raw["baseRevision"])
-	if reqID == "" || baseRev == "" || raw["property"] == nil {
-		return badReq("缺少 requestId、baseRevision 或 property。")
+	if reqID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if baseRev == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
+	}
+	if raw["property"] == nil {
+		return fieldBadReq("property", "缺少 property。")
 	}
 	var prop core.DatabaseProperty
-	pb, _ := core.MarshalJSONNoEscape(raw["property"])
-	if err := json.Unmarshal(pb, &prop); err != nil {
-		return badReq("property 格式无效。")
+	if err := decodeStrictValue(raw["property"], &prop); err != nil {
+		return err
 	}
 	if len(prop.StatusOptions) > 0 {
 		prop.StatusOptions = sortStatusOptionsByGroup(prop.StatusOptions)
@@ -489,6 +240,43 @@ func (s *Service) remapStatusOptionsOnUpdateQ(tx store.Querier, actor store.Acto
 	return rowWrites, nil
 }
 
+func mergePropertyPatch(base core.DatabaseProperty, propPatchMap map[string]any) (core.DatabaseProperty, error) {
+	curMap := map[string]any{}
+	cb, _ := core.MarshalJSONNoEscape(base)
+	_ = json.Unmarshal(cb, &curMap)
+	for k, v := range propPatchMap {
+		if k == "default_status" && v == nil {
+			delete(curMap, k)
+		} else {
+			curMap[k] = v
+		}
+	}
+	mb, _ := core.MarshalJSONNoEscape(curMap)
+	var nextProp core.DatabaseProperty
+	if err := json.Unmarshal(mb, &nextProp); err != nil {
+		return core.DatabaseProperty{}, badReq("属性修改格式无效。")
+	}
+	if len(nextProp.StatusOptions) > 0 {
+		nextProp.StatusOptions = sortStatusOptionsByGroup(nextProp.StatusOptions)
+	}
+	if _, hasDef := propPatchMap["default_status"]; !hasDef && propPatchMap["status_options"] != nil && nextProp.DefaultStatus != "" {
+		stillExists := false
+		for _, opt := range core.StatusOptions(nextProp) {
+			if opt.ID == nextProp.DefaultStatus {
+				stillExists = true
+				break
+			}
+		}
+		if !stillExists {
+			nextProp.DefaultStatus = ""
+		}
+	}
+	if nextProp.Type == "relation" && nextProp.RelationOrigin == "" && nextProp.RelationTwoWay != nil && !*nextProp.RelationTwoWay {
+		nextProp.RelationBacklinkName = ""
+	}
+	return nextProp, checkProperty(nextProp)
+}
+
 func (s *Service) handleUpdateDatabaseProperty(w http.ResponseWriter, r *http.Request) error {
 	actor, err := s.actor(r)
 	if err != nil {
@@ -498,10 +286,27 @@ func (s *Service) handleUpdateDatabaseProperty(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return err
 	}
+	if err := checkAllowedKeys(raw, map[string]bool{"requestId": true, "baseRevision": true, "property": true}); err != nil {
+		return err
+	}
 	reqID, baseRev := strVal(raw["requestId"]), strVal(raw["baseRevision"])
 	propPatchMap, ok := raw["property"].(map[string]any)
-	if reqID == "" || baseRev == "" || !ok || len(propPatchMap) == 0 {
+	if reqID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if baseRev == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
+	}
+	if !ok || len(propPatchMap) == 0 {
 		return badReq("请提供属性修改。")
+	}
+	if err := checkAllowedKeys(propPatchMap, map[string]bool{
+		"name": true, "type": true, "icon": true, "options": true, "option_colors": true,
+		"status_options": true, "default_status": true,
+		"relation_database": true, "relation_limit": true, "relation_two_way": true,
+		"relation_backlink_name": true, "relation_origin": true, "formula": true,
+	}); err != nil {
+		return err
 	}
 	dbID, propID := r.PathValue("id"), r.PathValue("propertyId")
 	if !isSafeKey(propID) || propID == core.TitleColumn {
@@ -526,28 +331,8 @@ func (s *Service) handleUpdateDatabaseProperty(w http.ResponseWriter, r *http.Re
 			if newType := strVal(propPatchMap["type"]); newType != "" {
 				cfg = changePropertyType(cfg, propID, newType, db.Rows)
 			}
-			curMap := map[string]any{}
-			cb, _ := core.MarshalJSONNoEscape(*findProp(cfg, propID))
-			_ = json.Unmarshal(cb, &curMap)
-			for k, v := range propPatchMap {
-				if k == "default_status" && v == nil {
-					delete(curMap, k)
-				} else {
-					curMap[k] = v
-				}
-			}
-			mb, _ := core.MarshalJSONNoEscape(curMap)
-			var nextProp core.DatabaseProperty
-			if err := json.Unmarshal(mb, &nextProp); err != nil {
-				return Reply{}, badReq("属性修改格式无效。")
-			}
-			if len(nextProp.StatusOptions) > 0 {
-				nextProp.StatusOptions = sortStatusOptionsByGroup(nextProp.StatusOptions)
-			}
-			if nextProp.Type == "relation" && nextProp.RelationOrigin == "" && nextProp.RelationTwoWay != nil && !*nextProp.RelationTwoWay {
-				nextProp.RelationBacklinkName = ""
-			}
-			if err := checkProperty(nextProp); err != nil {
+			nextProp, err := mergePropertyPatch(*findProp(cfg, propID), propPatchMap)
+			if err != nil {
 				return Reply{}, err
 			}
 			if prevCopy.Type == "relation" && nextProp.Type == "relation" && nextProp.RelationDatabase != prevCopy.RelationDatabase {
@@ -625,13 +410,21 @@ func (s *Service) handleAddDatabaseView(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
+	if err := checkAllowedKeys(raw, map[string]bool{"requestId": true, "baseRevision": true, "view": true}); err != nil {
+		return err
+	}
 	reqID, baseRev := strVal(raw["requestId"]), strVal(raw["baseRevision"])
-	if reqID == "" || baseRev == "" || raw["view"] == nil {
-		return badReq("缺少 requestId、baseRevision 或 view。")
+	if reqID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if baseRev == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
+	}
+	if raw["view"] == nil {
+		return fieldBadReq("view", "缺少 view。")
 	}
 	var viewIn core.DatabaseView
-	vb, _ := core.MarshalJSONNoEscape(raw["view"])
-	if err := json.Unmarshal(vb, &viewIn); err != nil || !isSafeKey(viewIn.ID) {
+	if err := decodeStrictValue(raw["view"], &viewIn); err != nil || !isSafeKey(viewIn.ID) {
 		return badReq("view 格式无效。")
 	}
 	dbID := r.PathValue("id")
@@ -687,10 +480,26 @@ func (s *Service) handleUpdateDatabaseView(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
+	if err := checkAllowedKeys(raw, map[string]bool{"requestId": true, "baseRevision": true, "view": true}); err != nil {
+		return err
+	}
 	reqID, baseRev := strVal(raw["requestId"]), strVal(raw["baseRevision"])
 	viewPatch, ok := raw["view"].(map[string]any)
-	if reqID == "" || baseRev == "" || !ok || len(viewPatch) == 0 {
+	if reqID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if baseRev == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
+	}
+	if !ok || len(viewPatch) == 0 {
 		return badReq("请提供视图修改。")
+	}
+	if err := checkAllowedKeys(viewPatch, map[string]bool{
+		"name": true, "kind": true, "filter": true, "filters": true, "sorts": true,
+		"group_by": true, "date_by": true, "card_preview": true, "card_properties": true,
+		"hidden": true, "calcs": true, "widths": true, "wrap": true,
+	}); err != nil {
+		return err
 	}
 	dbID, viewID := r.PathValue("id"), r.PathValue("viewId")
 	return s.RunMutation(w, r, actor, reqID, raw,

@@ -31,6 +31,12 @@ func (in transferInput) place(page row) {
 	}
 }
 
+// SharePageTx promotes a personal page tree into spaceID inside an active collab.Batch.
+func (s *Service) SharePageTx(b *collab.Batch, a store.Actor, id, spaceID string) error {
+	_, err := s.transfer(b, a, id, transferInput{Action: "share", SpaceID: spaceID})
+	return err
+}
+
 func (s *Service) handleTransfer(w http.ResponseWriter, r *http.Request) error {
 	who, err := s.Actor(r)
 	if err != nil {

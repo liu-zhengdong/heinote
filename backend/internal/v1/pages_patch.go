@@ -88,13 +88,6 @@ func (s *Service) applyPageBodyPatchQ(tx store.Querier, actor store.Actor, scope
 }
 
 func (s *Service) PatchDocumentPage(actor store.Actor, pageID string, raw map[string]any) (*PageDTO, error) {
-	if err := checkAllowedKeys(raw, patchPageAllowedKeys); err != nil {
-		return nil, err
-	}
-	baseRev, ok := raw["baseRevision"].(string)
-	if !ok {
-		return nil, badReq("缺少 baseRevision。")
-	}
 	var dto *PageDTO
 	err := s.deps.Store.Collab.Transaction("", func(b *collab.Batch) error {
 		tx, st := b.Tx, s.deps.Store
@@ -104,6 +97,13 @@ func (s *Service) PatchDocumentPage(actor store.Actor, pageID string, raw map[st
 		}
 		if _, err := st.ScopeQ(tx, actor, externalScope(found.Scope), true); err != nil {
 			return err
+		}
+		if err := checkAllowedKeys(raw, patchPageAllowedKeys); err != nil {
+			return err
+		}
+		baseRev, ok := raw["baseRevision"].(string)
+		if !ok {
+			return badReq("缺少 baseRevision。")
 		}
 		rev, err := s.PageRevisionQ(tx, found.Scope, pageID)
 		if err != nil {

@@ -392,6 +392,14 @@ func (s *Service) PageDTOQ(q store.Querier, actor store.Actor, pageID string) (*
 	for i, b := range blocks {
 		lines[i] = core.InlinePlainText(b.Content)
 	}
+	if found.Page.Database != nil {
+		if found.Page.Database.Properties == nil {
+			found.Page.Database.Properties = []core.DatabaseProperty{}
+		}
+		if found.Page.Database.Views == nil {
+			found.Page.Database.Views = []core.DatabaseView{}
+		}
+	}
 	ext := externalScope(found.Scope)
 	return &PageDTO{
 		ID:       found.Page.ID,

@@ -162,7 +162,7 @@ func (s *Service) buildRowPatchQ(q store.Querier, actor store.Actor, db *LoadedD
 			}
 			val, err := scalarToString(rawVal)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, fieldBadReq("properties."+key, "属性值格式无效。")
 			}
 			if val != "" {
 				if val, err = s.normalizeRowPropValueQ(q, actor, prop, val); err != nil {
@@ -254,7 +254,7 @@ type mirrorDelta struct {
 	renameTo string
 }
 
-func (s *Service) handleCreateDatabaseRow(w http.ResponseWriter, r *http.Request) error {
+func (s *Service) HandleCreateDatabaseRow(w http.ResponseWriter, r *http.Request) error {
 	actor, err := s.actor(r)
 	if err != nil {
 		return err
@@ -263,9 +263,18 @@ func (s *Service) handleCreateDatabaseRow(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	if err := checkAllowedKeys(raw, map[string]bool{
+		"requestId": true, "baseRevision": true, "title": true,
+		"text": true, "markdown": true, "properties": true, "propertyFiles": true,
+	}); err != nil {
+		return err
+	}
 	reqID, baseRev := strVal(raw["requestId"]), strVal(raw["baseRevision"])
-	if reqID == "" || baseRev == "" {
-		return badReq("缺少 requestId 或 baseRevision。")
+	if reqID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if baseRev == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
 	}
 	dbID := r.PathValue("id")
 	return s.RunMutation(w, r, actor, reqID, raw,
@@ -336,7 +345,7 @@ func (s *Service) handleCreateDatabaseRow(w http.ResponseWriter, r *http.Request
 	)
 }
 
-func (s *Service) handleUpdateDatabaseRow(w http.ResponseWriter, r *http.Request) error {
+func (s *Service) HandleUpdateDatabaseRow(w http.ResponseWriter, r *http.Request) error {
 	actor, err := s.actor(r)
 	if err != nil {
 		return err
@@ -345,9 +354,21 @@ func (s *Service) handleUpdateDatabaseRow(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	if err := checkAllowedKeys(raw, map[string]bool{
+		"requestId": true, "baseRevision": true, "databaseRevision": true,
+		"title": true, "properties": true, "propertyFiles": true,
+	}); err != nil {
+		return err
+	}
 	reqID, baseRev, dbRev := strVal(raw["requestId"]), strVal(raw["baseRevision"]), strVal(raw["databaseRevision"])
-	if reqID == "" || baseRev == "" || dbRev == "" {
-		return badReq("缺少 requestId、baseRevision 或 databaseRevision。")
+	if reqID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if baseRev == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
+	}
+	if dbRev == "" {
+		return fieldBadReq("databaseRevision", "缺少 databaseRevision。")
 	}
 	if raw["title"] == nil && raw["properties"] == nil && raw["propertyFiles"] == nil {
 		return badReq("请提供条目修改。")
@@ -418,7 +439,7 @@ func (s *Service) handleUpdateDatabaseRow(w http.ResponseWriter, r *http.Request
 	)
 }
 
-func (s *Service) handleDeleteDatabaseRow(w http.ResponseWriter, r *http.Request) error {
+func (s *Service) HandleDeleteDatabaseRow(w http.ResponseWriter, r *http.Request) error {
 	actor, err := s.actor(r)
 	if err != nil {
 		return err
@@ -431,8 +452,14 @@ func (s *Service) handleDeleteDatabaseRow(w http.ResponseWriter, r *http.Request
 	if err := decodeBody(r, 64<<10, &input, true); err != nil {
 		return err
 	}
-	if input.RequestID == "" || input.BaseRevision == "" || input.DatabaseRevision == "" {
-		return badReq("缺少 requestId、baseRevision 或 databaseRevision。")
+	if input.RequestID == "" {
+		return fieldBadReq("requestId", "缺少 requestId。")
+	}
+	if input.BaseRevision == "" {
+		return fieldBadReq("baseRevision", "缺少 baseRevision。")
+	}
+	if input.DatabaseRevision == "" {
+		return fieldBadReq("databaseRevision", "缺少 databaseRevision。")
 	}
 	dbID, rowID := r.PathValue("id"), r.PathValue("rowId")
 	type rowAuth struct {

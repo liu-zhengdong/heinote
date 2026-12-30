@@ -11,6 +11,46 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
 
+func resolveCreateTodoOrderQ(tx store.Querier, scope string, raw map[string]any) (float64, error) {
+	if ov, has := raw["order"]; has {
+		f, ok := asFiniteFloat(ov)
+		if !ok {
+			return 0, badReq("order 无效。")
+		}
+		return f, nil
+	}
+	minOrder, first := 1024.0, true
+	for _, r := range loadAllPersonalTodoRowsQ(tx, scope) {
+		if r["archived"] == true || strVal(r["completed_at"]) != "" {
+			continue
+		}
+		o := todoOrderOf(r)
+		if first || o < minOrder {
+			minOrder, first = o, false
+		}
+	}
+	return minOrder - 1024, nil
+}
+
+func parseCreateTodoColor(raw map[string]any) (string, error) {
+	cv, has := raw["color"]
+	if !has || cv == nil {
+		return "", nil
+	}
+	cs, ok := cv.(string)
+	if !ok {
+		return "", badReq("无效的待办颜色。")
+	}
+	if cs == "" {
+		return "", nil
+	}
+	col := core.NormalizeTodoColor(cs)
+	if col == "" {
+		return "", badReq("无效的待办颜色。")
+	}
+	return col, nil
+}
+
 func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error {
 	actor, err := s.actor(r)
 	if err != nil {
@@ -37,14 +77,17 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 	if comp, ok := raw["completed"].(bool); ok && !comp && raw["completedAt"] != nil {
 		return badReq("未完成待办不能同时指定完成时间。")
 	}
+	color, err := parseCreateTodoColor(raw)
+	if err != nil {
+		return err
+	}
 	wantedSpace := reqScope
 	if wantedSpace == "" {
 		wantedSpace = spaceID
 	}
 	var out map[string]any
 	err = s.deps.Store.Collab.Transaction("", func(b *collab.Batch) error {
-		tx := b.Tx
-		st := s.deps.Store
+		tx, st := b.Tx, s.deps.Store
 		scope, err := s.requirePersonalScopeQ(tx, actor, true, wantedSpace, "待办")
 		if err != nil {
 			return err
@@ -60,21 +103,18 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 			if err != nil {
 				return err
 			}
-			detailTree, err = s.appendTodoAttachmentsQ(tx, actor, scope, base, atts)
-			if err != nil {
+			if detailTree, err = s.appendTodoAttachmentsQ(tx, actor, scope, base, atts); err != nil {
 				return err
 			}
 		} else {
 			note := strings.TrimRight(strVal(raw["note"]), " \t\r\n")
 			base := core.BlockTree{ByID: map[string]*core.Block{}}
 			if strings.TrimSpace(note) != "" {
-				base, err = s.AgentMarkdownToBlockTreeQ(tx, actor, scope, note)
-				if err != nil {
+				if base, err = s.AgentMarkdownToBlockTreeQ(tx, actor, scope, note); err != nil {
 					return err
 				}
 			}
-			detailTree, err = s.appendTodoAttachmentsQ(tx, actor, scope, base, atts)
-			if err != nil {
+			if detailTree, err = s.appendTodoAttachmentsQ(tx, actor, scope, base, atts); err != nil {
 				return err
 			}
 		}
@@ -92,55 +132,29 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 		if len(titleRuns) == 0 {
 			titleRuns = fallbackTitleForTodo(detailTree, attachmentsFromTree(detailTree), titleOf)
 		}
-		finalTitle := core.InlinePlainText(titleRuns)
-		now := httpx.NowISO()
+		finalTitle, now := core.InlinePlainText(titleRuns), httpx.NowISO()
 		completedAt := ""
 		if caStr, ok := raw["completedAt"].(string); ok {
-			completedAt, err = parseISOTimestamp(caStr)
-			if err != nil {
+			if completedAt, err = parseISOTimestamp(caStr); err != nil {
 				return err
 			}
 		} else if comp, ok := raw["completed"].(bool); ok && comp {
 			completedAt = now
 		}
-		var order float64
-		if ov, has := raw["order"]; has {
-			f, ok := asFiniteFloat(ov)
-			if !ok {
-				return badReq("order 无效。")
-			}
-			order = f
-		} else {
-			minOrder := 1024.0
-			first := true
-			for _, r := range loadAllPersonalTodoRowsQ(tx, scope) {
-				if r["archived"] == true || strVal(r["completed_at"]) != "" {
-					continue
-				}
-				o := todoOrderOf(r)
-				if first || o < minOrder {
-					minOrder = o
-					first = false
-				}
-			}
-			order = minOrder - 1024
+		order, err := resolveCreateTodoOrderQ(tx, scope, raw)
+		if err != nil {
+			return err
 		}
 		todoID := httpx.NewUUID()
 		page := newNotePage(todoID, "todo", nil, actor.AsAuthor(), now, httpx.NewUUID())
-		page.Title = finalTitle
-		page.TitleContent = titleRuns
-		page.BlockTree = &detailTree
-		page.TodoOrder = floatPtrVal(order)
-		if col := core.NormalizeTodoColor(strVal(raw["color"])); col != "" {
-			page.Color = col
-		}
+		page.Title, page.TitleContent, page.BlockTree = finalTitle, titleRuns, &detailTree
+		page.TodoOrder, page.Color, page.CompletedAt = floatPtrVal(order), color, completedAt
 		if bPin, _ := raw["pinned"].(bool); bPin {
 			page.Pinned = boolPtrVal(true)
 		}
 		if len(linkedIDs) > 0 {
 			page.LinkedPageIDs = linkedIDs
 		}
-		page.CompletedAt = completedAt
 		if err := s.SavePageTx(b, &actor, scope, page, "创建了待办"); err != nil {
 			return err
 		}
@@ -285,7 +299,23 @@ func (s *Service) handleUpdateTodo(w http.ResponseWriter, r *http.Request) error
 			}
 		}
 		if cv, has := raw["color"]; has {
-			page.Color = core.NormalizeTodoColor(strVal(cv))
+			if cv == nil {
+				page.Color = ""
+			} else {
+				cs, ok := cv.(string)
+				if !ok {
+					return badReq("无效的待办颜色。")
+				}
+				if cs == "" {
+					page.Color = ""
+				} else {
+					col := core.NormalizeTodoColor(cs)
+					if col == "" {
+						return badReq("无效的待办颜色。")
+					}
+					page.Color = col
+				}
+			}
 		}
 		page.LinkedPageIDs, page.CompletedAt = nextLinked, nextCompleted
 		page.UpdatedAt, page.UpdatedBy = now, actor.AsAuthor()

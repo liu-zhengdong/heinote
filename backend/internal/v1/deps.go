@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
+	"github.com/liu-zhengdong/heinote/backend/internal/core"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -54,7 +55,7 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 	handle := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if err := fn(w, r); err != nil {
-				httpx.WriteError(w, err)
+				WriteError(w, err)
 			}
 		})
 	}
@@ -97,9 +98,9 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 	handle("PATCH /api/v1/databases/{id}/properties/{propertyId}", svc.handleUpdateDatabaseProperty)
 	handle("POST /api/v1/databases/{id}/views", svc.handleAddDatabaseView)
 	handle("PATCH /api/v1/databases/{id}/views/{viewId}", svc.handleUpdateDatabaseView)
-	handle("POST /api/v1/databases/{id}/rows", svc.handleCreateDatabaseRow)
-	handle("PATCH /api/v1/databases/{id}/rows/{rowId}", svc.handleUpdateDatabaseRow)
-	handle("DELETE /api/v1/databases/{id}/rows/{rowId}", svc.handleDeleteDatabaseRow)
+	handle("POST /api/v1/databases/{id}/rows", svc.HandleCreateDatabaseRow)
+	handle("PATCH /api/v1/databases/{id}/rows/{rowId}", svc.HandleUpdateDatabaseRow)
+	handle("DELETE /api/v1/databases/{id}/rows/{rowId}", svc.HandleDeleteDatabaseRow)
 	handle("POST /api/v1/databases/{id}/query", svc.handleQueryDatabase)
 
 	// Memos
@@ -139,8 +140,54 @@ func externalScope(scope string) string {
 	return scope
 }
 
+type fieldBadRequestError struct {
+	Path    string
+	Message string
+}
+
+func (e *fieldBadRequestError) Error() string {
+	if e.Path != "" {
+		return e.Path + ": " + e.Message
+	}
+	return e.Message
+}
+
+func fieldBadReq(path, msg string) error {
+	return &fieldBadRequestError{Path: path, Message: msg}
+}
+
+// WriteError writes v1 errors including structured bad_request field details.
+func WriteError(w http.ResponseWriter, err error) {
+	var fe *fieldBadRequestError
+	if errors.As(err, &fe) {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{
+			"error": fe.Error(),
+			"code":  "bad_request",
+			"details": []map[string]any{{
+				"path":    fe.Path,
+				"message": fe.Message,
+			}},
+		})
+		return
+	}
+	httpx.WriteError(w, err)
+}
+
 func badReq(msg string) error {
 	return httpx.Fail(400, msg, "bad_request")
+}
+
+func decodeStrictValue(raw any, dst any) error {
+	b, err := core.MarshalJSONNoEscape(raw)
+	if err != nil {
+		return badReq("参数格式无效。")
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return badReq("请求参数无效：" + err.Error())
+	}
+	return nil
 }
 
 func isSafeKey(s string) bool {
@@ -219,9 +266,8 @@ func recordTokenEventQ(q store.Querier, tokenID, action, pageID, pageTitle strin
 }
 
 var coverIDSet = map[string]bool{
-	"slate": true, "fog": true, "warm": true, "sand": true, "sage": true,
-	"sky": true, "dusk": true, "rose": true, "ocean": true, "sunset": true,
-	"forest": true, "paper": true,
+	"slate": true, "dawn": true, "moss": true, "tide": true,
+	"orchid": true, "clay": true, "ink": true, "paper": true,
 }
 
 var blockKindSet = map[string]bool{
