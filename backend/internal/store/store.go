@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -12,8 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/avatar"
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
+	"github.com/liu-zhengdong/heinote/backend/internal/search"
 )
 
 const (
@@ -36,6 +41,9 @@ type Store struct {
 	DataDir string
 	DBEpoch string
 	Files   *FileStore
+	Avatars *avatar.Store
+	Collab  *collab.CollaborationStore
+	Search  *search.Index
 
 	// QuotaSuspended skips quota enforcement during internal startup tasks.
 	QuotaSuspended bool
@@ -95,13 +103,45 @@ func Open(dataDir string) (*Store, error) {
 		_ = sqlDB.QueryRow("SELECT value FROM site_settings WHERE key='db_instance_id'").Scan(&epoch)
 	}
 
-	return &Store{
+	st := &Store{
 		DB:       sqlDB,
 		DataDir:  absDir,
 		DBEpoch:  epoch,
 		Files:    fs,
 		presence: make(map[string]map[string]presenceEntry),
-	}, nil
+	}
+	avStore, err := avatar.NewStore(sqlDB, func(q avatar.Querier, scope, path, contentType string, data []byte) (bool, error) {
+		hash, size, err := fs.WriteBlob(bytes.NewReader(data), int64(len(data))+1024)
+		if err != nil {
+			return false, err
+		}
+		var existingHash string
+		err = q.QueryRow("SELECT hash FROM files WHERE scope=? AND path=?", scope, path).Scan(&existingHash)
+		if err == nil {
+			if existingHash != hash {
+				return false, nil
+			}
+			return true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		_, err = q.Exec("INSERT INTO files(scope,path,type,size,hash,created_at) VALUES(?,?,?,?,?,?)",
+			scope, path, contentType, size, hash, httpx.NowISO())
+		return err == nil, err
+	})
+	if err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	st.Avatars = avStore
+	st.Collab = collab.NewStore(sqlDB, collab.StoreCallbacks{
+		Transaction: st.Transaction,
+		Revision:    PageRevision,
+		Validate:    validateStrictFields,
+	})
+	st.Search = search.NewIndex(sqlDB)
+	return st, nil
 }
 
 func (s *Store) Close() error {

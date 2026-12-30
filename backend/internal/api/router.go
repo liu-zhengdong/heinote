@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -28,6 +29,7 @@ type Config struct {
 type Router struct {
 	cfg Config
 	mux *http.ServeMux
+	Hub *collab.CollabHub
 
 	loginHandleLimiter    *httpx.BoundedRateLimiter
 	loginIPLimiter        *httpx.BoundedRateLimiter
@@ -35,43 +37,60 @@ type Router struct {
 	registerHourlyLimiter *httpx.BoundedRateLimiter
 	passwordChangeLimiter *httpx.BoundedRateLimiter
 	userSearchLimiter     *httpx.BoundedRateLimiter
+	searchLimiter         *httpx.BoundedRateLimiter
 }
 
-func NewHandler(cfg Config) http.Handler {
+func NewHandler(cfg Config) (http.Handler, *collab.CollabHub) {
 	if cfg.AppName == "" {
 		cfg.AppName = "heinote"
 	}
 	if cfg.StartedAt.IsZero() {
 		cfg.StartedAt = time.Now().UTC()
 	}
+	buildID := cfg.BuildID
+	if buildID == "" {
+		buildID = cfg.AppVersion
+	}
+	hub := collab.NewHub(cfg.Store.Collab, collab.HubConfig{
+		Version:    cfg.AppVersion,
+		BuildID:    buildID,
+		PublicURL:  cfg.PublicURL,
+		Secure:     cfg.Secure,
+		TrustProxy: cfg.TrustProxy,
+	})
 	r := &Router{
 		cfg:                   cfg,
 		mux:                   http.NewServeMux(),
+		Hub:                   hub,
 		loginHandleLimiter:    httpx.NewBoundedRateLimiter(10*time.Minute, 15),
 		loginIPLimiter:        httpx.NewBoundedRateLimiter(10*time.Minute, 60),
 		registerIPLimiter:     httpx.NewBoundedRateLimiter(10*time.Minute, 15),
 		registerHourlyLimiter: httpx.NewBoundedRateLimiter(60*time.Minute, 30),
 		passwordChangeLimiter: httpx.NewBoundedRateLimiter(10*time.Minute, 10),
 		userSearchLimiter:     httpx.NewBoundedRateLimiter(1*time.Minute, 60),
+		searchLimiter:         httpx.NewBoundedRateLimiter(1*time.Minute, 120),
 	}
 
 	r.registerAuthRoutes()
 	r.registerSpaceRoutes()
 	r.registerRecordRoutes()
 	r.registerFileRoutes()
+	r.registerAvatarRoutes()
 	r.registerTokenRoutes()
+	r.registerSearchRoutes()
 
 	// Fallback 404 for unknown /api/ paths.
 	r.mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, httpx.Fail(404, "接口不存在。", "not_found"))
 	})
 
-	return httpx.WithSecurity(httpx.SecurityConfig{
+	handler := httpx.WithSecurity(httpx.SecurityConfig{
 		Secure:     cfg.Secure,
 		PublicURL:  cfg.PublicURL,
 		AppVersion: cfg.AppVersion,
 		TrustProxy: cfg.TrustProxy,
 	}, r.mux)
+	return handler, hub
 }
 
 func (rt *Router) handle(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
@@ -137,6 +156,7 @@ func (rt *Router) establishSession(w http.ResponseWriter, r *http.Request, userI
 			_, err := rt.cfg.Store.DB.Exec("DELETE FROM sessions WHERE hash=?", prevHash)
 			return err
 		})
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{SessionHash: prevHash})
 	}
 	token := httpx.RandomSecret()
 	tokenHash := httpx.SHA256Hex(token)

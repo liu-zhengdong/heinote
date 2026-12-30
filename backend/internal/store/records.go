@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 )
 
@@ -660,16 +661,25 @@ type planeTouch struct {
 	putVersions  map[string]Row
 }
 
-func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*BatchResult, error) {
-	if len(writes) == 0 || len(writes) > 10000 {
+func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOps ...collab.PageOpSubmission) (*BatchResult, error) {
+	if (len(writes) == 0 && len(pageOps) == 0) || len(writes) > 10000 || len(pageOps) > 1000 {
 		return nil, httpx.Fail(400, "写入数量无效。")
 	}
 
 	var out BatchResult
-	err := s.Transaction(func(tx *sql.Tx) error {
+	err := s.Collab.Transaction(requestID, func(b *collab.Batch) error {
+		tx := b.Tx
 		var digest string
 		if requestID != "" {
-			rawReq, _ := MarshalCanonicalJSON(map[string]any{"requested": writes, "pageOps": []any{}})
+			opsForDigest := pageOps
+			if opsForDigest == nil {
+				opsForDigest = []collab.PageOpSubmission{}
+			}
+			writesForDigest := writes
+			if writesForDigest == nil {
+				writesForDigest = []Write{}
+			}
+			rawReq, _ := MarshalCanonicalJSON(map[string]any{"requested": writesForDigest, "pageOps": opsForDigest})
 			digest = httpx.SHA256BytesHex(rawReq)
 			var cachedDigest, cachedResult string
 			err := tx.QueryRow("SELECT digest, result FROM requests WHERE user_id=? AND request_id=?", actor.User.ID, requestID).
@@ -680,19 +690,24 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 						return err
 					}
 				}
+				for _, sub := range pageOps {
+					if _, err := s.ScopeQ(tx, actor, sub.Scope, true); err != nil {
+						return err
+					}
+				}
 				if cachedDigest != digest {
 					return httpx.Fail(409, "请求 ID 已用于其他内容。", "request_id_conflict")
 				}
 				var arr []Row
 				if json.Unmarshal([]byte(cachedResult), &arr) == nil {
-					out = BatchResult{Writes: arr, PageResults: []any{}}
+					out = BatchResult{Writes: arr, PageResults: []collab.PageOpCommitResult{}}
 					return nil
 				}
 				if err := json.Unmarshal([]byte(cachedResult), &out); err != nil {
 					return err
 				}
 				if out.PageResults == nil {
-					out.PageResults = []any{}
+					out.PageResults = []collab.PageOpCommitResult{}
 				}
 				return nil
 			}
@@ -775,6 +790,26 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 			}
 		}
 
+		for _, sub := range pageOps {
+			scope, err := s.ScopeQ(tx, actor, sub.Scope, true)
+			if err != nil {
+				return err
+			}
+			if err := s.assertPageLocationQ(tx, scope, sub.PageID, &actor); err != nil {
+				return err
+			}
+			if s.hasPendingPurgeQ(tx, scope) {
+				if _, p := s.pageTrashStateQ(tx, scope, sub.PageID); p {
+					return httpx.Fail(409, "页面正在删除中，无法修改。", "purging")
+				}
+			}
+		}
+
+		opOutcome, err := b.ApplyPageOps(actor.ToCollab(), pageOps)
+		if err != nil {
+			return err
+		}
+
 		results := make([]Row, 0, len(writes))
 		touches := make(map[string]*planeTouch)
 		getTouch := func(scope string) *planeTouch {
@@ -790,10 +825,28 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 			}
 			return t
 		}
-		rawPageEpochs := make(map[string][2]string)
-		markEpochRotate := func(scope, pageID string) {
-			if pageID != "" {
-				rawPageEpochs[scope+"\x00"+pageID] = [2]string{scope, pageID}
+		type rawPageEntry struct {
+			scope, pageID, action string
+		}
+		rawPages := make(map[string]*rawPageEntry)
+		rawPageOrder := make([]string, 0)
+		markRawPage := func(scope, pageID, action string) {
+			if pageID == "" {
+				return
+			}
+			k := scope + "\x00" + pageID
+			prev, ok := rawPages[k]
+			if !ok {
+				rawPages[k] = &rawPageEntry{scope: scope, pageID: pageID, action: action}
+				rawPageOrder = append(rawPageOrder, k)
+				return
+			}
+			if action == "deleted" {
+				prev.action = "deleted"
+				return
+			}
+			if prev.action != "created" || action == "updated" {
+				prev.action = "updated"
 			}
 		}
 
@@ -819,6 +872,13 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 			}
 			et.targets = append(et.targets, target)
 			et.labels = append(et.labels, label)
+		}
+		for _, item := range opOutcome.Touches {
+			for _, tgt := range item.Targets {
+				for _, lbl := range item.Labels {
+					addEventTouch(item.Scope, item.PageID, tgt, lbl, false)
+				}
+			}
 		}
 
 		touchedVersionPages := make(map[string]map[string]bool)
@@ -921,12 +981,20 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 							return httpx.Fail(400, "分享空间不一致。")
 						}
 					}
-					markEpochRotate(scope, w.ID)
+					if current != nil {
+						markRawPage(scope, w.ID, "updated")
+					} else {
+						markRawPage(scope, w.ID, "created")
+					}
 					pt.putPages[w.ID] = true
 					delete(pt.deletedPages, w.ID)
 				} else if w.Collection == "blocks" {
 					pid, _ := next["page"].(string)
-					markEpochRotate(scope, pid)
+					if prev, ok := rawPages[scope+"\x00"+pid]; ok && prev.action == "created" {
+						markRawPage(scope, pid, "created")
+					} else {
+						markRawPage(scope, pid, "updated")
+					}
 					pt.putBlocks[w.ID] = next
 				} else if w.Collection == "versions" {
 					pt.putVersions[w.ID] = next
@@ -954,8 +1022,7 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 					_, _ = tx.Exec("DELETE FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=?", scope, w.ID)
 					_, _ = tx.Exec("DELETE FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=?", scope, w.ID)
 					_, _ = tx.Exec("DELETE FROM records WHERE scope=? AND collection='page_events' AND json_extract(value,'$.page')=?", scope, w.ID)
-					_, _ = tx.Exec("DELETE FROM collaboration_pages WHERE scope=? AND page_id=?", scope, w.ID)
-					_, _ = tx.Exec("DELETE FROM collaboration_ops WHERE scope=? AND page_id=?", scope, w.ID)
+					markRawPage(scope, w.ID, "deleted")
 					pt.deletedPages[w.ID] = true
 					delete(pt.putPages, w.ID)
 
@@ -972,15 +1039,17 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 						_, _ = tx.Exec("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)", httpx.NowISO(), scope)
 						_, _ = tx.Exec("DELETE FROM site_settings WHERE key='publicHomeShareId' AND value IN (SELECT id FROM shares WHERE scope=?)", scope)
 						_, _ = tx.Exec("DELETE FROM shares WHERE scope=?", scope)
+						b.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: scope})
 					}
 				} else if w.Collection == "blocks" && current != nil {
 					pid, _ := current["page"].(string)
-					markEpochRotate(scope, pid)
+					markRawPage(scope, pid, "updated")
 					delete(pt.putBlocks, w.ID)
 				} else if w.Collection == "versions" {
 					delete(pt.putVersions, w.ID)
 				}
 			}
+			b.NoteScope(scope)
 
 			// Track timeline page_events.
 			if w.Collection == "pages" {
@@ -1014,15 +1083,12 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 			results = append(results, next)
 		}
 
-		// Rotate collaboration epochs for raw page/block writes.
-		for _, pair := range rawPageEpochs {
-			newEpoch := httpx.NewUUID()
-			_, _ = tx.Exec(`
-				INSERT INTO collaboration_pages(scope, page_id, epoch, seq, pruned_before)
-				VALUES(?, ?, ?, 0, 0)
-				ON CONFLICT(scope, page_id) DO UPDATE SET epoch=excluded.epoch, seq=0, pruned_before=0
-			`, pair[0], pair[1], newEpoch)
-			_, _ = tx.Exec("DELETE FROM collaboration_ops WHERE scope=? AND page_id=?", pair[0], pair[1])
+		// Notify collaboration layer of non-OT raw page/block writes.
+		for _, k := range rawPageOrder {
+			entry := rawPages[k]
+			if err := b.HandleRawPageMutation(entry.scope, entry.pageID, entry.action); err != nil {
+				return err
+			}
 		}
 
 		// Validate plane invariants per touched scope.
@@ -1058,7 +1124,7 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string) (*Batc
 			s.pruneEventsQ(tx, et.scope, et.pageID)
 		}
 
-		out = BatchResult{Writes: results, PageResults: []any{}}
+		out = BatchResult{Writes: results, PageResults: opOutcome.Results}
 		if requestID != "" {
 			resJSON, _ := MarshalCanonicalJSON(out)
 			_, err := tx.Exec("INSERT INTO requests(user_id,request_id,digest,result,created_at) VALUES(?,?,?,?,?)",

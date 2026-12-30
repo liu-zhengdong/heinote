@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/api"
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -37,6 +38,7 @@ type Server struct {
 	ShareOrigin string
 	LanOrigins  []string
 	Store       *store.Store
+	Hub         *collab.CollabHub
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -73,7 +75,7 @@ func Start(cfg Config) (*Server, error) {
 		useCustomLan = true
 	}
 
-	handler := api.NewHandler(api.Config{
+	handler, hub := api.NewHandler(api.Config{
 		Store:            st,
 		AppName:          "heinote",
 		AppVersion:       cfg.AppVersion,
@@ -114,6 +116,7 @@ func Start(cfg Config) (*Server, error) {
 		ShareOrigin: shareOrigin,
 		LanOrigins:  share.LanOrigins,
 		Store:       st,
+		Hub:         hub,
 		httpServer:  httpSrv,
 		listener:    ln,
 	}
@@ -125,10 +128,13 @@ func Start(cfg Config) (*Server, error) {
 	return srv, nil
 }
 
-// Close gracefully shuts down HTTP listeners and closes the SQLite database.
+// Close gracefully shuts down HTTP listeners, WebSockets, and closes the SQLite database.
 func (s *Server) Close(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
+		if s.Hub != nil {
+			s.Hub.Close()
+		}
 		shutdownErr := s.httpServer.Shutdown(ctx)
 		closeErr := s.Store.Close()
 		if shutdownErr != nil {

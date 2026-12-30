@@ -1,6 +1,9 @@
 package store
 
-import "github.com/liu-zhengdong/heinote/backend/internal/ot"
+import (
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
+	"github.com/liu-zhengdong/heinote/backend/internal/ot"
+)
 
 // Row is an arbitrary JSON object record.
 type Row = map[string]any
@@ -48,6 +51,15 @@ func (a Actor) AsAuthor() string {
 		return a.DisplayName
 	}
 	return a.User.DisplayName
+}
+
+func (a Actor) ToCollab() collab.Actor {
+	return collab.Actor{
+		UserID:             a.User.ID,
+		Author:             a.AsAuthor(),
+		TokenAccess:        a.TokenAccess,
+		TokenAllowedScopes: a.TokenAllowedScopes,
+	}
 }
 
 // KnowledgeBase metadata row.
@@ -109,8 +121,8 @@ type Write struct {
 }
 
 type BatchResult struct {
-	Writes      []Row `json:"writes"`
-	PageResults []any `json:"pageResults"`
+	Writes      []Row                       `json:"writes"`
+	PageResults []collab.PageOpCommitResult `json:"pageResults"`
 }
 
 // DocumentSnapshot matches src/collaboration/protocol.ts DocumentSnapshot.

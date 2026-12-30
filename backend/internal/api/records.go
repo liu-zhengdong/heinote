@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -191,12 +192,36 @@ func (rt *Router) registerRecordRoutes() {
 		return nil
 	})
 
+	rt.mux.Handle("GET /api/collaboration", rt.Hub)
+
+	rt.handle("GET /api/collaboration/{scope}/{pageId}/ops", func(w http.ResponseWriter, r *http.Request) error {
+		who, err := rt.actor(r)
+		if err != nil {
+			return err
+		}
+		var after int64
+		if rawAfter := r.URL.Query().Get("after"); rawAfter != "" {
+			parsed, err := strconv.ParseInt(rawAfter, 10, 64)
+			if err != nil || parsed < 0 {
+				return httpx.Fail(400, "输入格式无效。", "bad_request")
+			}
+			after = parsed
+		}
+		epoch := r.URL.Query().Get("epoch")
+		res, err := rt.cfg.Store.Collab.OpsSince(who.ToCollab(), r.PathValue("scope"), r.PathValue("pageId"), after, epoch)
+		if err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, 200, res)
+		return nil
+	})
+
 	rt.handle("GET /api/collaboration/{scope}/{pageId}", func(w http.ResponseWriter, r *http.Request) error {
 		who, err := rt.actor(r)
 		if err != nil {
 			return err
 		}
-		snap, err := rt.cfg.Store.CollabSnapshot(who, r.PathValue("scope"), r.PathValue("pageId"))
+		snap, err := rt.cfg.Store.Collab.Snapshot(who.ToCollab(), r.PathValue("scope"), r.PathValue("pageId"))
 		if err != nil {
 			return err
 		}
@@ -210,10 +235,10 @@ func (rt *Router) registerRecordRoutes() {
 			return err
 		}
 		var body struct {
-			Writes    []store.Write `json:"writes"`
-			RequestID string        `json:"requestId"`
-			PageOps   []any         `json:"pageOps"`
-			Protocol  int           `json:"protocol"`
+			Writes    []store.Write             `json:"writes"`
+			RequestID string                    `json:"requestId"`
+			PageOps   []collab.PageOpSubmission `json:"pageOps"`
+			Protocol  int                       `json:"protocol"`
 		}
 		if err := httpx.ReadJSON(r, 16<<20, &body); err != nil {
 			return err
@@ -221,7 +246,7 @@ func (rt *Router) registerRecordRoutes() {
 		if len(body.RequestID) > 100 {
 			return httpx.Fail(400, "输入格式无效。", "bad_request")
 		}
-		res, err := rt.cfg.Store.ApplyBatch(who, body.Writes, body.RequestID)
+		res, err := rt.cfg.Store.ApplyBatch(who, body.Writes, body.RequestID, body.PageOps...)
 		if err != nil {
 			return err
 		}

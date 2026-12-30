@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -479,6 +480,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID, UserID: targetUID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})
@@ -510,6 +512,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID, UserID: targetUID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})
@@ -534,6 +537,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID, UserID: who.User.ID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})

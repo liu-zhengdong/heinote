@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -192,11 +193,22 @@ func (rt *Router) registerAuthRoutes() {
 		if c := sessionCookieValue(r); c != "" {
 			curHash = httpx.SHA256Hex(c)
 		}
+		var revokedHashes []string
 		err = rt.cfg.Store.Transaction(func(tx *sql.Tx) error {
 			if _, err := tx.Exec("UPDATE users SET password=? WHERE id=?", encoded, who.User.ID); err != nil {
 				return err
 			}
 			if existing != "" {
+				rows, qErr := tx.Query("SELECT hash FROM sessions WHERE user_id=? AND hash<>? AND token_id IS NULL", who.User.ID, curHash)
+				if qErr == nil {
+					for rows.Next() {
+						var rh string
+						if rows.Scan(&rh) == nil {
+							revokedHashes = append(revokedHashes, rh)
+						}
+					}
+					rows.Close()
+				}
 				_, err := tx.Exec("DELETE FROM sessions WHERE user_id=? AND hash<>? AND token_id IS NULL", who.User.ID, curHash)
 				return err
 			}
@@ -204,6 +216,9 @@ func (rt *Router) registerAuthRoutes() {
 		})
 		if err != nil {
 			return err
+		}
+		for _, rh := range revokedHashes {
+			rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{SessionHash: rh})
 		}
 		rt.clearLoginThrottle(who.User.Handle)
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true, "hasPassword": true})
@@ -336,6 +351,7 @@ func (rt *Router) registerAuthRoutes() {
 				_, err := rt.cfg.Store.DB.Exec("DELETE FROM sessions WHERE hash=?", h)
 				return err
 			})
+			rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{SessionHash: h})
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     "notes_session",
