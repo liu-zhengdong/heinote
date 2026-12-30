@@ -200,6 +200,15 @@ func (h *publicSiteHandler) loadIndexTemplate() (string, bool) {
 }
 
 func (h *publicSiteHandler) sendSPA(w http.ResponseWriter, r *http.Request) {
+	if h.htmlTemplate == nil && h.serveStatic && h.distDir != "" {
+		indexPath := filepath.Join(h.distDir, "index.html")
+		if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			http.ServeFile(w, r, indexPath)
+			return
+		}
+	}
 	tpl, ok := h.loadIndexTemplate()
 	if !ok {
 		http.NotFound(w, r)

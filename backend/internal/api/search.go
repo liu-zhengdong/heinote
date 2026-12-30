@@ -18,8 +18,8 @@ func (rt *Router) registerSearchRoutes() {
 			return err
 		}
 		q := r.URL.Query().Get("q")
-		if len(q) > 500 {
-			q = q[:500]
+		if runes := []rune(q); len(runes) > 500 {
+			q = string(runes[:500])
 		}
 		wantedSpace := r.URL.Query().Get("space")
 		includeArchived := r.URL.Query().Get("include_archived")

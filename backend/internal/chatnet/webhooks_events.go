@@ -163,6 +163,11 @@ func ParseWebhookEvents(raw string) []string {
 	return out
 }
 
+// ValidateWebhookEvents validates and deduplicates a user/agent webhook event list.
+func ValidateWebhookEvents(list []string) ([]string, error) {
+	return validateWebhookEventsInput(list)
+}
+
 func validateWebhookEventsInput(list []string) ([]string, error) {
 	if len(list) == 0 || len(list) > 10 {
 		return nil, badReq("events 必须包含 1-10 个有效事件类型。")

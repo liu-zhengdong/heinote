@@ -11,6 +11,7 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
+	"github.com/liu-zhengdong/heinote/backend/internal/ot"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
 
@@ -76,10 +77,7 @@ func (rt *Router) registerAuthRoutes() {
 
 	rt.handle("GET /api/version", func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Cache-Control", "no-store")
-		buildID := rt.cfg.BuildID
-		if buildID == "" {
-			buildID = rt.cfg.AppVersion
-		}
+		buildID := rt.resolveBuildID()
 		resp := map[string]any{
 			"name":      rt.cfg.AppName,
 			"version":   rt.cfg.AppVersion,
@@ -207,7 +205,7 @@ func (rt *Router) registerAuthRoutes() {
 		}
 		curPwd, _ := raw["currentPassword"].(string)
 		newPwd, _ := raw["newPassword"].(string)
-		if len(newPwd) < 10 || len(newPwd) > 256 {
+		if n := ot.UTF16Len(newPwd); n < 10 || n > 256 {
 			return httpx.Fail(400, "新密码至少需要 10 位。", "bad_request")
 		}
 		var existing string
@@ -284,7 +282,7 @@ func (rt *Router) registerAuthRoutes() {
 		}
 		handle := normalizeHandle(body.Handle, false)
 		displayName := strings.TrimSpace(body.DisplayName)
-		if !handlePattern.MatchString(handle) || len(displayName) < 1 || len(displayName) > 100 || len(body.Password) < 10 || len(body.Password) > 256 {
+		if !handlePattern.MatchString(handle) || ot.UTF16Len(displayName) < 1 || ot.UTF16Len(displayName) > 100 || ot.UTF16Len(body.Password) < 10 || ot.UTF16Len(body.Password) > 256 {
 			return httpx.Fail(400, "输入格式无效。", "bad_request")
 		}
 		if !rt.canRegister(r) {
@@ -356,7 +354,7 @@ func (rt *Router) registerAuthRoutes() {
 		rt.loginIPLimiter.Record(ip)
 		rt.loginHandleLimiter.Record(handleKey)
 
-		if !handlePattern.MatchString(normHandle) || len(body.Password) < 1 || len(body.Password) > 256 {
+		if !handlePattern.MatchString(normHandle) || ot.UTF16Len(body.Password) < 1 || ot.UTF16Len(body.Password) > 256 {
 			return httpx.Fail(400, "输入格式无效。", "bad_request")
 		}
 

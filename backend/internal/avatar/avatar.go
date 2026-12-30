@@ -176,6 +176,9 @@ func PrepareAsset(raw []byte, contentType string) (*PreparedAvatar, error) {
 	if err != nil {
 		return nil, httpx.Fail(400, "照片无法读取，或像素超过 4000 万。", "bad_request")
 	}
+	if detectedFormat == "webp" {
+		img = webpStudioYCbCrToNRGBA(img)
+	}
 
 	orient := ReadOrientation(detectedFormat, raw)
 	oriented := ApplyOrientation(img, orient)

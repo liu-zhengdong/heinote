@@ -162,6 +162,60 @@ func toNRGBA(src image.Image) *image.NRGBA {
 	return dst
 }
 
+func clampByte(v int) uint8 {
+	if v < 0 {
+		return 0
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(v)
+}
+
+// webpStudioYCbCrToNRGBA converts a VP8 lossy WebP YCbCr/NYCbCrA image decoded by
+// golang.org/x/image/webp using RFC 6386 / libwebp BT.601 studio-range matrices
+// (Y in [16..235], Cb/Cr in [16..240]) instead of Go stdlib's full-range JFIF formula.
+func webpStudioYCbCrToNRGBA(src image.Image) image.Image {
+	var ycc *image.YCbCr
+	var alpha []uint8
+	var aStride int
+	switch v := src.(type) {
+	case *image.YCbCr:
+		ycc = v
+	case *image.NYCbCrA:
+		ycc = &v.YCbCr
+		alpha = v.A
+		aStride = v.AStride
+	default:
+		return src
+	}
+	b := ycc.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		sy := b.Min.Y + y
+		di := y * dst.Stride
+		for x := 0; x < w; x++ {
+			sx := b.Min.X + x
+			yi := ycc.YOffset(sx, sy)
+			ci := ycc.COffset(sx, sy)
+			c := int(ycc.Y[yi]) - 16
+			d := int(ycc.Cb[ci]) - 128
+			e := int(ycc.Cr[ci]) - 128
+			dst.Pix[di+0] = clampByte((298*c + 409*e + 128) >> 8)
+			dst.Pix[di+1] = clampByte((298*c - 100*d - 208*e + 128) >> 8)
+			dst.Pix[di+2] = clampByte((298*c + 516*d + 128) >> 8)
+			if alpha != nil {
+				dst.Pix[di+3] = alpha[(sy-b.Min.Y)*aStride+(sx-b.Min.X)]
+			} else {
+				dst.Pix[di+3] = 255
+			}
+			di += 4
+		}
+	}
+	return dst
+}
+
 // ApplyOrientation transforms src according to EXIF Orientation (1..8) into a 0-based *image.NRGBA.
 func ApplyOrientation(src image.Image, orientation int) *image.NRGBA {
 	n := toNRGBA(src)

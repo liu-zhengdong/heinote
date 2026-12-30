@@ -8,6 +8,7 @@ import (
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
+	"github.com/liu-zhengdong/heinote/backend/internal/ot"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
 
@@ -163,7 +164,7 @@ func (rt *Router) registerSpaceRoutes() {
 			return err
 		}
 		name := strings.TrimSpace(body.Name)
-		if len(name) < 1 || len(name) > 200 {
+		if n := ot.UTF16Len(name); n < 1 || n > 200 {
 			return httpx.Fail(400, "空间名称无效。", "bad_request")
 		}
 		spaceID := httpx.NewUUID()

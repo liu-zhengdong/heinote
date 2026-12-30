@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/avatar"
+	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
+	"github.com/liu-zhengdong/heinote/backend/internal/ot"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
 
@@ -115,22 +117,32 @@ func scanTokenDTO(q store.Querier, tokenID string) (map[string]any, error) {
 	if devNm.Valid {
 		dnm = devNm.String
 	}
-	events := []string{"chat.mention"}
-	if whEvents.Valid && whEvents.String != "" {
-		_ = json.Unmarshal([]byte(whEvents.String), &events)
-	}
-	var whURLVal, whPausedVal, whLastStatusVal, whLastAtVal any
-	if whURL.Valid {
-		whURLVal = whURL.String
-	}
-	if whPaused.Valid {
-		whPausedVal = whPaused.String
-	}
-	if whLastStatus.Valid {
-		whLastStatusVal = whLastStatus.Int64
-	}
-	if whLastAt.Valid {
-		whLastAtVal = whLastAt.String
+	var webhookVal any
+	if whURL.Valid && strings.TrimSpace(whURL.String) != "" {
+		events := []string{"chat.mention"}
+		if whEvents.Valid && whEvents.String != "" {
+			_ = json.Unmarshal([]byte(whEvents.String), &events)
+		}
+		var whPausedVal, whLastStatusVal, whLastAtVal any
+		if whPaused.Valid {
+			whPausedVal = whPaused.String
+		}
+		if whLastStatus.Valid {
+			whLastStatusVal = whLastStatus.Int64
+		}
+		if whLastAt.Valid {
+			whLastAtVal = whLastAt.String
+		}
+		webhookVal = map[string]any{
+			"url":           whURL.String,
+			"events":        events,
+			"enabled":       whEnabled == 1,
+			"sharedTrigger": whShared == 1,
+			"failCount":     whFail,
+			"pausedReason":  whPausedVal,
+			"lastStatus":    whLastStatusVal,
+			"lastAt":        whLastAtVal,
+		}
 	}
 	return map[string]any{
 		"id":            id,
@@ -145,16 +157,7 @@ func scanTokenDTO(q store.Querier, tokenID string) (map[string]any, error) {
 		"allowedScopes": scopes,
 		"deviceId":      did,
 		"deviceName":    dnm,
-		"webhook": map[string]any{
-			"url":           whURLVal,
-			"events":        events,
-			"enabled":       whEnabled == 1,
-			"sharedTrigger": whShared == 1,
-			"failCount":     whFail,
-			"pausedReason":  whPausedVal,
-			"lastStatus":    whLastStatusVal,
-			"lastAt":        whLastAtVal,
-		},
+		"webhook":       webhookVal,
 	}, nil
 }
 
@@ -191,6 +194,8 @@ func (rt *Router) registerTokenRoutes() {
 			rows.Close()
 			for _, tid := range ids {
 				if dto, err := scanTokenDTO(rt.cfg.Store.DB, tid); err == nil {
+					sseOnline := rt.Chatnet != nil && rt.Chatnet.Webhooks != nil && rt.Chatnet.Webhooks.IsTokenSSEOnline(tid)
+					dto["sseOnline"] = sseOnline
 					out = append(out, dto)
 				}
 			}
@@ -212,17 +217,20 @@ func (rt *Router) registerTokenRoutes() {
 			return httpx.Fail(403, "令牌管理使用浏览器会话。", "forbidden")
 		}
 		var body struct {
-			Name          string   `json:"name"`
-			DisplayName   *string  `json:"displayName"`
-			Access        string   `json:"access"`
-			Avatar        *string  `json:"avatar"`
-			AvatarPreset  *string  `json:"avatarPreset"`
-			Embed         bool     `json:"embed"`
-			AdminRead     bool     `json:"adminRead"`
-			AllowedScopes []string `json:"allowedScopes"`
-			HasScopes     bool     `json:"-"`
-			DeviceID      *string  `json:"deviceId"`
-			DeviceName    *string  `json:"deviceName"`
+			Name                 string   `json:"name"`
+			DisplayName          *string  `json:"displayName"`
+			Access               string   `json:"access"`
+			Avatar               *string  `json:"avatar"`
+			AvatarPreset         *string  `json:"avatarPreset"`
+			Embed                bool     `json:"embed"`
+			AdminRead            bool     `json:"adminRead"`
+			AllowedScopes        []string `json:"allowedScopes"`
+			HasScopes            bool     `json:"-"`
+			DeviceID             *string  `json:"deviceId"`
+			DeviceName           *string  `json:"deviceName"`
+			WebhookURL           *string  `json:"webhookUrl"`
+			WebhookEvents        []string `json:"webhookEvents"`
+			WebhookSharedTrigger *bool    `json:"webhookSharedTrigger"`
 		}
 		var rawMap map[string]any
 		if err := httpx.ReadJSON(r, 1<<20, &rawMap); err != nil {
@@ -237,7 +245,7 @@ func (rt *Router) registerTokenRoutes() {
 		}
 
 		name := strings.TrimSpace(body.Name)
-		if name == "" || len(name) > 100 {
+		if name == "" || ot.UTF16Len(name) > 100 {
 			return httpx.Fail(400, "令牌名称无效。", "bad_request")
 		}
 		if body.Access != "read" && body.Access != "write" {
@@ -274,12 +282,42 @@ func (rt *Router) registerTokenRoutes() {
 			devName = dn
 		}
 
+		var whURLVal, whSecretVal any
+		var createdWhSecret string
+		whEnabled := 0
+		whShared := 1
+		if body.WebhookSharedTrigger != nil && !*body.WebhookSharedTrigger {
+			whShared = 0
+		}
+		whEvents := []string{"chat.mention"}
+		if len(body.WebhookEvents) > 0 {
+			validated, err := chatnet.ValidateWebhookEvents(body.WebhookEvents)
+			if err != nil {
+				return err
+			}
+			whEvents = validated
+		}
+		whEventsBytes, _ := json.Marshal(whEvents)
+		if body.WebhookURL != nil && strings.TrimSpace(*body.WebhookURL) != "" {
+			if rt.Chatnet == nil || rt.Chatnet.Webhooks == nil {
+				return httpx.Fail(400, "Webhook 服务未就绪。", "bad_request")
+			}
+			normURL, err := rt.Chatnet.Webhooks.ValidateURL(strings.TrimSpace(*body.WebhookURL))
+			if err != nil {
+				return err
+			}
+			whURLVal = normURL
+			createdWhSecret = chatnet.GenerateWebhookSecret()
+			whSecretVal = createdWhSecret
+			whEnabled = 1
+		}
+
 		rawToken := "notes_" + httpx.RandomSecret()
 		tokenID := httpx.NewUUID()
 		var dnVal any
 		if body.DisplayName != nil {
 			trimmed := strings.TrimSpace(*body.DisplayName)
-			if trimmed == "" || len(trimmed) > 100 {
+			if trimmed == "" || ot.UTF16Len(trimmed) > 100 {
 				return httpx.Fail(400, "显示名称无效。", "bad_request")
 			}
 			dnVal = trimmed
@@ -310,9 +348,9 @@ func (rt *Router) registerTokenRoutes() {
 				scopesJSON = string(b)
 			}
 			_, err := tx.Exec(`
-				INSERT INTO tokens(id,hash,user_id,name,display_name,avatar,access,created_at,last_used_at,embed,admin_read,allowed_scopes,device_id,device_name)
-				VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)
-			`, tokenID, httpx.SHA256Hex(rawToken), who.User.ID, name, dnVal, avRef, body.Access, httpx.NowISO(), embedFlag, adminReadFlag, scopesJSON, devID, devName)
+				INSERT INTO tokens(id,hash,user_id,name,display_name,avatar,access,created_at,last_used_at,embed,admin_read,allowed_scopes,device_id,device_name,webhook_url,webhook_secret,webhook_events,webhook_enabled,webhook_shared_trigger)
+				VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?,?,?,?)
+			`, tokenID, httpx.SHA256Hex(rawToken), who.User.ID, name, dnVal, avRef, body.Access, httpx.NowISO(), embedFlag, adminReadFlag, scopesJSON, devID, devName, whURLVal, whSecretVal, string(whEventsBytes), whEnabled, whShared)
 			if err != nil {
 				return err
 			}
@@ -323,6 +361,9 @@ func (rt *Router) registerTokenRoutes() {
 			return err
 		}
 		dto["token"] = rawToken
+		if createdWhSecret != "" {
+			dto["webhookSecret"] = createdWhSecret
+		}
 		httpx.WriteJSON(w, 201, dto)
 		return nil
 	})
@@ -389,16 +430,17 @@ func (rt *Router) registerTokenRoutes() {
 			return err
 		}
 		var dto map[string]any
+		var generatedWhSecret string
+		var clearingWebhook bool
 		err = rt.cfg.Store.Transaction(func(tx *sql.Tx) error {
-			var exists int
-			_ = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM tokens WHERE id=? AND user_id=?)", tid, who.User.ID).Scan(&exists)
-			if exists == 0 {
+			var curWhURL, curWhSecret sql.NullString
+			if err := tx.QueryRow("SELECT webhook_url, webhook_secret FROM tokens WHERE id=? AND user_id=?", tid, who.User.ID).Scan(&curWhURL, &curWhSecret); err != nil {
 				return httpx.Fail(404, "令牌不存在。", "not_found")
 			}
 			if v, ok := rawMap["displayName"]; ok {
 				s, ok := v.(string)
 				s = strings.TrimSpace(s)
-				if !ok || s == "" || len(s) > 100 {
+				if !ok || s == "" || ot.UTF16Len(s) > 100 {
 					return httpx.Fail(400, "显示名称无效。", "bad_request")
 				}
 				if _, err := tx.Exec("UPDATE tokens SET display_name=? WHERE id=?", s, tid); err != nil {
@@ -477,6 +519,9 @@ func (rt *Router) registerTokenRoutes() {
 					}
 				}
 			}
+			if err := rt.patchTokenWebhookTx(tx, tid, rawMap, curWhURL, curWhSecret, &generatedWhSecret, &clearingWebhook); err != nil {
+				return err
+			}
 			var scanErr error
 			dto, scanErr = scanTokenDTO(tx, tid)
 			return scanErr
@@ -484,7 +529,13 @@ func (rt *Router) registerTokenRoutes() {
 		if err != nil {
 			return err
 		}
+		if clearingWebhook && rt.Chatnet != nil && rt.Chatnet.Webhooks != nil {
+			rt.Chatnet.Webhooks.CancelDeliveriesForToken(tid)
+		}
 		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{TokenID: tid})
+		if generatedWhSecret != "" {
+			dto["webhookSecret"] = generatedWhSecret
+		}
 		httpx.WriteJSON(w, 200, dto)
 		return nil
 	})
@@ -590,4 +641,125 @@ func (rt *Router) registerTokenRoutes() {
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})
+}
+
+func (rt *Router) patchTokenWebhookTx(
+	tx *sql.Tx,
+	tid string,
+	rawMap map[string]any,
+	curWhURL, curWhSecret sql.NullString,
+	generatedOut *string,
+	clearingOut *bool,
+) error {
+	if rawURL, hasURL := rawMap["webhookUrl"]; hasURL {
+		if rawURL == nil || (func() bool { s, ok := rawURL.(string); return ok && strings.TrimSpace(s) == "" }()) {
+			*clearingOut = true
+			_, err := tx.Exec(
+				"UPDATE tokens SET webhook_url=NULL, webhook_secret=NULL, webhook_enabled=0, webhook_fail_count=0, webhook_paused_reason=NULL, webhook_events=? WHERE id=?",
+				`["chat.mention"]`, tid,
+			)
+			return err
+		}
+		urlStr, ok := rawURL.(string)
+		if !ok {
+			return httpx.Fail(400, "Webhook 地址格式无效。", "bad_request")
+		}
+		if rt.Chatnet == nil || rt.Chatnet.Webhooks == nil {
+			return httpx.Fail(400, "Webhook 服务未就绪。", "bad_request")
+		}
+		normURL, err := rt.Chatnet.Webhooks.ValidateURL(strings.TrimSpace(urlStr))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE tokens SET webhook_url=?, webhook_fail_count=0, webhook_paused_reason=NULL WHERE id=?", normURL, tid); err != nil {
+			return err
+		}
+		hadURL := curWhURL.Valid && strings.TrimSpace(curWhURL.String) != ""
+		curWhURL = sql.NullString{String: normURL, Valid: true}
+		if !curWhSecret.Valid || curWhSecret.String == "" {
+			sec := chatnet.GenerateWebhookSecret()
+			if _, err := tx.Exec("UPDATE tokens SET webhook_secret=? WHERE id=?", sec, tid); err != nil {
+				return err
+			}
+			*generatedOut = sec
+		}
+		if _, hasEnabled := rawMap["webhookEnabled"]; !hasEnabled && !hadURL {
+			if _, err := tx.Exec("UPDATE tokens SET webhook_enabled=1 WHERE id=?", tid); err != nil {
+				return err
+			}
+		}
+	}
+	hasURLAfter := curWhURL.Valid && strings.TrimSpace(curWhURL.String) != ""
+	if v, ok := rawMap["rotateWebhookSecret"]; ok {
+		if b, isBool := v.(bool); isBool && b {
+			if !hasURLAfter {
+				return httpx.Fail(400, "请先配置 Webhook 地址再轮换密钥。", "webhook_not_configured")
+			}
+			if *generatedOut == "" {
+				sec := chatnet.GenerateWebhookSecret()
+				if _, err := tx.Exec("UPDATE tokens SET webhook_secret=? WHERE id=?", sec, tid); err != nil {
+					return err
+				}
+				*generatedOut = sec
+			}
+		}
+	}
+	if v, ok := rawMap["webhookEvents"]; ok {
+		arr, ok := v.([]any)
+		if !ok {
+			return httpx.Fail(400, "Webhook 事件列表无效。", "bad_request")
+		}
+		strs := make([]string, 0, len(arr))
+		for _, item := range arr {
+			s, ok := item.(string)
+			if !ok {
+				return httpx.Fail(400, "Webhook 事件列表包含无效项。", "bad_request")
+			}
+			strs = append(strs, s)
+		}
+		validated, err := chatnet.ValidateWebhookEvents(strs)
+		if err != nil {
+			return err
+		}
+		b, _ := json.Marshal(validated)
+		if _, err := tx.Exec("UPDATE tokens SET webhook_events=? WHERE id=?", string(b), tid); err != nil {
+			return err
+		}
+	}
+	if v, ok := rawMap["webhookEnabled"]; ok {
+		b, ok := v.(bool)
+		if !ok {
+			return httpx.Fail(400, "webhookEnabled 参数无效。", "bad_request")
+		}
+		if b && !hasURLAfter {
+			return httpx.Fail(400, "请先配置 Webhook 地址再启用。", "webhook_not_configured")
+		}
+		flag := 0
+		if b {
+			flag = 1
+		}
+		if b {
+			if _, err := tx.Exec("UPDATE tokens SET webhook_enabled=1, webhook_fail_count=0, webhook_paused_reason=NULL WHERE id=?", tid); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec("UPDATE tokens SET webhook_enabled=? WHERE id=?", flag, tid); err != nil {
+				return err
+			}
+		}
+	}
+	if v, ok := rawMap["webhookSharedTrigger"]; ok {
+		b, ok := v.(bool)
+		if !ok {
+			return httpx.Fail(400, "webhookSharedTrigger 参数无效。", "bad_request")
+		}
+		flag := 0
+		if b {
+			flag = 1
+		}
+		if _, err := tx.Exec("UPDATE tokens SET webhook_shared_trigger=? WHERE id=?", flag, tid); err != nil {
+			return err
+		}
+	}
+	return nil
 }

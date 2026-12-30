@@ -43,6 +43,7 @@ export async function startGoServerBridge(options: StartServerOptions) {
   if (options.publicUrl === null) delete env.PUBLIC_URL;
   else if (options.publicUrl) env.PUBLIC_URL = options.publicUrl;
   if (options.buildId !== undefined) env.BUILD_ID = options.buildId;
+  else if (options.dev) env.BUILD_ID = "dev";
   if (options.trustProxy !== undefined) env.TRUST_PROXY = String(options.trustProxy);
   if (options.serveStatic !== undefined) env.HEINOTE_SERVE_STATIC = options.serveStatic ? "true" : "false";
   if (options.htmlTemplate !== undefined) env.HEINOTE_HTML_TEMPLATE = options.htmlTemplate;

@@ -5,7 +5,12 @@ import (
 	"database/sql"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
@@ -95,6 +100,49 @@ type Router struct {
 	passwordChangeLimiter *httpx.BoundedRateLimiter
 	userSearchLimiter     *httpx.BoundedRateLimiter
 	searchLimiter         *httpx.BoundedRateLimiter
+
+	buildIDMu        sync.Mutex
+	buildIDMtimeNs   int64
+	buildIDCachedVal string
+}
+
+var reMetaBuildID = regexp.MustCompile(`(?i)<meta\s+name="heinote-build"\s+content="([^"]+)"`)
+
+func (rt *Router) resolveBuildID() string {
+	if rt.cfg.BuildID != "" {
+		return rt.cfg.BuildID
+	}
+	distDir := rt.cfg.DistDir
+	if distDir == "" && rt.cfg.RepoRoot != "" {
+		distDir = filepath.Join(rt.cfg.RepoRoot, "dist")
+	}
+	if distDir == "" {
+		distDir = "dist"
+	}
+	indexPath := filepath.Join(distDir, "index.html")
+	info, err := os.Stat(indexPath)
+	if err != nil || info.IsDir() {
+		return rt.cfg.AppVersion
+	}
+	mtime := info.ModTime().UnixNano()
+	rt.buildIDMu.Lock()
+	defer rt.buildIDMu.Unlock()
+	if rt.buildIDCachedVal != "" && rt.buildIDMtimeNs == mtime {
+		return rt.buildIDCachedVal
+	}
+	raw, err := os.ReadFile(indexPath)
+	if err != nil {
+		return rt.cfg.AppVersion
+	}
+	val := rt.cfg.AppVersion
+	if m := reMetaBuildID.FindSubmatch(raw); len(m) == 2 {
+		if trimmed := strings.TrimSpace(string(m[1])); trimmed != "" {
+			val = trimmed
+		}
+	}
+	rt.buildIDMtimeNs = mtime
+	rt.buildIDCachedVal = val
+	return val
 }
 
 func NewHandler(cfg Config) (http.Handler, *Services) {
@@ -104,9 +152,16 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 	if cfg.StartedAt.IsZero() {
 		cfg.StartedAt = time.Now().UTC()
 	}
-	buildID := cfg.BuildID
-	if buildID == "" {
-		buildID = cfg.AppVersion
+
+	regLimit := 15
+	if raw := strings.TrimSpace(os.Getenv("REGISTER_RATE_LIMIT_PER_10MIN")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 {
+			regLimit = n
+		}
+	}
+	regHourly := regLimit * 2
+	if regHourly < 30 {
+		regHourly = 30
 	}
 
 	r := &Router{
@@ -114,12 +169,13 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 		mux:                   http.NewServeMux(),
 		loginHandleLimiter:    httpx.NewBoundedRateLimiter(10*time.Minute, 15),
 		loginIPLimiter:        httpx.NewBoundedRateLimiter(10*time.Minute, 60),
-		registerIPLimiter:     httpx.NewBoundedRateLimiter(10*time.Minute, 15),
-		registerHourlyLimiter: httpx.NewBoundedRateLimiter(60*time.Minute, 30),
+		registerIPLimiter:     httpx.NewBoundedRateLimiter(10*time.Minute, regLimit),
+		registerHourlyLimiter: httpx.NewBoundedRateLimiter(60*time.Minute, regHourly),
 		passwordChangeLimiter: httpx.NewBoundedRateLimiter(10*time.Minute, 10),
 		userSearchLimiter:     httpx.NewBoundedRateLimiter(1*time.Minute, 60),
 		searchLimiter:         httpx.NewBoundedRateLimiter(1*time.Minute, 120),
 	}
+	buildID := r.resolveBuildID()
 
 	hub := collab.NewHub(cfg.Store.Collab, collab.HubConfig{
 		Version:    cfg.AppVersion,
@@ -484,8 +540,8 @@ func (rt *Router) establishSession(w http.ResponseWriter, r *http.Request, userI
 	nowISO := httpx.NowISO()
 	expires := time.Now().Add(30 * 24 * time.Hour).UnixMilli()
 	ua := r.UserAgent()
-	if len(ua) > 300 {
-		ua = ua[:300]
+	if runes := []rune(ua); len(runes) > 300 {
+		ua = string(runes[:300])
 	}
 	err := rt.cfg.Store.WithLock(func() error {
 		_, err := rt.cfg.Store.DB.Exec(
