@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "brand": {
+    "title": "小黑笔记 · HeiNote",
+    "icon": "public/brand/heinote-icon-64.png",
+    "repoUrl": "https://github.com/liu-zhengdong/heinote"
+  },
+  "topology": {
+    "assemblyModules": ["src", "src/app", "server", "src/previews"],
+    "foundationModules": [
+      "root",
+      "src/shared",
+      "src/styles",
+      "src/core",
+      "src/platform",
+      "src/components",
+      "src/hooks",
+      "src/collaboration"
+    ]
+  },
+  "exclude": [
+    "src/features/editor/emoji-data.ts",
+    "server/changelog-content.ts",
+    "server/agent-onboarding-content.ts",
+    "tools/onenote-wasm/examples/"
+  ],
+  "metrics": [
+    {
+      "key": "entryJsGzipKB",
+      "name": "首屏入口 JS (gzip)",
+      "short": "首屏 JS",
+      "desc": "dist/index.html 同步入口 JS 真实 gzip 体积（跳过懒加载 chunk，对齐 bundle_budget 130 KB 红线）",
+      "unit": "KB",
+      "color": "#2383e2",
+      "direction": "lower",
+      "threshold": 130,
+      "thresholdLabel": "130 KB 预算线",
+      "decimals": 1,
+      "ratchet": true,
+      "ratchetBuffer": 5,
+      "guide": "首屏入口 JS 变胖了：检查是否把重库（highlight.js、katex、pdf-lib、plantuml 等）同步引入了主包，优先改为动态 import()。"
+    },
+    {
+      "key": "entryCssGzipKB",
+      "name": "首屏入口 CSS (gzip)",
+      "short": "首屏 CSS",
+      "desc": "dist/index.html 同步入口 CSS 真实 gzip 体积（对齐 bundle_budget 16 KB 红线）",
+      "unit": "KB",
+      "color": "#0f7b6c",
+      "direction": "lower",
+      "threshold": 16,
+      "thresholdLabel": "16 KB 预算线",
+      "decimals": 1,
+      "ratchet": true,
+      "ratchetBuffer": 1.5
+    },
+    {
+      "key": "uiFoundationBackedges",
+      "name": "基础 UI 反向依赖",
+      "short": "UI 逆向边",
+      "desc": "禁止 src/components 与 src/hooks 反向依赖 src/features 或 src/app（全历史回放）",
+      "unit": "条",
+      "color": "#d94343",
+      "direction": "lower",
+      "threshold": 0,
+      "thresholdLabel": "零逆向红线",
+      "decimals": 0,
+      "ratchet": true
+    },
+    {
+      "key": "hookComponentBackedges",
+      "name": "通用 Hook 反向依赖组件",
+      "short": "Hook 逆向边",
+      "desc": "禁止 src/hooks 反向依赖 src/components，保持 hooks -> core 单向分层（全历史回放）",
+      "unit": "条",
+      "color": "#c95b12",
+      "direction": "lower",
+      "threshold": 0,
+      "thresholdLabel": "零逆向红线",
+      "decimals": 0,
+      "ratchet": true
+    },
+    {
+      "key": "otExternalDeps",
+      "name": "共编 OT 外部依赖违规",
+      "short": "OT 禁外依",
+      "desc": "AGENTS.md 硬红线：src/collaboration/ot 零外部协作/差分依赖（禁 yjs/lib0/diff）",
+      "unit": "条",
+      "color": "#b42318",
+      "direction": "lower",
+      "threshold": 0,
+      "thresholdLabel": "零外依红线",
+      "decimals": 0,
+      "ratchet": true
+    },
+    {
+      "key": "maxHookStates",
+      "name": "单组件状态钩子峰值",
+      "short": "状态钩子峰值",
+      "desc": "src/ 下超 25 钩子的组件/Hook（useState+useRef）按实体级棘轮冻住存量（+2 缓冲），新组件严卡 25 钩子",
+      "unit": "个",
+      "color": "#84259c",
+      "direction": "lower",
+      "threshold": 25,
+      "thresholdLabel": "25 钩子红线",
+      "decimals": 0,
+      "ratchet": true,
+      "ratchetBuffer": 2
+    },
+    {
+      "key": "branchDensity",
+      "name": "百行控制流密度",
+      "short": "分支密度",
+      "desc": "每 100 行非测试业务代码包含的条件/循环分支数",
+      "unit": "/100L",
+      "color": "#2b6cb0",
+      "direction": "lower",
+      "threshold": 16,
+      "thresholdLabel": "16 分支/百行",
+      "decimals": 2,
+      "expr": "branches / max(bizLoc / 100, 1)",
+      "ratchet": true,
+      "ratchetBuffer": 1
+    },
+    {
+      "key": "branchDensityDelta20",
+      "name": "分支密度 20 提交变化",
+      "short": "密度20步增减",
+      "desc": "近 20 次提交百行控制流密度净变化（窗口公式自动回填）",
+      "unit": "/100L",
+      "color": "#64748b",
+      "direction": "lower",
+      "decimals": 2,
+      "expr": "delta(branchDensity, 20)"
+    },
+    {
+      "key": "surfacePerKLoc",
+      "name": "千行接口表面积",
+      "short": "表面积密度",
+      "desc": "每 1,000 行业务代码暴露的 HTTP 路由与数据表声明数",
+      "unit": "/kLOC",
+      "color": "#c47f17",
+      "direction": "lower",
+      "decimals": 2,
+      "expr": "surface / max(bizLoc / 1000, 0.1)"
+    }
+  ],
+  "probes": [
+    {
+      "id": "web-entry-gzip",
+      "name": "首屏入口 JS/CSS gzip 体积探针（纯 Go）",
+      "kind": "web_entry_gzip",
+      "metric": "entryJsGzipKB",
+      "cssMetric": "entryCssGzipKB",
+      "paths": ["dist/index.html"],
+      "missingOk": false,
+      "stage": "both",
+      "runOn": "both"
+    },
+    {
+      "id": "ui-foundation-boundary",
+      "name": "基础 UI 组件与 Hook 边界守卫（纯内存 IR）",
+      "kind": "dep_guard",
+      "metric": "uiFoundationBackedges",
+      "from": ["src/components/**", "src/hooks/**"],
+      "forbid": ["src/features", "src/app"],
+      "rule": "arch/ui-foundation-no-feature",
+      "severity": "hard",
+      "stage": "both",
+      "runOn": "both"
+    },
+    {
+      "id": "hook-no-component",
+      "name": "通用 Hook 禁止反向依赖组件（纯内存 IR）",
+      "kind": "dep_guard",
+      "metric": "hookComponentBackedges",
+      "from": ["src/hooks/**"],
+      "forbid": ["src/components"],
+      "rule": "arch/hooks-no-components",
+      "severity": "hard",
+      "stage": "both",
+      "runOn": "both"
+    },
+    {
+      "id": "ot-zero-external-deps",
+      "name": "共编 OT 零外部依赖守卫（纯内存 IR）",
+      "kind": "dep_guard",
+      "metric": "otExternalDeps",
+      "from": ["src/collaboration/ot/**"],
+      "forbid": ["yjs", "lib0", "diff"],
+      "rule": "arch/ot-zero-external-deps",
+      "severity": "hard",
+      "stage": "both",
+      "runOn": "both"
+    },
+    {
+      "id": "max-hook-states",
+      "name": "单组件状态钩子实体级棘轮（纯内存 IR）",
+      "kind": "ir_query",
+      "metric": "maxHookStates",
+      "paths": ["src/**"],
+      "field": "hookStateTotal",
+      "agg": "max",
+      "min": 25,
+      "groupBy": "file",
+      "stage": "both",
+      "runOn": "both"
+    }
+  ],
+  "views": [
+    {
+      "id": "heinote",
+      "title": "小黑专项",
+      "subtitle": "首屏体积、架构单向边界与组件状态过载实体级棘轮",
+      "blocks": [
+        {
+          "type": "kpi_strip",
+          "metrics": [
+            "entryJsGzipKB",
+            "entryCssGzipKB",
+            "maxHookStates",
+            "uiFoundationBackedges",
+            "otExternalDeps",
+            "branchDensity"
+          ]
+        },
+        {
+          "type": "trend_chart",
+          "title": "控制流密度、状态峰值、表面积与首屏包体演化",
+          "subtitle": "派生公式与 IR 探针自动回填全历史；首屏 gzip 随 build + probe run / scan 叠加",
+          "metrics": [
+            "branchDensity",
+            "branchDensityDelta20",
+            "maxHookStates",
+            "surfacePerKLoc",
+            "entryJsGzipKB",
+            "entryCssGzipKB"
+          ]
+        },
+        {
+          "type": "findings",
+          "title": "架构边界与 AST 告警",
+          "subtitle": "合并内置 AST 探针与小黑自定义架构守卫",
+          "limit": 20
+        },
+        {
+          "type": "hotspots",
+          "title": "核心交互复杂函数 Top 15",
+          "subtitle": "优先治理高频返工的编辑器、画布、表格与侧边抽屉",
+          "tab": "hotspots",
+          "limit": 15
+        }
+      ]
+    }
+  ],
+  "guides": [
+    {
+      "id": "heinote-state-overload",
+      "title": "小黑交互组件减负",
+      "on": ["check", "targets", "judge"],
+      "match": ["react/state-overload", "maxHookStates"],
+      "hint": "优先把可推导值改为纯计算、将正交交互拆成独立自定义 Hook 或子组件；禁止为了凑低钩子数把不相关状态硬塞进一个大 useState 对象，并确保新增/拆分不回流循环依赖。"
+    },
+    {
+      "id": "heinote-arch-boundary",
+      "title": "小黑单向分层约定",
+      "on": ["check", "targets", "judge", "prompt"],
+      "match": ["arch/*", "cycle-module"],
+      "hint": "纯逻辑与共享类型下沉 src/core；src/hooks 不依赖 src/components/features/app；src/components 不依赖 src/features/app；src/collaboration/ot 严禁引入 yjs/lib0/diff；改动对外面时同步运行 node scripts/gen-agent-onboarding.mjs。"
+    }
+  ]
+}
