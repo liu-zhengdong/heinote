@@ -386,6 +386,10 @@ function createRunnerHub(core: CoreServices, getCollabSocket: () => CollabSocket
 }
 
 export async function startServer(options: StartServerOptions = {}) {
+  if (process.env.HEINOTE_BACKEND === "go") {
+    const { startGoServerBridge } = await import("./go-backend-bridge.ts");
+    return startGoServerBridge(options);
+  }
   const core = await createCoreServices(options);
   const { store, webhooks, tracker, embed, backups, presenceHub, publicUrl, secure, appVersion } = core;
   const app = express();
