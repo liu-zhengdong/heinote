@@ -166,7 +166,7 @@ async function main() {
         action: "put",
         base: null,
         value: {
-          id: `${pageId.length}_${pageId}_b0`,
+          id: "b0",
           page: pageId,
           kind: "text",
           order: 1024,
@@ -175,7 +175,8 @@ async function main() {
       });
     }
     for (let b = 1; b <= 200; b++) {
-      const bid = `${hotPageId.length}_${hotPageId}_b${String(b).padStart(4, "0")}`;
+      const blockId = `b${String(b).padStart(4, "0")}`;
+      const bid = `${hotPageId.length}_${hotPageId}_${blockId}`;
       writes.push({
         scope: "personal",
         collection: "blocks",
@@ -183,7 +184,7 @@ async function main() {
         action: "put",
         base: null,
         value: {
-          id: bid,
+          id: blockId,
           page: hotPageId,
           kind: "text",
           order: (b + 1) * 1024,
