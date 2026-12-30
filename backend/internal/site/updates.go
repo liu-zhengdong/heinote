@@ -73,6 +73,7 @@ type ReleaseInfo struct {
 type RuntimeManifest struct {
 	Name    string   `json:"name"`
 	Version string   `json:"version"`
+	Arch    string   `json:"arch,omitempty"`
 	Files   []string `json:"files"`
 }
 

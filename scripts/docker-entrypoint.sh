@@ -6,7 +6,7 @@ set -eu
 DATA_DIR="${DATA_DIR:-/app/data}"
 CANDIDATE="$DATA_DIR/current"
 
-if [ -L "$CANDIDATE" ] && [ -x "$CANDIDATE/heinote-server" ]; then
+if [ -L "$CANDIDATE" ] && [ -x "$CANDIDATE/heinote-server" ] && "$CANDIDATE/heinote-server" --version >/dev/null 2>&1; then
   cd "$CANDIDATE"
   exec ./heinote-server "$@"
 fi

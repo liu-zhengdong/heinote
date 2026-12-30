@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,8 +233,17 @@ func (r *updateRunner) run(preBackup bool) error {
 	if NormalizeVersion(manifest.Version) != NormalizeVersion(r.tag) {
 		return r.fail("unpack", fmt.Errorf("产物版本 %s 与发布标签 %s 不一致。", manifest.Version, r.tag))
 	}
+	hostArch := runtime.GOOS + "-" + runtime.GOARCH
+	if manifest.Arch != "" && manifest.Arch != hostArch {
+		return r.fail("unpack", fmt.Errorf("产物架构 %s 与当前运行环境 %s 不兼容，已取消更新。", manifest.Arch, hostArch))
+	}
 	if bin := filepath.Join(unpacked, "heinote-server"); fileExists(bin) {
-		_ = os.Chmod(bin, 0o755)
+		if err := os.Chmod(bin, 0o755); err != nil {
+			return r.fail("unpack", fmt.Errorf("设置新二进制可执行权限失败：%w", err))
+		}
+		if err := probeBinaryExecutable(bin); err != nil {
+			return r.fail("unpack", fmt.Errorf("新二进制无法在当前平台（%s）执行，已取消更新：%w", hostArch, err))
+		}
 	}
 
 	r.setStep("switch")
@@ -627,6 +638,21 @@ func copyFileExact(src, dst string, mode os.FileMode) error {
 	}
 	defer in.Close()
 	return writeExtractedFile(dst, in, mode)
+}
+
+func probeBinaryExecutable(binPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binPath, "--version")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail != "" {
+			return fmt.Errorf("%w (%s)", err, detail)
+		}
+		return err
+	}
+	return nil
 }
 
 func fileExists(path string) bool {

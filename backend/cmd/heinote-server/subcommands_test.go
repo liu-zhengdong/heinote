@@ -147,3 +147,87 @@ func TestPureGoApplyUpdateWithoutRepoOrNode(t *testing.T) {
 		t.Fatal("expected pre-update backup snapshot to be created")
 	}
 }
+
+func buildTarGzArchive(t *testing.T, files map[string]string) (string, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		hdr := &tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(t.TempDir(), "runtime.tar.gz")
+	if err := os.WriteFile(archivePath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	return archivePath, hex.EncodeToString(sum[:])
+}
+
+func TestApplyUpdateRejectsIncompatibleArchAndUnexecutableBinaryBeforeSwitching(t *testing.T) {
+	dataDir := t.TempDir()
+	// Seed an existing current symlink pointing to a prior working version.
+	priorDir := filepath.Join(dataDir, "versions", "v0.1.155")
+	if err := os.MkdirAll(priorDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	currentLink := filepath.Join(dataDir, "current")
+	if err := os.Symlink(priorDir, currentLink); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Mismatched manifest.arch is rejected before switching current.
+	badArchArchive, badArchSha := buildTarGzArchive(t, map[string]string{
+		"runtime-manifest.json": `{"name":"heinote","version":"9.9.9","arch":"plan9-386","files":["heinote-server"]}`,
+		"heinote-server":        "#!/bin/sh\nexit 0\n",
+	})
+	t.Setenv("HEINOTE_DATA_DIR", dataDir)
+	t.Setenv("HEINOTE_UPDATE_LOCAL_ARCHIVE", badArchArchive)
+	t.Setenv("HEINOTE_UPDATE_SHA256", badArchSha)
+	t.Setenv("HEINOTE_UPDATE_TAG", "v9.9.9")
+	t.Setenv("HEINOTE_UPDATE_TEST_MODE", "no-restart")
+
+	if err := site.RunUpdateRunnerFromEnv(false); err == nil {
+		t.Fatal("expected incompatible manifest.arch archive to be rejected")
+	}
+	if st := site.ReadUpdateState(dataDir); st.Status != "failed" || st.Step != "unpack" {
+		t.Fatalf("expected failed/unpack state for bad arch, got %+v", st)
+	}
+	if got, err := os.Readlink(currentLink); err != nil || got != priorDir {
+		t.Fatalf("current symlink must remain at %s, got %q err=%v", priorDir, got, err)
+	}
+
+	// 2. Unexecutable binary (wrong ELF magic, no manifest.arch) is rejected by pre-flight --version probe.
+	badBinArchive, badBinSha := buildTarGzArchive(t, map[string]string{
+		"runtime-manifest.json": `{"name":"heinote","version":"9.9.10","files":["heinote-server"]}`,
+		"heinote-server":        "\x7fELF\x02\x01\x01\x00not-a-valid-native-binary",
+	})
+	t.Setenv("HEINOTE_UPDATE_LOCAL_ARCHIVE", badBinArchive)
+	t.Setenv("HEINOTE_UPDATE_SHA256", badBinSha)
+	t.Setenv("HEINOTE_UPDATE_TAG", "v9.9.10")
+
+	if err := site.RunUpdateRunnerFromEnv(false); err == nil {
+		t.Fatal("expected unexecutable binary to be rejected before switching current")
+	}
+	if st := site.ReadUpdateState(dataDir); st.Status != "failed" || st.Step != "unpack" {
+		t.Fatalf("expected failed/unpack state for bad binary, got %+v", st)
+	}
+	if got, err := os.Readlink(currentLink); err != nil || got != priorDir {
+		t.Fatalf("current symlink must remain at %s after bad binary, got %q err=%v", priorDir, got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "versions", "v9.9.10")); !os.IsNotExist(err) {
+		t.Fatalf("rejected version directory must not be published, err=%v", err)
+	}
+}
