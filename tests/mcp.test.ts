@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json } from "./helpers/github.ts";
 
 // UC-69: Remote MCP (Streamable HTTP) + OAuth 2.1 (RFC 9728 / 8414 / 7591 DCR /
@@ -153,18 +153,8 @@ async function completeOAuthFlow(
   return { client, pkce, code, redirectUri, tokens };
 }
 
-test("AC-01: OAuth 发现端点、401 WWW-Authenticate、DCR 校验与 CIMD", async (t) => {
-  const cimdClientId = "https://client.example.com/oauth/client-metadata.json";
-  const f = await fixture(t, {
-    cimdFetcher: async (url) => {
-      assert.equal(url, cimdClientId);
-      return {
-        client_id: cimdClientId,
-        client_name: "ChatGPT CIMD",
-        redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
-      };
-    },
-  });
+test("AC-01: OAuth 发现端点、401 WWW-Authenticate 与 DCR 校验", async (t) => {
+  const f = await fixture(t);
 
   // Unauthenticated /mcp returns 401 with RFC 9728 WWW-Authenticate + CORS headers
   const unauthPost = await fetch(`${f.server.url}/mcp`, {
@@ -229,18 +219,6 @@ test("AC-01: OAuth 发现端点、401 WWW-Authenticate、DCR 校验与 CIMD", as
     body: JSON.stringify({ client_name: "Local Test", redirect_uris: ["http://127.0.0.1:41234/callback"] }),
   });
   assert.equal(loopReg.status, 201);
-
-  // CIMD authorize succeeds without DCR
-  const pkce = makePkce();
-  const cimdAuth = await fetch(`${f.server.url}/oauth/authorize?${new URLSearchParams({
-    response_type: "code",
-    client_id: cimdClientId,
-    redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
-    code_challenge: pkce.challenge,
-    code_challenge_method: "S256",
-  }).toString()}`, { redirect: "manual" });
-  assert.equal(cimdAuth.status, 302);
-  assert.match(cimdAuth.headers.get("location") ?? "", /^\/\?oauth_request=/);
 });
 
 test("AC-02: /oauth/authorize 安全拦截、拒绝跳转、降级只读、PKCE 失败与授权码重放吊销", async (t) => {

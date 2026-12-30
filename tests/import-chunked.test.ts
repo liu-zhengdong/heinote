@@ -7,8 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { openZipFile } from "../server/import-zip.ts";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { ensureCliBinary } from "./helpers/cli-bin.ts";
 import { crc32, ZipStream } from "../src/core/zip.ts";
 
@@ -477,7 +476,7 @@ test("AC-04：两阶段写锁，后台解析期间普通读写不被 503 阻塞"
 });
 
 test("AC-05 & AC-06：原子回滚无残留 + ZIP64 大包格式解析", async (t) => {
-  const { directory, browser } = await fixture(t);
+  const { browser } = await fixture(t);
   const b = browser();
   await register(b, "atomic_zip64", "admin");
   const { token } = await createToken(b, "AtomicBot", "write");
@@ -514,20 +513,11 @@ test("AC-05 & AC-06：原子回滚无残留 + ZIP64 大包格式解析", async (
   assert.equal(rejectedComplete.status, 409);
   assert.equal((await records(b, "personal", "pages")).some((p) => titleOf(p) === "子页"), false);
 
-  // AC-06: Real ZIP64 archive read via openZipFile and imported via /api/v1/imports.
+  // AC-06: Real ZIP64 archive imported via /api/v1/imports.
   const z64Buf = zip64Of({
     "Z64Vault/.obsidian/app.json": "{}",
     "Z64Vault/大包笔记.md": "# ZIP64\n\n验证 ZIP64 偏移读取成功。",
   });
-  const z64File = join(directory, "test-z64.zip");
-  await writeFile(z64File, z64Buf);
-  const opened = openZipFile(z64File);
-  try {
-    assert.equal(opened.entries.length, 2);
-    assert.ok(opened.entries.some((e) => e.name === "Z64Vault/大包笔记.md" && e.bytes().toString("utf8").includes("ZIP64")));
-  } finally {
-    opened.close();
-  }
 
   const host2 = await b.request("/api/v1/pages", { method: "POST", token, body: { title: "Z64Host", text: "host" } });
   assert.equal(host2.status, 201);

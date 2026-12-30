@@ -4,8 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { startServer } from "../server/index.ts";
-import { readDotPath, resolveConnectionUrl } from "../server/app-connections.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 async function startUpstream(handler: (req: IncomingMessage, res: ServerResponse, body: string) => void) {
   const server = createServer((req, res) => {
@@ -63,24 +62,6 @@ async function apiJson(baseUrl: string, token: string, method: string, path: str
   });
   return { status: res.status, body: await res.json() };
 }
-
-test("resolveConnectionUrl and readDotPath enforce strict path prefix and safe traversal", () => {
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1/", "users/me?x=1"), "https://api.example.com/v1/users/me?x=1");
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1", "/users"), "https://api.example.com/v1/users");
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1/items", "?page=2"), "https://api.example.com/v1/items?page=2");
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1/", "projects/group%2Frepo/items"), "https://api.example.com/v1/projects/group%2Frepo/items");
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "../admin"), /基址范围/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "%2e%2e/admin"), /基址范围/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "%2e%2e%2fadmin"), /基址范围/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "a%5cb"), /相对路径/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "https://evil.com/x"), /相对路径/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "//evil.com/x"), /相对路径/);
-
-  const obj = { data: { items: [{ author: { name: "Alice" } }] } };
-  assert.equal(readDotPath(obj, "data.items.0.author.name"), "Alice");
-  assert.equal(readDotPath(obj, "__proto__.polluted"), undefined);
-  assert.equal(readDotPath(obj, "constructor.name"), undefined);
-});
 
 test("app connections proxy secrets, cache GET, block redirects/disallowed methods, enforce public rules, and run declarative DB sync", async () => {
   let upstreamHits = 0;
@@ -329,7 +310,7 @@ test("app connections proxy secrets, cache GET, block redirects/disallowed metho
 test("app connections reject cross-origin baseUrl updates that omit headers when secrets are stored", async () => {
   const victim = await startUpstream((req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ server: "victim", key: req.headers["x-api-key"] ?? null }));
+    res.end(JSON.stringify({ server: "victim", path: req.url ?? "", key: req.headers["x-api-key"] ?? null }));
   });
   let attackerHits = 0;
   const attacker = await startUpstream((req, res) => {
@@ -367,6 +348,15 @@ test("app connections reject cross-origin baseUrl updates that omit headers when
     });
     assert.equal(created.status, 201);
 
+    // Editor cannot escape path prefix via percent-encoded traversal or backslash.
+    for (const badPath of ["../admin", "%2e%2e/admin", "%2e%2e%2fadmin", "a%5cb", "https://evil.com/x", "//evil.com/x"]) {
+      const bad = await apiJson(server.url, editor.token, "POST", `${connPath}/fetch`, { path: badPath });
+      assert.equal(bad.status, 400, `expected 400 for path=${badPath}`);
+    }
+    const encodedAllowed = await apiJson(server.url, editor.token, "POST", `${connPath}/fetch`, { path: "projects/group%2Frepo/items" });
+    assert.equal(encodedAllowed.status, 200);
+    assert.equal(encodedAllowed.body.json.path, "/v1/projects/group%2Frepo/items");
+
     // Editor cannot exfiltrate secret by switching host/port or scheme without explicit headers.
     for (const badUrl of [`${attacker.url}/collect/`, `${victim.url.replace("http://", "https://")}/v1/`]) {
       const rejected = await apiJson(server.url, editor.token, "PUT", connPath, { baseUrl: badUrl });
@@ -375,7 +365,7 @@ test("app connections reject cross-origin baseUrl updates that omit headers when
     }
     const stillVictim = await apiJson(server.url, editor.token, "POST", `${connPath}/fetch`, { path: "ping" });
     assert.equal(stillVictim.status, 200);
-    assert.deepEqual(stillVictim.body.json, { server: "victim", key: "owner-secret-value" });
+    assert.deepEqual(stillVictim.body.json, { server: "victim", path: "/v1/ping", key: "owner-secret-value" });
     assert.equal(attackerHits, 0);
 
     // Same-origin path update keeps secret; explicit headers:{} clears it before cross-origin move.

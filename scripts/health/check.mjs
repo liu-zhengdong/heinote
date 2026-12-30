@@ -46,7 +46,7 @@ export const DEFAULT_LIMITS = {
   agentsMdMaxKB: 24,
 };
 
-const COMPAT_SUNSET_FILE_RE = /^(?:server|src|cli|desktop|scripts)\/.+\.(?:go|ts|tsx|mts|cts|js|jsx|mjs|cjs|sh)$/;
+const COMPAT_SUNSET_FILE_RE = /^(?:backend|server|src|cli|desktop|scripts)\/.+\.(?:go|ts|tsx|mts|cts|js|jsx|mjs|cjs|sh)$/;
 const COMPAT_SUNSET_TEST_RE = /(?:_test\.go|\.(?:test|spec)\.[^/]+|^tests\/|^scripts\/health\/check\.mjs$)/;
 const COMPAT_SUNSET_MARKER_RE = /\bcompat\s*\(\s*sunset\s*:\s*([^)\s]+)\s*\)/i;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -349,7 +349,7 @@ export function evaluateRatchet(scan, ratchet) {
 
   if (typeof lim.maxCouplingEdges === "number" && scan.summary.couplingEdges > lim.maxCouplingEdges) {
     violations.push({
-      rule: "coupling-edges", target: "src/* & server/*", actual: scan.summary.couplingEdges, limit: lim.maxCouplingEdges,
+      rule: "coupling-edges", target: "src/* & backend/*", actual: scan.summary.couplingEdges, limit: lim.maxCouplingEdges,
       message: `净跨模块耦合边增至 ${scan.summary.couplingEdges} 条（水位上限 ${lim.maxCouplingEdges} 条，总边 ${scan.summary.totalCouplingEdges}），请勿引入新的横向或反向耦合`,
     });
   } else if (typeof lim.maxCouplingEdges === "number" && scan.summary.couplingEdges < lim.maxCouplingEdges) {
@@ -358,7 +358,7 @@ export function evaluateRatchet(scan, ratchet) {
 
   if (typeof lim.maxChainDepth === "number" && scan.summary.maxChainDepth > lim.maxChainDepth) {
     violations.push({
-      rule: "chain-depth", target: "src/* & server/*", actual: scan.summary.maxChainDepth, limit: lim.maxChainDepth,
+      rule: "chain-depth", target: "src/* & backend/*", actual: scan.summary.maxChainDepth, limit: lim.maxChainDepth,
       message: `跨模块最长依赖链深度增至 ${scan.summary.maxChainDepth} 层（水位上限 ${lim.maxChainDepth} 层），请避免继续拉深模块调用链`,
     });
   } else if (typeof lim.maxChainDepth === "number" && scan.summary.maxChainDepth < lim.maxChainDepth) {
@@ -367,7 +367,7 @@ export function evaluateRatchet(scan, ratchet) {
 
   if (typeof lim.maxCycleNodes === "number" && scan.summary.cycleNodes > lim.maxCycleNodes) {
     violations.push({
-      rule: "cycle-nodes", target: "src/* & server/*", actual: scan.summary.cycleNodes, limit: lim.maxCycleNodes,
+      rule: "cycle-nodes", target: "src/* & backend/*", actual: scan.summary.cycleNodes, limit: lim.maxCycleNodes,
       message: `循环依赖节点数增至 ${scan.summary.cycleNodes} 个（水位上限 ${lim.maxCycleNodes} 个），请勿将新模块拉入循环依赖环`,
     });
   } else if (typeof lim.maxCycleNodes === "number" && scan.summary.cycleNodes < lim.maxCycleNodes) {
@@ -383,7 +383,7 @@ export function evaluateRatchet(scan, ratchet) {
 
   if (typeof lim.maxDebtMarkers === "number" && scan.summary.debtMarkers > lim.maxDebtMarkers) {
     violations.push({
-      rule: "debt-markers", target: "src/, server/, cli/, desktop/", actual: scan.summary.debtMarkers, limit: lim.maxDebtMarkers,
+      rule: "debt-markers", target: "src/, backend/, cli/, desktop/", actual: scan.summary.debtMarkers, limit: lim.maxDebtMarkers,
       message: `放水/债务标记（TODO/FIXME/HACK/@ts-ignore/eslint-disable/skip）增至 ${scan.summary.debtMarkers} 处（水位上限 ${lim.maxDebtMarkers} 处）`,
     });
   } else if (typeof lim.maxDebtMarkers === "number" && scan.summary.debtMarkers < lim.maxDebtMarkers) {

@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // Manual evidence capture for the UC-32 update row redesign:
 //   npx playwright test -c playwright.shots.config.ts update-ui-shots-spec

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, githubConfig, startGithubStub, type Json, type Reply, type StubIdentity } from "./helpers/github.ts";
 
 // Exercise UC-12 through real HTTP requests and temporary SQLite storage.

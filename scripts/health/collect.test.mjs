@@ -28,13 +28,15 @@ test("ts_scan separates runtime imports from import type and counts control-flow
   assert.equal(info.branches, 4);
 });
 
-test("analyzer extracts Express HTTP routes, SQLite tables, and two-level module topology with type-cycle isolation", () => {
+test("analyzer extracts Express & Go ServeMux HTTP routes, SQLite tables, and two-level module topology with type-cycle isolation", () => {
   const srv = `
     app.get("/api/v1/pages", () => {});
     router.post("/api/v1/memos", () => {});
     db.exec("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY); CREATE VIRTUAL TABLE fts_docs USING fts5(body);");
   `;
   assert.deepEqual(extractHttpRoutes(srv), ["GET /api/v1/pages", "POST /api/v1/memos"]);
+  const goSrv = `mux.HandleFunc("GET /api/v1/pages/{id}", h)\nmux.HandleFunc("DELETE /api/v1/todos/{id}", h)\n`;
+  assert.deepEqual(extractHttpRoutes(goSrv), ["DELETE /api/v1/todos/:id", "GET /api/v1/pages/:id"]);
   assert.deepEqual(extractSqliteTableNames(srv, { includeVirtual: true }), ["fts_docs", "records"]);
 
   const bizFiles = new Map([
@@ -78,9 +80,9 @@ test("churn, review_warn, compat sunset, bench memRegressions, and rsi_probe pro
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heinote-collect-test-"));
   try {
-    fs.mkdirSync(path.join(dir, "server"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "server/legacy.ts"), "// compat(sunset: 2026-01-01)\nexport const x = 1;\n", "utf8");
-    const markers = scanCompatSunsets(dir, ["server/legacy.ts"], "2026-01-10");
+    fs.mkdirSync(path.join(dir, "backend/internal/v1"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "backend/internal/v1/legacy.go"), "// compat(sunset: 2026-01-01)\npackage v1\n", "utf8");
+    const markers = scanCompatSunsets(dir, ["backend/internal/v1/legacy.go"], "2026-01-10");
     assert.equal(markers.length, 1);
     assert.equal(markers[0].status, "expired");
 

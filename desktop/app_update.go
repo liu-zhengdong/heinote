@@ -112,7 +112,7 @@ func (a *DesktopApp) triggerCheckFromUI() DesktopUpdateStatus {
 
 func (a *DesktopApp) triggerApplyFromUI() (DesktopUpdateStatus, int) {
 	a.mu.Lock()
-	if a.updating || a.migrating {
+	if a.updating || a.migrating || a.starting {
 		a.mu.Unlock()
 		return a.desktopUpdateStatus(), http.StatusConflict
 	}
@@ -124,13 +124,9 @@ func (a *DesktopApp) triggerApplyFromUI() (DesktopUpdateStatus, int) {
 	a.lastUpdateErr = ""
 	a.mu.Unlock()
 
-	go func() {
-		// Give the local HTTP server a brief moment to flush the 202 response
-		// back to the browser before stopping/restarting Node.
-		time.Sleep(150 * time.Millisecond)
-		a.executeUpdate(cfg, curVer, pending)
-	}()
-	return a.desktopUpdateStatus(), http.StatusAccepted
+	status := a.desktopUpdateStatus()
+	go a.executeUpdate(cfg, curVer, pending)
+	return status, http.StatusAccepted
 }
 
 func (a *DesktopApp) markInstallerRequired(check UpdateCheckResult, minLauncherVersion string) UpdateCheckResult {
@@ -311,7 +307,7 @@ func (a *DesktopApp) checkUpdateSilent() {
 
 func (a *DesktopApp) handleUpdateClick() {
 	a.mu.Lock()
-	if a.updating || a.migrating {
+	if a.updating || a.migrating || a.starting {
 		a.mu.Unlock()
 		return
 	}
@@ -487,7 +483,7 @@ func (a *DesktopApp) runLauncherInstallerUpdate(cfg Config, check UpdateCheckRes
 		return
 	}
 
-	if err := BackupSQLiteFromDir(a.baseDir, a.currentDataDir(), check.LatestVersion); err != nil {
+	if err := a.server.backupSQLite(check.LatestVersion); err != nil {
 		a.appendUpdateLog("pre-installer sqlite backup warning: %v", err)
 	}
 

@@ -62,11 +62,9 @@ func pickFolderDialog(initialDir string) DesktopStoragePickResult {
 
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", psScript)
 	hideConsoleWindow(cmd)
-	env := append([]string{}, os.Environ()...)
 	if strings.TrimSpace(initialDir) != "" {
-		env = setEnv(env, "HEINOTE_PICK_INITIAL", initialDir)
+		cmd.Env = append(os.Environ(), "HEINOTE_PICK_INITIAL="+initialDir)
 	}
-	cmd.Env = env
 
 	out, err := cmd.Output()
 	if err != nil {

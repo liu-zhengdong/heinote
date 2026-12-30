@@ -67,6 +67,10 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: backend/go.mod
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
@@ -83,10 +87,12 @@ jobs:
         with:
           go-version: "1.26"
           cache-dependency-path: |
+            backend/go.mod
             cli/go.mod
             desktop/go.mod
-      - name: Run Go vet & tests (CLI & Desktop)
+      - name: Run Go vet & tests (Backend, CLI & Desktop)
         run: |
+          (cd backend && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...)
           (cd cli && go vet ./... && go test ./...)
           (cd desktop && CGO_ENABLED=0 go vet -tags purego ./... && CGO_ENABLED=0 go test -tags purego ./...)
 
@@ -108,10 +114,10 @@ jobs:
           set -euo pipefail
           CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
           SCHEMA_FLAG=0
-          if git diff -U0 "$BASE_SHA" "$HEAD_SHA" -- 'server/*.ts' 'server/migrations/*.ts' | grep -E '^\+.*CREATE[[:space:]]+(VIRTUAL[[:space:]]+)?TABLE' >/dev/null; then
+          if git diff -U0 "$BASE_SHA" "$HEAD_SHA" -- 'backend/internal/db/*.go' | grep -E '^\+.*CREATE[[:space:]]+(VIRTUAL[[:space:]]+)?TABLE' >/dev/null; then
             SCHEMA_FLAG=1
           fi
-          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.oxlintrc\.json|scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|scripts/health/bundle_budget\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts|tests/perf-guard\.test\.ts|tests/sql-perf-contract\.test\.ts|cli/perf_audit_test\.go|desktop/perf_audit_test\.go)$' || true)"
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.oxlintrc\.json|scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|scripts/health/bundle_budget\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts|tests/perf-guard\.test\.ts|backend/internal/store/sql_perf_contract_test\.go|cli/perf_audit_test\.go|desktop/perf_audit_test\.go)$' || true)"
 
           {
             echo "## Architecture Guardrail Summary"

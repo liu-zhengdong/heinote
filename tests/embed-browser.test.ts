@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json } from "./helpers/github.ts";
 
 /* UC-58 browser acceptance: a workbench page on one site embeds the whole

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // UC-14 acceptance uses HTTP only. The server import only starts the fixture.
 // Expected values come from the UC, the HTTP contract, and existing UI behavior.

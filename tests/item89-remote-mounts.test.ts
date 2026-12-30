@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import WebSocket from "ws";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // ITEM-89: Cross-instance remote knowledge base & database mounting, Ed25519

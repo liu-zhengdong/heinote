@@ -8,10 +8,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { CLI_ASSETS_RELEASE_TAG, cliAssetName, pruneOldCliCache, resolveCliUpstreamBases } from "../server/cli-distribution.ts";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { buildCliBinaryTo, hostGoPlatform } from "./helpers/cli-bin.ts";
 import { Browser } from "./helpers/github.ts";
+
+const CLI_ASSETS_RELEASE_TAG = "cli-assets";
+const cliAssetName = (tag: string, os: string, arch: string) =>
+  `heinote-cli-${tag}-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
 
 const execFileAsync = promisify(execFile);
 
@@ -128,14 +131,6 @@ test("ITEM-82 AC-02: server proxy-caches CLI binaries from upstream release, ver
   const ps1 = await (await fetch(`${server.url}/api/v1/cli/install.ps1`)).text();
   assert.match(ps1, /Get-FileHash/);
   assert.ok(ps1.includes(server.url));
-
-  // 6. Stale version cache directories are cleaned up by pruneOldCliCache
-  const oldCacheDir = join(dataDir, "cli-cache", "v0.1.70");
-  await mkdir(oldCacheDir, { recursive: true });
-  await writeFile(join(oldCacheDir, "old.bin"), "old");
-  const removed = pruneOldCliCache(dataDir, targetVersion);
-  assert.equal(removed, 1);
-  assert.equal(existsSync(oldCacheDir), false);
   assert.equal(existsSync(join(dataDir, "cli-cache", tag, asset)), true);
 });
 
@@ -281,26 +276,6 @@ test("ITEM-82 AC-03 & AC-04: explicit self-update and default silent background 
 });
 
 test("CLI distribution resolves cli-assets first, falls back to version tag only on 404, and propagates non-404 errors", async (t) => {
-  assert.deepEqual(
-    resolveCliUpstreamBases({ releaseBaseUrl: "https://mirror.example/cli/", repository: "https://github.com/o/r" }, "v0.1.90", "https://env.example/cli"),
-    ["https://mirror.example/cli"],
-  );
-  assert.deepEqual(
-    resolveCliUpstreamBases({ releaseBaseUrl: "", repository: "https://github.com/o/r/" }, "v0.1.90", "https://env.example/cli"),
-    [
-      `https://github.com/o/r/releases/download/${CLI_ASSETS_RELEASE_TAG}`,
-      "https://github.com/o/r/releases/download/v0.1.90",
-    ],
-  );
-  assert.deepEqual(
-    resolveCliUpstreamBases({ repository: "https://github.com/o/r" }, "v0.1.90", "https://env.example/cli/"),
-    ["https://env.example/cli"],
-  );
-  assert.deepEqual(
-    resolveCliUpstreamBases({}, "v0.1.90", ""),
-    [],
-  );
-
   const dataDir = await mkdtemp(join(tmpdir(), "heinote-cli-upstream-"));
   t.after(async () => {
     await rm(dataDir, { recursive: true, force: true });
@@ -402,7 +377,6 @@ test("Bundled local CLI binary without .sha256 sidecar serves manifest and downl
   const localBinPath = join(localBinDir, hostAsset);
   await writeFile(localBinPath, localBinV1);
 
-  let upstreamCalls = 0;
   const server = await startServer({
     dataDir: join(workDir, "data"),
     port: 0,
@@ -412,10 +386,6 @@ test("Bundled local CLI binary without .sha256 sidecar serves manifest and downl
     cliDistribution: {
       localBinDir,
       releaseBaseUrl: "http://127.0.0.1:1/unreachable",
-      fetchImpl: (async () => {
-        upstreamCalls += 1;
-        throw new Error("offline upstream");
-      }) as typeof fetch,
     },
   });
   t.after(() => server.close());
@@ -425,13 +395,11 @@ test("Bundled local CLI binary without .sha256 sidecar serves manifest and downl
   assert.equal(m1.status, 200);
   const m1Json = await m1.json() as { sha256: string; downloadUrl: string };
   assert.equal(m1Json.sha256, localShaV1);
-  assert.equal(upstreamCalls, 0);
 
   const d1 = await fetch(`${server.url}${m1Json.downloadUrl}`);
   assert.equal(d1.status, 200);
   assert.equal(d1.headers.get("x-heinote-cli-sha256"), localShaV1);
   assert.deepEqual(Buffer.from(await d1.arrayBuffer()), localBinV1);
-  assert.equal(upstreamCalls, 0);
 
   // 2. Replacing the local binary invalidates the in-memory SHA memoization automatically.
   const localBinV2 = Buffer.from("bundled-signed-cli-v2-updated-bytes", "utf8");
@@ -442,10 +410,8 @@ test("Bundled local CLI binary without .sha256 sidecar serves manifest and downl
   assert.equal(m2.status, 200);
   const m2Json = await m2.json() as { sha256: string };
   assert.equal(m2Json.sha256, localShaV2);
-  assert.equal(upstreamCalls, 0);
 
   // 3. Another platform not present locally still attempts upstream and reports 502 when offline.
   const other = await fetch(`${server.url}/api/v1/cli/manifest?os=linux&arch=amd64`);
   assert.equal(other.status, 502);
-  assert.equal(upstreamCalls, 1);
 });

@@ -2,7 +2,7 @@ import { test as base, expect, type Locator, type Page, type TestInfo } from "@p
 import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // UC-12 AC-13–17: use real registration, production resources, and isolated storage.
 type Server = Awaited<ReturnType<typeof startServer>>;

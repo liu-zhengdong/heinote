@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // Manual capture run: `npx playwright test -c playwright.shots.config.ts`.
 // Writes mermaid evidence screenshots into .evidence/mermaid/.

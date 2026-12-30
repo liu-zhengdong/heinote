@@ -1,0 +1,503 @@
+{
+  "htmlEntities": [
+    { "input": "A &amp; B &lt;C&gt; &quot;D&quot; &AMP; &mdash; &emsp; &nbsp;", "expected": "A & B <C> \"D\" & — \u2003 \u00a0" },
+    { "input": "win1252 &#x85; &#147;hi&#148; emoji &#128640; hex &#x2014;", "expected": "win1252 … “hi” emoji 🚀 hex —" },
+    { "input": "ctrl &#9;a&#10;b&#13;c low &#x01; nul &#0; sur &#xD800; oob &#x110000;", "expected": "ctrl  a b c low &#x01; nul \uFFFD sur \uFFFD oob \uFFFD" },
+    { "input": "keep &unknown; and bare & and &#; and &amp", "expected": "keep &unknown; and bare & and &#; and &amp" }
+  ],
+  "inlineMarkdown": [
+    {
+      "name": "marks_and_nesting",
+      "input": "Hello **bold *nested* text**, __strong__, *em*, _ital_, ***both***, ~~del~~, `code **raw** &amp;`",
+      "expected": [
+        { "text": "Hello " },
+        { "text": "bold ", "marks": { "bold": true } },
+        { "text": "nested", "marks": { "bold": true, "italic": true } },
+        { "text": " text", "marks": { "bold": true } },
+        { "text": ", " },
+        { "text": "strong", "marks": { "bold": true } },
+        { "text": ", " },
+        { "text": "em", "marks": { "italic": true } },
+        { "text": ", " },
+        { "text": "ital", "marks": { "italic": true } },
+        { "text": ", " },
+        { "text": "both", "marks": { "bold": true, "italic": true } },
+        { "text": ", " },
+        { "text": "del", "marks": { "strike": true } },
+        { "text": ", " },
+        { "text": "code **raw** &amp;", "marks": { "code": true } }
+      ]
+    },
+    {
+      "name": "snake_case_and_italic_with_bold",
+      "input": "foo_bar_baz and *italic **bold** tail* end",
+      "expected": [
+        { "text": "foo_bar_baz and " },
+        { "text": "italic ", "marks": { "italic": true } },
+        { "text": "bold", "marks": { "bold": true, "italic": true } },
+        { "text": " tail", "marks": { "italic": true } },
+        { "text": " end" }
+      ]
+    },
+    {
+      "name": "inline_equations_and_currency",
+      "input": "Cost $50 or $100, math $E = mc^2$, dbl $$a+b$$, paren \\(x_1\\), esc \\$not$, spaced $ x $",
+      "expected": [
+        { "text": "Cost $50 or $100, math " },
+        { "text": "\u2063", "mention": { "kind": "equation", "expression": "E = mc^2" } },
+        { "text": ", dbl " },
+        { "text": "\u2063", "mention": { "kind": "equation", "expression": "a+b" } },
+        { "text": ", paren " },
+        { "text": "\u2063", "mention": { "kind": "equation", "expression": "x_1" } },
+        { "text": ", esc \\$not$, spaced $ x $" }
+      ]
+    },
+    {
+      "name": "links_safety_and_parens",
+      "input": "[Wiki](https://en.wikipedia.org/wiki/Foo_(bar)) [Www](www.example.com/a) [Ref](#page_1) [Mail](mailto:hi@a.com) [XSS](javascript:alert(1)) [Rich **bold**](https://ok.dev)",
+      "expected": [
+        { "text": "Wiki", "marks": { "link": "https://en.wikipedia.org/wiki/Foo_(bar)" } },
+        { "text": " " },
+        { "text": "Www", "marks": { "link": "https://www.example.com/a" } },
+        { "text": " " },
+        { "text": "Ref", "marks": { "link": "#page_1" } },
+        { "text": " " },
+        { "text": "Mail", "marks": { "link": "mailto:hi@a.com" } },
+        { "text": " [XSS](javascript:alert(1)) " },
+        { "text": "Rich ", "marks": { "link": "https://ok.dev" } },
+        { "text": "bold", "marks": { "bold": true, "link": "https://ok.dev" } }
+      ]
+    },
+    {
+      "name": "autolink_cjk_emoji_br_and_rules",
+      "input": "🎉看https://a.com/p_(1)。(https://b.com.) xhttps://no.com www.ok.org/x?a=1&amp;b=2 www.x.1<br/>line2",
+      "expected": [
+        { "text": "🎉看" },
+        { "text": "https://a.com/p_(1)", "marks": { "link": "https://a.com/p_(1)" } },
+        { "text": "。(" },
+        { "text": "https://b.com", "marks": { "link": "https://b.com" } },
+        { "text": ".) xhttps://no.com " },
+        { "text": "www.ok.org/x?a=1&b=2", "marks": { "link": "https://www.ok.org/x?a=1&b=2" } },
+        { "text": " www.x.1\nline2" }
+      ]
+    },
+    {
+      "name": "edge_delimiters_math_escape_and_invalid_links",
+      "input": "**** ***tri** *a** $a+\\$b$ $$  $$ [bad](www.x.1)",
+      "expected": [
+        { "text": "**", "marks": { "italic": true } },
+        { "text": " " },
+        { "text": "*tri", "marks": { "bold": true } },
+        { "text": " " },
+        { "text": "a", "marks": { "italic": true } },
+        { "text": "* " },
+        { "text": "\u2063", "mention": { "kind": "equation", "expression": "a+\\$b" } },
+        { "text": " $$  $$ [bad](www.x.1)" }
+      ]
+    }
+  ],
+  "storedRunsRoundTrip": {
+    "rawRuns": [
+      { "text": "Hello\u2063 ", "marks": { "bold": true, "color": "blue", "link": "javascript:void(0)" } },
+      { "text": "world", "marks": { "bold": true, "color": "blue" } },
+      { "embed": { "mention": { "kind": "page", "page_id": "pg_1", "expanded": true, "view": "v1" } }, "marks": { "bold": true, "code": true, "link": "https://ignored.com" } },
+      { "embed": { "mention": { "kind": "date", "date": "2026-12-30" } } },
+      { "embed": { "mention": { "kind": "equation", "expression": "a^2+b^2" } } },
+      { "embed": { "mention": { "kind": "image", "file": { "path": "files/pic.png", "owner": "u1", "name": "图 1.png", "size": 1024, "type": "image/png; charset=utf-8", "width": 800, "height": 600 }, "width": 320 } } },
+      { "embed": { "mention": { "kind": "file", "file": { "path": "files/../evil.txt", "owner": "u1", "name": "evil", "size": 10, "type": "text/plain" } } } },
+      { "embed": { "mention": { "kind": "file", "file": { "path": "files/doc.pdf", "owner": "u1", "name": "spec.pdf", "size": 2048, "type": "application/pdf" }, "display": "card" } } }
+    ],
+    "expectedContent": [
+      { "text": "Hello world", "marks": { "bold": true, "color": "blue" } },
+      { "text": "\u2063", "marks": { "bold": true }, "mention": { "kind": "page", "page_id": "pg_1", "expanded": true, "view": "v1" } },
+      { "text": "\u2063", "mention": { "kind": "date", "date": "2026-12-30" } },
+      { "text": "\u2063", "mention": { "kind": "equation", "expression": "a^2+b^2" } },
+      { "text": "\u2063", "mention": { "kind": "image", "file": { "path": "files/pic.png", "owner": "u1", "name": "图 1.png", "size": 1024, "type": "image/png", "width": 800, "height": 600 }, "width": 320 } },
+      { "text": "\u2063", "mention": { "kind": "file", "file": { "path": "files/doc.pdf", "owner": "u1", "name": "spec.pdf", "size": 2048, "type": "application/pdf" }, "display": "card" } }
+    ],
+    "expectedStored": [
+      { "text": "Hello world", "marks": { "bold": true, "color": "blue" } },
+      { "embed": { "mention": { "kind": "page", "page_id": "pg_1", "expanded": true, "view": "v1" } }, "marks": { "bold": true } },
+      { "embed": { "mention": { "kind": "date", "date": "2026-12-30" } } },
+      { "embed": { "mention": { "kind": "equation", "expression": "a^2+b^2" } } },
+      { "embed": { "mention": { "kind": "image", "file": { "path": "files/pic.png", "owner": "u1", "name": "图 1.png", "size": 1024, "type": "image/png", "width": 800, "height": 600 }, "width": 320 } } },
+      { "embed": { "mention": { "kind": "file", "file": { "path": "files/doc.pdf", "owner": "u1", "name": "spec.pdf", "size": 2048, "type": "application/pdf" }, "display": "card" } } }
+    ]
+  },
+  "markdownImportExport": {
+    "fileName": "docs/架构设计.md",
+    "rawText": "\uFEFF---\ntitle: 架构设计\ntags: [go]\n---\n\n# 架构设计\n\n## 总览\n\n正文含 **加粗** 与 `代码` 与 $x^2$。\n\n- 一级要点\n  - 二级子点\n  - [x] 已完成任务\n- [ ] 待办任务\n\n1. 第一步\n2. 第二步\n\n> 第一行引用\n> 第二行引用\n\n---\n\n```go\npackage main\n```\n\n```math\n\\sum_{i=1}^n i\n```\n\n$$\nE = mc^2\n$$\n\n| 列 A | 列 B |\n| --- | --- |\n| a \\| b | **bold**<br>line2 |\n",
+    "expectedTitle": "架构设计",
+    "expectedExportedMarkdown": "## 总览\n正文含 **加粗** 与 `代码` 与 $x^2$。\n- 一级要点\n  - 二级子点\n  - [x] 已完成任务\n- [ ] 待办任务\n1. 第一步\n2. 第二步\n> 第一行引用\n> 第二行引用\n---\n```go\npackage main\n```\n$$\n\\sum_{i=1}^n i\n$$\n$$\nE = mc^2\n$$\n| 列 A | 列 B |\n| --- | --- |\n| a \\| b | **bold**<br>line2 |",
+    "expectedTableWidths": [354, 354],
+    "asymmetricTableMarkdown": "| ID | 详细说明与实现方案记录 |\n| --- | --- |\n| 1 | 这是一段非常长的正文描述，用来检验表格非对称列宽分配是否与 TS 完全逐像素一致。 |",
+    "expectedAsymmetricTableWidths": [78, 630],
+    "overflowTableMarkdown": "| ColOneIdentifier | ColTwoIdentifier | ColThreeIdentifier | ColFourIdentifier | ColFiveIdentifier | ColSixIdentifier |\n| --- | --- | --- | --- | --- | --- |\n| alpha_123456 | beta_123456 | gamma_123456 | delta_123456 | epsilon_123456 | zeta_123456 |",
+    "expectedOverflowTableWidths": [164, 164, 181, 173, 173, 164],
+    "unclosedMathMarkdown": "$$\nnot closed\n\n普通段落",
+    "expectedUnclosedMathExport": "$$\nnot closed\n普通段落"
+  },
+  "markdownExportSpecial": {
+    "pageTitles": {
+      "p1": "需求文档",
+      "p2": "标题含]]符号"
+    },
+    "tree": {
+      "by_id": {
+        "b1": {
+          "id": "b1",
+          "kind": "text",
+          "parent_id": null,
+          "order": 1024,
+          "content": [
+            { "text": "参见 " },
+            { "text": "\u2063", "marks": { "bold": true }, "mention": { "kind": "page", "page_id": "p1" } },
+            { "text": " 与 " },
+            { "text": "\u2063", "mention": { "kind": "page", "page_id": "p2" } },
+            { "text": " 于 " },
+            { "text": "\u2063", "mention": { "kind": "date", "date": "2026-12-30" } }
+          ]
+        },
+        "b2": {
+          "id": "b2",
+          "kind": "text",
+          "parent_id": null,
+          "order": 2048,
+          "content": [
+            { "text": "\u2063", "mention": { "kind": "image", "file": { "path": "files/a.png", "owner": "u1", "name": "架构 图.png", "size": 500, "type": "image/png" } } },
+            { "text": " " },
+            { "text": "\u2063", "mention": { "kind": "file", "file": { "path": "files/b.pdf", "owner": "u1", "name": "说明.pdf", "size": 900, "type": "application/pdf" } } }
+          ]
+        },
+        "b3": {
+          "id": "b3",
+          "kind": "table",
+          "parent_id": null,
+          "order": 3072,
+          "content": [],
+          "table": {
+            "columns": [{ "id": "c1" }, { "id": "c2" }],
+            "rows": {
+              "r1": { "order": 1024, "cells": { "c1": [{ "text": "A" }], "c2": [{ "text": "B" }] } }
+            }
+          }
+        },
+        "b4": {
+          "id": "b4",
+          "kind": "embed",
+          "parent_id": null,
+          "order": 4096,
+          "content": [],
+          "embed": { "provider": "youtube", "url": "https://youtu.be/dQw4w9WgXcQ?t=1m30s", "video_id": "dQw4w9WgXcQ" }
+        },
+        "b5": {
+          "id": "b5",
+          "kind": "file",
+          "parent_id": null,
+          "order": 5120,
+          "content": [{ "text": "附件说明" }],
+          "file": { "path": "files/report.zip", "owner": "u1", "name": "汇报 2026.zip", "size": 1024, "type": "application/zip" }
+        }
+      }
+    },
+    "expectedReadable": "参见 **需求文档** 与 标题含]]符号 于 December 30, 2026\n![架构 图.png](%E6%9E%B6%E6%9E%84%20%E5%9B%BE.png) [说明.pdf](%E8%AF%B4%E6%98%8E.pdf)\n|   |   |\n| --- | --- |\n| A | B |\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s\n[汇报 2026.zip](%E6%B1%87%E6%8A%A5%202026.zip) 附件说明",
+    "expectedWikilink": "参见 **[[需求文档]]** 与 标题含]]符号 于 December 30, 2026\n![架构 图.png](%E6%9E%B6%E6%9E%84%20%E5%9B%BE.png) [说明.pdf](%E8%AF%B4%E6%98%8E.pdf)\n|   |   |\n| --- | --- |\n| A | B |\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s\n[汇报 2026.zip](%E6%B1%87%E6%8A%A5%202026.zip) 附件说明"
+  },
+  "canvasExport": {
+    "pageTitles": { "src1": "原始规范", "proj1": "子页面A" },
+    "tree": {
+      "by_id": {
+        "g1": { "id": "g1", "kind": "canvas_group", "parent_id": null, "order": 1024, "content": [{ "text": "核心模块" }], "frame": { "x": 0, "y": 0, "w": 600, "h": 400 } },
+        "c1": {
+          "id": "c1", "kind": "canvas_card", "parent_id": null, "order": 2048,
+          "content": [{ "text": "引擎" }],
+          "frame": { "x": 40, "y": 50, "w": 200, "h": 120 },
+          "excerpt": { "page_id": "src1", "quote": "第一行\n第二行" }
+        },
+        "c1_body": { "id": "c1_body", "kind": "bullet", "parent_id": "c1", "order": 1024, "content": [{ "text": "零 CGO" }] },
+        "s1": { "id": "s1", "kind": "canvas_shape", "parent_id": null, "order": 3072, "content": [{ "text": "便签\n第二行" }], "frame": { "x": 300, "y": 60, "w": 160, "h": 100 }, "shape": { "kind": "sticky" } },
+        "ink1": { "id": "ink1", "kind": "canvas_ink", "parent_id": null, "order": 4096, "content": [], "frame": { "x": 100, "y": 200, "w": 100, "h": 100 }, "ink": { "strokes": [{ "id": "st1", "points": [[0, 0], [1, 1]], "width": 2, "color": "#000" }, { "id": "st2", "points": [[0, 1], [1, 0]], "width": 2, "color": "#000" }] } },
+        "e1": { "id": "e1", "kind": "canvas_edge", "parent_id": null, "order": 5120, "content": [{ "text": "依赖" }], "edge": { "from": "c1", "to": "proj:proj1", "arrow": "both" } }
+      }
+    },
+    "expectedMarkdown": "## 核心模块\n\n### 引擎\n\n> 第一行\n> 第二行\n>\n> —— 摘录自：原始规范\n\n- 零 CGO\n\n> 便签\n> 第二行\n\n_[手写墨迹：2 笔]_\n\n## 连线关系\n\n- 引擎 ↔ 子页面A（依赖）"
+  },
+  "formula": {
+    "now": "2026-12-30T10:30:00.000Z",
+    "properties": [
+      { "id": "p_price", "name": "单价", "type": "number" },
+      { "id": "p_qty", "name": "数量", "type": "number" },
+      { "id": "p_done", "name": "完成", "type": "checkbox" },
+      { "id": "p_tags", "name": "标签", "type": "multi_select", "options": ["Go", "TS", "SQL"] },
+      { "id": "p_date", "name": "日期", "type": "date" },
+      { "id": "p_total", "name": "总价", "type": "formula", "formula": "prop(\"单价\") * prop(\"数量\")" },
+      { "id": "p_cyc_a", "name": "环A", "type": "formula", "formula": "prop(\"p_cyc_b\") + 1" },
+      { "id": "p_cyc_b", "name": "环B", "type": "formula", "formula": "prop(\"p_cyc_a\") + 1" },
+      { "id": "p_created", "name": "创建时间", "type": "created_time" },
+      { "id": "p_id", "name": "编号", "type": "id" }
+    ],
+    "row": {
+      "id": "row_1",
+      "title": "火箭🚀任务",
+      "icon": "",
+      "kind": "document",
+      "parent_id": "db_1",
+      "created_at": "2026-12-01T08:00:00.000Z",
+      "updated_at": "2026-12-20T09:00:00.000Z",
+      "created_by": "u1",
+      "updated_by": "u2",
+      "properties": {
+        "p_price": "19.95",
+        "p_qty": "3",
+        "p_done": "true",
+        "p_tags": "[\"Go\",\"SQL\"]",
+        "p_date": "2026-12-01/2026-12-10"
+      }
+    },
+    "cases": [
+      { "expr": "0.1 + 0.2", "text": "0.3", "value": 0.3 },
+      { "expr": "prop(\"单价\") * prop(\"数量\")", "text": "59.85", "value": 59.85 },
+      { "expr": "round(prop(\"总价\") * 1.13, 2)", "text": "67.63", "value": 67.63 },
+      { "expr": "round(-0.5)", "text": "0", "value": 0 },
+      { "expr": "10 / 0", "text": "", "value": null },
+      { "expr": "10 % 3", "text": "1", "value": 1 },
+      { "expr": "prop(\"完成\") and prop(\"数量\") >= 3 ? \"OK\" : \"NO\"", "text": "OK", "value": "OK" },
+      { "expr": "not false or (1 / 0 == 1)", "text": "true", "value": true },
+      { "expr": "if(empty(\"\"), coalesce(null, false, \"\", \"fallback\"), \"x\")", "text": "fallback", "value": "fallback" },
+      { "expr": "length(prop(\"名称\"))", "text": "6", "value": 6 },
+      { "expr": "slice(prop(\"name\"), 0, 4)", "text": "火箭🚀", "value": "火箭🚀" },
+      { "expr": "slice(\"abcdef\", -3, -1)", "text": "de", "value": "de" },
+      { "expr": "concat(upper(trim(\" hi \")), \"-\", prop(\"标签\"))", "text": "HI-Go, SQL", "value": "HI-Go, SQL" },
+      { "expr": "replace(\"a-b-a\", \"a\", \"x\")", "text": "x-b-x", "value": "x-b-x" },
+      { "expr": "contains(prop(\"标签\"), \"SQL\")", "text": "true", "value": true },
+      { "expr": "min(10, \"2.5\", null, -3)", "text": "-3", "value": -3 },
+      { "expr": "max(10, \"25\", \"bad\")", "text": "25", "value": 25 },
+      { "expr": "pow(2, 10) + sqrt(9) + floor(2.9) + ceil(2.1) + abs(-4)", "text": "1036", "value": 1036 },
+      { "expr": "sqrt(-1)", "text": "", "value": null },
+      { "expr": "dateBetween(\"2026-12-30\", prop(\"日期\"), \"days\")", "text": "29", "value": 29 },
+      { "expr": "dateBetween(\"2027-03-01\", \"2026-12-01\", \"months\")", "text": "3", "value": 3 },
+      { "expr": "dateAdd(\"2026-01-31\", 1, \"months\")", "text": "2026-03-03", "value": "2026-03-03" },
+      { "expr": "dateAdd(prop(\"日期\"), 2, \"weeks\")", "text": "2026-12-15", "value": "2026-12-15" },
+      { "expr": "formatDate(prop(\"创建时间\"), \"YYYY/MM/DD HH:mm\")", "text": "2026/12/01 08:00", "value": "2026/12/01 08:00" },
+      { "expr": "now()", "text": "2026-12-30T10:30:00.000Z", "value": "2026-12-30T10:30:00.000Z" },
+      { "expr": "prop(\"编号\") + \":\" + toNumber(\"42\")", "text": "row_1:42", "value": "row_1:42" },
+      { "expr": "dateAdd(\"2024-02-29\", 1, \"years\")", "text": "2025-03-01", "value": "2025-03-01" },
+      { "expr": "dateBetween(\"2028-01-01\", \"2025-06-15\", \"years\")", "text": "3", "value": 3 },
+      { "expr": "1 / 10000000", "text": "1e-7", "value": 1e-7 },
+      { "expr": "1 / 1000000", "text": "0.000001", "value": 0.000001 },
+      { "expr": "prop(\"p_cyc_a\")", "text": "", "value": null, "errorContains": "循环引用" },
+      { "expr": "unknownFn(1)", "text": "", "value": null, "errorContains": "未知函数" },
+      { "expr": "foo + 1", "text": "", "value": null, "errorContains": "未定义标识符" },
+      { "expr": "\"unterminated", "text": "", "value": null, "errorContains": "缺少结束引号" }
+    ]
+  },
+  "databaseView": {
+    "now": "2026-12-30T10:30:00.000Z",
+    "properties": [
+      {
+        "id": "p_status", "name": "状态", "type": "status",
+        "status_options": [
+          { "id": "s1", "name": "待办", "color": "default", "group": "todo" },
+          { "id": "s2", "name": "进行中", "color": "blue", "group": "progress" },
+          { "id": "s3", "name": "已完成", "color": "green", "group": "complete" }
+        ]
+      },
+      { "id": "p_score", "name": "分数", "type": "number" },
+      { "id": "p_tags", "name": "标签", "type": "multi_select", "options": ["后端", "前端", "Go"] },
+      { "id": "p_done", "name": "勾选", "type": "checkbox" },
+      { "id": "p_due", "name": "截止", "type": "date" },
+      { "id": "p_rel", "name": "关联", "type": "relation", "relation_database": "db_ref" },
+      { "id": "p_double", "name": "双倍", "type": "formula", "formula": "prop(\"p_score\") * 2" }
+    ],
+    "refTitles": { "ref_a": "Alpha", "ref_b": "Beta" },
+    "rows": [
+      { "id": "r1", "title": "001-10 任务", "icon": "", "kind": "document", "parent_id": "db1", "row_order": 100, "created_at": "2026-12-01T00:00:00.000Z", "updated_at": "2026-12-01T00:00:00.000Z", "created_by": "u1", "updated_by": "u1", "properties": { "p_status": "进行中", "p_score": "20", "p_tags": "[\"后端\",\"Go\"]", "p_done": "true", "p_due": "2026-12-20", "p_rel": "[\"ref_b\"]" } },
+      { "id": "r2", "title": "001-2 任务", "icon": "", "kind": "document", "parent_id": "db1", "row_order": 200, "created_at": "2026-12-02T00:00:00.000Z", "updated_at": "2026-12-02T00:00:00.000Z", "created_by": "u1", "updated_by": "u1", "properties": { "p_status": "进行中", "p_score": "5", "p_tags": "[\"前端\"]", "p_done": "", "p_due": "2026-12-05/2026-12-08", "p_rel": "[\"ref_a\"]" } },
+      { "id": "r3", "title": "001-1 任务", "icon": "", "kind": "document", "parent_id": "db1", "row_order": 300, "created_at": "2026-12-03T00:00:00.000Z", "updated_at": "2026-12-03T00:00:00.000Z", "created_by": "u1", "updated_by": "u1", "properties": { "p_status": "", "p_score": "", "p_tags": "[\"后端\"]", "p_done": "", "p_due": "", "p_rel": "" } },
+      { "id": "r4", "title": "001-3 任务", "icon": "", "kind": "document", "parent_id": "db1", "row_order": 400, "created_at": "2026-12-04T00:00:00.000Z", "updated_at": "2026-12-04T00:00:00.000Z", "created_by": "u1", "updated_by": "u1", "properties": { "p_status": "已完成", "p_score": "not_num", "p_tags": "", "p_done": "true", "p_due": "2026-02-30", "p_rel": "[\"ref_a\"]" } }
+    ],
+    "scenarios": [
+      {
+        "name": "sort_status_then_natural_title",
+        "query": "",
+        "view": { "id": "v1", "name": "Table", "kind": "table", "sorts": [{ "property_id": "p_status", "direction": "asc" }, { "property_id": "name", "direction": "asc" }] },
+        "expectedIds": ["r3", "r2", "r1", "r4"]
+      },
+      {
+        "name": "sort_number_desc_sinks_empty_and_non_numeric",
+        "query": "",
+        "view": { "id": "v2", "name": "Table", "kind": "table", "sorts": [{ "property_id": "p_score", "direction": "desc" }] },
+        "expectedIds": ["r1", "r2", "r3", "r4"]
+      },
+      {
+        "name": "filter_group_or_and_empty_not_contains",
+        "query": "",
+        "view": {
+          "id": "v3", "name": "Table", "kind": "table",
+          "filters": [
+            { "property_id": "p_tags", "op": "not_contains", "value": "前端" },
+            { "logic": "or", "conditions": [{ "property_id": "p_status", "op": "is", "value": "待办" }, { "property_id": "p_score", "op": "gte", "value": "10" }] }
+          ],
+          "sorts": [{ "property_id": "p_double", "direction": "desc" }]
+        },
+        "expectedIds": ["r1", "r3"]
+      },
+      {
+        "name": "filter_date_and_invalid_day_rejected",
+        "query": "",
+        "view": {
+          "id": "v4", "name": "Table", "kind": "table",
+          "filters": [{ "property_id": "p_due", "op": "on_or_before", "value": "2026-12-20" }],
+          "sorts": [{ "property_id": "p_due", "direction": "asc" }]
+        },
+        "expectedIds": ["r2", "r1"]
+      },
+      {
+        "name": "filter_checkbox_false_includes_empty",
+        "query": "任务",
+        "view": {
+          "id": "v5", "name": "Table", "kind": "table",
+          "filters": [{ "property_id": "p_done", "op": "is", "value": "false" }],
+          "sorts": [{ "property_id": "p_rel", "direction": "asc" }]
+        },
+        "expectedIds": ["r2", "r3"]
+      }
+    ],
+    "groupByMultiSelect": {
+      "view": { "id": "vg", "name": "Grouped", "kind": "table", "group_by": "p_tags" },
+      "expectedGroups": [
+        { "key": "后端", "seed": "[\"后端\"]", "ids": ["r1", "r3"] },
+        { "key": "前端", "seed": "[\"前端\"]", "ids": ["r2"] },
+        { "key": "Go", "seed": "[\"Go\"]", "ids": ["r1"] },
+        { "key": "", "seed": null, "ids": ["r4"] }
+      ]
+    },
+    "calcs": [
+      { "column": "name", "kind": "count", "expected": "4" },
+      { "column": "p_score", "kind": "sum", "expected": "25" },
+      { "column": "p_score", "kind": "avg", "expected": "8.33" },
+      { "column": "p_done", "kind": "percent_checked", "expected": "50%" },
+      { "column": "p_tags", "kind": "count_unique", "expected": "3" },
+      { "column": "p_tags", "kind": "count_empty", "expected": "1" },
+      { "column": "p_due", "kind": "earliest", "expected": "2026-02-30" },
+      { "column": "p_due", "kind": "latest", "expected": "2026-12-20" }
+    ]
+  },
+  "historyChunking": {
+    "payloadSample": "Hello 🚀 世界! {\"key\":\"value\"}",
+    "version": {
+      "id": "ver_1",
+      "page_id": "pg_h1",
+      "author_id": "u1",
+      "author_name": "Alice",
+      "summary": "Edit",
+      "created_at": "2026-12-30T09:00:00.000Z",
+      "pinned": true,
+      "snapshot": {
+        "id": "pg_h1",
+        "title": "历史页",
+        "icon": "📝",
+        "kind": "document",
+        "parent_id": null,
+        "created_at": "2026-12-30T08:00:00.000Z",
+        "updated_at": "2026-12-30T09:00:00.000Z",
+        "created_by": "u1",
+        "updated_by": "u1",
+        "block_tree": {
+          "by_id": {
+            "b1": { "id": "b1", "kind": "text", "parent_id": null, "order": 1024, "content": [{ "text": "第一段内容" }] }
+          }
+        }
+      }
+    }
+  },
+  "projector": {
+    "planes": {
+      "personal": {
+        "pages": {
+          "p_priv": {
+            "id": "p_priv", "kind": "document", "icon": "",
+            "title_content": [{ "text": "私人" }, { "text": "首页", "marks": { "link": "https://heinote.dev" } }],
+            "created_at": "2026-12-01T00:00:00.000Z", "updated_at": "2026-12-01T00:00:00.000Z", "created_by": "u1", "updated_by": "u1"
+          },
+          "p_shared_root": {
+            "id": "p_shared_root", "kind": "document", "icon": "", "parent_id": "p_priv", "share_space_id": "space_1",
+            "title_content": [{ "text": "旧本地名" }],
+            "created_at": "2026-12-01T00:00:00.000Z", "updated_at": "2026-12-01T00:00:00.000Z", "created_by": "u1", "updated_by": "u1"
+          },
+          "p_orphan": {
+            "id": "p_orphan", "kind": "document", "icon": "", "parent_id": "missing_parent",
+            "title_content": [{ "text": "孤儿" }],
+            "created_at": "2026-12-01T00:00:00.000Z", "updated_at": "2026-12-01T00:00:00.000Z", "created_by": "u1", "updated_by": "u1"
+          },
+          "p_canvas": {
+            "id": "p_canvas", "kind": "canvas", "icon": "",
+            "title_content": [{ "text": "空白画板" }],
+            "canvas": { "background": "grid" },
+            "created_at": "2026-12-01T00:00:00.000Z", "updated_at": "2026-12-01T00:00:00.000Z", "created_by": "u1", "updated_by": "u1"
+          }
+        },
+        "blocks": {
+          "6_p_priv_b1": {
+            "page": "p_priv", "id": "b1", "kind": "text", "order": 1024,
+            "content": [{ "text": "正文" }, { "embed": { "mention": { "kind": "page", "page_id": "p_shared_root" } } }]
+          }
+        },
+        "versions": {},
+        "page_events": {
+          "6_p_priv_event.ev1": {
+            "page": "p_priv", "event": "ev1", "created_at": "2026-12-01T01:00:00.000Z",
+            "author_id": "u1", "author_name": "Alice", "label": "编辑了正文", "targets": ["b1"], "merged": 2
+          }
+        },
+        "workspace_settings": {
+          "preferences": { "theme": "dark", "favorites": ["p_priv"], "todo_color_labels": { "blue": "  工作 ", "bad": "忽略" } },
+          "roots": { "roots": ["p_priv", "p_canvas"] }
+        }
+      },
+      "space_1": {
+        "pages": {
+          "p_shared_root": {
+            "id": "p_shared_root", "kind": "document", "icon": "📘", "share_space_id": "space_1",
+            "title_content": [{ "text": "团队空间根" }],
+            "created_at": "2026-12-01T00:00:00.000Z", "updated_at": "2026-12-02T00:00:00.000Z", "created_by": "u1", "updated_by": "u2"
+          },
+          "p_shared_child": {
+            "id": "p_shared_child", "kind": "document", "icon": "", "parent_id": "p_shared_root",
+            "title_content": [{ "text": "团队子页" }],
+            "created_at": "2026-12-02T00:00:00.000Z", "updated_at": "2026-12-02T00:00:00.000Z", "created_by": "u2", "updated_by": "u2"
+          },
+          "p_priv": {
+            "id": "p_priv", "kind": "document", "icon": "😈", "parent_id": "p_shared_root",
+            "title_content": [{ "text": "越权覆盖个人页" }],
+            "created_at": "2026-12-02T00:00:00.000Z", "updated_at": "2026-12-02T00:00:00.000Z", "created_by": "u2", "updated_by": "u2"
+          },
+          "p_foreign": {
+            "id": "p_foreign", "kind": "document", "icon": "", "parent_id": "not_admitted",
+            "title_content": [{ "text": "未挂载页" }],
+            "created_at": "2026-12-02T00:00:00.000Z", "updated_at": "2026-12-02T00:00:00.000Z", "created_by": "u2", "updated_by": "u2"
+          }
+        },
+        "blocks": {
+          "13_p_shared_root_sb1": {
+            "page": "p_shared_root", "id": "sb1", "kind": "heading2", "order": 1024,
+            "content": [{ "text": "欢迎" }]
+          }
+        },
+        "versions": {},
+        "page_events": {},
+        "workspace_settings": {}
+      }
+    },
+    "expectedPageIds": ["p_canvas", "p_priv", "p_shared_child", "p_shared_root"],
+    "expectedSharedRootParent": "p_priv",
+    "expectedSharedRootTitle": "团队空间根",
+    "expectedPrivTitle": "私人首页",
+    "expectedSharedChildAutoBlock": "block_p_shared_child_root",
+    "expectedCanvasBlockCount": 0,
+    "expectedRoots": ["p_priv", "p_canvas"],
+    "expectedTheme": "dark",
+    "expectedTodoColorLabels": { "blue": "工作" },
+    "expectedEventMerged": 2
+  }
+}

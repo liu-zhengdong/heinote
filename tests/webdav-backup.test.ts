@@ -7,8 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
-import { nextDue } from "../server/backups.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // UC-31 自动备份到云盘 acceptance. A filesystem-backed WebDAV stub enforces
 // the real wire contract: MKCOL collections, Content-Length PUTs, Depth:1
@@ -480,29 +479,6 @@ test("UC-31 AC-07: peak RSS delta stays under 256 MB for an archive far larger t
   const manifestName = (await f.dav.objects()).find((name) => name.endsWith(".manifest.json"))!;
   const manifest = JSON.parse(await readFile(join(f.dav.directory, "backups", manifestName), "utf8"));
   assert.ok(manifest.bytes > 200 * 1024 * 1024);
-});
-
-/* ————— 调度 nextDue ————— */
-
-test("UC-31 nextDue: server-local daily slot, interrupted does not consume the day, failure does not retry", () => {
-  const config = { enabled: true, schedule: { hour: 3, minute: 0 } };
-  const idle = { running: false, lastStartedAt: null, lastResult: null };
-  assert.equal(nextDue(new Date(2026, 10, 12, 2, 59), config, idle), false);
-  assert.equal(nextDue(new Date(2026, 10, 12, 3, 0), config, idle), true);
-  assert.equal(nextDue(new Date(2026, 10, 12, 23, 30), config, idle), true);
-  assert.equal(nextDue(new Date(2026, 10, 12, 4, 0), { ...config, enabled: false }, idle), false);
-  assert.equal(nextDue(new Date(2026, 10, 12, 4, 0), config, { ...idle, running: true }), false);
-  // 当日已结束（ok/失败）→ 不再触发；失败当日不重跑。
-  assert.equal(nextDue(new Date(2026, 10, 12, 4, 0), config,
-    { running: false, lastStartedAt: new Date(2026, 10, 12, 3, 0).toISOString(), lastResult: "ok" }), false);
-  assert.equal(nextDue(new Date(2026, 10, 12, 4, 0), config,
-    { running: false, lastStartedAt: new Date(2026, 10, 12, 3, 0).toISOString(), lastResult: "network" }), false);
-  // 中断不占当日额度 → 重启后同日补跑。
-  assert.equal(nextDue(new Date(2026, 10, 12, 4, 0), config,
-    { running: false, lastStartedAt: new Date(2026, 10, 12, 3, 0).toISOString(), lastResult: "interrupted" }), true);
-  // 昨日记录不影响今日。
-  assert.equal(nextDue(new Date(2026, 10, 13, 3, 30), config,
-    { running: false, lastStartedAt: new Date(2026, 10, 12, 3, 0).toISOString(), lastResult: "ok" }), true);
 });
 
 /* ————— 设置校验 ————— */

@@ -110,8 +110,8 @@
 如需从源码本地打包桌面安装包：
 
 ```bash
-npm run build:desktop -- --target darwin-arm64 --use-local-node   # macOS Apple Silicon
-npm run build:desktop -- --target win-x64                         # Windows x64（CI/Windows 环境自动生成 .exe）
+npm run build:desktop -- --target darwin-arm64   # macOS Apple Silicon
+npm run build:desktop -- --target win-x64        # Windows x64（自动生成便携版 .zip 与 .exe 安装器）
 ```
 
 ### Docker Compose（推荐服务器部署）
@@ -125,9 +125,12 @@ docker compose up -d
 
 启动后访问 `http://localhost:3000`。**首次注册的账号自动成为站点管理员。**
 
-### 本地运行
+- **从旧版 Node.js 容器升级到纯 Go 版**：服务端已切换为纯 Go 单二进制（零 Node.js 运行时），旧版在线更新无法直接热更首个纯 Go 运行包。请执行一次镜像重建或拉取（`docker compose up -d --build`），原 `DATA_DIR`（`notes.sqlite` 与 `attachments/`）原地兼容；切换后后续版本均支持纯 Go 零 Node 一键在线更新、直传更新包与 SSH 部署。
+- **从旧版桌面端升级到纯 Go 单二进制版**：过渡版本请直接下载新版 `.dmg` / `.exe` / `.zip` 整装升级（保留原数据目录），后续日常更新继续自动热更前端包。
 
-需要 Node.js 24 及以上版本：
+### 本地源码运行
+
+构建前端需要 Node.js 24+，编译纯 Go 服务端需要 Go 1.26+：
 
 ```bash
 git clone https://github.com/liu-zhengdong/heinote.git

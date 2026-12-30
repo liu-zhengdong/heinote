@@ -7,7 +7,6 @@ import { parseSync } from "vite";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_ROOT = path.join(ROOT, "src");
-const SERVER_ROOT = path.join(ROOT, "server");
 
 // Explicit allowlist for sub-second (<1000ms) setInterval timers in src/.
 // Each entry must be bounded in lifetime (cleared on unmount/finish).
@@ -33,19 +32,6 @@ const BACKDROP_FILTER_CSS_ALLOWLIST = new Set([
   "features/editor/file-preview.css",
   "styles/index.css",
 ]);
-
-// Legacy baseline for `db.prepare(...)` inside loops in server/ (ratchet-only: never add new files or raise counts).
-// Prefer hoisting statements outside loops or batching IN queries.
-const SERVER_LOOP_SQL_BASELINE: Record<string, number> = {
-  "agent-runners.ts": 2,
-  "files.ts": 2,
-  "import.ts": 1,
-  "maintenance.ts": 6,
-  "migrations/003-quota-columns.ts": 1,
-  "quotas.ts": 1,
-  "search-index.ts": 1,
-  "webhooks.ts": 2,
-};
 
 type AstNode = Record<string, unknown> & { type: string; start?: number; end?: number };
 
@@ -118,19 +104,6 @@ function walkAst(node: unknown, visit: (n: AstNode) => boolean | void): void {
       walkAst(val, visit);
     }
   }
-}
-
-function collectPerfAllowLines(src: string): Set<number> {
-  const allowed = new Set<number>();
-  const lines = src.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const m = /\/\/\s*perf:allow\s+\S|\/\*\s*perf:allow\s+\S/.exec(lines[i]);
-    if (m) {
-      allowed.add(i + 1);
-      allowed.add(i + 2);
-    }
-  }
-  return allowed;
 }
 
 export interface WebPerfScanResult {
@@ -234,90 +207,6 @@ export function scanWebPerfSource(relPath: string, sourceText: string): WebPerfS
   };
 }
 
-export interface ServerPerfScanResult {
-  loopRegexp: string[];
-  loopSubprocess: string[];
-  loopSqlPrepare: string[];
-}
-
-export function scanServerPerfSource(relPath: string, sourceText: string): ServerPerfScanResult {
-  const rel = normalizeRelPath(relPath);
-  const { program, errors } = parseSync(rel, sourceText, { lang: "ts" });
-  assert.equal(errors.length, 0, `AST parse error in server/${rel}: ${errors[0]?.message ?? ""}`);
-
-  const allowedLines = collectPerfAllowLines(sourceText);
-  const loopRegexp: string[] = [];
-  const loopSubprocess: string[] = [];
-  const loopSqlPrepare: string[] = [];
-
-  const walkLoop = (node: unknown, loopDepth: number): void => {
-    if (!node || typeof node !== "object" || typeof (node as AstNode).type !== "string") return;
-    const n = node as AstNode;
-
-    if (
-      n.type === "ForStatement" ||
-      n.type === "ForInStatement" ||
-      n.type === "ForOfStatement" ||
-      n.type === "WhileStatement" ||
-      n.type === "DoWhileStatement"
-    ) {
-      for (const k of Object.keys(n)) {
-        if (k === "type" || k === "start" || k === "end" || k === "loc") continue;
-        const v = n[k];
-        if (Array.isArray(v)) {
-          for (const item of v) walkLoop(item, loopDepth + 1);
-        } else {
-          walkLoop(v, loopDepth + 1);
-        }
-      }
-      return;
-    }
-
-    if (n.type === "ArrowFunctionExpression" || n.type === "FunctionExpression" || n.type === "FunctionDeclaration") {
-      walkLoop(n.body, 0);
-      return;
-    }
-
-    if (loopDepth > 0) {
-      const ln = lineAtOffset(sourceText, n.start ?? 0);
-      if (!allowedLines.has(ln)) {
-        if (n.type === "NewExpression" && calleeName(n.callee) === "RegExp") {
-          loopRegexp.push(`server/${rel}:${ln} new RegExp() inside loop (hoist or annotate // perf:allow <reason>)`);
-        }
-        if (n.type === "CallExpression") {
-          const cn = calleeName(n.callee);
-          if (cn === "execFileSync" || cn === "execSync" || cn === "spawnSync") {
-            loopSubprocess.push(`server/${rel}:${ln} ${cn}() inside loop (batch or annotate // perf:allow <reason>)`);
-          }
-          if (cn === "prepare" && n.callee && (n.callee as AstNode).type === "MemberExpression") {
-            const objNode = (n.callee as AstNode).object as AstNode | undefined;
-            const objText =
-              objNode && typeof objNode.start === "number" && typeof objNode.end === "number"
-                ? sourceText.slice(objNode.start, objNode.end)
-                : "";
-            if (/(?:^|\.)db$|database/i.test(objText)) {
-              loopSqlPrepare.push(`server/${rel}:${ln} ${objText}.prepare() inside loop`);
-            }
-          }
-        }
-      }
-    }
-
-    for (const k of Object.keys(n)) {
-      if (k === "type" || k === "start" || k === "end" || k === "loc") continue;
-      const v = n[k];
-      if (Array.isArray(v)) {
-        for (const item of v) walkLoop(item, loopDepth);
-      } else {
-        walkLoop(v, loopDepth);
-      }
-    }
-  };
-
-  walkLoop(program, 0);
-  return { loopRegexp, loopSubprocess, loopSqlPrepare };
-}
-
 function listFiles(rootDir: string, extRe: RegExp): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(rootDir, { recursive: true })) {
@@ -328,7 +217,7 @@ function listFiles(rootDir: string, extRe: RegExp): string[] {
   return out.sort();
 }
 
-test("perf guard AST scanner catches web & server anti-patterns and honors cleanup / perf:allow", () => {
+test("perf guard AST scanner catches web anti-patterns and honors cleanup", () => {
   const webBad = scanWebPerfSource(
     "components/Demo.tsx",
     `
@@ -354,24 +243,6 @@ test("perf guard AST scanner catches web & server anti-patterns and honors clean
   assert.equal(webBad.effectLeaks.length, 2);
   assert.equal(webBad.subSecondIntervals.length, 1);
   assert.deepEqual(webBad.iframeComponents, ["components/Demo.tsx"]);
-
-  const srvBad = scanServerPerfSource(
-    "demo.ts",
-    `
-      function work(items: string[], db: any) {
-        for (const item of items) {
-          const re = new RegExp(item);
-          execFileSync("echo", [item]);
-          db.prepare("SELECT ?").get(item);
-          // perf:allow intentional migration DDL
-          db.prepare("SELECT 1").get();
-        }
-      }
-    `,
-  );
-  assert.equal(srvBad.loopRegexp.length, 1);
-  assert.equal(srvBad.loopSubprocess.length, 1);
-  assert.equal(srvBad.loopSqlPrepare.length, 1);
 });
 
 test("src/ effects registering setInterval, addEventListener, ResizeObserver, or MutationObserver return cleanup", () => {
@@ -435,37 +306,5 @@ test("src/ restricts backdrop-filter CSS usage to explicit allowlist without sta
   assert.deepEqual(violations, [], violations.join("\n"));
   for (const allowed of BACKDROP_FILTER_CSS_ALLOWLIST) {
     assert.ok(seenFiles.has(allowed), `Stale BACKDROP_FILTER_CSS_ALLOWLIST entry: ${allowed}`);
-  }
-});
-
-test("server/ forbids loop-level RegExp/subprocess compilation and ratchets loop db.prepare() calls", () => {
-  const hardViolations: string[] = [];
-  const sqlViolations: string[] = [];
-  const seenSqlCounts = new Map<string, number>();
-
-  for (const rel of listFiles(SERVER_ROOT, /\.ts$/)) {
-    const text = readFileSync(path.join(SERVER_ROOT, rel), "utf8");
-    const res = scanServerPerfSource(rel, text);
-    hardViolations.push(...res.loopRegexp, ...res.loopSubprocess);
-    if (res.loopSqlPrepare.length > 0) {
-      seenSqlCounts.set(rel, res.loopSqlPrepare.length);
-      const limit = SERVER_LOOP_SQL_BASELINE[rel] ?? 0;
-      if (res.loopSqlPrepare.length > limit) {
-        sqlViolations.push(
-          `server/${rel}: ${res.loopSqlPrepare.length} loop db.prepare() calls (limit ${limit}):\n  ${res.loopSqlPrepare.join("\n  ")}`,
-        );
-      }
-    }
-  }
-
-  assert.deepEqual(hardViolations, [], `Server loop perf violations:\n${hardViolations.join("\n")}`);
-  assert.deepEqual(
-    sqlViolations,
-    [],
-    `New or increased loop db.prepare() calls (hoist prepared statements outside loops):\n${sqlViolations.join("\n")}`,
-  );
-  for (const [rel, base] of Object.entries(SERVER_LOOP_SQL_BASELINE)) {
-    const cur = seenSqlCounts.get(rel) ?? 0;
-    assert.ok(cur > 0, `Stale SERVER_LOOP_SQL_BASELINE entry (now 0, please remove): ${rel} (was ${base})`);
   }
 });

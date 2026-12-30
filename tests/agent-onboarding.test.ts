@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // UC-52：匿名 Agent 自举接入——llms.txt 导览、可下载技能、契约文档公开可读，
 // /api/v1 响应经 Link 头指回导览；嵌入内容与源文件保持同步。

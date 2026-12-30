@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // ITEM-86: Agent profile carry-over on auth requests, per-token allowedScopes
@@ -265,11 +265,26 @@ test("ITEM-86 AC-03: 跨 Agent 互 @ 死循环由 agentHop 熔断，人类发言
   assert.equal(page.status, 201);
   const pageId = page.body.id as string;
 
+  const waitDeliveriesIdle = async (tokenId: string, minTotal?: number, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const reply = await alice.request(`/api/tokens/${tokenId}/webhook/deliveries?limit=50`);
+      if (reply.status === 200) {
+        const list = (reply.body.deliveries ?? []) as Json[];
+        const enough = minTotal === undefined || list.length >= minTotal;
+        const settled = list.every((d) => d.status === "delivered" || d.status === "failed");
+        if (enough && settled) return list;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.fail(`webhook deliveries for ${tokenId} did not settle`);
+  };
+
   // Hop 0 (human): wakes up AgentA.
   status(await alice.request(`/api/v1/pages/${pageId}/messages`, {
     method: "POST", body: { body: `请 @[agent:${tokA.id}:AgentA] 开始` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await waitDeliveriesIdle(String(tokA.id), 1);
   assert.equal(hookA.received.length, 1);
   assert.equal(hookA.received[0]!.json.data.senderIsAgent, false);
   assert.equal(hookA.received[0]!.json.data.agentHop, 0);
@@ -279,7 +294,7 @@ test("ITEM-86 AC-03: 跨 Agent 互 @ 死循环由 agentHop 熔断，人类发言
     method: "POST", body: { body: `第一轮 @[agent:${tokB.id}:AgentB]` },
   });
   assert.equal(m1.status, 201);
-  await f.server.webhooks.waitForIdle();
+  await waitDeliveriesIdle(String(tokB.id), 1);
   assert.equal(hookB.received.length, 1);
   assert.equal(hookB.received[0]!.json.data.senderIsAgent, true);
   assert.equal(hookB.received[0]!.json.data.agentHop, 1);
@@ -289,7 +304,7 @@ test("ITEM-86 AC-03: 跨 Agent 互 @ 死循环由 agentHop 熔断，人类发言
     method: "POST", body: { body: `第二轮 @[agent:${tokA.id}:AgentA]` },
   });
   assert.equal(m2.status, 201);
-  await f.server.webhooks.waitForIdle();
+  await waitDeliveriesIdle(String(tokA.id), 2);
   assert.equal(hookA.received.length, 2);
   assert.equal(hookA.received[1]!.json.data.agentHop, 2);
 
@@ -298,15 +313,16 @@ test("ITEM-86 AC-03: 跨 Agent 互 @ 死循环由 agentHop 熔断，人类发言
     method: "POST", body: { body: `第三轮 @[agent:${tokB.id}:AgentB]` },
   });
   assert.equal(m3.status, 201);
-  await f.server.webhooks.waitForIdle();
+  await new Promise((r) => setTimeout(r, 150));
+  const dlvBAfterHop3 = await waitDeliveriesIdle(String(tokB.id));
   assert.equal(hookB.received.length, 1, "Hop 3 must NOT wake AgentB");
-  assert.equal(f.server.webhooks.agentHopSuppressed, 1);
+  assert.equal(dlvBAfterHop3.length, 1, "Hop 3 must NOT enqueue a delivery for AgentB");
 
   // Human intervenes -> resets agentHop to 0!
   status(await alice.request(`/api/v1/pages/${pageId}/messages`, {
     method: "POST", body: { body: `人类拍板，继续 @[agent:${tokA.id}:AgentA]` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await waitDeliveriesIdle(String(tokA.id), 3);
   assert.equal(hookA.received.length, 3);
   assert.equal(hookA.received[2]!.json.data.agentHop, 0);
 
@@ -315,7 +331,7 @@ test("ITEM-86 AC-03: 跨 Agent 互 @ 死循环由 agentHop 熔断，人类发言
     method: "POST", body: { body: `重新出发 @[agent:${tokB.id}:AgentB]` },
   });
   assert.equal(m4.status, 201);
-  await f.server.webhooks.waitForIdle();
+  await waitDeliveriesIdle(String(tokB.id), 2);
   assert.equal(hookB.received.length, 2);
   assert.equal(hookB.received[1]!.json.data.agentHop, 1);
 });

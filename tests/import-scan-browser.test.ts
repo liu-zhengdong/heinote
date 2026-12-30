@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { ZipStream } from "../src/core/zip.ts";
 
 // UC-20 回归：覆盖浏览器端目录打包扫描、单文件 zip 切片检视、Markdown 导入的文件读超时/报错、

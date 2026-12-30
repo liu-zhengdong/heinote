@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 test("share sections match and suggestions float without pushing the roster", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "share-pop-"));

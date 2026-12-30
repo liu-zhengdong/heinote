@@ -15,23 +15,8 @@ import (
 func TestResolveActiveAppPromotesPendingUpdateOnNextLaunch(t *testing.T) {
 	baseDir := t.TempDir()
 	bundledDir := filepath.Join(t.TempDir(), "bundled")
-	if err := os.MkdirAll(filepath.Join(bundledDir, "server"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(bundledDir, "package.json"), []byte(`{"version":"0.1.97"}`), 0o644)
-	_ = os.WriteFile(filepath.Join(bundledDir, "server", "index.mjs"), []byte("console.log('bundled')"), 0o644)
-
 	stagedDir := filepath.Join(updateVersionsDir(baseDir), "0.1.98")
-	if err := os.MkdirAll(filepath.Join(stagedDir, "server"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(stagedDir, "dist"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(stagedDir, "package.json"), []byte(`{"version":"0.1.98"}`), 0o644)
-	_ = os.WriteFile(filepath.Join(stagedDir, "server", "index.mjs"), []byte("console.log('v98')"), 0o644)
-	_ = os.WriteFile(filepath.Join(stagedDir, "dist", "index.html"), []byte("<!doctype html>"), 0o644)
-	_ = os.WriteFile(filepath.Join(stagedDir, "desktop-app-manifest.json"), []byte(`{"name":"heinote-desktop-app","version":"0.1.98","minLauncherVersion":"0.0.0","minNodeMajor":24}`), 0o644)
+	writeTestWebBundle(t, stagedDir, webBundleName, "0.1.98", "0.0.0")
 
 	if err := SavePendingAppRecord(baseDir, PendingAppRecord{
 		Version:    "0.1.98",
@@ -59,7 +44,6 @@ func TestResolveActiveAppPromotesPendingUpdateOnNextLaunch(t *testing.T) {
 		AppDir:     stagedDir,
 		PreparedAt: time.Now().UTC(),
 	})
-	_ = os.WriteFile(filepath.Join(bundledDir, "package.json"), []byte(`{"version":"0.1.99"}`), 0o644)
 	afterInstaller := ResolveActiveApp(baseDir, bundledDir, "0.1.99")
 	if afterInstaller.Source != "bundled" || afterInstaller.Version != "0.1.99" {
 		t.Fatalf("expected newer bundled installer to win over pending, got %+v", afterInstaller)
@@ -69,114 +53,9 @@ func TestResolveActiveAppPromotesPendingUpdateOnNextLaunch(t *testing.T) {
 	}
 }
 
-func TestDesktopControlServerAuthStatusChangelogAndApply(t *testing.T) {
-	stagedDir := t.TempDir()
-	changelogJSON := `{"releases":[{"version":"0.1.98","date":"2026-12-10","items":[{"category":"feature","text":"支持应用内一键更新"}]}]}`
-	if err := os.WriteFile(filepath.Join(stagedDir, "changelog.json"), []byte(changelogJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	secret := "0123456789abcdef0123456789abcdef"
-	var checkCalls, applyCalls atomic.Int32
-	ctrl, err := StartDesktopControlServer(DesktopControlHandlers{
-		GetSecret: func() string { return secret },
-		GetStatus: func() DesktopUpdateStatus {
-			return DesktopUpdateStatus{
-				Managed:         true,
-				CurrentVersion:  "0.1.97",
-				LauncherVersion: "0.1.97",
-				State:           "ready",
-				Available:       true,
-				LatestVersion:   "0.1.98",
-				Mode:            "hot_update",
-				Staged:          true,
-			}
-		},
-		GetStagedDir: func() string { return stagedDir },
-		TriggerCheck: func() DesktopUpdateStatus {
-			checkCalls.Add(1)
-			return DesktopUpdateStatus{Managed: true, State: "checking"}
-		},
-		TriggerApply: func() (DesktopUpdateStatus, int) {
-			applyCalls.Add(1)
-			return DesktopUpdateStatus{Managed: true, State: "applying", Available: true, LatestVersion: "0.1.98", Mode: "hot_update", Staged: true}, http.StatusAccepted
-		},
-	})
-	if err != nil {
-		t.Fatalf("StartDesktopControlServer: %v", err)
-	}
-	defer ctrl.Close()
-
-	// Missing secret must be rejected with 403.
-	resp, err := http.Get(ctrl.URL() + "/desktop/update/status")
-	if err != nil {
-		t.Fatalf("GET status unauth: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 without secret, got %d", resp.StatusCode)
-	}
-
-	// Authorized status returns ready state.
-	req, _ := http.NewRequest(http.MethodGet, ctrl.URL()+"/desktop/update/status", nil)
-	req.Header.Set("X-Desktop-Secret", secret)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET status auth: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var status DesktopUpdateStatus
-	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
-		t.Fatalf("decode status: %v", err)
-	}
-	if !status.Available || !status.Staged || status.LatestVersion != "0.1.98" {
-		t.Fatalf("unexpected status: %+v", status)
-	}
-
-	// Authorized changelog serves staged changelog.json.
-	clReq, _ := http.NewRequest(http.MethodGet, ctrl.URL()+"/desktop/update/changelog", nil)
-	clReq.Header.Set("X-Desktop-Secret", secret)
-	clResp, err := http.DefaultClient.Do(clReq)
-	if err != nil {
-		t.Fatalf("GET changelog: %v", err)
-	}
-	defer clResp.Body.Close()
-	if clResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for staged changelog, got %d", clResp.StatusCode)
-	}
-
-	// Authorized check & apply invoke handlers.
-	chkReq, _ := http.NewRequest(http.MethodPost, ctrl.URL()+"/desktop/update/check", nil)
-	chkReq.Header.Set("X-Desktop-Secret", secret)
-	chkResp, err := http.DefaultClient.Do(chkReq)
-	if err != nil {
-		t.Fatalf("POST check: %v", err)
-	}
-	chkResp.Body.Close()
-	if chkResp.StatusCode != http.StatusAccepted || checkCalls.Load() != 1 {
-		t.Fatalf("expected 202 and 1 check call, got %d / %d", chkResp.StatusCode, checkCalls.Load())
-	}
-
-	appReq, _ := http.NewRequest(http.MethodPost, ctrl.URL()+"/desktop/update/apply", nil)
-	appReq.Header.Set("X-Desktop-Secret", secret)
-	appResp, err := http.DefaultClient.Do(appReq)
-	if err != nil {
-		t.Fatalf("POST apply: %v", err)
-	}
-	appResp.Body.Close()
-	if appResp.StatusCode != http.StatusAccepted || applyCalls.Load() != 1 {
-		t.Fatalf("expected 202 and 1 apply call, got %d / %d", appResp.StatusCode, applyCalls.Load())
-	}
-}
-
 func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
 	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
-		"package.json":              `{"name":"heinote","version":"0.1.98"}`,
-		"desktop-app-manifest.json": `{"name":"heinote-desktop-app","version":"0.1.98","minLauncherVersion":"0.0.0","minNodeMajor":24}`,
-		"server/index.mjs":          `console.log("ok")`,
+		"desktop-app-manifest.json": `{"name":"heinote-desktop-web","version":"0.1.98","minLauncherVersion":"0.0.0"}`,
 		"dist/index.html":           `<!doctype html>`,
 		"changelog.json":            `{"releases":[{"version":"0.1.98","date":"2026-12-10","items":[]}]}`,
 	})
@@ -221,6 +100,9 @@ func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
 	if downloads.Load() != 1 {
 		t.Fatalf("expected 1 download, got %d", downloads.Load())
 	}
+	if releases := (updateBridge{app}).GetStagedChangelog(t.Context()); len(releases) != 1 || releases[0].Version != "0.1.98" {
+		t.Fatalf("staged changelog: %+v", releases)
+	}
 	pending, err := LoadPendingAppRecord(baseDir)
 	if err != nil || pending.Version != "0.1.98" {
 		t.Fatalf("expected pending.json persisted, got rec=%+v err=%v", pending, err)
@@ -248,9 +130,7 @@ func TestCheckUpdateSilentDoesNotRedownloadWhenLauncherTooOld(t *testing.T) {
 	t.Cleanup(func() { Version = origVersion })
 
 	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
-		"package.json":              `{"name":"heinote","version":"0.1.99"}`,
-		"desktop-app-manifest.json": `{"name":"heinote-desktop-app","version":"0.1.99","minLauncherVersion":"0.1.99","minNodeMajor":24}`,
-		"server/index.mjs":          `console.log("ok")`,
+		"desktop-app-manifest.json": `{"name":"heinote-desktop-web","version":"0.1.99","minLauncherVersion":"0.1.99"}`,
 		"dist/index.html":           `<!doctype html>`,
 	})
 

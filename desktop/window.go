@@ -75,12 +75,12 @@ func desktopPlatformName(goos string) string {
 }
 
 // desktopBridgeJS runs inside the embedded WebView to:
-// 1. Intercept external links (cross-origin, target="_blank", or mailto:) and
-//    open them in the OS default browser via Wails RawMessageHandler.
-// 2. Expose window.__HEINOTE_DESKTOP__ for native window controls (minimize,
-//    maximize/restore, close, theme sync, and window state subscriptions).
-// 3. Drive native window dragging and titlebar double-click on [data-window-drag]
-//    regions, plus native edge-resizing on frameless Windows windows.
+//  1. Intercept external links (cross-origin, target="_blank", or mailto:) and
+//     open them in the OS default browser via Wails RawMessageHandler.
+//  2. Expose window.__HEINOTE_DESKTOP__ for native window controls (minimize,
+//     maximize/restore, close, theme sync, and window state subscriptions).
+//  3. Drive native window dragging and titlebar double-click on [data-window-drag]
+//     regions, plus native edge-resizing on frameless Windows windows.
 func desktopBridgeJS(goos string) string {
 	platform := desktopPlatformName(goos)
 	return fmt.Sprintf(`

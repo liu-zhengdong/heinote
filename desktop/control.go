@@ -2,272 +2,125 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
-	"encoding/json"
-	"io"
-	"net"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strings"
-	"time"
+
+	"github.com/liu-zhengdong/heinote/backend"
 )
 
-// DesktopUpdateStatus is the JSON contract returned by the loopback desktop
-// control server and relayed by the local Node backend to the authenticated
-// desktop owner UI.
-type DesktopUpdateStatus struct {
-	Managed         bool   `json:"managed"`
-	CurrentVersion  string `json:"currentVersion"`
-	LauncherVersion string `json:"launcherVersion"`
-	State           string `json:"state"` // idle | checking | downloading | ready | installer_required | applying | error
-	Available       bool   `json:"available"`
-	LatestVersion   string `json:"latestVersion,omitempty"`
-	Mode            string `json:"mode,omitempty"` // hot_update | installer
-	Staged          bool   `json:"staged"`
-	Error           string `json:"error,omitempty"`
+// The public HTTP handlers authenticate requests. These adapters only run the
+// host operations and map host errors to the existing wire contract.
+type (
+	DesktopUpdateStatus          = backend.DesktopUpdateStatus
+	DesktopStorageStatus         = backend.DesktopStorageStatus
+	DesktopStorageInspectResult  = backend.DesktopStorageInspect
+	DesktopStoragePickResult     = backend.DesktopStoragePick
+	LocalFileSummary             = backend.LocalFileSummary
+	LocalFileDocument            = backend.LocalFileDocument
+	desktopMarkdownAttachment    = backend.DesktopMarkdownAttach
+	desktopMarkdownImportPayload = backend.DesktopMarkdownInput
+)
+
+type updateBridge struct{ app *DesktopApp }
+
+func (b updateBridge) Enabled() bool { return true }
+func (b updateBridge) GetStatus(context.Context) *DesktopUpdateStatus {
+	st := b.app.desktopUpdateStatus()
+	return &st
+}
+func (b updateBridge) GetStagedChangelog(context.Context) []backend.ChangelogRelease {
+	if dir := b.app.stagedUpdateDir(); dir != "" {
+		return backend.LoadChangelogFromFile(filepath.Join(dir, "changelog.json"))
+	}
+	return nil
+}
+func (b updateBridge) TriggerCheck(context.Context) (DesktopUpdateStatus, error) {
+	return b.app.triggerCheckFromUI(), nil
+}
+func (b updateBridge) TriggerApply(context.Context) (DesktopUpdateStatus, int, error) {
+	st, code := b.app.triggerApplyFromUI()
+	return st, code, nil
 }
 
-type DesktopControlHandlers struct {
-	GetSecret        func() string
-	GetStatus        func() DesktopUpdateStatus
-	GetStagedDir     func() string
-	TriggerCheck     func() DesktopUpdateStatus
-	TriggerApply     func() (DesktopUpdateStatus, int)
-	GetStorageStatus func() DesktopStorageStatus
-	InspectStorage   func(targetDir string) DesktopStorageInspectResult
-	PickStorageDir   func() DesktopStoragePickResult
-	OpenStorageDir   func() error
-	MigrateStorage   func(targetDir string) (any, int)
-	LocalFiles       *LocalFilesManager
+type storageBridge struct{ app *DesktopApp }
+
+func (b storageBridge) Enabled() bool { return true }
+func (b storageBridge) GetStatus(context.Context) (DesktopStorageStatus, error) {
+	return b.app.desktopStorageStatus(), nil
+}
+func (b storageBridge) Inspect(_ context.Context, target string) (DesktopStorageInspectResult, error) {
+	return ValidateTargetDataDir(b.app.currentDataDir(), target), nil
+}
+func (b storageBridge) PickFolder(context.Context) (DesktopStoragePickResult, error) {
+	return pickFolderDialog(filepath.Dir(b.app.currentDataDir())), nil
+}
+func (b storageBridge) OpenCurrentDir(context.Context) error {
+	if err := b.app.openCurrentDataDir(); err != nil {
+		return backend.DesktopError(502, err.Error(), "desktop_control_error")
+	}
+	return nil
+}
+func (b storageBridge) Migrate(_ context.Context, target string) (DesktopStorageStatus, int, error) {
+	return b.app.triggerStorageMigrateFromUI(target)
 }
 
-type DesktopControlServer struct {
-	listener net.Listener
-	server   *http.Server
-	baseURL  string
-}
+type filesBridge struct{ mgr *LocalFilesManager }
 
-func StartDesktopControlServer(handlers DesktopControlHandlers) (*DesktopControlServer, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+func localFileError(code int, err error) error {
+	if err == nil {
+		return nil
+	}
+	switch code {
+	case http.StatusNotFound:
+		return backend.DesktopError(code, err.Error(), "not_found")
+	case http.StatusRequestEntityTooLarge:
+		return backend.DesktopError(code, err.Error(), "payload_too_large")
+	default:
+		return backend.DesktopError(502, err.Error(), "desktop_control_error")
+	}
+}
+func (b filesBridge) Enabled() bool                                    { return b.mgr != nil }
+func (b filesBridge) List(context.Context) ([]LocalFileSummary, error) { return b.mgr.List(), nil }
+func (b filesBridge) Pick(context.Context) (backend.LocalFilePickResult, error) {
+	paths, cancelled, err := pickMarkdownFilesDialog()
 	if err != nil {
-		return nil, err
+		return backend.LocalFilePickResult{Error: err.Error()}, nil
 	}
-
-	mux := http.NewServeMux()
-	authorize := func(w http.ResponseWriter, r *http.Request) bool {
-		host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-		if err != nil {
-			host = strings.TrimSpace(r.RemoteAddr)
-		}
-		ip := net.ParseIP(host)
-		if ip == nil || !ip.IsLoopback() {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return false
-		}
-		expected := ""
-		if handlers.GetSecret != nil {
-			expected = strings.TrimSpace(handlers.GetSecret())
-		}
-		provided := strings.TrimSpace(r.Header.Get("X-Desktop-Secret"))
-		if len(expected) < 16 || len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return false
-		}
-		return true
+	if cancelled || len(paths) == 0 {
+		return backend.LocalFilePickResult{Cancelled: true}, nil
 	}
-
-	writeJSON := func(w http.ResponseWriter, status int, payload any) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(payload)
-	}
-
-	mux.HandleFunc("/desktop/update/status", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		writeJSON(w, http.StatusOK, handlers.GetStatus())
-	})
-
-	mux.HandleFunc("/desktop/update/changelog", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		stagedDir := ""
-		if handlers.GetStagedDir != nil {
-			stagedDir = strings.TrimSpace(handlers.GetStagedDir())
-		}
-		if stagedDir == "" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		raw, err := os.ReadFile(filepath.Join(stagedDir, "changelog.json"))
-		if err != nil || len(raw) == 0 || !json.Valid(raw) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(raw)
-	})
-
-	mux.HandleFunc("/desktop/update/check", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		writeJSON(w, http.StatusAccepted, handlers.TriggerCheck())
-	})
-
-	mux.HandleFunc("/desktop/update/apply", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		status, code := handlers.TriggerApply()
-		if code == 0 {
-			code = http.StatusAccepted
-		}
-		writeJSON(w, code, status)
-	})
-
-	mux.HandleFunc("/desktop/storage/status", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		if handlers.GetStorageStatus == nil {
-			http.Error(w, "not supported", http.StatusNotFound)
-			return
-		}
-		writeJSON(w, http.StatusOK, handlers.GetStorageStatus())
-	})
-
-	mux.HandleFunc("/desktop/storage/inspect", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		if handlers.InspectStorage == nil {
-			http.Error(w, "not supported", http.StatusNotFound)
-			return
-		}
-		var body struct {
-			TargetDir string `json:"targetDir"`
-		}
-		_ = json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body)
-		writeJSON(w, http.StatusOK, handlers.InspectStorage(body.TargetDir))
-	})
-
-	mux.HandleFunc("/desktop/storage/pick", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		if handlers.PickStorageDir == nil {
-			http.Error(w, "not supported", http.StatusNotFound)
-			return
-		}
-		writeJSON(w, http.StatusOK, handlers.PickStorageDir())
-	})
-
-	mux.HandleFunc("/desktop/storage/open", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		if handlers.OpenStorageDir == nil {
-			http.Error(w, "not supported", http.StatusNotFound)
-			return
-		}
-		if err := handlers.OpenStorageDir(); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
-
-	mux.HandleFunc("/desktop/storage/migrate", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !authorize(w, r) {
-			return
-		}
-		if handlers.MigrateStorage == nil {
-			http.Error(w, "not supported", http.StatusNotFound)
-			return
-		}
-		var body struct {
-			TargetDir string `json:"targetDir"`
-		}
-		_ = json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body)
-		payload, code := handlers.MigrateStorage(body.TargetDir)
-		if code == 0 {
-			code = http.StatusAccepted
-		}
-		writeJSON(w, code, payload)
-	})
-
-	registerLocalFilesControlRoutes(mux, handlers.LocalFiles, authorize, writeJSON)
-
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		_ = srv.Serve(ln)
-	}()
-
-	return &DesktopControlServer{
-		listener: ln,
-		server:   srv,
-		baseURL:  "http://" + ln.Addr().String(),
-	}, nil
+	return backend.LocalFilePickResult{Files: b.mgr.Register(paths)}, nil
 }
-
-func (c *DesktopControlServer) URL() string {
-	if c == nil {
-		return ""
-	}
-	return c.baseURL
+func (b filesBridge) Read(_ context.Context, id string) (LocalFileDocument, error) {
+	doc, code, err := b.mgr.Read(id)
+	return doc, localFileError(code, err)
 }
-
-func (c *DesktopControlServer) Close() {
-	if c == nil || c.server == nil {
-		return
+func (b filesBridge) Save(_ context.Context, id, content, expectedHash string, force bool) (backend.LocalFileSaveResult, error) {
+	doc, code, err := b.mgr.Save(id, content, expectedHash, force)
+	if code == http.StatusConflict {
+		return backend.LocalFileSaveResult{Conflict: true, Error: err.Error(), Disk: &doc}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = c.server.Shutdown(ctx)
+	return backend.LocalFileSaveResult{OK: err == nil, Doc: doc}, localFileError(code, err)
+}
+func (b filesBridge) Close(_ context.Context, id string) (bool, error) { return b.mgr.Close(id), nil }
+func (b filesBridge) Reveal(_ context.Context, id string) error {
+	return localFileError(b.mgr.Reveal(id))
+}
+func (b filesBridge) ReadAsset(_ context.Context, id, ref string) ([]byte, string, error) {
+	data, mime, code, err := b.mgr.ReadAsset(id, ref)
+	if err != nil {
+		if code >= 500 {
+			return nil, "", localFileError(code, err)
+		}
+		return nil, "", backend.DesktopError(code, err.Error(), "local_asset_error")
+	}
+	return data, mime, nil
+}
+func (b filesBridge) ImportPayload(_ context.Context, id string, markdown *string) (backend.DesktopMarkdownInput, error) {
+	var content string
+	if markdown != nil {
+		content = *markdown
+	}
+	payload, code, err := b.mgr.BuildImportPayload(id, content, markdown != nil)
+	return payload, localFileError(code, err)
 }

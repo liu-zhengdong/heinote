@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
-	"time"
+
+	"github.com/liu-zhengdong/heinote/backend"
 )
 
 func (a *DesktopApp) currentDataDir() string {
@@ -81,44 +81,20 @@ func (a *DesktopApp) desktopStorageStatus() DesktopStorageStatus {
 	return status
 }
 
-func (a *DesktopApp) inspectStorageFromUI(targetDir string) DesktopStorageInspectResult {
-	return ValidateTargetDataDir(a.currentDataDir(), targetDir)
-}
-
-func (a *DesktopApp) pickStorageDirFromUI() DesktopStoragePickResult {
-	return pickFolderDialog(filepath.Dir(a.currentDataDir()))
-}
-
-func (a *DesktopApp) triggerStorageMigrateFromUI(rawTarget string) (any, int) {
+func (a *DesktopApp) triggerStorageMigrateFromUI(rawTarget string) (DesktopStorageStatus, int, error) {
 	a.mu.Lock()
-	if a.updating {
-		a.mu.Unlock()
-		return map[string]any{
-			"error":  "桌面端正在执行版本更新，请更新完成后再更改存储位置。",
-			"status": a.desktopStorageStatus(),
-		}, http.StatusConflict
-	}
-	if a.migrating {
-		a.mu.Unlock()
-		return a.desktopStorageStatus(), http.StatusConflict
-	}
 	cfg := a.cfg
 	curDir := ResolveDataDir(a.baseDir, cfg)
 	a.mu.Unlock()
-
 	inspect := ValidateTargetDataDir(curDir, rawTarget)
 	if !inspect.Valid {
-		return map[string]any{
-			"error":   inspect.Reason,
-			"inspect": inspect,
-		}, http.StatusBadRequest
+		return DesktopStorageStatus{}, 400, backend.DesktopError(400, inspect.Reason, "invalid_storage_target")
 	}
-
 	srcBytes, srcFiles, _ := ComputeDirSize(curDir)
 	a.mu.Lock()
-	if a.updating || a.migrating {
+	if a.updating || a.migrating || a.starting || cfg != a.cfg {
 		a.mu.Unlock()
-		return a.desktopStorageStatus(), http.StatusConflict
+		return DesktopStorageStatus{}, 409, backend.DesktopError(409, "桌面端正在迁移数据或执行更新，请稍后再试。", "conflict")
 	}
 	a.migrating = true
 	a.migrationPhase = "stopping"
@@ -131,13 +107,10 @@ func (a *DesktopApp) triggerStorageMigrateFromUI(rawTarget string) (any, int) {
 	a.lastMigrationWarn = ""
 	a.mu.Unlock()
 
-	go func() {
-		// Let the Node HTTP server flush the 202 response back to the browser
-		// before shutting it down to copy SQLite cleanly.
-		time.Sleep(150 * time.Millisecond)
-		a.executeStorageMigration(cfg, curDir, inspect.ResolvedDir)
-	}()
-	return a.desktopStorageStatus(), http.StatusAccepted
+	status := a.desktopStorageStatus()
+	// Server.Close drains the accepting request before copying any data.
+	go a.executeStorageMigration(cfg, curDir, inspect.ResolvedDir)
+	return status, http.StatusAccepted, nil
 }
 
 func (a *DesktopApp) setMigrationPhase(phase string) {
@@ -168,7 +141,10 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 
 	setTrayStatus("状态：正在迁移数据目录…")
 	a.setMigrationPhase("stopping")
-	a.server.Stop()
+	if err := a.server.Stop(); err != nil {
+		finishErr(fmt.Sprintf("关闭数据库失败: %v", err))
+		return
+	}
 
 	// Re-measure quiescent source directory after clean SQLite shutdown.
 	srcBytes, srcFiles, _ := ComputeDirSize(oldDir)

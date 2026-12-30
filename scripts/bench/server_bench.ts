@@ -1,7 +1,8 @@
 #!/usr/bin/env npx tsx
 /**
  * HeiNote Server / SQLite / FTS5 / OT / HTTP hot-path micro-benchmark runner.
- * Isolated temporary SQLite workspace per run; zero third-party benchmark libraries.
+ * Exercises the pure-Go backend binary and frontend OT kernel in an isolated
+ * temporary workspace; zero third-party benchmark libraries.
  *
  * Output: JSON payload to stdout (or --out <file>) consumed by `scripts/bench/run.mjs`
  * and `scripts/bench/record.mjs`.
@@ -10,10 +11,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance, PerformanceObserver } from "node:perf_hooks";
-import { startServer } from "../../server/index.ts";
-import { Store, type Actor } from "../../server/store.ts";
 import { applyTextOps, diffRichText, transformTextPair } from "../../src/collaboration/ot/text.ts";
 import type { RichText } from "../../src/core/types.ts";
+import { startServer } from "../../tests/helpers/go-server.ts";
 
 interface BenchSample {
   ns: number;
@@ -44,11 +44,6 @@ function median(vals: number[]): number {
   return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-/**
- * Measures deterministic gross heap bytes allocated per op with zero mid-loop GC aliasing.
- * Runs a tiny batch after explicit GC while watching `gc` performance entries; halves batch
- * size whenever V8 collects mid-probe so faster/leaner code never looks worse than GC-masked noise.
- */
 async function measureBytesPerOp(fn: () => void | Promise<void>, probes = 3): Promise<number> {
   const hasGc = typeof globalThis.gc === "function";
   const gcTimes: number[] = [];
@@ -74,7 +69,6 @@ async function measureBytesPerOp(fn: () => void | Promise<void>, probes = 3): Pr
         }
         const memAfter = process.memoryUsage().heapUsed;
         const probeEnd = performance.now();
-        // Let Node deliver any GC PerformanceEntry recorded during [probeStart, probeEnd].
         await new Promise<void>((r) => setTimeout(r, 5));
         const gcInProbe = gcTimes.some((t) => t >= probeStart && t <= probeEnd);
         if (!gcInProbe && memAfter >= memBefore) {
@@ -96,10 +90,8 @@ async function runOne(
   count: number,
   benchMs: number,
 ): Promise<BenchResult> {
-  // Warmup
   for (let i = 0; i < 3; i++) await fn();
 
-  // Calibrate iterations per sample
   const calStart = performance.now();
   let calIters = 0;
   while (performance.now() - calStart < 40 && calIters < 5000) {
@@ -133,179 +125,190 @@ async function main() {
   const filterRe = opts.filter ? new RegExp(opts.filter, "i") : null;
 
   const dir = mkdtempSync(join(tmpdir(), "heinote-bench-srv-"));
-  const store = new Store(dir);
-  const now = new Date().toISOString();
-  const userId = "bench-user";
-  store.db
-    .prepare("INSERT INTO users(id,handle,display_name,password,site_role,created_at) VALUES(?,?,?,?,?,?)")
-    .run(userId, "bench", "Bench User", "unused", "admin", now);
-  const actor: Actor = {
-    user: { id: userId, handle: "bench", displayName: "Bench User", avatarUrl: null, siteRole: "admin", createdAt: now },
-  };
-  const scope = `user:${userId}`;
-  const hotPageId = "bench-hot-page";
+  const server = await startServer({ dataDir: dir, port: 0, host: "127.0.0.1", serveStatic: false });
 
-  store.bulkTransaction(() => {
+  try {
+    const regRes = await fetch(`${server.url}/api/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: server.url },
+      body: JSON.stringify({ handle: "bench", displayName: "Bench User", password: "Bench-Password-2026!" }),
+    });
+    if (!regRes.ok) throw new Error(`Register failed: ${regRes.status}`);
+    const cookie = (regRes.headers.get("set-cookie") ?? "").split(";")[0];
+
+    const now = new Date().toISOString();
+    const hotPageId = "bench-hot-page";
+    const writes: Array<Record<string, unknown>> = [];
+
     for (let i = 0; i < 300; i++) {
       const pageId = i === 0 ? hotPageId : `bench-page-${String(i).padStart(4, "0")}`;
-      store.put(scope, "pages", pageId, {
+      writes.push({
+        scope: "personal",
+        collection: "pages",
         id: pageId,
-        title_content: [{ text: `Benchmark Note ${i} Architecture Spec` }],
-        icon: "",
-        kind: i % 10 === 0 ? "memo" : "document",
-        created_at: now,
-        updated_at: now,
-        created_by: "Bench User",
-        updated_by: "Bench User",
+        action: "put",
+        base: null,
+        value: {
+          id: pageId,
+          title_content: [{ text: `Benchmark Note ${i} Architecture Spec` }],
+          icon: "",
+          kind: i % 10 === 0 ? "memo" : "document",
+          created_at: now,
+          updated_at: now,
+          created_by: "Bench User",
+          updated_by: "Bench User",
+        },
       });
-      store.put(scope, "blocks", `${pageId.length}_${pageId}_b0`, {
+      writes.push({
+        scope: "personal",
+        collection: "blocks",
         id: `${pageId.length}_${pageId}_b0`,
-        page: pageId,
-        kind: "text",
-        order: 1024,
-        content: [{ text: `Paragraph ${i} discussing sqlite_trigram_query and semantic collaboration.` }],
+        action: "put",
+        base: null,
+        value: {
+          id: `${pageId.length}_${pageId}_b0`,
+          page: pageId,
+          kind: "text",
+          order: 1024,
+          content: [{ text: `Paragraph ${i} discussing sqlite_trigram_query and semantic collaboration.` }],
+        },
       });
     }
     for (let b = 1; b <= 200; b++) {
       const bid = `${hotPageId.length}_${hotPageId}_b${String(b).padStart(4, "0")}`;
-      store.put(scope, "blocks", bid, {
+      writes.push({
+        scope: "personal",
+        collection: "blocks",
         id: bid,
-        page: hotPageId,
-        kind: "text",
-        order: (b + 1) * 1024,
-        content: [{ text: `Hot page block ${b} with rich markdown content and sqlite_trigram_query token.` }],
+        action: "put",
+        base: null,
+        value: {
+          id: bid,
+          page: hotPageId,
+          kind: "text",
+          order: (b + 1) * 1024,
+          content: [{ text: `Hot page block ${b} with rich markdown content and sqlite_trigram_query token.` }],
+        },
       });
     }
-  });
-  store.searchIndex.sync([scope]);
 
-  // Pre-build OT fixtures
-  const baseText: RichText = [
-    { text: "HeiNote semantic OT engine transforms concurrent edits deterministically across " },
-    { text: "rich formatted spans", bold: true },
-    { text: " without external CRDT dependencies in single-page transactions." },
-  ];
-  const editA = diffRichText(baseText, [
-    { text: "HeiNote v2 semantic OT engine transforms concurrent edits deterministically across " },
-    { text: "rich formatted spans", bold: true },
-    { text: " without external CRDT dependencies in single-page transactions!" },
-  ]);
-  const editB = diffRichText(baseText, [
-    { text: "HeiNote semantic OT engine transforms live edits deterministically across " },
-    { text: "rich formatted inline spans", bold: true, italic: true },
-    { text: " without external CRDT dependencies in single-page transactions." },
-  ]);
+    const seedRes = await fetch(`${server.url}/api/records/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, origin: server.url },
+      body: JSON.stringify({ writes }),
+    });
+    if (!seedRes.ok) throw new Error(`Seed failed: ${seedRes.status} ${await seedRes.text()}`);
 
-  // Prepare isolated HTTP server for HTTPListPages300 benchmark
-  const httpDir = mkdtempSync(join(tmpdir(), "heinote-bench-http-"));
-  let server = await startServer({ dataDir: httpDir, port: 0, host: "127.0.0.1", serveClient: false });
-  const regRes = await fetch(`${server.url}/api/auth/register`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ handle: "httpbench", displayName: "HTTP Bench", password: "Bench-Password-2026!" }),
-  });
-  const cookie = (regRes.headers.get("set-cookie") ?? "").split(";")[0];
-  const regJson = (await regRes.json()) as { user: { id: string } };
-  const httpScope = `user:${regJson.user.id}`;
-  await server.close();
-  const seedStore = new Store(httpDir);
-  seedStore.bulkTransaction(() => {
-    for (let i = 0; i < 300; i++) {
-      const pid = `hp-${String(i).padStart(4, "0")}`;
-      seedStore.put(httpScope, "pages", pid, {
-        id: pid,
-        title_content: [{ text: `HTTP Page ${i}` }],
-        icon: "",
-        kind: "document",
-        created_at: now,
-        updated_at: now,
-        created_by: "HTTP Bench",
-        updated_by: "HTTP Bench",
-      });
-    }
-  });
-  seedStore.db.close();
-  server = await startServer({ dataDir: httpDir, port: 0, host: "127.0.0.1", serveClient: false });
+    // Warm FTS5 index once before timing
+    const warmSearch = await fetch(`${server.url}/api/v1/search?q=sqlite_trigram_query`, { headers: { cookie } });
+    if (!warmSearch.ok) throw new Error(`Warm search failed: ${warmSearch.status}`);
+    await warmSearch.text();
 
-  const cases: Array<{ name: string; fn: () => void | Promise<void> }> = [
-    {
-      name: "SQLiteListPages300",
-      fn: () => {
-        const pages = store.pagesState(actor);
-        if (Object.keys(pages).length < 300) throw new Error("unexpected page count");
-      },
-    },
-    {
-      name: "SQLiteLoadPageBlocks200",
-      fn: () => {
-        const blocks = store.blocksOf(scope, hotPageId);
-        if (blocks.length < 200) throw new Error("unexpected block count");
-      },
-    },
-    {
-      name: "FTS5Search300Pages",
-      fn: () => {
-        const hits = store.searchIndex.findBlockMatches([scope], "sqlite_trigram_query");
-        if (hits.textKeys.size < 200) throw new Error("unexpected fts hits");
-      },
-    },
-    {
-      name: "CollabSnapshot200Blocks",
-      fn: () => {
-        const snap = store.collaboration.snapshot(actor, "personal", hotPageId);
-        if (snap.records.blocks.length < 200) throw new Error("unexpected snapshot blocks");
-      },
-    },
-    {
-      name: "OTTransformBatch100",
-      fn: () => {
-        let doc = baseText;
-        for (let i = 0; i < 100; i++) {
-          const [aPrime, bPrime] = transformTextPair(editA, editB, "left");
-          const applied = applyTextOps(applyTextOps(baseText, editA), bPrime);
-          doc = applyTextOps(applyTextOps(baseText, editB), aPrime);
-          if (applied.length !== doc.length) throw new Error("OT convergence mismatch");
-        }
-      },
-    },
-    {
-      name: "HTTPListPages300",
-      fn: async () => {
-        const res = await fetch(`${server.url}/api/records/personal/pages`, {
-          headers: { cookie },
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        await res.text();
-      },
-    },
-  ];
+    const baseText: RichText = [
+      { text: "HeiNote semantic OT engine transforms concurrent edits deterministically across " },
+      { text: "rich formatted spans", bold: true },
+      { text: " without external CRDT dependencies in single-page transactions." },
+    ];
+    const editA = diffRichText(baseText, [
+      { text: "HeiNote v2 semantic OT engine transforms concurrent edits deterministically across " },
+      { text: "rich formatted spans", bold: true },
+      { text: " without external CRDT dependencies in single-page transactions!" },
+    ]);
+    const editB = diffRichText(baseText, [
+      { text: "HeiNote semantic OT engine transforms live edits deterministically across " },
+      { text: "rich formatted inline spans", bold: true, italic: true },
+      { text: " without external CRDT dependencies in single-page transactions." },
+    ]);
 
-  const metrics: Record<string, BenchResult> = {};
-  try {
+    const cases: Array<{ name: string; fn: () => void | Promise<void> }> = [
+      {
+        name: "SQLiteListPages300",
+        fn: async () => {
+          const res = await fetch(`${server.url}/api/records/personal/pages`, { headers: { cookie } });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const rows = (await res.json()) as unknown[];
+          if (rows.length < 270) throw new Error("unexpected page count");
+        },
+      },
+      {
+        name: "SQLiteLoadPageBlocks200",
+        fn: async () => {
+          const res = await fetch(
+            `${server.url}/api/records/personal/blocks?after=0&pages=${encodeURIComponent(hotPageId)}:0`,
+            { headers: { cookie } },
+          );
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const body = (await res.json()) as { rows: unknown[] };
+          if (body.rows.length < 200) throw new Error("unexpected block count");
+        },
+      },
+      {
+        name: "FTS5Search300Pages",
+        fn: async () => {
+          const res = await fetch(`${server.url}/api/v1/search?q=sqlite_trigram_query&limit=50`, {
+            headers: { cookie },
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const body = (await res.json()) as { total: number };
+          if (body.total < 200) throw new Error("unexpected fts hits");
+        },
+      },
+      {
+        name: "CollabSnapshot200Blocks",
+        fn: async () => {
+          const res = await fetch(`${server.url}/api/collaboration/personal/${encodeURIComponent(hotPageId)}`, {
+            headers: { cookie },
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const snap = (await res.json()) as { records: { blocks: unknown[] } };
+          if (snap.records.blocks.length < 200) throw new Error("unexpected snapshot blocks");
+        },
+      },
+      {
+        name: "OTTransformBatch100",
+        fn: () => {
+          let doc = baseText;
+          for (let i = 0; i < 100; i++) {
+            const [aPrime, bPrime] = transformTextPair(editA, editB, "left");
+            const applied = applyTextOps(applyTextOps(baseText, editA), bPrime);
+            doc = applyTextOps(applyTextOps(baseText, editB), aPrime);
+            if (applied.length !== doc.length) throw new Error("OT convergence mismatch");
+          }
+        },
+      },
+      {
+        name: "HTTPListPages300",
+        fn: async () => {
+          const res = await fetch(`${server.url}/api/records/personal/pages`, { headers: { cookie } });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          await res.text();
+        },
+      },
+    ];
+
+    const metrics: Record<string, BenchResult> = {};
     for (const c of cases) {
       if (filterRe && !filterRe.test(c.name)) continue;
       metrics[c.name] = await runOne(c.fn, opts.count, opts.benchMs);
     }
+
+    const payload = {
+      version: 1,
+      memEpoch: typeof globalThis.gc === "function" ? 2 : 1,
+      ts: Math.floor(Date.now() / 1000),
+      node: process.version,
+      platform: `${process.platform}/${process.arch}`,
+      metrics,
+    };
+    const json = JSON.stringify(payload, null, 2) + "\n";
+    if (opts.out) {
+      writeFileSync(opts.out, json, "utf8");
+    } else {
+      process.stdout.write(json);
+    }
   } finally {
     await server.close();
-    store.db.close();
     rmSync(dir, { recursive: true, force: true });
-    rmSync(httpDir, { recursive: true, force: true });
-  }
-
-  const payload = {
-    version: 1,
-    memEpoch: typeof globalThis.gc === "function" ? 2 : 1,
-    ts: Math.floor(Date.now() / 1000),
-    node: process.version,
-    platform: `${process.platform}/${process.arch}`,
-    metrics,
-  };
-  const json = JSON.stringify(payload, null, 2) + "\n";
-  if (opts.out) {
-    writeFileSync(opts.out, json, "utf8");
-  } else {
-    process.stdout.write(json);
   }
 }
 

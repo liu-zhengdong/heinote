@@ -7,8 +7,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import sharp from "sharp";
-import { startServer } from "../server/index.ts";
-import { Store } from "../server/store.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, githubConfig, startGithubStub, type GithubConfig, type Json, type Reply } from "./helpers/github.ts";
 
 // UC-12 acceptance uses real HTTP, image decoders and temporary SQLite files.
@@ -146,17 +145,6 @@ test("account avatar sources prefer uploads, fall back to the bound GitHub ID, a
   assert.equal(unlinked.hasPassword, true);
   assert.deepEqual(await session(browser), local);
   status(await browser.request(uploaded.avatarUrl), 404);
-});
-
-test("standalone Store returns no avatar before the OAuth table is initialized", async (t) => {
-  const f = await fixture(t, async (directory) => {
-    const store = new Store(directory);
-    try {
-      assert.equal(store.one("SELECT name FROM sqlite_master WHERE type='table' AND name='oauth_identities'"), undefined);
-      assert.equal(store.user({ id: "standalone", handle: "standalone", display_name: "Standalone", site_role: "user" }).avatarUrl, null);
-    } finally { store.db.close(); }
-  });
-  assert.equal((await register(f.browser(), "local_only")).avatarUrl, null);
 });
 
 test("account avatar requires a current session before consuming raw bodies", async (t) => {

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 async function registerAndCookie(baseUrl: string, handle: string, displayName: string): Promise<string> {
   const res = await fetch(`${baseUrl}/api/auth/register`, {

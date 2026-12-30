@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { ZipStream } from "../src/core/zip.ts";
 
 // UC-21: importing an Obsidian vault turns each .base into a database

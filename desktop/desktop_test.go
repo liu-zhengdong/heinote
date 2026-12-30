@@ -1,11 +1,7 @@
 package main
 
 import (
-	"fmt"
 	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -344,121 +340,6 @@ func TestSingleInstanceActivatesFirstInstance(t *testing.T) {
 	}
 	if activated.Load() != 1 {
 		t.Fatalf("expected 1 activation, got %d", activated.Load())
-	}
-}
-
-func TestServerManagerStartAndGracefulStdinShutdown(t *testing.T) {
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node binary not on PATH")
-	}
-
-	baseDir := t.TempDir()
-	appDir := filepath.Join(t.TempDir(), "app")
-	if err := os.MkdirAll(filepath.Join(appDir, "server"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// Tiny Node script mimicking HeiNote's /api/health and HEINOTE_EXIT_ON_STDIN_EOF shutdown.
-	stub := `
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-
-const port = Number(process.env.PORT);
-const host = process.env.HOST || "127.0.0.1";
-const marker = path.join(process.env.DATA_DIR, "env-check.json");
-fs.writeFileSync(marker, JSON.stringify({
-  host,
-  port,
-  publicUrl: process.env.PUBLIC_URL || "",
-  registrationOpen: process.env.REGISTRATION_OPEN || "",
-}));
-
-const server = http.createServer((req, res) => {
-  if (req.url === "/api/health") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ status: "ok" }));
-    return;
-  }
-  if (req.method === "POST" && req.url === "/api/auth/desktop/ticket") {
-    if (!process.env.HEINOTE_DESKTOP_SECRET || req.headers["x-desktop-secret"] !== process.env.HEINOTE_DESKTOP_SECRET) {
-      res.writeHead(403, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "forbidden" }));
-      return;
-    }
-    res.writeHead(201, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ticket: "stub-ticket-123456" }));
-    return;
-  }
-  res.writeHead(404);
-  res.end();
-});
-server.listen(port, host);
-
-const shutdown = () => {
-  fs.writeFileSync(path.join(process.env.DATA_DIR, "clean-exit"), "ok");
-  server.close(() => process.exit(0));
-};
-if (process.env.HEINOTE_EXIT_ON_STDIN_EOF === "1") {
-  process.stdin.resume();
-  process.stdin.once("end", shutdown);
-  process.stdin.once("close", shutdown);
-}
-process.once("SIGTERM", shutdown);
-`
-	entry := filepath.Join(appDir, "server", "index.mjs")
-	if err := os.WriteFile(entry, []byte(stub), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	mgr := NewServerManager(baseDir, ServerLayout{
-		NodeBin:    nodeBin,
-		AppDir:     appDir,
-		Entrypoint: entry,
-	}, nil)
-
-	cfg := DefaultConfig()
-	cfg.Host = "127.0.0.1"
-	cfg.Port = 39123
-	cfg.PreferredIP = "10.8.8.8"
-
-	port, err := mgr.Start(cfg)
-	if err != nil {
-		t.Fatalf("Start failed: %v", err)
-	}
-	if port <= 0 {
-		t.Fatalf("expected valid port, got %d", port)
-	}
-	running, activePort, lastErr := mgr.Status()
-	if !running || activePort != port || lastErr != "" {
-		t.Fatalf("unexpected status: running=%v port=%d err=%q", running, activePort, lastErr)
-	}
-
-	rawEnv, err := os.ReadFile(filepath.Join(dataDirPath(baseDir), "env-check.json"))
-	if err != nil {
-		t.Fatalf("read env marker: %v", err)
-	}
-	expectedPublic := fmt.Sprintf("http://10.8.8.8:%d", port)
-	if string(rawEnv) == "" || !containsSubstring(string(rawEnv), expectedPublic) {
-		t.Fatalf("expected PUBLIC_URL %q in %s", expectedPublic, string(rawEnv))
-	}
-
-	ticket, err := mgr.MintLaunchTicket()
-	if err != nil {
-		t.Fatalf("MintLaunchTicket failed: %v", err)
-	}
-	if ticket != "stub-ticket-123456" {
-		t.Fatalf("unexpected ticket: %q", ticket)
-	}
-	enterURL := BuildDesktopEnterURL(expectedPublic, ticket)
-	if enterURL != expectedPublic+"/api/auth/desktop/enter?ticket=stub-ticket-123456" {
-		t.Fatalf("unexpected enter url: %q", enterURL)
-	}
-
-	mgr.Stop()
-	if _, err := os.Stat(filepath.Join(dataDirPath(baseDir), "clean-exit")); err != nil {
-		t.Fatalf("expected graceful shutdown marker file: %v", err)
 	}
 }
 

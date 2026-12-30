@@ -36,12 +36,6 @@ func hideConsoleWindow(_ *exec.Cmd) {}
 
 func ensureProtocolRegistered() {}
 
-func requestGracefulStop(cmd *exec.Cmd) {
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-	}
-}
-
 func tryLockFile(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }

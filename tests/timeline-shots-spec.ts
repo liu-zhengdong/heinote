@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // Manual capture run: `npx tsx tests/timeline-shots-spec.ts` (not a playwright
 // spec). Writes PR screenshots into .evidence/history-timeline/.

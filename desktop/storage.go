@@ -22,50 +22,6 @@ const (
 // getVolumeFreeBytes is a package var so unit tests can inject custom disk space values.
 var getVolumeFreeBytes = volumeFreeBytes
 
-// DesktopStorageStatus describes the current desktop data directory and any
-// active or completed migration state.
-type DesktopStorageStatus struct {
-	Managed          bool   `json:"managed"`
-	Supported        bool   `json:"supported"`
-	CurrentDir       string `json:"currentDir"`
-	DefaultDir       string `json:"defaultDir"`
-	IsCustom         bool   `json:"isCustom"`
-	DataBytes        int64  `json:"dataBytes"`
-	FreeBytes        int64  `json:"freeBytes"`
-	State            string `json:"state"` // idle | migrating | error
-	Phase            string `json:"phase,omitempty"`
-	TargetDir        string `json:"targetDir,omitempty"`
-	CopiedBytes      int64  `json:"copiedBytes,omitempty"`
-	TotalBytes       int64  `json:"totalBytes,omitempty"`
-	CopiedFiles      int    `json:"copiedFiles,omitempty"`
-	TotalFiles       int    `json:"totalFiles,omitempty"`
-	Error            string `json:"error,omitempty"`
-	Warning          string `json:"warning,omitempty"`
-	LastMigratedFrom string `json:"lastMigratedFrom,omitempty"`
-}
-
-// DesktopStorageInspectResult is returned by preflight validation before a
-// user confirms migrating the data directory.
-type DesktopStorageInspectResult struct {
-	Valid         bool   `json:"valid"`
-	ResolvedDir   string `json:"resolvedDir"`
-	SuggestedDir  string `json:"suggestedDir,omitempty"`
-	NonEmpty      bool   `json:"nonEmpty,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	FreeBytes     int64  `json:"freeBytes"`
-	SourceBytes   int64  `json:"sourceBytes"`
-	RequiredBytes int64  `json:"requiredBytes"`
-}
-
-// DesktopStoragePickResult is returned after invoking the OS folder picker.
-type DesktopStoragePickResult struct {
-	Cancelled    bool   `json:"cancelled"`
-	Path         string `json:"path,omitempty"`
-	SuggestedDir string `json:"suggestedDir,omitempty"`
-	NonEmpty     bool   `json:"nonEmpty,omitempty"`
-	Error        string `json:"error,omitempty"`
-}
-
 type copyStats struct {
 	Files       int
 	Bytes       int64

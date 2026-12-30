@@ -1,21 +1,23 @@
 #!/usr/bin/env node
 /**
- * Packages the deployable runtime for GitHub Releases (UC-32).
- * Usage: node scripts/package-runtime.mjs <tag>
- * Builds dist, stages the files a running server needs, writes a zip archive
- * and its SHA-256 under release/, and prints the upload command.
+ * Packages the deployable pure-Go server runtime for GitHub Releases (UC-32).
+ * Usage: node scripts/package-runtime.mjs <tag> [--skip-build] [--arch amd64|arm64]
+ * Builds dist and a zero-CGO Linux heinote-server binary, writes a .tar.gz archive
+ * and its SHA-256 under release/.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const args = process.argv.slice(2);
 const skipBuild = args.includes("--skip-build");
-const tag = args.find((arg) => !arg.startsWith("--"));
+const archIdx = args.indexOf("--arch");
+const goarch = archIdx !== -1 && args[archIdx + 1] ? args[archIdx + 1] : "amd64";
+const tag = args.find((arg, i) => !arg.startsWith("--") && (archIdx === -1 || i !== archIdx + 1));
 if (!tag) {
-  console.error("usage: node scripts/package-runtime.mjs <tag> [--skip-build]   # e.g. v1.2.0");
+  console.error("usage: node scripts/package-runtime.mjs <tag> [--skip-build] [--arch amd64|arm64]");
   process.exit(2);
 }
 const version = tag.replace(/^v/i, "");
@@ -31,16 +33,38 @@ if (!skipBuild || !existsSync(join(root, "dist", "index.html"))) {
 
 const staging = mkdtempSync(join(tmpdir(), "heinote-runtime-"));
 try {
-  const files = ["package.json", "package-lock.json", "dist", "server", "src", "schema.ts", "tsconfig.json", "tsconfig.server.json", "scripts"];
-  for (const file of files) cpSync(join(root, file), join(staging, file), { recursive: true });
+  const outBin = join(staging, "heinote-server");
+  run(
+    "go",
+    ["build", "-trimpath", "-ldflags", `-s -w -X main.Version=${version}`, "-o", outBin, "./cmd/heinote-server"],
+    {
+      cwd: join(root, "backend"),
+      env: { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: goarch },
+    },
+  );
+  chmodSync(outBin, 0o755);
+
+  cpSync(join(root, "dist"), join(staging, "dist"), { recursive: true });
+  if (existsSync(join(root, "public"))) {
+    cpSync(join(root, "public"), join(staging, "public"), { recursive: true });
+  }
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  writeFileSync(join(staging, "package.json"), JSON.stringify({
+    name: pkg.name,
+    version,
+    private: true,
+    repository: pkg.repository,
+  }, null, 2));
   writeFileSync(join(staging, "runtime-manifest.json"), JSON.stringify({
-    name: "heinote", version, files: ["package.json", "package-lock.json", "dist", "server", "src", "schema.ts", "runtime-manifest.json"],
+    name: "heinote",
+    version,
+    arch: `linux-${goarch}`,
+    files: ["heinote-server", "dist", "public", "package.json", "runtime-manifest.json"],
   }, null, 2));
 
   const out = join(root, "release");
   mkdirSync(out, { recursive: true });
   const archive = join(out, `heinote-runtime-${tag}.tar.gz`);
-  // tar.gz rather than zip: the slim runtime image ships tar but not unzip.
   run("tar", ["-czf", archive, "-C", staging, "."], { cwd: root });
   const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
   writeFileSync(`${archive}.sha256`, `${digest}  ${archive.split("/").pop()}\n`);

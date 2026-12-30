@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,112 +107,5 @@ func TestLocalFilesManagerLifecycleAndConflictGuard(t *testing.T) {
 	}
 	if _, err := os.Stat(mdPath); err != nil {
 		t.Fatalf("Close MUST NOT delete the original file on disk: %v", err)
-	}
-}
-
-func TestDesktopControlServerLocalFilesHTTP(t *testing.T) {
-	baseDir := t.TempDir()
-	workDir := t.TempDir()
-	mdPath := filepath.Join(workDir, "readme.md")
-	if err := os.WriteFile(mdPath, []byte("# Hello\n\nBody\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mgr := NewLocalFilesManager(baseDir)
-	added := mgr.Register([]string{mdPath})
-	fileID := added[0].ID
-
-	secret := "0123456789abcdef0123456789abcdef"
-	ctrl, err := StartDesktopControlServer(DesktopControlHandlers{
-		GetSecret:  func() string { return secret },
-		LocalFiles: mgr,
-	})
-	if err != nil {
-		t.Fatalf("StartDesktopControlServer: %v", err)
-	}
-	defer ctrl.Close()
-
-	// Unauthenticated requests must be rejected.
-	if resp, err := http.Get(ctrl.URL() + "/desktop/local-files"); err != nil {
-		t.Fatal(err)
-	} else {
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("expected 403 without secret, got %d", resp.StatusCode)
-		}
-	}
-
-	client := &http.Client{}
-	doReq := func(method, path string, body any) *http.Response {
-		var reader *bytes.Reader
-		if body != nil {
-			b, _ := json.Marshal(body)
-			reader = bytes.NewReader(b)
-		} else {
-			reader = bytes.NewReader(nil)
-		}
-		req, err := http.NewRequest(method, ctrl.URL()+path, reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("X-Desktop-Secret", secret)
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp
-	}
-
-	// List
-	resp := doReq(http.MethodGet, "/desktop/local-files", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /desktop/local-files status=%d", resp.StatusCode)
-	}
-	var listBody struct {
-		Files []LocalFileSummary `json:"files"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&listBody); err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if len(listBody.Files) != 1 || listBody.Files[0].ID != fileID {
-		t.Fatalf("unexpected list response: %+v", listBody.Files)
-	}
-
-	// Read
-	resp = doReq(http.MethodGet, "/desktop/local-files/read?id="+url.QueryEscape(fileID), nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /desktop/local-files/read status=%d", resp.StatusCode)
-	}
-	var doc LocalFileDocument
-	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if doc.Content != "# Hello\n\nBody\n" {
-		t.Fatalf("unexpected content: %q", doc.Content)
-	}
-
-	// Save
-	resp = doReq(http.MethodPost, "/desktop/local-files/save", map[string]any{
-		"id":           fileID,
-		"content":      "# Hello\n\nEdited\n",
-		"expectedHash": doc.Hash,
-	})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /desktop/local-files/save status=%d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-
-	// Close
-	resp = doReq(http.MethodPost, "/desktop/local-files/close", map[string]any{"id": fileID})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /desktop/local-files/close status=%d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-	if got, _ := os.ReadFile(mdPath); string(got) != "# Hello\n\nEdited\n" {
-		t.Fatalf("disk file should stay intact with saved content after close, got %q", string(got))
 	}
 }

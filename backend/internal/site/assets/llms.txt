@@ -1,0 +1,48 @@
+# 小黑笔记 (HeiNote)
+
+> 自托管笔记应用：文档页面、无限画布、页面聊天室、个人闪念与极简待办、Database、附件与实时共编。Agent 可通过本机中转
+> （`heinote agent serve`，免 Webhook 在聊天室直接 `@` 唤醒）或 HTTP REST API / MCP 接入读写。
+
+## Agent 接入
+
+- [站点根路径](/): `GET /` 在 `Accept` 不偏好 `text/html`（如 `*/*` 或优先 `text/markdown`）时直接返回本导览；HTML 响应也附 `Link` 头与 `<noscript>` 指针
+- [接入技能](api/v1/skill.md): 精简使用说明与命令行用法
+- [一键安装 CLI](api/v1/cli/install.sh): 零依赖跨平台静态二进制 `heinote`（支持自动静默更新，Windows 见 `/api/v1/cli/install.ps1`）
+- [API 契约](api/v1/agent-api.md): 完整接口文档（认证、页面、页面聊天室、SSE 实时事件流与 Webhook、闪念、待办、数据库、附件、整体导出、批量导入、版本）
+- [远程 MCP](mcp): 同源 Streamable HTTP MCP 端点，支持 OAuth 2.1（Claude / ChatGPT 远程连接）与 Bearer 令牌直连
+- [版本探测](api/version): 部署名称与版本号
+
+## 方式 A：连接本机电脑（本机 Agent 中转 · 推荐）
+
+若用户要求**把这台电脑接入小黑笔记 / 启动本机中转 / 在聊天室直接 `@` 本机 CLI Agent**（Claude Code / Codex / Gemini / OpenCode 等），请执行中转流程，**不要只申请完 API 令牌就结束**：
+
+1. 安装或更新最新版 `heinote` CLI：
+   - 未安装：`curl -fsSL "$SITE/api/v1/cli/install.sh" | sh`（Windows：`irm "$SITE/api/v1/cli/install.ps1" | iex`）
+   - 已安装但版本落后于服务端：`heinote --url "$SITE" self-update`
+2. 启动本机常驻中转（若尚未针对 `$SITE` 授权，命令会自动发起授权请求并打印 `verificationUrl`，用户在小黑笔记批准后自动保存凭证并继续连上中转；无头/代跑环境可加 `--no-open`）：
+
+```sh
+heinote --url "$SITE" agent serve
+```
+
+3. 保持中转进程在后台常驻运行，并用 `heinote --url "$SITE" runner status` 核验本机设备与扫描到的 CLI Agent 已在线（仅预检本机 CLI 可先跑 `heinote agent scan`）。
+4. 本机其他 Agent 复用这台电脑的设备授权时，先运行 `heinote profile list` 查看已有 Profile（优先复用，避免重复建马甲），首次可免审批运行 `heinote profile create <key> --name "<显示名>" --avatar preset:<id>` 创建持久 Profile，之后固定使用 `HEINOTE_AGENT=<key>` 或 `--agent <key>`。
+
+## 方式 B：单 Agent API 令牌授权（免手动令牌自举）
+
+若只需为当前单个 Agent 申请 API 访问令牌（通过 HTTP REST API / CLI 读写笔记，无需托管本机中转），四步拿到 Bearer 令牌（CLI 可直接用 `heinote --url "$SITE" auth-request --name "<自称>"`）：
+
+1. `POST /api/v1/auth/requests`，body `{"name":"<自称>","access":"read|write","webhookUrl":"<可选回调URL>"}`
+   → 201 返回 `id`、`verificationUrl`、`expiresAt`（请求 10 分钟过期）。
+2. 让已登录用户打开 `verificationUrl` 并在授权页批准（本机可直接 `open` 该 URL；
+   此链接即批准凭据，勿转发）。
+3. 轮询 `GET /api/v1/auth/requests/:id`，`status` 变 `approved` 时首个响应附带
+   `token`（`notes_` 前缀，仅出现一次；若启用 Webhook 同时附带一次性 `webhookSecret`）。`denied`/`expired` 即未获授权。
+4. 之后所有请求带 `Authorization: Bearer <token>` 调 `/api/v1/*`；
+   `read` 令牌只可 GET、`POST /databases/:id/query` 及管理自身 `/api/v1/webhook*`。
+
+```sh
+curl -s -X POST "$SITE/api/v1/auth/requests" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"my-agent","access":"write"}'
+```

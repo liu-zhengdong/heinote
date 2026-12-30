@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // ITEM-84 acceptance: user governance (create, reset password, revoke sessions,
 // disable/enable across auth/session/token), login & activity telemetry,

@@ -1,20 +1,50 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { startServer } from "../server/index.ts";
-import {
-  classifyIpAddress,
-  signWebhookPayload,
-  validateWebhookUrl,
-  verifyTargetHostBeforeSend,
-} from "../server/webhooks.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 import { ensureCliBinary } from "./helpers/cli-bin.ts";
+
+function signWebhookPayload(secret: string, ts: number | string, rawBody: string): string {
+  return `sha256=${createHmac("sha256", secret).update(`${ts}.${rawBody}`).digest("hex")}`;
+}
+
+async function waitForWebhookSettled(
+  check: () => Promise<boolean>,
+  timeoutMs = 5000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.fail(`webhook did not settle within ${timeoutMs}ms`);
+}
+
+async function waitForTokenDeliveriesIdle(
+  browser: Browser,
+  tokenId: string,
+  minTotal?: number,
+  timeoutMs = 5000,
+): Promise<Json[]> {
+  let latest: Json[] = [];
+  await waitForWebhookSettled(async () => {
+    const reply = await browser.request(`/api/tokens/${tokenId}/webhook/deliveries?limit=50`);
+    if (reply.status !== 200) return false;
+    latest = (reply.body.deliveries ?? []) as Json[];
+    if (minTotal !== undefined && latest.length < minTotal) return false;
+    return latest.every((d) => d.status === "delivered" || d.status === "failed");
+  }, timeoutMs);
+  return latest;
+}
+
+const settleQuiet = (ms = 120) => new Promise((r) => setTimeout(r, ms));
 
 const execFileAsync = promisify(execFile);
 
@@ -177,57 +207,6 @@ function verifySignature(received: ReceivedWebhook, webhookSecret: string): void
   const expected = signWebhookPayload(webhookSecret, ts, received.rawBody);
   assert.equal(sig, expected, "HMAC-SHA256 signature mismatch");
 }
-
-test("ITEM-81 SSRF guard: classifies metadata, private, loopback, IPv4-mapped IPv6, and DNS rebinding", async () => {
-  assert.equal(classifyIpAddress("169.254.169.254"), "forbidden");
-  assert.equal(classifyIpAddress("0.0.0.0"), "forbidden");
-  assert.equal(classifyIpAddress("fe80::1"), "forbidden");
-  assert.equal(classifyIpAddress("::ffff:169.254.169.254"), "forbidden");
-  assert.equal(classifyIpAddress("127.0.0.1"), "private");
-  assert.equal(classifyIpAddress("10.0.0.5"), "private");
-  assert.equal(classifyIpAddress("172.16.0.1"), "private");
-  assert.equal(classifyIpAddress("192.168.1.10"), "private");
-  assert.equal(classifyIpAddress("100.64.0.1"), "private");
-  assert.equal(classifyIpAddress("::1"), "private");
-  assert.equal(classifyIpAddress("::ffff:127.0.0.1"), "private");
-  assert.equal(classifyIpAddress("93.184.216.34"), "public");
-
-  // Default policy blocks private/loopback & metadata
-  assert.throws(() => validateWebhookUrl("ftp://example.com/hook", { allowPrivateNet: false }), /http/);
-  assert.throws(() => validateWebhookUrl("https://user:pass@example.com/hook", { allowPrivateNet: false }), /用户名/);
-  assert.throws(() => validateWebhookUrl("http://169.254.169.254/latest/meta-data", { allowPrivateNet: false }), /元数据/);
-  assert.throws(() => validateWebhookUrl("http://metadata.google.internal/", { allowPrivateNet: false }), /元数据/);
-  assert.throws(() => validateWebhookUrl("http://127.0.0.1:9000/hook", { allowPrivateNet: false }), /私有网段|回环/);
-  assert.throws(() => validateWebhookUrl("http://localhost:9000/hook", { allowPrivateNet: false }), /回环/);
-
-  // allowPrivateNet allows localhost/private, but STILL forbids cloud metadata!
-  assert.equal(validateWebhookUrl("http://127.0.0.1:9000/hook", { allowPrivateNet: true }), "http://127.0.0.1:9000/hook");
-  assert.throws(() => validateWebhookUrl("http://169.254.169.254/latest/meta-data", { allowPrivateNet: true }), /元数据/);
-
-  // allowedHosts allows explicit host/suffix
-  assert.equal(
-    validateWebhookUrl("http://agent.ts.net/hook", { allowPrivateNet: false, allowedHosts: [".ts.net"] }),
-    "http://agent.ts.net/hook",
-  );
-
-  // DNS rebinding defense: hostname resolves to private or metadata IP at send time
-  await assert.rejects(
-    verifyTargetHostBeforeSend(
-      "https://rebind.example.com/hook",
-      { allowPrivateNet: false },
-      async () => [{ address: "127.0.0.1", family: 4 }],
-    ),
-    /私有地址/,
-  );
-  await assert.rejects(
-    verifyTargetHostBeforeSend(
-      "https://rebind.example.com/hook",
-      { allowPrivateNet: true },
-      async () => [{ address: "169.254.169.254", family: 4 }],
-    ),
-    /禁止访问/,
-  );
-});
 
 test("AC-01: auth request declares webhookUrl/events; approval grants one-time token + webhookSecret", async (t) => {
   const f = await fixture(t);
@@ -428,7 +407,7 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
   assert.equal(m1.plainText, "请 @研发助手 整理一下这段");
   assert.equal(m1.resolvedAgents[tokenId].name, "研发助手");
 
-  await f.server.webhooks.waitForIdle();
+  await waitForTokenDeliveriesIdle(alice, tokenId, 1);
   assert.equal(receiver.received.length, 1);
   const firstHook = receiver.received[0];
   assert.equal(firstHook.headers["x-heinote-event"], "chat.mention");
@@ -445,7 +424,7 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     method: "POST",
     body: { body: "补充一条普通讨论" },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await waitForTokenDeliveriesIdle(alice, tokenId, 2);
   assert.equal(receiver.received.length, 2);
   assert.equal(receiver.received[1].headers["x-heinote-event"], "chat.message");
   assert.equal((receiver.received[1].json.data as Record<string, unknown>).trigger, "message");
@@ -456,7 +435,8 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     body: JSON.stringify({ body: `已收到 @[agent:${tokenId}:研发助手]` }),
   });
   assert.equal(agentMsg.status, 201);
-  await f.server.webhooks.waitForIdle();
+  await settleQuiet();
+  await waitForTokenDeliveriesIdle(alice, tokenId);
   assert.equal(receiver.received.length, 2);
 
   // 4. Human replies to Agent's message -> triggers chat.mention with trigger="reply"
@@ -464,7 +444,7 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     method: "POST",
     body: { body: "再加一列优先级", replyToId: agentMsg.body.id },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await waitForTokenDeliveriesIdle(alice, tokenId, 3);
   assert.equal(receiver.received.length, 3);
   assert.equal(receiver.received[2].headers["x-heinote-event"], "chat.mention");
   assert.equal((receiver.received[2].json.data as Record<string, unknown>).trigger, "reply");
@@ -482,7 +462,8 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     body: { body: `外部访客尝试 @[agent:${tokenId}:研发助手]` },
   }), 201);
   assert.ok(!String(pubPost.body).includes("@[agent:"), "agent mention syntax must be stripped from public visitor posts");
-  await f.server.webhooks.waitForIdle();
+  await settleQuiet();
+  await waitForTokenDeliveriesIdle(alice, tokenId);
   assert.equal(receiver.received.length, 3);
 
   // 6. Shared space: Bob can see and @ Alice's Agent when sharedTrigger=true
@@ -517,7 +498,7 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     method: "POST",
     body: { body: `请 @[agent:${tokenId}:研发助手] 总结会议` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await waitForTokenDeliveriesIdle(alice, tokenId, 4);
   assert.equal(receiver.received.length, 4);
   assert.equal((receiver.received[3].json.data as Record<string, unknown>).scope, spaceId);
 
@@ -533,7 +514,8 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     method: "POST",
     body: { body: `手工强行 @[agent:${tokenId}:研发助手]` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await settleQuiet();
+  await waitForTokenDeliveriesIdle(alice, tokenId);
   assert.equal(receiver.received.length, 4);
 
   // 8. Create Bob's token, then remove Bob from space -> Bob's token stops receiving
@@ -546,7 +528,8 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     method: "POST",
     body: { body: `尝试呼叫已离场成员的 @[agent:${bobToken.id}:BobBot]` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await settleQuiet();
+  await waitForTokenDeliveriesIdle(bob, String(bobToken.id));
   assert.equal(receiver.received.length, 4);
 
   // 9. Revoking token deletes deliveries and prevents further triggers
@@ -555,7 +538,7 @@ test("AC-04 & AC-05: personal & shared-space @Agent mention/reply, dedupe, anti-
     method: "POST",
     body: { body: `呼叫已撤销 @[agent:${tokenId}:研发助手]` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await settleQuiet();
   assert.equal(receiver.received.length, 4);
 });
 
@@ -620,13 +603,12 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
     method: "POST",
     body: { body: `@[agent:${tokenId}:OpsBot] 第一次测试` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  const logsAfterFlaky = await waitForTokenDeliveriesIdle(alice, tokenId, 1);
   assert.equal(receiver.received.length, 3);
   const dlvId = receiver.received[0].headers["x-heinote-delivery"];
   assert.equal(receiver.received[1].headers["x-heinote-delivery"], dlvId);
   assert.equal(receiver.received[2].headers["x-heinote-delivery"], dlvId);
 
-  const logsAfterFlaky = expectStatus(await alice.request(`/api/tokens/${tokenId}/webhook/deliveries`), 200).deliveries;
   assert.equal(logsAfterFlaky[0].status, "delivered");
   assert.equal(logsAfterFlaky[0].attempts, 3);
 
@@ -637,7 +619,7 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
     method: "POST",
     body: { body: `@[agent:${tokenId}:OpsBot] 410 测试` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await waitForTokenDeliveriesIdle(alice, tokenId, 2);
   assert.equal(receiver.received.length - countBeforeGone, 1, "410 must not retry");
 
   // 3. 302 redirect is refused (failCount = 2)
@@ -646,8 +628,7 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
     method: "POST",
     body: { body: `@[agent:${tokenId}:OpsBot] 重定向测试` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
-  const logsAfterRedirect = expectStatus(await alice.request(`/api/tokens/${tokenId}/webhook/deliveries`), 200).deliveries;
+  const logsAfterRedirect = await waitForTokenDeliveriesIdle(alice, tokenId, 3);
   assert.equal(logsAfterRedirect[0].status, "failed");
   assert.match(logsAfterRedirect[0].errorMessage, /重定向/);
 
@@ -657,12 +638,12 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
     method: "POST",
     body: { body: `@[agent:${tokenId}:OpsBot] 触发熔断` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  const logsAfterPause = await waitForTokenDeliveriesIdle(alice, tokenId, 4);
   const tokensAfterPause = expectStatus(await alice.request("/api/tokens"), 200);
   const pausedToken = tokensAfterPause.find((item: Json) => item.id === tokenId);
   assert.equal(pausedToken.webhook.enabled, false);
   assert.match(pausedToken.webhook.pausedReason, /自动暂停/);
-  const failedDeliveryId = expectStatus(await alice.request(`/api/tokens/${tokenId}/webhook/deliveries`), 200).deliveries[0].id;
+  const failedDeliveryId = logsAfterPause[0].id;
 
   // 5. While paused, new mentions do not fire
   mode = "ok";
@@ -671,7 +652,8 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
     method: "POST",
     body: { body: `@[agent:${tokenId}:OpsBot] 熔断期间不该发` },
   }), 201);
-  await f.server.webhooks.waitForIdle();
+  await settleQuiet();
+  await waitForTokenDeliveriesIdle(alice, tokenId);
   assert.equal(receiver.received.length, countWhilePaused);
 
   // 6. Re-enable + manually retry failed delivery -> succeeds and clears failCount
@@ -682,7 +664,12 @@ test("AC-06: retries with stable deliveryId, no retry on 410, rejects 302 redire
   expectStatus(await alice.request(`/api/tokens/${tokenId}/webhook/deliveries/${failedDeliveryId}/retry`, {
     method: "POST",
   }), 200);
-  await f.server.webhooks.waitForIdle();
+  await waitForWebhookSettled(async () => {
+    const reply = await alice.request(`/api/tokens/${tokenId}/webhook/deliveries`);
+    if (reply.status !== 200) return false;
+    const item = (reply.body.deliveries as Json[]).find((d) => d.id === failedDeliveryId);
+    return item?.status === "delivered";
+  });
   assert.equal(receiver.received.length, countWhilePaused + 1);
   const retriedLog = expectStatus(await alice.request(`/api/tokens/${tokenId}/webhook/deliveries`), 200)
     .deliveries.find((d: Json) => d.id === failedDeliveryId);
@@ -1231,7 +1218,7 @@ test("Expanded events (database rows, memos, todos), server-side filters, anti-s
   assert.equal(JSON.parse(todoDoneEvt.data).data.todo.completed, true);
   todoStream.close();
 
-  await f.server.webhooks.waitForIdle();
+  await waitForWebhookSettled(async () => receiver.received.length >= 1);
   assert.equal(receiver.received.length, 1);
   assert.equal(receiver.received[0].headers["x-heinote-event"], "todo.completed");
   assert.equal((receiver.received[0].json.data as Json).todo.id, todo.id);

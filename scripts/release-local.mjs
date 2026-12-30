@@ -176,6 +176,7 @@ async function main() {
       runAsync("typecheck", "npm", ["run", "typecheck"]),
       runAsync("vitest (client)", "npx", ["vitest", "run", "src"]),
       runAsync("server tests", "node", ["scripts/run-server-tests.mjs"]),
+      runAsync("go test (backend)", "go", ["test", "./..."], { cwd: join(ROOT, "backend") }),
       runAsync("go test (cli)", "go", ["test", "./..."], { cwd: join(ROOT, "cli") }),
       runAsync("go test (desktop)", "go", ["test", "./..."], { cwd: join(ROOT, "desktop") }),
       runAsync("android unit tests", "node", ["scripts/build-android.mjs", "--test-only"]),
@@ -193,7 +194,7 @@ async function main() {
   await Promise.all([
     runAsync("package runtime archive", "node", ["scripts/package-runtime.mjs", tag, "--skip-build"]),
     runAsync("package desktop-app bundle", "node", [
-      "scripts/build-server-bundle.mjs",
+      "scripts/build-desktop.mjs",
       "--skip-client-build",
       "--tag", tag,
       "--archive", desktopAppArchive,
@@ -202,7 +203,7 @@ async function main() {
   ]);
 
   const desktopTargets = [
-    { target: "darwin-arm64", cliAsset: `heinote-cli-${tag}-darwin-arm64`, extra: ["--use-local-node"] },
+    { target: "darwin-arm64", cliAsset: `heinote-cli-${tag}-darwin-arm64`, extra: [] },
     { target: "darwin-x64", cliAsset: `heinote-cli-${tag}-darwin-amd64`, extra: [] },
     { target: "win-x64", cliAsset: `heinote-cli-${tag}-windows-amd64.exe`, extra: [] },
   ];

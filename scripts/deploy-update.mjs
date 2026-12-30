@@ -193,6 +193,18 @@ const deployViaSsh = async () => {
   const uploadDir = `/app/data/versions/.upload-ssh-${Date.now()}`;
   const remoteArchive = `${uploadDir}/runtime.tar.gz`;
 
+  // Verify target container runs the pure-Go image before streaming & applying.
+  const hasGoBinary = sshRun(
+    `docker exec ${CONTAINER} sh -c 'if [ -x /app/heinote-server ] || [ -x /app/data/current/heinote-server ]; then echo yes; else echo no; fi'`,
+  ).trim();
+  if (hasGoBinary !== "yes") {
+    fail(
+      `Container ${CONTAINER} is still running the legacy Node.js image without /app/heinote-server. `
+      + "Upgrade the container image once (docker compose pull && docker compose up -d, or rebuild with docker compose up -d --build); "
+      + "DATA_DIR upgrades in place, and subsequent releases use pure-Go hot updates.",
+    );
+  }
+
   log(`streaming ${EXPECTED} runtime (${sizeMb} MiB, sha256 ${sha256.slice(0, 12)}…) to ${SSH_HOST}:${CONTAINER}`);
   const uploadRes = spawnSync(
     "ssh",
@@ -209,54 +221,19 @@ const deployViaSsh = async () => {
     throw new Error(`SSH upload failed (exit ${uploadRes.status ?? 1}): ${(uploadRes.stderr?.toString() || "").trim().slice(0, 400)}`);
   }
 
-  // Backup notes.sqlite and spawn the container's own detached update-runner.mjs.
-  const bootstrapJs = `
-    import { backup, DatabaseSync } from "node:sqlite";
-    import { spawn } from "node:child_process";
-    import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-    const dataDir = "/app/data";
-    const dbPath = dataDir + "/notes.sqlite";
-    const logDir = dataDir + "/update-log";
-    mkdirSync(logDir, { recursive: true, mode: 0o700 });
-    if (existsSync(dbPath)) {
-      const db = new DatabaseSync(dbPath, { readOnly: true });
-      try { await backup(db, logDir + "/notes-pre-update-" + new Date().toISOString().replace(/[:.]/g, "-") + ".sqlite"); }
-      finally { db.close(); }
-    }
-    let serverPid = 0;
-    for (const entry of readdirSync("/proc")) {
-      if (!/^\\d+$/.test(entry)) continue;
-      try {
-        const cmd = readFileSync("/proc/" + entry + "/cmdline", "utf8").replace(/\\0/g, " ");
-        if (cmd.includes("server/index.ts") && Number(entry) !== process.pid) { serverPid = Number(entry); break; }
-      } catch {}
-    }
-    const runner = existsSync(dataDir + "/current/scripts/update-runner.mjs")
-      ? dataDir + "/current/scripts/update-runner.mjs"
-      : "/app/scripts/update-runner.mjs";
-    const child = spawn(process.execPath, [runner], {
-      detached: true,
-      stdio: "ignore",
-      env: {
-        ...process.env,
-        HEINOTE_DATA_DIR: dataDir,
-        HEINOTE_UPDATE_LOCAL_ARCHIVE: ${JSON.stringify(remoteArchive)},
-        HEINOTE_UPDATE_SHA256: ${JSON.stringify(sha256)},
-        HEINOTE_UPDATE_TAG: ${JSON.stringify(EXPECTED)},
-        HEINOTE_UPDATE_PORT: "3000",
-        HEINOTE_UPDATE_IN_CONTAINER: "1",
-        HEINOTE_UPDATE_PPID: String(serverPid),
-      },
-    });
-    child.unref();
-    console.log(JSON.stringify({ pid: child.pid, serverPid, runner }));
-  `.trim();
-
-  const b64 = Buffer.from(bootstrapJs, "utf8").toString("base64");
-  const launched = sshRun(
-    `docker exec ${CONTAINER} node --input-type=module -e "$(printf '%s' '${b64}' | base64 -d)"`,
-  ).trim();
-  log(`update runner started on ${SSH_HOST}: ${launched}`);
+  // Launch the container's built-in pure-Go update runner detached (zero Node required).
+  const sq = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+  sshRun(
+    `docker exec -d`
+    + ` -e HEINOTE_DATA_DIR=/app/data`
+    + ` -e HEINOTE_UPDATE_LOCAL_ARCHIVE=${sq(remoteArchive)}`
+    + ` -e HEINOTE_UPDATE_SHA256=${sq(sha256)}`
+    + ` -e HEINOTE_UPDATE_TAG=${sq(EXPECTED)}`
+    + ` -e HEINOTE_UPDATE_PORT=3000`
+    + ` -e HEINOTE_UPDATE_IN_CONTAINER=1`
+    + ` ${CONTAINER} sh -c 'BIN=/app/heinote-server; [ -x /app/data/current/heinote-server ] && BIN=/app/data/current/heinote-server; exec "$BIN" --apply-update --pre-backup'`,
+  );
+  log(`pure-Go update runner started detached on ${SSH_HOST}:${CONTAINER}`);
 
   const deadline = Date.now() + TIMEOUT;
   let last = "";

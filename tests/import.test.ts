@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { crc32, ZipStream } from "../src/core/zip.ts";
 
 /* 导入的 HTTP 验收：POST /api/account/import/:source 收 zip 起任务，

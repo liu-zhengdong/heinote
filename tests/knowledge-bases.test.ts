@@ -6,8 +6,9 @@ import WebSocket from "ws";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // UC-13: use real HTTP boundaries and temporary data only.
@@ -243,7 +244,12 @@ test("UC-13: invitation decline, expiry, revocation, and peer-admin boundaries n
   ok(await pending.request(`/api/invitations/${revoked.id}`, { method: "POST", body: { accept: true } }), 409);
   const expires = await invite(owner, pending, kb.spaceId, "pending");
   assert.ok(Math.abs(Date.parse(expires.expiresAt) - Date.now() - 7 * 86400000) < 10000);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 8 * 86400000 });
+  const db = new DatabaseSync(join(f.directory, "notes.sqlite"));
+  try {
+    db.prepare("UPDATE invitations SET expires=? WHERE id=?").run(Date.now() - 1000, expires.id);
+  } finally {
+    db.close();
+  }
   ok(await pending.request(`/api/invitations/${expires.id}`, { method: "POST", body: { accept: true } }), 409);
   denied(await pending.request(`/api/records/${kb.spaceId}/pages`));
   assert.equal((await spaces(pending)).length, 0);

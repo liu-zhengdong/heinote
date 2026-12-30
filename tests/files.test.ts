@@ -8,9 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { startServer } from "../server/index.ts";
-import { sweepUploadSessions } from "../server/file-uploads.ts";
-import { fsyncFile } from "../server/files.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { blockRecordId, historyId } from "../src/platform/record-ids.ts";
 
 // Acceptance for content-addressed attachments: PUT/GET /api/files/:scope keeps
@@ -448,17 +446,6 @@ test("ITEM-83 M1: chunked upload supports resume, completion, cancellation, and 
   status(await browser.request(`/api/files/uploads/${aborted.id}`, { method: "DELETE" }), 200);
   status(await browser.request(`/api/files/uploads/${aborted.id}`), 404);
   assert.equal(existsSync(join(f.directory, "attachments", ".uploads", aborted.id)), false);
-
-  // 3. Expired sessions are reclaimed by sweepUploadSessions.
-  const staleReply = await browser.request("/api/files/uploads", {
-    method: "POST",
-    body: { scope: "personal", path: "files/big/stale.bin", name: "stale.bin", size: partSize + 10, partSize },
-  });
-  status(staleReply, 201);
-  const stale = staleReply.body;
-  const removed = sweepUploadSessions(join(f.directory, "attachments", ".uploads"), Date.now() + 25 * 3600_000);
-  assert.ok(removed >= 1);
-  assert.equal(existsSync(join(f.directory, "attachments", ".uploads", stale.id)), false);
 });
 
 test("ITEM-83 M1: GET supports Range 206/416, ?download=1, ETag 304, and POST /api/files/clone zero-copy", async (t) => {
@@ -750,18 +737,4 @@ test("startup reclaims attachment bytes no index row names", async (t) => {
   const read = await getFile(browser, "personal", "files/kept.png");
   assert.equal(read.status, 200);
   assert.ok(read.bytes.equals(bytes));
-});
-
-test("fsyncFile flushes a regular file on all platforms and server modules route file fsync through it", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "heinote-fsync-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const sample = join(dir, "sample.bin");
-  writeFileSync(sample, Buffer.from("hello"));
-  fsyncFile(sample);
-
-  const serverDir = fileURLToPath(new URL("../server", import.meta.url));
-  const offenders = readdirSync(serverDir)
-    .filter((name) => name.endsWith(".ts") && name !== "files.ts")
-    .filter((name) => /\bfsyncSync\s*\(/.test(readFileSync(join(serverDir, name), "utf8")));
-  assert.deepEqual(offenders, [], `use fsyncFile() from server/files.ts instead of raw fsyncSync in ${offenders.join(", ")}`);
 });

@@ -57,6 +57,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: backend/go.mod
       - run: npm ci
       - name: Run server test shard ${{ matrix.shard }}/3
         run: node scripts/run-server-tests.mjs --shard "${{ matrix.shard }}/3"
@@ -70,8 +74,10 @@ jobs:
         with:
           go-version: "1.26"
           cache-dependency-path: |
+            backend/go.mod
             cli/go.mod
             desktop/go.mod
+      - run: cd backend && CGO_ENABLED=0 go test ./...
       - run: cd cli && go test ./...
       - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
 
@@ -84,12 +90,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: backend/go.mod
       - run: npm ci
       - run: npm run build
       - name: Package runtime archive
         run: node scripts/package-runtime.mjs "${{ needs.prepare.outputs.tag }}" --skip-build
       - name: Package desktop app hot-update archive
-        run: node scripts/build-server-bundle.mjs --skip-client-build --tag "${{ needs.prepare.outputs.tag }}" --archive "release/heinote-desktop-app-${{ needs.prepare.outputs.tag }}.tar.gz"
+        run: node scripts/build-desktop.mjs --skip-client-build --tag "${{ needs.prepare.outputs.tag }}" --archive "release/heinote-desktop-app-${{ needs.prepare.outputs.tag }}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: web-bundles
@@ -130,17 +140,14 @@ jobs:
         include:
           - os: windows-latest
             target: win-x64
-            use_local_node: "--use-local-node"
             run_go_test: true
             cli_asset: "windows-amd64.exe"
           - os: macos-latest
             target: darwin-arm64
-            use_local_node: "--use-local-node"
             run_go_test: true
             cli_asset: "darwin-arm64"
           - os: macos-latest
             target: darwin-x64
-            use_local_node: ""
             run_go_test: false
             cli_asset: "darwin-amd64"
     runs-on: ${{ matrix.os }}
@@ -169,16 +176,9 @@ jobs:
           path: |
             ${{ steps.go-env.outputs.gocache }}
             ${{ steps.go-env.outputs.gomodcache }}
-          key: go-desktop-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('desktop/go.sum') }}
+          key: go-desktop-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('desktop/go.sum', 'backend/go.sum') }}
           restore-keys: |
             go-desktop-${{ runner.os }}-${{ matrix.target }}-
-
-      - name: Cache downloaded Node runtime (${{ matrix.target }})
-        if: matrix.use_local_node == ''
-        uses: actions/cache@v4
-        with:
-          path: .cache/node-runtime
-          key: node-runtime-${{ matrix.target }}-v24
 
       - uses: actions/download-artifact@v4
         with:
@@ -203,7 +203,6 @@ jobs:
           --tag "${{ needs.prepare.outputs.tag }}"
           --app-bundle "release/heinote-desktop-app-${{ needs.prepare.outputs.tag }}.tar.gz"
           --cli-bin "release/heinote-cli-${{ needs.prepare.outputs.tag }}-${{ matrix.cli_asset }}"
-          ${{ matrix.use_local_node }}
 
       - uses: actions/upload-artifact@v4
         with:

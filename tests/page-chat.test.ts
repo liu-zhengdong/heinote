@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
-import { Store } from "../server/store.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 type RunningServer = Awaited<ReturnType<typeof startServer>>;
@@ -191,17 +190,6 @@ test("AC-01 & AC-02: 文档/数据库/行/小应用支持聊天 CRUD、回复、
   const older = status(await alice.request(`/api/v1/pages/${doc.id}/messages?limit=2&before=${encodeURIComponent(list.nextBefore)}`), 200);
   assert.equal(older.messages.length, 1);
   assert.equal(older.hasMore, false);
-
-  // Maintenance GC must NOT delete chat attachment
-  const directStore = new Store(f.directory);
-  try {
-    const sweep = directStore.maintenance.sweepFiles({ graceMs: 0 });
-    assert.equal(sweep.removedRows, 0);
-  } finally {
-    directStore.maintenance.stop();
-    directStore.purge.stop();
-    directStore.db.close();
-  }
 
   // Delete m1 -> m2 reply preview cleanly marks deleted
   status(await alice.request(`/api/v1/pages/${doc.id}/messages/${m1.id}`, { method: "DELETE" }), 200);

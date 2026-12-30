@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
@@ -148,10 +147,8 @@ func makeTarGz(t *testing.T, files map[string]string) ([]byte, string) {
 
 func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
 	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
-		"server/index.mjs":         "// new server\n",
-		"dist/index.html":          "<html>v0.1.88</html>",
-		"package.json":             `{"name":"heinote","version":"0.1.88"}`,
-		"desktop-app-manifest.json": `{"name":"heinote-desktop-app","version":"0.1.88","minLauncherVersion":"0.1.87","minNodeMajor":24}`,
+		"dist/index.html":           "<html>v0.1.88</html>",
+		"desktop-app-manifest.json": `{"name":"heinote-desktop-web","version":"0.1.88","minLauncherVersion":"0.1.87"}`,
 	})
 
 	var srv *httptest.Server
@@ -212,15 +209,12 @@ func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DownloadAndStageAppUpdate: %v", err)
 	}
-	if manifest.Version != "0.1.88" || !fileExists(filepath.Join(stagedDir, "server", "index.mjs")) {
+	if manifest.Version != "0.1.88" || !fileExists(filepath.Join(stagedDir, "dist", "index.html")) {
 		t.Fatalf("unexpected staged output: dir=%s manifest=%+v", stagedDir, manifest)
 	}
 
 	// Save active pointer and verify ResolveActiveApp picks hot update over older bundled app.
 	bundledDir := filepath.Join(t.TempDir(), "bundled")
-	_ = os.MkdirAll(filepath.Join(bundledDir, "server"), 0o755)
-	_ = os.WriteFile(filepath.Join(bundledDir, "package.json"), []byte(`{"version":"0.1.87"}`), 0o644)
-	_ = os.WriteFile(filepath.Join(bundledDir, "server", "index.mjs"), []byte("// bundled"), 0o644)
 
 	_ = SaveActiveAppRecord(baseDir, ActiveAppRecord{Version: "0.1.88", AppDir: stagedDir})
 	active := ResolveActiveApp(baseDir, bundledDir, "0.1.87")
@@ -229,7 +223,6 @@ func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
 	}
 
 	// When user later installs a newer full installer (0.1.89), bundled app supersedes stale hot update.
-	_ = os.WriteFile(filepath.Join(bundledDir, "package.json"), []byte(`{"version":"0.1.89"}`), 0o644)
 	activeAfterInstaller := ResolveActiveApp(baseDir, bundledDir, "0.1.89")
 	if activeAfterInstaller.Source != "bundled" || activeAfterInstaller.Version != "0.1.89" {
 		t.Fatalf("expected newer bundled installer to win, got %+v", activeAfterInstaller)
@@ -259,67 +252,6 @@ func TestDownloadRejectsBadShaAndZipSlip(t *testing.T) {
 	_ = os.WriteFile(evilArchive, evilBytes, 0o644)
 	if err := extractTarGzSafely(evilArchive, filepath.Join(t.TempDir(), "dest")); err == nil {
 		t.Fatal("expected path traversal extraction error")
-	}
-}
-
-func TestSwitchAppAndRestartAutoRollsBackOnBrokenUpdate(t *testing.T) {
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node binary not on PATH")
-	}
-
-	baseDir := t.TempDir()
-	_ = os.MkdirAll(dataDirPath(baseDir), 0o755)
-	_ = os.WriteFile(filepath.Join(dataDirPath(baseDir), "notes.sqlite"), []byte("sqlite-backup-check"), 0o644)
-
-	goodApp := filepath.Join(t.TempDir(), "good")
-	_ = os.MkdirAll(filepath.Join(goodApp, "server"), 0o755)
-	goodScript := `
-import http from "node:http";
-const server = http.createServer((req, res) => {
-  res.writeHead(200);
-  res.end('{"status":"ok"}');
-});
-server.listen(Number(process.env.PORT), process.env.HOST || "127.0.0.1");
-const stop = () => server.close(() => process.exit(0));
-process.stdin.resume();
-process.stdin.once("end", stop);
-process.stdin.once("close", stop);
-`
-	_ = os.WriteFile(filepath.Join(goodApp, "server", "index.mjs"), []byte(goodScript), 0o644)
-
-	brokenApp := filepath.Join(t.TempDir(), "broken")
-	_ = os.MkdirAll(filepath.Join(brokenApp, "server"), 0o755)
-	_ = os.WriteFile(filepath.Join(brokenApp, "server", "index.mjs"), []byte(`process.exit(1);`), 0o644)
-
-	mgr := NewServerManager(baseDir, ServerLayout{
-		NodeBin:    nodeBin,
-		AppDir:     goodApp,
-		Entrypoint: filepath.Join(goodApp, "server", "index.mjs"),
-	}, nil)
-	defer mgr.Stop()
-
-	cfg := DefaultConfig()
-	cfg.Host = "127.0.0.1"
-	cfg.Port = 39240
-	if _, err := mgr.Start(cfg); err != nil {
-		t.Fatalf("initial start: %v", err)
-	}
-
-	if _, err := mgr.SwitchAppAndRestart(cfg, brokenApp, "0.1.88"); err == nil {
-		t.Fatal("expected SwitchAppAndRestart to fail on broken app")
-	}
-
-	// Must have rolled back automatically to goodApp and kept running!
-	running, port, _ := mgr.Status()
-	if !running || port <= 0 || mgr.AppDir() != goodApp {
-		t.Fatalf("expected automatic rollback to goodApp running, got running=%v port=%d appDir=%s", running, port, mgr.AppDir())
-	}
-
-	// Pre-update backup must have been created.
-	backups, err := os.ReadDir(updateBackupsDir(baseDir))
-	if err != nil || len(backups) == 0 {
-		t.Fatalf("expected pre-update sqlite backup, err=%v count=%d", err, len(backups))
 	}
 }
 
@@ -542,87 +474,22 @@ func TestRefreshPendingUpdateHydratesMissingInstallerAndHandlesFallback(t *testi
 	}
 }
 
-func TestApplyServerProxyEnv(t *testing.T) {
-	// 1. Explicit proxyUrl overrides lowercase env vars, sets NODE_USE_ENV_PROXY=1, and merges loopback NO_PROXY.
-	detectCalled := false
-	detectNever := func(_ *url.URL) (*url.URL, error) {
-		detectCalled = true
-		return url.Parse("http://127.0.0.1:9999")
-	}
-	env1 := applyServerProxyEnv([]string{
-		"PATH=/usr/bin",
-		"https_proxy=http://stale:1234",
-		"http_proxy=http://stale:1234",
-		"no_proxy=.corp.internal,localhost",
-	}, "127.0.0.1:7890", detectNever)
-	if detectCalled {
-		t.Fatal("explicit proxyUrl should not invoke system proxy detector")
-	}
-	if got := getEnv(env1, "NODE_USE_ENV_PROXY"); got != "1" {
-		t.Fatalf("expected NODE_USE_ENV_PROXY=1, got %q", got)
-	}
-	if got := getEnv(env1, "HTTPS_PROXY"); got != "http://127.0.0.1:7890" {
-		t.Fatalf("expected HTTPS_PROXY=http://127.0.0.1:7890, got %q", got)
-	}
-	if got := getEnv(env1, "HTTP_PROXY"); got != "http://127.0.0.1:7890" {
-		t.Fatalf("expected HTTP_PROXY=http://127.0.0.1:7890, got %q", got)
-	}
-	if runtime.GOOS != "windows" {
-		if got := getEnv(env1, "https_proxy"); got != "" {
-			t.Fatalf("expected lowercase https_proxy to be cleared, got %q", got)
+func TestDesktopProxyPolicy(t *testing.T) {
+	t.Setenv("NO_PROXY", ".corp.internal")
+	t.Setenv("no_proxy", "")
+	tr := NewUpdateHTTPClient(time.Second, "127.0.0.1:7890").Transport.(*http.Transport)
+	for _, tc := range []struct{ target, expected string }{
+		{"https://example.org", "http://127.0.0.1:7890"},
+		{"https://notes.corp.internal", ""}, {"http://127.0.0.1:3000", ""}, {"http://localhost:3000", ""}, {"http://[::1]:3000", ""},
+	} {
+		req, err := http.NewRequest(http.MethodGet, tc.target, nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got := getEnv(env1, "http_proxy"); got != "" {
-			t.Fatalf("expected lowercase http_proxy to be cleared, got %q", got)
+		got, err := tr.Proxy(req)
+		if err != nil || (tc.expected == "" && got != nil) || (tc.expected != "" && (got == nil || got.String() != tc.expected)) {
+			t.Fatalf("%s proxy %v err=%v", tc.target, got, err)
 		}
-		if got := getEnv(env1, "no_proxy"); got != "" {
-			t.Fatalf("expected lowercase no_proxy to be cleared, got %q", got)
-		}
-	}
-	if got := getEnv(env1, "NO_PROXY"); got != ".corp.internal,localhost,127.0.0.1,::1" {
-		t.Fatalf("unexpected merged NO_PROXY: %q", got)
-	}
-
-	// 2. No explicit proxy and no env proxy -> falls back to OS system proxy detector (including socks5).
-	detectOS := func(target *url.URL) (*url.URL, error) {
-		if target.Scheme == "https" {
-			return url.Parse("http://127.0.0.1:7891")
-		}
-		return url.Parse("socks5://127.0.0.1:10808")
-	}
-	env2 := applyServerProxyEnv([]string{"PATH=/usr/bin"}, "", detectOS)
-	if got := getEnv(env2, "NODE_USE_ENV_PROXY"); got != "1" {
-		t.Fatalf("expected NODE_USE_ENV_PROXY=1, got %q", got)
-	}
-	if got := getEnv(env2, "HTTPS_PROXY"); got != "http://127.0.0.1:7891" {
-		t.Fatalf("expected detected HTTPS_PROXY, got %q", got)
-	}
-	if got := getEnv(env2, "HTTP_PROXY"); got != "socks5://127.0.0.1:10808" {
-		t.Fatalf("expected detected HTTP_PROXY, got %q", got)
-	}
-	if got := getEnv(env2, "NO_PROXY"); got != "localhost,127.0.0.1,::1" {
-		t.Fatalf("unexpected default NO_PROXY: %q", got)
-	}
-
-	// 3. Existing env proxy is preserved without probing OS system proxy.
-	detectCalled = false
-	env3 := applyServerProxyEnv([]string{"HTTPS_PROXY=http://corp-proxy:8080"}, "", detectNever)
-	if detectCalled {
-		t.Fatal("existing HTTPS_PROXY should skip OS system proxy detector")
-	}
-	if got := getEnv(env3, "HTTPS_PROXY"); got != "http://corp-proxy:8080" {
-		t.Fatalf("expected existing HTTPS_PROXY preserved, got %q", got)
-	}
-	if got := getEnv(env3, "NODE_USE_ENV_PROXY"); got != "1" {
-		t.Fatalf("expected NODE_USE_ENV_PROXY=1, got %q", got)
-	}
-
-	// 4. Direct network (no proxy configured or detected) still sets NODE_USE_ENV_PROXY=1 and loopback NO_PROXY.
-	env4 := applyServerProxyEnv([]string{"PATH=/usr/bin"}, "", func(_ *url.URL) (*url.URL, error) { return nil, nil })
-	if got := getEnv(env4, "HTTPS_PROXY"); got != "" {
-		t.Fatalf("expected empty HTTPS_PROXY on direct network, got %q", got)
-	}
-	if got := getEnv(env4, "NO_PROXY"); got != "localhost,127.0.0.1,::1" {
-		t.Fatalf("unexpected direct NO_PROXY: %q", got)
 	}
 }
 

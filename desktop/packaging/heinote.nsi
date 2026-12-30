@@ -86,6 +86,12 @@ Section "Install"
   ; Gracefully stop any running HeiNote instance before replacing binaries.
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
 
+  ; Remove files from the previous runtime layout on upgrade.
+  Delete "$INSTDIR\runtime\node.exe"
+  RMDir "$INSTDIR\runtime"
+  RMDir /r "$INSTDIR\app\server"
+  Delete "$INSTDIR\app\scripts\update-runner.mjs"
+  Delete "$INSTDIR\app\package.json"
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*.*"
 
@@ -129,9 +135,9 @@ Section "Install"
   WriteRegStr HKCU "Software\Classes\heinote\DefaultIcon" "" "$INSTDIR\heinote.ico,0"
   WriteRegStr HKCU "Software\Classes\heinote\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
 
-  ; Configure Windows Firewall allow rule for bundled Node runtime (LAN sharing).
+  ; Configure Windows Firewall allow rule for HeiNote (LAN sharing).
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="HeiNote Server"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="HeiNote Server" dir=in action=allow program="$INSTDIR\runtime\node.exe" enable=yes profile=private,public'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="HeiNote Server" dir=in action=allow program="$INSTDIR\${APP_EXE}" enable=yes profile=private,public'
 
   ; Silent auto-upgrade relaunches HeiNote automatically (interactive mode uses Finish page checkbox).
   ${If} $IsSilentUpgrade == "1"

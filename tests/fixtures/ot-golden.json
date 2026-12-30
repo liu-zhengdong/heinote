@@ -1,0 +1,573 @@
+[
+  {
+    "kind": "text",
+    "name": "empty",
+    "base": [],
+    "ops": [],
+    "want": {"length":0,"plain":"","after":[],"inverse":[]}
+  },
+  {
+    "kind": "text",
+    "name": "plain replace and omitted tail",
+    "base": [{"text":"hello world"}],
+    "ops": [{"retain":6},{"delete":2},{"insert":"WO"}],
+    "want": {"length":11,"plain":"hello world","after":[{"text":"hello WOrld"}],"inverse":[{"retain":6},{"insert":"wo"},{"delete":2}]}
+  },
+  {
+    "kind": "text",
+    "name": "zero and empty insert",
+    "base": [{"text":"中😀"}],
+    "ops": [{"delete":0},{"insert":""},{"retain":0},{"retain":3}],
+    "want": {"length":3,"plain":"中😀","after":[{"text":"中😀"}],"inverse":[]}
+  },
+  {
+    "kind": "text",
+    "name": "UTF16 delete emoji keep mention",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "ops": [{"retain":1},{"delete":2},{"insert":"好"},{"retain":1,"marks":{"code":true,"link":"https://example.org","color":"red","italic":true}}],
+    "want": {"length":5,"plain":"甲😀⁣乙","after":[{"text":"甲","marks":{"bold":true}},{"text":"好"},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"red","bold":true,"italic":true}},{"text":"乙"}],"inverse":[{"retain":1},{"insert":"😀","marks":{"bold":true}},{"delete":1},{"retain":1,"marks":{"italic":null}}]}
+  },
+  {
+    "kind": "text",
+    "name": "clean embed marks and merge adjacent",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "ops": [{"retain":3,"marks":{"bold":false}},{"insert":"中"},{"insert":"文","marks":{"test":false}},{"insert":{"embed":{"image":{"file_id":"f1","width":99}}},"marks":{"code":true,"link":"https://example.org","color":"red"}},{"delete":1},{"retain":1,"marks":{"italic":true}}],
+    "want": {"length":5,"plain":"甲😀⁣乙","after":[{"text":"甲😀中文"},{"embed":{"image":{"file_id":"f1","width":99}},"marks":{"color":"red"}},{"text":"乙","marks":{"italic":true}}],"inverse":[{"retain":3,"marks":{"bold":true}},{"delete":3},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"color":"red","bold":true}},{"retain":1,"marks":{"italic":null}}]}
+  },
+  {
+    "kind": "text",
+    "name": "nested marks and undo",
+    "base": [{"text":"a","marks":{"meta":{"tags":["a","b"]}}},{"text":"b","marks":{"meta":{"tags":["a","b"]}}}],
+    "ops": [{"retain":2,"marks":{"meta":{"n":1}}}],
+    "want": {"length":2,"plain":"ab","after":[{"text":"ab","marks":{"meta":{"n":1}}}],"inverse":[{"retain":2,"marks":{"meta":{"tags":["a","b"]}}}]}
+  },
+  {
+    "kind": "text",
+    "name": "ZWJ and variation selectors",
+    "base": [{"text":"🏳️‍🌈中文"}],
+    "ops": [{"retain":2},{"insert":"-"},{"retain":4},{"delete":1}],
+    "want": {"length":8,"plain":"🏳️‍🌈中文","after":[{"text":"🏳-️‍🌈文"}],"inverse":[{"retain":2},{"delete":1},{"retain":4},{"insert":"中"}]}
+  },
+  {
+    "kind": "text",
+    "name": "retain inside emoji",
+    "base": [{"text":"中😀文"}],
+    "ops": [{"retain":2},{"insert":"x"}],
+    "want": "文字范围不能切开 emoji 字符。"
+  },
+  {
+    "kind": "text",
+    "name": "delete half emoji",
+    "base": [{"text":"中😀文"}],
+    "ops": [{"retain":1},{"delete":1}],
+    "want": "文字范围不能切开 emoji 字符。"
+  },
+  {
+    "kind": "text",
+    "name": "negative retain",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "ops": [{"retain":-1}],
+    "want": "retain 必须是非负整数。"
+  },
+  {
+    "kind": "text",
+    "name": "fractional delete",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "ops": [{"delete":1.5}],
+    "want": "delete 必须是非负整数。"
+  },
+  {
+    "kind": "text",
+    "name": "overrun plain trailing retain",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "ops": [{"retain":6}],
+    "want": "文字范围超出段落。"
+  },
+  {
+    "kind": "text",
+    "name": "overrun delete empty",
+    "base": [],
+    "ops": [{"delete":1}],
+    "want": "文字范围超出段落。"
+  },
+  {
+    "kind": "diff",
+    "name": "disjoint edits",
+    "base": [{"text":"The quick brown fox jumps over the lazy dog"}],
+    "target": [{"text":"The "},{"text":"fast","marks":{"bold":true}},{"text":" brown fox jumps over the sleepy dog"}],
+    "want": [{"retain":4},{"delete":5},{"insert":"fast","marks":{"bold":true}},{"retain":26},{"insert":"s"},{"retain":1},{"delete":2},{"insert":"eep"}]
+  },
+  {
+    "kind": "diff",
+    "name": "repeated code points",
+    "base": [{"text":"ab😀aba"}],
+    "target": [{"text":"ba😀bab"}],
+    "want": [{"delete":1},{"retain":1},{"delete":2},{"retain":1},{"insert":"😀"},{"retain":2},{"insert":"b"}]
+  },
+  {
+    "kind": "diff",
+    "name": "marks only",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "target": [{"text":"甲"},{"text":"😀","marks":{"italic":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"bold":true}},{"text":"乙"}],
+    "want": [{"retain":1,"marks":{"bold":null}},{"retain":2,"marks":{"bold":null,"italic":true}},{"retain":1,"marks":{"color":null}}]
+  },
+  {
+    "kind": "diff",
+    "name": "embed replacement",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "target": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"image":{"file_id":"f1","width":99}}},{"text":"丙乙"}],
+    "want": [{"retain":3},{"delete":1},{"insert":{"embed":{"image":{"file_id":"f1","width":99}}}},{"insert":"丙"}]
+  },
+  {
+    "kind": "diff",
+    "name": "bounded replace",
+    "base": [{"text":"前旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧尾"}],
+    "target": [{"text":"前新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新尾"}],
+    "want": [{"retain":1},{"delete":257},{"insert":"新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新"}]
+  },
+  {
+    "kind": "diff",
+    "name": "distance 512",
+    "base": [{"text":"旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧旧"}],
+    "target": [{"text":"新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新"}],
+    "want": [{"delete":256},{"insert":"新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新新"}]
+  },
+  {
+    "kind": "diff",
+    "name": "insert on empty",
+    "base": [],
+    "target": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "want": [{"insert":"甲😀","marks":{"bold":true}},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"color":"red","bold":true}},{"insert":"乙"}]
+  },
+  {
+    "kind": "diff",
+    "name": "delete all",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "target": [],
+    "want": [{"delete":5}]
+  },
+  {
+    "kind": "compose",
+    "name": "insert then remove part",
+    "base": [{"text":"a"}],
+    "left": [{"insert":"中😀文"}],
+    "right": [{"retain":1},{"delete":2},{"insert":"!"}],
+    "want": {"ops":[{"insert":"中!文"}],"after":[{"text":"中!文a"}]}
+  },
+  {
+    "kind": "compose",
+    "name": "insert then format embed",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "left": [{"retain":1},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"bold":true}},{"delete":2}],
+    "right": [{"retain":1},{"retain":2,"marks":{"code":true,"link":"https://example.org","color":"red"}}],
+    "want": {"ops":[{"retain":1},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"bold":true,"color":"red"}},{"delete":2},{"retain":1,"marks":{"code":true,"link":"https://example.org","color":"red"}}],"after":[{"text":"甲","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"bold":true,"color":"red"}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"red","bold":true}},{"text":"乙"}]}
+  },
+  {
+    "kind": "compose",
+    "name": "mark composition",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "left": [{"retain":4,"marks":{"italic":true,"color":"gray"}}],
+    "right": [{"retain":3,"marks":{"italic":false,"color":"pink"}},{"retain":1,"marks":{"bold":null}}],
+    "want": {"ops":[{"retain":3,"marks":{"italic":null,"color":"pink"}},{"retain":1,"marks":{"italic":true,"color":"gray","bold":null}}],"after":[{"text":"甲😀","marks":{"bold":true,"color":"pink"}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"gray","italic":true}},{"text":"乙"}]}
+  },
+  {
+    "kind": "compose",
+    "name": "delete then insert",
+    "base": [{"text":"abc"}],
+    "left": [{"delete":2}],
+    "right": [{"insert":"好"},{"retain":1,"marks":{"bold":true}}],
+    "want": {"ops":[{"insert":"好"},{"delete":2},{"retain":1,"marks":{"bold":true}}],"after":[{"text":"好"},{"text":"c","marks":{"bold":true}}]}
+  },
+  {
+    "kind": "pair",
+    "name": "same offset inserts",
+    "base": [{"text":"中😀文"}],
+    "left": [{"retain":3},{"insert":"先"}],
+    "right": [{"retain":3},{"insert":"后"}],
+    "want": {"left":[{"retain":3},{"insert":"先"}],"right":[{"retain":4},{"insert":"后"}],"after":[{"text":"中😀先后文"}]}
+  },
+  {
+    "kind": "pair",
+    "name": "overlapping deletes",
+    "base": [{"text":"a😀bcd"}],
+    "left": [{"retain":1},{"delete":3}],
+    "right": [{"retain":3},{"delete":2}],
+    "want": {"left":[{"retain":1},{"delete":2}],"right":[{"retain":1},{"delete":1}],"after":[{"text":"ad"}]}
+  },
+  {
+    "kind": "pair",
+    "name": "conflicting marks",
+    "base": [{"text":"abcdef"}],
+    "left": [{"retain":1},{"retain":4,"marks":{"bold":true,"color":"red"}}],
+    "right": [{"retain":2},{"retain":3,"marks":{"italic":true,"color":"blue"}}],
+    "want": {"left":[{"retain":1},{"retain":1,"marks":{"bold":true,"color":"red"}},{"retain":3,"marks":{"bold":true}}],"right":[{"retain":2},{"retain":3,"marks":{"italic":true,"color":"blue"}}],"after":[{"text":"a"},{"text":"b","marks":{"bold":true,"color":"red"}},{"text":"cde","marks":{"bold":true,"color":"blue","italic":true}},{"text":"f"}]}
+  },
+  {
+    "kind": "pair",
+    "name": "embed and format",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "left": [{"retain":3},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"code":true,"link":"https://example.org","color":"red"}}],
+    "right": [{"retain":1},{"retain":3,"marks":{"code":true,"link":"https://example.org","color":"red","bold":false}}],
+    "want": {"left":[{"retain":3},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"color":"red"}}],"right":[{"retain":1},{"retain":2,"marks":{"code":true,"link":"https://example.org","color":"red","bold":null}},{"retain":1},{"retain":1,"marks":{"code":true,"link":"https://example.org","color":"red","bold":null}}],"after":[{"text":"甲","marks":{"bold":true}},{"text":"😀","marks":{"code":true,"link":"https://example.org","color":"red"}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"red"}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"red"}},{"text":"乙"}]}
+  },
+  {
+    "kind": "pair",
+    "name": "identical delete",
+    "base": [{"text":"😀"}],
+    "left": [{"delete":2}],
+    "right": [{"delete":2}],
+    "want": {"left":[],"right":[],"after":[]}
+  },
+  {
+    "kind": "pair",
+    "name": "insert survives peer delete",
+    "base": [{"text":"甲😀","marks":{"bold":true}},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"code":true,"link":"https://example.org","color":"red","bold":true}},{"text":"乙"}],
+    "left": [{"delete":4}],
+    "right": [{"retain":1},{"insert":"😀"},{"retain":3,"marks":{"bold":true}}],
+    "want": {"left":[{"delete":1},{"retain":2},{"delete":3}],"right":[{"insert":"😀"}],"after":[{"text":"😀乙"}]}
+  },
+  {
+    "kind": "field",
+    "name": "encoded page and cell",
+    "field": "blocks/3_%E9%A1%B5%F0%9F%98%80_b%2F%2B/table/rows/%E8%A1%8C%2F1/cells/c%2B2",
+    "want": {"kind":"cell","pageId":"页😀","blockId":"b/+","recordId":"3_页😀_b/+","rowId":"行/1","columnId":"c+2"}
+  },
+  {
+    "kind": "field",
+    "name": "title",
+    "field": "pages/a%2Fb/title_content",
+    "want": {"kind":"title","pageId":"a/b"}
+  },
+  {
+    "kind": "field",
+    "name": "bad encoding",
+    "field": "pages/%ff/title_content",
+    "want": null
+  },
+  {
+    "kind": "field",
+    "name": "bad UTF16 length",
+    "field": "blocks/7_页😀_b/content",
+    "want": null
+  },
+  {
+    "kind": "field",
+    "name": "reserved path",
+    "field": "blocks/1_p_b/table/rows/%5F_proto__/cells/c",
+    "want": null
+  },
+  {
+    "kind": "field",
+    "name": "empty column",
+    "field": "blocks/1_p_b/table/rows/r/cells/",
+    "want": null
+  },
+  {
+    "kind": "field",
+    "name": "unknown path",
+    "field": "pages/p/title",
+    "want": null
+  },
+  {
+    "kind": "page",
+    "name": "multi-step text cursor",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3},{"insert":"左"}]}],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3},{"insert":"右"}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":4},{"delete":1},{"insert":"字"}]}],
+    "selection": {"anchor":{"blockId":"a","offset":3},"focus":{"blockId":"a","offset":4}},
+    "undo": true,
+    "want": {"committed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3},{"insert":"左"}]}],"transformed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":4},{"insert":"右"}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":5},{"delete":1},{"insert":"字"}]}],"results":[{"applied":{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":4},{"insert":"右"}]},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":5},{"delete":1},{"insert":"字"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀左右字好"}]}}]},"inverses":[[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":4},{"delete":1}]}],[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":5},{"insert":"文"},{"delete":1}]}]],"selection":{"anchor":{"blockId":"a","offset":4},"focus":{"blockId":"a","offset":5}}}
+  },
+  {
+    "kind": "page",
+    "name": "stale invalid insert and no-op",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":2},{"insert":"恢复","marks":{"bold":true}}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":500},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}}}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3}]}],
+    "want": {"committed":[],"transformed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":2},{"insert":"恢复","marks":{"bold":true}}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":500},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}}}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3}]}],"results":[{"applied":null,"orphaned":[{"field":"blocks/1_p_a/content","content":[{"text":"恢复","marks":{"bold":true}}]}]},{"applied":null,"orphaned":[{"field":"blocks/1_p_a/content","content":[{"embed":{"mention":{"kind":"page","page_id":"页1"}}}]}]},{"applied":null,"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "split clamps surrogate and routes right",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"split_block","blockId":"a","offset":2,"newBlockId":"x","newKind":"text","newProps":{"color":"red","parent_id":"ignored"}}],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3},{"insert":"𠮷"}]}],
+    "selection": {"anchor":{"blockId":"a","offset":1},"focus":{"blockId":"a","offset":4}},
+    "want": {"committed":[{"type":"split_block","blockId":"a","offset":1,"newBlockId":"x","newKind":"text","newProps":{"color":"red","parent_id":"ignored"},"parentId":null,"order":2048}],"transformed":[{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":2},{"insert":"𠮷"}]}],"results":[{"applied":{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":2},{"insert":"𠮷"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中"}]}},{"id":"1_p_x","value":{"color":"red","id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"😀𠮷文好"}]}}]},"selection":{"anchor":{"blockId":"a","offset":1},"focus":{"blockId":"x","offset":3}}}
+  },
+  {
+    "kind": "page",
+    "name": "split crosses delete plus replace",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"}],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":1},{"delete":3},{"insert":"字"}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":2},{"insert":"句"}]}],
+    "want": {"committed":[{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text","parentId":null,"order":2048}],"transformed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":1},{"delete":2}]},{"type":"text","field":"blocks/1_p_x/content","ops":[{"delete":1},{"insert":"字"}]},{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"句"}]}],"results":[{"applied":{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":1},{"delete":2}]},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_x/content","ops":[{"delete":1},{"insert":"字"}]},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"句"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中"}]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"字句好"}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "split at same position insert",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3},{"insert":"😀"}]}],
+    "incoming": [{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"},{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"字"}]}],
+    "undo": true,
+    "want": {"committed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":3},{"insert":"😀"}]}],"transformed":[{"type":"split_block","blockId":"a","offset":5,"newBlockId":"x","newKind":"text"},{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"字"}]}],"results":[{"applied":{"type":"split_block","blockId":"a","offset":5,"newBlockId":"x","newKind":"text","parentId":null,"order":2048},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"字"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀😀"}]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"文字好"}]}}]},"inverses":[[{"type":"merge_block","intoBlockId":"a","fromBlockId":"x"}],[{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"delete":1}]}]]}
+  },
+  {
+    "kind": "page",
+    "name": "split crosses mark",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"}],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":1},{"retain":4,"marks":{"italic":true}}]}],
+    "want": {"committed":[{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text","parentId":null,"order":2048}],"transformed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":1},{"retain":2,"marks":{"italic":true}}]},{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":2,"marks":{"italic":true}}]}],"results":[{"applied":{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":1},{"retain":2,"marks":{"italic":true}}]},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":2,"marks":{"italic":true}}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中"},{"text":"😀","marks":{"italic":true}}]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"文好","marks":{"italic":true}}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "concurrent later split redirects",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"split_block","blockId":"a","offset":1,"newBlockId":"x","newKind":"text"}],
+    "incoming": [{"type":"split_block","blockId":"a","offset":4,"newBlockId":"y","newKind":"text"},{"type":"text","field":"blocks/1_p_y/content","ops":[{"insert":"!"}]}],
+    "want": {"committed":[{"type":"split_block","blockId":"a","offset":1,"newBlockId":"x","newKind":"text","parentId":null,"order":2048}],"transformed":[{"type":"split_block","blockId":"x","offset":3,"newBlockId":"y","newKind":"text"},{"type":"text","field":"blocks/1_p_y/content","ops":[{"insert":"!"}]}],"results":[{"applied":{"type":"split_block","blockId":"x","offset":3,"newBlockId":"y","newKind":"text","parentId":null,"order":3072},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_y/content","ops":[{"insert":"!"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中"}]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"😀文"}]}},{"id":"1_p_y","value":{"id":"y","page":"p","kind":"text","order":3072,"content":[{"text":"!好"}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "concurrent equal splits and duplicate",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"}],
+    "incoming": [{"type":"split_block","blockId":"a","offset":3,"newBlockId":"y","newKind":"text"},{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"}],
+    "want": {"committed":[{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text","parentId":null,"order":2048}],"transformed":[{"type":"split_block","blockId":"a","offset":3,"newBlockId":"y","newKind":"text"},{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"}],"results":[{"applied":{"type":"split_block","blockId":"a","offset":3,"newBlockId":"y","newKind":"text","parentId":null,"order":1536},"orphaned":[]},{"applied":null,"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀"}]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"文好"}]}},{"id":"1_p_y","value":{"id":"y","page":"p","kind":"text","order":1536,"content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "merge rehomes UTF16 text and children",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_d","value":{"id":"d","order":18,"parent_id":"b","content":[]}},{"id":"1_p_e","value":{"id":"e","order":8,"parent_id":"a","content":[]}}],
+    "history": [{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"}],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"insert":"头"}]},{"type":"text","field":"blocks/1_p_b/content","ops":[{"retain":1},{"insert":"新"}]},{"type":"split_block","blockId":"b","offset":1,"newBlockId":"x","newKind":"text"}],
+    "selection": {"anchor":{"blockId":"a","offset":2},"focus":{"blockId":"b","offset":2}},
+    "want": {"committed":[{"type":"merge_block","intoBlockId":"a","fromBlockId":"b","joinOffset":5,"intoParentId":null,"movedChildOrders":{"d":1032}}],"transformed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"insert":"头"}]},{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":7},{"insert":"新"}]},{"type":"split_block","blockId":"a","offset":7,"newBlockId":"x","newKind":"text","parentId":null}],"results":[{"applied":{"type":"text","field":"blocks/1_p_a/content","ops":[{"insert":"头"}]},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":7},{"insert":"新"}]},"orphaned":[]},{"applied":{"type":"split_block","blockId":"a","offset":7,"newBlockId":"x","newKind":"text","parentId":null,"order":2048},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"头中😀文好段"}]}},{"id":"1_p_d","value":{"id":"d","order":1032,"parent_id":"a","content":[]}},{"id":"1_p_e","value":{"id":"e","order":8,"parent_id":"a","content":[]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"新二"}]}}]},"selection":{"anchor":{"blockId":"a","offset":2},"focus":{"blockId":"a","offset":7}}}
+  },
+  {
+    "kind": "page",
+    "name": "merge after peer split",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_e","value":{"id":"e","order":7,"parent_id":"b","content":[]}}],
+    "history": [{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text"}],
+    "incoming": [{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"}],
+    "undo": true,
+    "want": {"committed":[{"type":"split_block","blockId":"a","offset":3,"newBlockId":"x","newKind":"text","parentId":null,"order":1536}],"transformed":[{"type":"merge_block","intoBlockId":"x","fromBlockId":"b"}],"results":[{"applied":{"type":"merge_block","intoBlockId":"x","fromBlockId":"b","joinOffset":2,"intoParentId":null,"movedChildOrders":{"e":1024}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀"}]}},{"id":"1_p_e","value":{"id":"e","order":1024,"parent_id":"x","content":[]}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":1536,"content":[{"text":"文好段二"}]}}]},"inverses":[[{"type":"split_block","blockId":"x","offset":2,"newBlockId":"b","newKind":"text"},{"type":"move_blocks","blockIds":["e"],"parentId":"b"}]]}
+  },
+  {
+    "kind": "page",
+    "name": "merge chain",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"}],
+    "incoming": [{"type":"merge_block","intoBlockId":"b","fromBlockId":"c"},{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"},{"type":"set_block_fields","blockId":"b","patch":{"color":"gray"}}],
+    "want": {"committed":[{"type":"merge_block","intoBlockId":"a","fromBlockId":"b","joinOffset":5,"intoParentId":null}],"transformed":[{"type":"merge_block","intoBlockId":"a","fromBlockId":"c"}],"results":[{"applied":{"type":"merge_block","intoBlockId":"a","fromBlockId":"c","joinOffset":7,"intoParentId":null},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好段二末"}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "cycle guard",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"move_blocks","blockIds":["a"],"parentId":"b"}],
+    "incoming": [{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"},{"type":"move_blocks","blockIds":["b","missing","c","c"],"parentId":"a"}],
+    "undo": true,
+    "want": {"committed":[{"type":"move_blocks","blockIds":["a"],"parentId":"b","assignedOrders":{"a":1024}}],"transformed":[{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"},{"type":"move_blocks","blockIds":["b","missing","c","c"],"parentId":"a"}],"results":[{"applied":null,"orphaned":[]},{"applied":{"type":"move_blocks","blockIds":["c"],"parentId":"a","assignedOrders":{"c":1024},"skippedIds":["b","missing"]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}],"parent_id":"b"}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_c","value":{"id":"c","order":1024,"content":[{"text":"末"}],"parent_id":"a"}}]},"inverses":[[{"type":"move_blocks","blockIds":["c"],"parentId":null,"afterId":"b"}]]}
+  },
+  {
+    "kind": "page",
+    "name": "non-mergeable and duplicate blocks",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_card","value":{"id":"card","kind":"canvas_card"}}],
+    "history": [],
+    "incoming": [{"type":"split_block","blockId":"card","offset":0,"newBlockId":"x","newKind":"text"},{"type":"merge_block","intoBlockId":"card","fromBlockId":"a"},{"type":"create_block","block":{"id":"a","kind":"text"}},{"type":"move_blocks","blockIds":["a"],"parentId":"missing"}],
+    "want": {"committed":[],"transformed":[{"type":"split_block","blockId":"card","offset":0,"newBlockId":"x","newKind":"text"},{"type":"merge_block","intoBlockId":"card","fromBlockId":"a"},{"type":"create_block","block":{"id":"a","kind":"text"}},{"type":"move_blocks","blockIds":["a"],"parentId":"missing"}],"results":[{"applied":null,"orphaned":[]},{"applied":null,"orphaned":[]},{"applied":null,"orphaned":[]},{"applied":null,"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_card","value":{"id":"card","kind":"canvas_card"}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "merge redirects create and move anchors",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"}],
+    "incoming": [{"type":"create_block","block":{"id":"x","kind":"text"},"parentId":"b","afterId":"b"},{"type":"move_blocks","blockIds":["b","c"],"parentId":"b","afterId":null,"beforeId":"b"},{"type":"delete_blocks","blockIds":["b"]}],
+    "undo": true,
+    "want": {"committed":[{"type":"merge_block","intoBlockId":"a","fromBlockId":"b","joinOffset":5,"intoParentId":null}],"transformed":[{"type":"create_block","block":{"id":"x","kind":"text"},"parentId":"a","afterId":"a"},{"type":"move_blocks","blockIds":["c"],"parentId":"a","afterId":null,"beforeId":"a"}],"results":[{"applied":{"type":"create_block","block":{"id":"x","kind":"text","page":"p","order":1024,"content":[],"parent_id":"a"},"parentId":"a","afterId":"a","assignedOrder":1024},"orphaned":[]},{"applied":{"type":"move_blocks","blockIds":["c"],"parentId":"a","afterId":null,"beforeId":"a","assignedOrders":{"c":2048}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好段二"}]}},{"id":"1_p_c","value":{"id":"c","order":2048,"content":[{"text":"末"}],"parent_id":"a"}},{"id":"1_p_x","value":{"id":"x","kind":"text","page":"p","order":1024,"content":[],"parent_id":"a"}}]},"inverses":[[{"type":"delete_blocks","blockIds":["x"]}],[{"type":"move_blocks","blockIds":["c"],"parentId":null,"afterId":"a"}]]}
+  },
+  {
+    "kind": "page",
+    "name": "deleted anchors and parent",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"delete_blocks","blockIds":["b"]}],
+    "incoming": [{"type":"create_block","block":{"id":"x","kind":"text"},"parentId":"b","afterId":"b","beforeId":"c"},{"type":"move_blocks","blockIds":["a"],"parentId":"b"},{"type":"move_blocks","blockIds":["a","b"],"parentId":null,"afterId":"b","beforeId":"c"},{"type":"split_block","blockId":"b","offset":1,"newBlockId":"y","newKind":"text"},{"type":"set_block_fields","blockId":"b","patch":{"color":"red"}},{"type":"merge_block","intoBlockId":"a","fromBlockId":"b"},{"type":"delete_blocks","blockIds":["b","c"]}],
+    "want": {"committed":[{"type":"delete_blocks","blockIds":["b"]}],"transformed":[{"type":"create_block","block":{"id":"x","kind":"text"},"parentId":null,"beforeId":"c"},{"type":"move_blocks","blockIds":["a"],"parentId":null,"beforeId":"c"},{"type":"delete_blocks","blockIds":["c"]}],"results":[{"applied":{"type":"create_block","block":{"id":"x","kind":"text","page":"p","order":2048,"content":[]},"parentId":null,"beforeId":"c","assignedOrder":2048},"orphaned":[]},{"applied":{"type":"move_blocks","blockIds":["a"],"parentId":null,"beforeId":"c","assignedOrders":{"a":2560}},"orphaned":[]},{"applied":{"type":"delete_blocks","blockIds":["c"]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":2560,"content":[{"text":"中😀文好"}]}},{"id":"1_p_x","value":{"id":"x","kind":"text","page":"p","order":2048,"content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "deleted drafts and fallback",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}}],
+    "history": [{"type":"delete_blocks","blockIds":["a","a"],"fallbackBlock":{"id":"fallback","parent_id":"a"}}],
+    "incoming": [{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":5},{"insert":"保留"},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"code":true,"link":"https://example.org","color":"red"}}]},{"type":"delete_blocks","blockIds":["a"]}],
+    "want": {"committed":[{"type":"delete_blocks","blockIds":["a"],"fallbackBlock":{"id":"fallback","page":"p","order":1024,"content":[]}}],"transformed":[{"type":"text","field":"blocks/1_p_a/content","ops":[{"retain":5},{"insert":"保留"},{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"code":true,"link":"https://example.org","color":"red"}}]}],"results":[{"applied":null,"orphaned":[{"field":"blocks/1_p_a/content","content":[{"text":"保留"},{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"red"}}]}]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_fallback","value":{"id":"fallback","page":"p","order":1024,"content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "delete promotes concurrent children",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_d","value":{"id":"d","order":1,"parent_id":"b","content":[]}},{"id":"1_p_f","value":{"id":"f","order":3,"parent_id":"d","content":[]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"move_blocks","blockIds":["c"],"parentId":"d"},{"type":"create_block","block":{"id":"e","kind":"text"},"parentId":"b"}],
+    "incoming": [{"type":"delete_blocks","blockIds":["d","b","d"]}],
+    "undo": true,
+    "want": {"committed":[{"type":"move_blocks","blockIds":["c"],"parentId":"d","assignedOrders":{"c":1027}},{"type":"create_block","block":{"id":"e","kind":"text","page":"p","order":1025,"content":[],"parent_id":"b"},"parentId":"b","assignedOrder":1025}],"transformed":[{"type":"delete_blocks","blockIds":["d","b","d"]}],"results":[{"applied":{"type":"delete_blocks","blockIds":["d","b"],"reparentTo":{"f":{"parentId":null,"order":2048},"e":{"parentId":null,"order":3072},"c":{"parentId":null,"order":4096}}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_c","value":{"id":"c","order":4096,"content":[{"text":"末"}]}},{"id":"1_p_e","value":{"id":"e","kind":"text","page":"p","order":3072,"content":[]}},{"id":"1_p_f","value":{"id":"f","order":2048,"content":[]}}]},"inverses":[[{"type":"create_block","block":{"id":"b","order":2048,"content":[{"text":"段二"}]},"parentId":null,"afterId":"a"},{"type":"create_block","block":{"id":"d","order":1,"parent_id":"b","content":[]},"parentId":"b"}]]}
+  },
+  {
+    "kind": "page",
+    "name": "delete all undo and restore",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_x","value":{"id":"x","order":105,"parent_id":"a","content":[]}}],
+    "history": [],
+    "incoming": [{"type":"delete_blocks","blockIds":["x","a"],"fallbackBlock":{"id":"z"}}],
+    "undo": true,
+    "want": {"committed":[],"transformed":[{"type":"delete_blocks","blockIds":["x","a"],"fallbackBlock":{"id":"z"}}],"results":[{"applied":{"type":"delete_blocks","blockIds":["x","a"],"fallbackBlock":{"id":"z","page":"p","order":1024,"content":[]}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_z","value":{"id":"z","page":"p","order":1024,"content":[]}}]},"inverses":[[{"type":"create_block","block":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]},"parentId":null},{"type":"create_block","block":{"id":"x","order":105,"parent_id":"a","content":[]},"parentId":"a"},{"type":"delete_blocks","blockIds":["z"]}]]}
+  },
+  {
+    "kind": "page",
+    "name": "create exhausted gap then move",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1,"content":[]}},{"id":"1_p_z","value":{"id":"z","order":1.0000001,"content":[]}}],
+    "history": [{"type":"create_block","block":{"id":"x","kind":"text"},"parentId":null,"afterId":"a"}],
+    "incoming": [{"type":"create_block","block":{"id":"y","kind":"text"},"parentId":null,"afterId":"a"},{"type":"move_blocks","blockIds":["x","z"],"parentId":null,"afterId":null,"beforeId":"a"}],
+    "undo": true,
+    "want": {"committed":[{"type":"create_block","block":{"id":"x","kind":"text","page":"p","order":2048,"content":[]},"parentId":null,"afterId":"a","assignedOrder":2048,"rebalancedOrders":{"a":1024,"x":2048,"z":3072}}],"transformed":[{"type":"create_block","block":{"id":"y","kind":"text"},"parentId":null,"afterId":"a"},{"type":"move_blocks","blockIds":["x","z"],"parentId":null,"afterId":null,"beforeId":"a"}],"results":[{"applied":{"type":"create_block","block":{"id":"y","kind":"text","page":"p","order":1536,"content":[]},"parentId":null,"afterId":"a","assignedOrder":1536},"orphaned":[]},{"applied":{"type":"move_blocks","blockIds":["x","z"],"parentId":null,"afterId":null,"beforeId":"a","assignedOrders":{"x":-1024,"z":0}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[]}},{"id":"1_p_x","value":{"id":"x","kind":"text","page":"p","order":-1024,"content":[]}},{"id":"1_p_y","value":{"id":"y","kind":"text","page":"p","order":1536,"content":[]}},{"id":"1_p_z","value":{"id":"z","order":0,"content":[]}}]},"inverses":[[{"type":"delete_blocks","blockIds":["y"]}],[{"type":"move_blocks","blockIds":["x"],"parentId":null,"afterId":"y"},{"type":"move_blocks","blockIds":["z"],"parentId":null,"afterId":"x"}]]}
+  },
+  {
+    "kind": "page",
+    "name": "split exhausts gap after move",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1,"content":[{"text":"abc"}]}},{"id":"1_p_z","value":{"id":"z","order":1.0000001,"content":[]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"move_blocks","blockIds":["c"],"parentId":"z"}],
+    "incoming": [{"type":"split_block","blockId":"a","offset":1,"newBlockId":"x","newKind":"text"}],
+    "want": {"committed":[{"type":"move_blocks","blockIds":["c"],"parentId":"z","assignedOrders":{"c":1024}}],"transformed":[{"type":"split_block","blockId":"a","offset":1,"newBlockId":"x","newKind":"text"}],"results":[{"applied":{"type":"split_block","blockId":"a","offset":1,"newBlockId":"x","newKind":"text","parentId":null,"order":2048,"rebalancedOrders":{"a":1024,"x":2048,"z":3072}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"a"}]}},{"id":"1_p_c","value":{"id":"c","order":1024,"content":[{"text":"末"}],"parent_id":"z"}},{"id":"1_p_x","value":{"id":"x","page":"p","kind":"text","order":2048,"content":[{"text":"bc"}]}},{"id":"1_p_z","value":{"id":"z","order":3072,"content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "move fractional gap",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":0,"content":[]}},{"id":"1_p_b","value":{"id":"b","order":1,"content":[]}},{"id":"1_p_x","value":{"id":"x","order":3,"content":[]}},{"id":"1_p_y","value":{"id":"y","order":5,"content":[]}}],
+    "history": [],
+    "incoming": [{"type":"move_blocks","blockIds":["x","y"],"parentId":null,"afterId":"a"}],
+    "want": {"committed":[],"transformed":[{"type":"move_blocks","blockIds":["x","y"],"parentId":null,"afterId":"a"}],"results":[{"applied":{"type":"move_blocks","blockIds":["x","y"],"parentId":null,"afterId":"a","assignedOrders":{"x":0.3333333333333333,"y":0.6666666666666666}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":0,"content":[]}},{"id":"1_p_b","value":{"id":"b","order":1,"content":[]}},{"id":"1_p_x","value":{"id":"x","order":0.3333333333333333,"content":[]}},{"id":"1_p_y","value":{"id":"y","order":0.6666666666666666,"content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "replay honors assigned and rebalanced order",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}}],
+    "history": [{"type":"move_blocks","blockIds":["b"],"parentId":null,"assignedOrders":{"b":-1},"rebalancedOrders":{"a":17,"b":-1}},{"type":"create_block","block":{"id":"q","kind":"text"},"parentId":null,"assignedOrder":123},{"type":"split_block","blockId":"a","offset":1,"newBlockId":"n","newKind":"text","order":12,"parentId":"q"}],
+    "incoming": [],
+    "replay": true,
+    "want": {"committed":[{"type":"move_blocks","blockIds":["b"],"parentId":null,"assignedOrders":{"b":-1},"rebalancedOrders":{"a":17,"b":-1}},{"type":"create_block","block":{"id":"q","kind":"text","page":"p","order":123,"content":[]},"parentId":null,"assignedOrder":123},{"type":"split_block","blockId":"a","offset":1,"newBlockId":"n","newKind":"text","parentId":"q","order":12}],"transformed":[],"results":[],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_a","value":{"id":"a","order":17,"content":[{"text":"中"}]}},{"id":"1_p_b","value":{"id":"b","order":-1,"content":[{"text":"段二"}]}},{"id":"1_p_n","value":{"id":"n","page":"p","kind":"text","order":12,"content":[{"text":"😀文好"}],"parent_id":"q"}},{"id":"1_p_q","value":{"id":"q","kind":"text","page":"p","order":123,"content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "replay merge and deletion",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_a","value":{"id":"a","order":1024,"content":[{"text":"中😀文好"}]}},{"id":"1_p_b","value":{"id":"b","order":2048,"content":[{"text":"段二"}]}},{"id":"1_p_z","value":{"id":"z","order":8,"parent_id":"b","content":[]}},{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}}],
+    "history": [{"type":"merge_block","intoBlockId":"a","fromBlockId":"b","movedChildOrders":{"z":123}},{"type":"delete_blocks","blockIds":["a"],"reparentTo":{"z":{"parentId":"c","order":1234}}}],
+    "incoming": [],
+    "replay": true,
+    "want": {"committed":[{"type":"merge_block","intoBlockId":"a","fromBlockId":"b","joinOffset":5,"intoParentId":null,"movedChildOrders":{"z":123}},{"type":"delete_blocks","blockIds":["a"],"reparentTo":{"z":{"parentId":"c","order":1234}}}],"transformed":[],"results":[],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_c","value":{"id":"c","order":3072,"content":[{"text":"末"}]}},{"id":"1_p_z","value":{"id":"z","order":1234,"parent_id":"c","content":[]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "table preserves sibling cell and edits empty cell",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_t","value":{"id":"t","kind":"table","table":{"columns":[{"id":"one"},{"id":"two"}],"rows":{"r":{"order":1,"cells":{"one":[{"text":"单😀"}],"two":[{"text":"右"}]}},"z":{"order":2}}}}}],
+    "history": [{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"retain":3},{"insert":"新"}]}],
+    "incoming": [{"type":"set_block_fields","blockId":"t","patch":{"table":{"rows":{"r":{"cells":{"two":null}},"z":{"order":3}}}}},{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/two","ops":[{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"code":true,"link":"https://example.org","color":"red"}}]},{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"delete":4}]}],
+    "undo": true,
+    "want": {"committed":[{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"retain":3},{"insert":"新"}]}],"transformed":[{"type":"set_block_fields","blockId":"t","patch":{"table":{"rows":{"r":{"cells":{"two":null}},"z":{"order":3}}}}},{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/two","ops":[{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"code":true,"link":"https://example.org","color":"red"}}]},{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"delete":3},{"retain":1},{"delete":1}]}],"results":[{"applied":{"type":"set_block_fields","blockId":"t","patch":{"table":{"rows":{"r":{"cells":{"two":null}},"z":{"order":3}}}}},"orphaned":[]},{"applied":{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/two","ops":[{"insert":{"embed":{"mention":{"kind":"page","page_id":"页1"}}},"marks":{"color":"red"}}]},"orphaned":[]},{"applied":null,"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_t","value":{"id":"t","kind":"table","table":{"columns":[{"id":"one"},{"id":"two"}],"rows":{"r":{"order":1,"cells":{"one":[{"text":"单😀新"}]}},"z":{"order":3,"cells":{"two":[{"embed":{"mention":{"kind":"page","page_id":"页1"}},"marks":{"color":"red"}}]}}}}}}]},"inverses":[[{"type":"set_block_fields","blockId":"t","patch":{"table":{"columns":[{"id":"one"},{"id":"two"}],"rows":{"r":{"order":1,"cells":{"one":[{"text":"单😀新"}],"two":[{"text":"右"}]}},"z":{"order":2}}}}}],[{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/two","ops":[{"delete":1}]}]]}
+  },
+  {
+    "kind": "page",
+    "name": "deleted row and column become drafts",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_t","value":{"id":"t","kind":"table","table":{"columns":[{"id":"one"},{"id":"two"}],"rows":{"r":{"order":1,"cells":{"one":[{"text":"单😀"}],"two":[{"text":"右"}]}},"z":{"order":2}}}}}],
+    "history": [{"type":"set_block_fields","blockId":"t","patch":{},"removedTableRows":["z"],"removedTableColumns":["two"]}],
+    "incoming": [{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/two","ops":[{"retain":1},{"insert":"新列"}]},{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/one","ops":[{"insert":"新行"}]},{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"retain":3},{"insert":"在"}]}],
+    "want": {"committed":[{"type":"set_block_fields","blockId":"t","patch":{},"removedTableRows":["z"],"removedTableColumns":["two"]}],"transformed":[{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/two","ops":[{"retain":1},{"insert":"新列"}]},{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/one","ops":[{"insert":"新行"}]},{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"retain":3},{"insert":"在"}]}],"results":[{"applied":null,"orphaned":[{"field":"blocks/1_p_t/table/rows/r/cells/two","content":[{"text":"新列"}]}]},{"applied":null,"orphaned":[{"field":"blocks/1_p_t/table/rows/z/cells/one","content":[{"text":"新行"}]}]},{"applied":{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/one","ops":[{"retain":3},{"insert":"在"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_t","value":{"id":"t","kind":"table","table":{"columns":[{"id":"one"}],"rows":{"r":{"order":1,"cells":{"one":[{"text":"单😀在"}]}}}}}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "frame patch merge and replacement",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_k","value":{"id":"k","frame":{"x":0,"y":0,"w":6,"h":8,"z":20}}}],
+    "history": [{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":2}}}],
+    "incoming": [{"type":"set_block_fields","blockId":"k","patch":{"frame":{"y":3,"z":null},"id":"bad","page":"bad"}},{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":4,"y":4,"w":4,"h":4}}}],
+    "undo": true,
+    "want": {"committed":[{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":2}}}],"transformed":[{"type":"set_block_fields","blockId":"k","patch":{"frame":{"y":3,"z":null},"id":"bad","page":"bad"}},{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":4,"y":4,"w":4,"h":4}}}],"results":[{"applied":{"type":"set_block_fields","blockId":"k","patch":{"frame":{"y":3,"z":null},"id":"bad","page":"bad"}},"orphaned":[]},{"applied":{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":4,"y":4,"w":4,"h":4}}},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_k","value":{"id":"k","frame":{"x":4,"y":4,"w":4,"h":4}}}]},"inverses":[[{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":2,"y":0,"w":6,"h":8,"z":20},"id":"k","page":null}}],[{"type":"set_block_fields","blockId":"k","patch":{"frame":{"x":2,"y":3,"w":6,"h":8}}}]]}
+  },
+  {
+    "kind": "page",
+    "name": "title and page fields",
+    "page": {"id":"p","icon":"A"},
+    "blocks": [],
+    "history": [{"type":"text","field":"pages/p/title_content","ops":[{"insert":"😀"}]}],
+    "incoming": [{"type":"text","field":"pages/p/title_content","ops":[{"insert":"新"}]},{"type":"set_page_fields","patch":{"title_content":[],"id":"x","icon":null,"kind":"note"}}],
+    "undo": true,
+    "selection": {"anchor":{"blockId":"p","offset":0},"focus":{"blockId":"p","offset":1}},
+    "want": {"committed":[{"type":"text","field":"pages/p/title_content","ops":[{"insert":"😀"}]}],"transformed":[{"type":"text","field":"pages/p/title_content","ops":[{"retain":2},{"insert":"新"}]},{"type":"set_page_fields","patch":{"title_content":[],"id":"x","icon":null,"kind":"note"}}],"results":[{"applied":{"type":"text","field":"pages/p/title_content","ops":[{"retain":2},{"insert":"新"}]},"orphaned":[]},{"applied":{"type":"set_page_fields","patch":{"icon":null,"kind":"note"}},"orphaned":[]}],"records":{"page":{"id":"p","title_content":[{"text":"😀新"}],"kind":"note"},"blocks":[]},"inverses":[[{"type":"text","field":"pages/p/title_content","ops":[{"retain":2},{"delete":1}]}],[{"type":"set_page_fields","patch":{"icon":"A","kind":null}}]],"selection":{"anchor":{"blockId":"p","offset":2},"focus":{"blockId":"p","offset":3}}}
+  },
+  {
+    "kind": "page",
+    "name": "encoded block id after split",
+    "page": {"id":"页😀"},
+    "blocks": [{"id":"3_页😀_b/!","value":{"id":"b/!","order":1024,"content":[{"text":"中😀"}]}}],
+    "history": [{"type":"split_block","blockId":"b/!","offset":1,"newBlockId":"n+/!","newKind":"text"}],
+    "incoming": [{"type":"text","field":"blocks/3_%E9%A1%B5%F0%9F%98%80_b%2F!/content","ops":[{"retain":3},{"insert":"新"}]}],
+    "want": {"committed":[{"type":"split_block","blockId":"b/!","offset":1,"newBlockId":"n+/!","newKind":"text","parentId":null,"order":2048}],"transformed":[{"type":"text","field":"blocks/3_%E9%A1%B5%F0%9F%98%80_n%2B%2F!/content","ops":[{"retain":2},{"insert":"新"}]}],"results":[{"applied":{"type":"text","field":"blocks/3_%E9%A1%B5%F0%9F%98%80_n%2B%2F!/content","ops":[{"retain":2},{"insert":"新"}]},"orphaned":[]}],"records":{"page":{"id":"页😀"},"blocks":[{"id":"3_页😀_b/!","value":{"id":"b/!","order":1024,"content":[{"text":"中"}]}},{"id":"3_页😀_n+/!","value":{"id":"n+/!","page":"页😀","kind":"text","order":2048,"content":[{"text":"😀新"}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "record order, ID fallback and ignored bad record",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_Z","value":{"id":"Z"}},{"id":"1_p_a","value":{"content":[]}},{"id":"1_p_A","value":{"id":"A"}},{"id":"bad","value":{}},{"id":"1_p__x","value":{"id":"_x"}}],
+    "history": [],
+    "incoming": [],
+    "want": {"committed":[],"transformed":[],"results":[],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p__x","value":{"id":"_x"}},{"id":"1_p_a","value":{"content":[]}},{"id":"1_p_A","value":{"id":"A"}},{"id":"1_p_Z","value":{"id":"Z"}}]}}
+  },
+  {
+    "kind": "field",
+    "name": "reserved characters in block",
+    "field": "blocks/1_p_%E5%9D%97%2Fa!%2B/content",
+    "want": {"kind":"block","pageId":"p","blockId":"块/a!+","recordId":"1_p_块/a!+"}
+  },
+  {
+    "kind": "page",
+    "name": "preserve valid runs from legacy array",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_x","value":{"id":"x","content":[{"text":"甲"},"",{},{"text":"乙"}]}}],
+    "history": [],
+    "incoming": [{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"😀"}]}],
+    "want": {"committed":[],"transformed":[{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"😀"}]}],"results":[{"applied":{"type":"text","field":"blocks/1_p_x/content","ops":[{"retain":1},{"insert":"😀"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_x","value":{"id":"x","content":[{"text":"甲😀乙"}]}}]}}
+  },
+  {
+    "kind": "page",
+    "name": "table row set replacement and new row",
+    "page": {"id":"p"},
+    "blocks": [{"id":"1_p_t","value":{"id":"t","kind":"table","table":{"header":true,"columns":[{"id":"c"}],"rows":{"r":{"order":1,"cells":{"c":[{"text":"甲"}]}},"q":{"order":2}}}}}],
+    "history": [{"type":"set_block_fields","blockId":"t","patch":{"table":{"rows":{"z":{"order":3},"q":null},"header":null,"width":42}}}],
+    "incoming": [{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/c","ops":[{"insert":"草稿"}]},{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/c","ops":[{"insert":"新行"}]}],
+    "want": {"committed":[{"type":"set_block_fields","blockId":"t","patch":{"table":{"rows":{"z":{"order":3},"q":null},"header":null,"width":42}}}],"transformed":[{"type":"text","field":"blocks/1_p_t/table/rows/r/cells/c","ops":[{"insert":"草稿"}]},{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/c","ops":[{"insert":"新行"}]}],"results":[{"applied":null,"orphaned":[{"field":"blocks/1_p_t/table/rows/r/cells/c","content":[{"text":"草稿"}]}]},{"applied":{"type":"text","field":"blocks/1_p_t/table/rows/z/cells/c","ops":[{"insert":"新行"}]},"orphaned":[]}],"records":{"page":{"id":"p"},"blocks":[{"id":"1_p_t","value":{"id":"t","kind":"table","table":{"columns":[{"id":"c"}],"rows":{"z":{"order":3,"cells":{"c":[{"text":"新行"}]}}},"width":42}}}]}}
+  }
+]

@@ -1,10 +1,10 @@
 #!/usr/bin/env npx tsx
 /**
  * Isolated HeiNote fixture server for Chrome CDP web feel benchmarks.
- * Seeds 40 docs including 2 heavy 120-block documents, prints READY JSON, and stays alive until SIGTERM.
+ * Seeds 40 docs including 2 heavy 120-block documents against the Go backend,
+ * prints READY JSON, and stays alive until SIGTERM.
  */
-import { startServer } from "../../server/index.ts";
-import { Store } from "../../server/store.ts";
+import { startServer } from "../../tests/helpers/go-server.ts";
 
 async function main() {
   const dataDir = process.env.HEINOTE_BENCH_DATA_DIR;
@@ -12,23 +12,26 @@ async function main() {
     throw new Error("Missing HEINOTE_BENCH_DATA_DIR");
   }
 
-  let server = await startServer({ dataDir, port: 0, host: "127.0.0.1", serveClient: false });
+  const server = await startServer({ dataDir, port: 0, host: "127.0.0.1", serveStatic: true });
   const reg = await fetch(`${server.url}/api/auth/register`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", origin: server.url },
     body: JSON.stringify({ handle: "perfuser", displayName: "Perf User", password: "Perf-Password-2026!" }),
   });
   const cookie = (reg.headers.get("set-cookie") || "").split(";")[0];
-  const regJson = (await reg.json()) as { user: { id: string } };
-  const scope = `user:${regJson.user.id}`;
-  await server.close();
 
-  const store = new Store(dataDir);
   const now = new Date().toISOString();
   const heavyIds = ["heavy-page-a", "heavy-page-b"];
-  store.bulkTransaction(() => {
-    for (const hid of heavyIds) {
-      store.put(scope, "pages", hid, {
+  const writes: Array<Record<string, unknown>> = [];
+
+  for (const hid of heavyIds) {
+    writes.push({
+      scope: "personal",
+      collection: "pages",
+      id: hid,
+      action: "put",
+      base: null,
+      value: {
         id: hid,
         title_content: [{ text: hid === "heavy-page-a" ? "Heavy Alpha Spec" : "Heavy Beta Spec" }],
         icon: "",
@@ -37,10 +40,17 @@ async function main() {
         updated_at: now,
         created_by: "Perf User",
         updated_by: "Perf User",
-      });
-      for (let b = 0; b < 120; b++) {
-        const bid = `${hid.length}_${hid}_b${String(b).padStart(4, "0")}`;
-        store.put(scope, "blocks", bid, {
+      },
+    });
+    for (let b = 0; b < 120; b++) {
+      const bid = `${hid.length}_${hid}_b${String(b).padStart(4, "0")}`;
+      writes.push({
+        scope: "personal",
+        collection: "blocks",
+        id: bid,
+        action: "put",
+        base: null,
+        value: {
           id: bid,
           page: hid,
           kind: b % 12 === 0 ? "h2" : b % 7 === 0 ? "code" : "text",
@@ -50,12 +60,19 @@ async function main() {
               text: `${hid} block ${b} — Lorem ipsum performance measurement paragraph for rendering & scroll latency.`,
             },
           ],
-        });
-      }
+        },
+      });
     }
-    for (let i = 0; i < 38; i++) {
-      const pid = `doc-${String(i).padStart(3, "0")}`;
-      store.put(scope, "pages", pid, {
+  }
+  for (let i = 0; i < 38; i++) {
+    const pid = `doc-${String(i).padStart(3, "0")}`;
+    writes.push({
+      scope: "personal",
+      collection: "pages",
+      id: pid,
+      action: "put",
+      base: null,
+      value: {
         id: pid,
         title_content: [{ text: `Workspace Doc ${i}` }],
         icon: "",
@@ -64,20 +81,36 @@ async function main() {
         updated_at: now,
         created_by: "Perf User",
         updated_by: "Perf User",
-      });
-      store.put(scope, "blocks", `${pid.length}_${pid}_b0`, {
+      },
+    });
+    writes.push({
+      scope: "personal",
+      collection: "blocks",
+      id: `${pid.length}_${pid}_b0`,
+      action: "put",
+      base: null,
+      value: {
         id: `${pid.length}_${pid}_b0`,
         page: pid,
         kind: "text",
         order: 1024,
         content: [{ text: `Short body for doc ${i}` }],
-      });
-    }
-  });
-  store.searchIndex.sync([scope]);
-  store.db.close();
+      },
+    });
+  }
 
-  server = await startServer({ dataDir, port: 0, host: "127.0.0.1", serveClient: true });
+  const batchRes = await fetch(`${server.url}/api/records/batch`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie, origin: server.url },
+    body: JSON.stringify({ writes }),
+  });
+  if (!batchRes.ok) {
+    throw new Error(`Batch seed failed: ${batchRes.status} ${await batchRes.text()}`);
+  }
+
+  // Trigger initial FTS5 index sync
+  await fetch(`${server.url}/api/v1/search?q=performance`, { headers: { cookie } });
+
   process.stdout.write(`READY:${JSON.stringify({ url: server.url, cookie, heavyIds })}\n`);
 
   const shutdown = async () => {

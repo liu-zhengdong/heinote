@@ -3,15 +3,38 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
-import { newerVersion } from "../server/update.ts";
-import { PRE_UPDATE_BACKUPS_KEPT, pruneOldVersions, prunePreUpdateBackups, readState, switchCurrent, updateLogDir, versionsDir, writeState, type UpdateState } from "../server/update-core.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { selectShard, SERVER_TEST_FILES } from "../scripts/run-server-tests.mjs";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
+
+interface UpdateState {
+  status: string;
+  step?: string;
+  version?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
+const PRE_UPDATE_BACKUPS_KEPT = 3;
+const updateLogDir = (dir: string) => join(dir, "update-log");
+const versionsDir = (dir: string) => join(dir, "versions");
+const stateFile = (dir: string) => join(updateLogDir(dir), "state.json");
+const readState = (dir: string): UpdateState =>
+  existsSync(stateFile(dir)) ? (JSON.parse(readFileSync(stateFile(dir), "utf8")) as UpdateState) : { status: "idle" };
+const writeState = (dir: string, state: UpdateState) => {
+  mkdirSync(updateLogDir(dir), { recursive: true });
+  writeFileSync(stateFile(dir), JSON.stringify(state, null, 2));
+};
+const switchCurrent = (dir: string, tag: string) => {
+  const link = join(dir, "current");
+  try { unlinkSync(link); } catch { /* absent */ }
+  symlinkSync(join(versionsDir(dir), tag), link);
+};
 
 // UC-32 acceptance uses real HTTP plus the real detached runner (test mode).
 const password = "Correct-horse-battery-2026!";
@@ -94,15 +117,6 @@ const waitState = async (directory: string, expected: string, timeoutMs = 60_000
   }
   assert.fail(`state did not reach ${expected}: ${JSON.stringify(readState(directory))}`);
 };
-
-test("newerVersion compares stable and prerelease tags", () => {
-  assert.equal(newerVersion("v1.2.0", "1.0.0"), true);
-  assert.equal(newerVersion("1.0.0", "1.0.0"), false);
-  assert.equal(newerVersion("v0.9.9", "1.0.0"), false);
-  assert.equal(newerVersion("v1.0.1", "1.0"), true);
-  assert.equal(newerVersion("v1.0.0-rc.1", "1.0.0"), false);
-  assert.equal(newerVersion("v1.0.0", "1.0.0-rc.1"), true);
-});
 
 test("update-check reports a newer release and non-admin gets 403", async (t) => {
   const apiBase = await releaseStub(t, "v9.9.9");
@@ -202,92 +216,6 @@ test("update-apply with corrupt archive records failed state and keeps built-in"
   assert.equal(state.step, "verify");
   assert.match(String(state.error), /SHA-256/);
   assert.equal(existsSync(join(f.directory, "current")), false, "current link untouched");
-});
-
-test("source update boots the selected TypeScript entry and verifies its live version", async (t) => {
-  // Reuse this checkout's tsx without installing dependencies in the archive.
-  const dir = mkdtempSync(resolve(".tmp-update-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const socket = createServer();
-  await new Promise<void>((done) => socket.listen(0, "127.0.0.1", done));
-  const port = (socket.address() as { port: number }).port;
-  await new Promise<void>((done) => socket.close(() => done()));
-  const archive = makeArchive(dir, "v9.9.9", `
-    import { createServer } from "node:http";
-    import { readFileSync } from "node:fs";
-    const server = createServer((req, res) => {
-      res.end(readFileSync("package.json"));
-      if (req.url === "/api/version") server.close();
-    }).listen(Number(process.env.PORT), "127.0.0.1");
-    setTimeout(() => process.exit(1), 8000).unref();
-  `);
-  const result = spawnSync(process.execPath, ["scripts/update-runner.mjs"], {
-    timeout: 15_000, encoding: "utf8",
-    env: { ...process.env, HEINOTE_DATA_DIR: dir, HEINOTE_UPDATE_LOCAL_ARCHIVE: archive,
-      HEINOTE_UPDATE_TAG: "v9.9.9", HEINOTE_UPDATE_PORT: String(port), HEINOTE_RESPAWN_CWD: dir,
-      HEINOTE_UPDATE_SKIP_NPM: "1", HEINOTE_UPDATE_PPID: "", HEINOTE_UPDATE_IN_CONTAINER: "", HEINOTE_UPDATE_TEST_MODE: "" },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readState(dir).status, "applied");
-});
-
-test("switchCurrent moves the link and keeps the previous version for rollback", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "heinote-switch-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const tag of ["v1", "v2"]) {
-    const target = join(versionsDir(directory), tag);
-    mkdirSync(target, { recursive: true });
-    writeFileSync(join(target, "package.json"), "{}");
-    switchCurrent(directory, tag);
-    assert.equal(readlinkSync(join(directory, "current")), target);
-  }
-  assert.ok(existsSync(join(versionsDir(directory), "v1")), "previous version kept");
-  assert.ok(existsSync(join(versionsDir(directory), "v2")));
-});
-
-test("prunePreUpdateBackups retains only the newest backups and spares other files", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "heinote-prune-backups-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const logDir = updateLogDir(directory);
-  mkdirSync(logDir, { recursive: true });
-  const stamps = [
-    "2026-11-20T01-00-00-000Z",
-    "2026-11-21T01-00-00-000Z",
-    "2026-11-22T01-00-00-000Z",
-    "2026-11-23T01-00-00-000Z",
-    "2026-11-24T01-00-00-000Z",
-  ];
-  for (const s of stamps) writeFileSync(join(logDir, `notes-pre-update-${s}.sqlite`), s);
-  writeFileSync(join(logDir, "notes-pre-migration-9-2026-11-20T00-00-00-000Z.sqlite"), "mig");
-  writeFileSync(join(logDir, "update-v0.1.1-2026-11-20T00-00-00-000Z.log"), "log");
-
-  const removed = prunePreUpdateBackups(directory);
-  assert.equal(removed, stamps.length - PRE_UPDATE_BACKUPS_KEPT);
-  const remaining = readdirSync(logDir).filter((n) => n.startsWith("notes-pre-update-")).sort();
-  assert.deepEqual(remaining, stamps.slice(-PRE_UPDATE_BACKUPS_KEPT).map((s) => `notes-pre-update-${s}.sqlite`));
-  assert.ok(existsSync(join(logDir, "notes-pre-migration-9-2026-11-20T00-00-00-000Z.sqlite")));
-  assert.ok(existsSync(join(logDir, "update-v0.1.1-2026-11-20T00-00-00-000Z.log")));
-});
-
-test("pruneOldVersions spares running updates, active current, and staging dirs", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "heinote-prune-versions-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const tag of ["v0.1.1", "v0.1.2", "v0.1.3", ".stage-active"]) {
-    mkdirSync(join(versionsDir(directory), tag), { recursive: true });
-    writeFileSync(join(versionsDir(directory), tag, "package.json"), "{}");
-  }
-  switchCurrent(directory, "v0.1.3");
-  writeState(directory, { status: "running", step: "restart", version: "v0.1.3" });
-  assert.equal(pruneOldVersions(directory), 0, "must not delete versions while an update is running");
-  assert.ok(existsSync(join(versionsDir(directory), "v0.1.1")));
-  assert.ok(existsSync(join(versionsDir(directory), "v0.1.2")));
-
-  writeState(directory, { status: "applied", step: "check", version: "v0.1.3" });
-  assert.equal(pruneOldVersions(directory), 2);
-  assert.equal(existsSync(join(versionsDir(directory), "v0.1.1")), false);
-  assert.equal(existsSync(join(versionsDir(directory), "v0.1.2")), false);
-  assert.ok(existsSync(join(versionsDir(directory), "v0.1.3")), "active current version kept");
-  assert.ok(existsSync(join(versionsDir(directory), ".stage-active")), "hidden staging dir untouched");
 });
 
 test("server boot completes container restart hand-off and reclaims stale versions and backups", async (t) => {
