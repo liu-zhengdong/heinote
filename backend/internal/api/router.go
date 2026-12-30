@@ -145,7 +145,7 @@ func (rt *Router) resolveBuildID() string {
 	return val
 }
 
-func NewHandler(cfg Config) (http.Handler, *Services) {
+func newRouter(cfg Config) *Router {
 	if cfg.AppName == "" {
 		cfg.AppName = "heinote"
 	}
@@ -159,10 +159,7 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 			regLimit = n
 		}
 	}
-	regHourly := regLimit * 2
-	if regHourly < 30 {
-		regHourly = 30
-	}
+	regHourly := max(regLimit*2, 30)
 
 	r := &Router{
 		cfg:                   cfg,
@@ -175,11 +172,9 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 		userSearchLimiter:     httpx.NewBoundedRateLimiter(1*time.Minute, 60),
 		searchLimiter:         httpx.NewBoundedRateLimiter(1*time.Minute, 120),
 	}
-	buildID := r.resolveBuildID()
-
-	hub := collab.NewHub(cfg.Store.Collab, collab.HubConfig{
+	r.Hub = collab.NewHub(cfg.Store.Collab, collab.HubConfig{
 		Version:    cfg.AppVersion,
-		BuildID:    buildID,
+		BuildID:    r.resolveBuildID(),
 		PublicURL:  cfg.PublicURL,
 		Secure:     cfg.Secure,
 		TrustProxy: cfg.TrustProxy,
@@ -190,158 +185,38 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 			return r.Federation.ConsumeMountTicket(ticket)
 		},
 	})
-	r.Hub = hub
+	return r
+}
 
-	isWebhookPrivateNet := func() bool {
-		return cfg.Store.GetBoolSetting("webhookAllowPrivateNet", cfg.WebhookAllowPrivateNet)
-	}
-	isImportActive := func() bool {
-		return r.IOOps != nil && r.IOOps.ImportActive()
-	}
-	isImportCommitting := func() bool {
-		return r.IOOps != nil && r.IOOps.ImportCommitting()
-	}
-	isBackupRunning := func() bool {
-		return r.IOOps != nil && r.IOOps.BackupRunning()
-	}
-	onPageMutation := func(actor store.Actor, scope, pageID string, previous, next store.Row) {
-		if r.Chatnet != nil {
-			r.Chatnet.OnPageMutation(chatnet.PageMutationEvent{
-				Actor:    actor,
-				Scope:    scope,
-				PageID:   pageID,
-				Previous: previous,
-				Next:     next,
-			})
-		}
-	}
+func (r *Router) isWebhookPrivateNet() bool {
+	return r.cfg.Store.GetBoolSetting("webhookAllowPrivateNet", r.cfg.WebhookAllowPrivateNet)
+}
 
-	r.registerAuthRoutes()
-	r.registerSpaceRoutes()
-	r.registerRecordRoutes()
-	r.registerAvatarRoutes()
-	r.registerTokenRoutes()
-	r.registerSearchRoutes()
+func (r *Router) isImportActive() bool {
+	return r.IOOps != nil && r.IOOps.ImportActive()
+}
 
-	v1Svc := v1.Register(r.mux, v1.Deps{
-		Store:          cfg.Store,
-		Actor:          r.actor,
-		Hub:            hub,
-		OnPageMutation: onPageMutation,
-	})
+func (r *Router) isImportCommitting() bool {
+	return r.IOOps != nil && r.IOOps.ImportCommitting()
+}
 
-	ws := workspace.Register(r.mux, workspace.Deps{
-		Store:        cfg.Store,
-		Actor:        r.actor,
-		SessionUser:  r.sessionUser,
-		Hub:          hub,
-		ShareOrigin:  r.shareOriginForRequest,
-		TrustProxy:   cfg.TrustProxy,
-		ImportActive: isImportActive,
-		AdminDeps: workspace.AdminDeps{
-			AppName:                    cfg.AppName,
-			AppVersion:                 cfg.AppVersion,
-			Repository:                 cfg.AppRepository,
-			Contact:                    cfg.AppContact,
-			StartedAt:                  cfg.StartedAt,
-			OnPasswordReset:            r.clearLoginThrottle,
-			IsRegistrationOpen:         r.isRegistrationOpen,
-			IsGitHubEnabled:            func() bool { return r.Federation != nil && r.Federation.GitHubEnabled() },
-			IsWebhookPrivateNetAllowed: isWebhookPrivateNet,
-		},
-	})
-
-	chat := chatnet.Register(r.mux, chatnet.Deps{
-		Store:              cfg.Store,
-		Actor:              r.actor,
-		SessionUser:        r.sessionUser,
-		Hub:                hub,
-		PublicURL:          cfg.PublicURL,
-		TrustProxy:         cfg.TrustProxy,
-		Secure:             cfg.Secure,
-		GetAllowPrivateNet: isWebhookPrivateNet,
-		IsImportActive:     isImportActive,
-		GetDesktopOwnerID: func() string {
-			if r.Site != nil && r.Site.DesktopAuth != nil {
-				return r.Site.DesktopAuth.OwnerUserID()
-			}
-			return ""
-		},
-		AuthRequestTTL: cfg.AuthRequestTTL,
-		WebhookOptions: cfg.WebhookOptions,
-	})
-	r.Chatnet = chat
-
-	fed := federation.Register(r.mux, federation.Deps{
-		Store:              cfg.Store,
-		Hub:                hub,
-		V1:                 v1Svc,
-		Workspace:          ws,
-		Actor:              r.actor,
-		SessionUser:        r.sessionUser,
-		Login:              r.establishSession,
-		IsRegistrationOpen: r.isRegistrationOpen,
-		IsEmbed:            func(req *http.Request) bool { return chat.Resolve(req) != nil },
-		PublicURL:          cfg.PublicURL,
-		Secure:             cfg.Secure,
-		TrustProxy:         cfg.TrustProxy,
-		GitHub:             cfg.GitHub,
-		QRTTL:              cfg.QRTTL,
-		AppConfig: federation.AppConfig{
-			IsPrivateNetAllowed: isWebhookPrivateNet,
-		},
-	})
-	r.Federation = fed
-
-	ioSvc := ioops.Register(r.mux, ioops.Deps{
-		Store:             cfg.Store,
-		Actor:             r.actor,
-		SessionUser:       r.sessionUser,
-		Hub:               hub,
-		AppVersion:        cfg.AppVersion,
-		TypstDir:          cfg.TypstDir,
-		BackupRetryDelays: cfg.BackupRetryDelays,
-	})
-	r.IOOps = ioSvc
-
-	mcpSvc := mcp.Register(r.mux, mcp.Deps{
-		Store:            cfg.Store,
-		Hub:              hub,
-		Chatnet:          chat,
-		Actor:            r.actor,
-		SessionUser:      r.sessionUser,
-		OnPageMutation:   onPageMutation,
-		OnAgentActivity:  func(userID string) { cfg.Store.TouchActivity(userID, "agent") },
-		ImportCommitting: isImportCommitting,
-		CimdFetcher:      cfg.CimdFetcher,
-		PublicURL:        cfg.PublicURL,
-		TrustProxy:       cfg.TrustProxy,
-		Secure:           cfg.Secure,
-		AppName:          cfg.AppName,
-		AppVersion:       cfg.AppVersion,
-	})
-	r.MCP = mcpSvc
-
-	chat.SetRunners(mcpSvc.Runners, func(evt chatnet.ChatWebhookEventInput) {
-		mcpSvc.HandleChatMessage(mcp.RunnerChatDispatchInput{
-			CanonicalScope:         evt.CanonicalScope,
-			PageID:                 evt.PageID,
-			PageTitle:              evt.PageTitle,
-			PageKind:               evt.PageKind,
-			Message:                evt.Message,
-			Source:                 evt.Source,
-			SenderUserID:           evt.SenderUserID,
-			SenderTokenID:          evt.SenderTokenID,
-			MentionedAgentTokenIDs: evt.MentionedAgentTokenIDs,
-			ReplyToTokenID:         evt.ReplyToTokenID,
-			AgentHop:               evt.AgentHop,
-			SiteURLOverride:        evt.SiteURLOverride,
+func (r *Router) onPageMutation(actor store.Actor, scope, pageID string, previous, next store.Row) {
+	if r.Chatnet != nil {
+		r.Chatnet.OnPageMutation(chatnet.PageMutationEvent{
+			Actor:    actor,
+			Scope:    scope,
+			PageID:   pageID,
+			Previous: previous,
+			Next:     next,
 		})
-	})
+	}
+}
 
+func (r *Router) registerSiteService(ws *workspace.Service, ioSvc *ioops.Service) *site.Service {
+	cfg := r.cfg
 	desktopSecret := strings.TrimSpace(cfg.DesktopSecret)
 	desktopExportEnabled := cfg.DesktopMode || len(desktopSecret) >= 16 || cfg.DesktopExportRunner != nil
-	siteSvc := site.Register(r.mux, site.Deps{
+	return site.Register(r.mux, site.Deps{
 		Store:       cfg.Store,
 		Actor:       r.actor,
 		SessionUser: r.sessionUser,
@@ -357,12 +232,12 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 				return err
 			})
 		},
-		IsEmbed:              func(req *http.Request) bool { return chat.Resolve(req) != nil },
+		IsEmbed:              func(req *http.Request) bool { return r.Chatnet.Resolve(req) != nil },
 		ShareOrigin:          r.shareOriginForRequest,
 		ListenPort:           cfg.ListenPort,
-		NavigateLocalClients: hub.NotifyDesktopNavigate,
-		ImportActive:         isImportActive,
-		BackupRunning:        isBackupRunning,
+		NavigateLocalClients: r.Hub.NotifyDesktopNavigate,
+		ImportActive:         r.isImportActive,
+		BackupRunning:        func() bool { return r.IOOps != nil && r.IOOps.BackupRunning() },
 		WriteAccountExport: func(w io.Writer, actor store.Actor, onlyScope string) error {
 			return ioSvc.WriteAccountExport(context.Background(), w, actor, onlyScope)
 		},
@@ -397,6 +272,135 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 		DesktopExportMaxBytes:   cfg.DesktopExportMaxBytes,
 		DesktopExportDefaultDir: cfg.DesktopExportDefaultDir,
 	})
+}
+
+func NewHandler(cfg Config) (http.Handler, *Services) {
+	r := newRouter(cfg)
+	cfg = r.cfg
+	hub := r.Hub
+
+	r.registerAuthRoutes()
+	r.registerSpaceRoutes()
+	r.registerRecordRoutes()
+	r.registerAvatarRoutes()
+	r.registerTokenRoutes()
+	r.registerSearchRoutes()
+
+	v1Svc := v1.Register(r.mux, v1.Deps{
+		Store:          cfg.Store,
+		Actor:          r.actor,
+		Hub:            hub,
+		OnPageMutation: r.onPageMutation,
+	})
+
+	ws := workspace.Register(r.mux, workspace.Deps{
+		Store:        cfg.Store,
+		Actor:        r.actor,
+		SessionUser:  r.sessionUser,
+		Hub:          hub,
+		ShareOrigin:  r.shareOriginForRequest,
+		TrustProxy:   cfg.TrustProxy,
+		ImportActive: r.isImportActive,
+		AdminDeps: workspace.AdminDeps{
+			AppName:                    cfg.AppName,
+			AppVersion:                 cfg.AppVersion,
+			Repository:                 cfg.AppRepository,
+			Contact:                    cfg.AppContact,
+			StartedAt:                  cfg.StartedAt,
+			OnPasswordReset:            r.clearLoginThrottle,
+			IsRegistrationOpen:         r.isRegistrationOpen,
+			IsGitHubEnabled:            func() bool { return r.Federation != nil && r.Federation.GitHubEnabled() },
+			IsWebhookPrivateNetAllowed: r.isWebhookPrivateNet,
+		},
+	})
+
+	chat := chatnet.Register(r.mux, chatnet.Deps{
+		Store:              cfg.Store,
+		Actor:              r.actor,
+		SessionUser:        r.sessionUser,
+		Hub:                hub,
+		PublicURL:          cfg.PublicURL,
+		TrustProxy:         cfg.TrustProxy,
+		Secure:             cfg.Secure,
+		GetAllowPrivateNet: r.isWebhookPrivateNet,
+		IsImportActive:     r.isImportActive,
+		GetDesktopOwnerID: func() string {
+			if r.Site != nil && r.Site.DesktopAuth != nil {
+				return r.Site.DesktopAuth.OwnerUserID()
+			}
+			return ""
+		},
+		AuthRequestTTL: cfg.AuthRequestTTL,
+		WebhookOptions: cfg.WebhookOptions,
+	})
+	r.Chatnet = chat
+
+	fed := federation.Register(r.mux, federation.Deps{
+		Store:              cfg.Store,
+		Hub:                hub,
+		V1:                 v1Svc,
+		Workspace:          ws,
+		Actor:              r.actor,
+		SessionUser:        r.sessionUser,
+		Login:              r.establishSession,
+		IsRegistrationOpen: r.isRegistrationOpen,
+		IsEmbed:            func(req *http.Request) bool { return chat.Resolve(req) != nil },
+		PublicURL:          cfg.PublicURL,
+		Secure:             cfg.Secure,
+		TrustProxy:         cfg.TrustProxy,
+		GitHub:             cfg.GitHub,
+		QRTTL:              cfg.QRTTL,
+		AppConfig:          federation.AppConfig{IsPrivateNetAllowed: r.isWebhookPrivateNet},
+	})
+	r.Federation = fed
+
+	ioSvc := ioops.Register(r.mux, ioops.Deps{
+		Store:             cfg.Store,
+		Actor:             r.actor,
+		SessionUser:       r.sessionUser,
+		Hub:               hub,
+		AppVersion:        cfg.AppVersion,
+		TypstDir:          cfg.TypstDir,
+		BackupRetryDelays: cfg.BackupRetryDelays,
+	})
+	r.IOOps = ioSvc
+
+	mcpSvc := mcp.Register(r.mux, mcp.Deps{
+		Store:            cfg.Store,
+		Hub:              hub,
+		Chatnet:          chat,
+		Actor:            r.actor,
+		SessionUser:      r.sessionUser,
+		OnPageMutation:   r.onPageMutation,
+		OnAgentActivity:  func(userID string) { cfg.Store.TouchActivity(userID, "agent") },
+		ImportCommitting: r.isImportCommitting,
+		CimdFetcher:      cfg.CimdFetcher,
+		PublicURL:        cfg.PublicURL,
+		TrustProxy:       cfg.TrustProxy,
+		Secure:           cfg.Secure,
+		AppName:          cfg.AppName,
+		AppVersion:       cfg.AppVersion,
+	})
+	r.MCP = mcpSvc
+
+	chat.SetRunners(mcpSvc.Runners, func(evt chatnet.ChatWebhookEventInput) {
+		mcpSvc.HandleChatMessage(mcp.RunnerChatDispatchInput{
+			CanonicalScope:         evt.CanonicalScope,
+			PageID:                 evt.PageID,
+			PageTitle:              evt.PageTitle,
+			PageKind:               evt.PageKind,
+			Message:                evt.Message,
+			Source:                 evt.Source,
+			SenderUserID:           evt.SenderUserID,
+			SenderTokenID:          evt.SenderTokenID,
+			MentionedAgentTokenIDs: evt.MentionedAgentTokenIDs,
+			ReplyToTokenID:         evt.ReplyToTokenID,
+			AgentHop:               evt.AgentHop,
+			SiteURLOverride:        evt.SiteURLOverride,
+		})
+	})
+
+	siteSvc := r.registerSiteService(ws, ioSvc)
 	r.Site = siteSvc
 
 	// Fallback 404 for unknown /api/ paths.
@@ -405,20 +409,14 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 	})
 
 	handler := httpx.WithSecurity(httpx.SecurityConfig{
-		Secure:     cfg.Secure,
-		PublicURL:  cfg.PublicURL,
-		AppVersion: cfg.AppVersion,
-		TrustProxy: cfg.TrustProxy,
-		MountCORS: func(w http.ResponseWriter, req *http.Request) (bool, bool) {
-			return fed.MountCORS(w, req)
-		},
-		EmbedFrameOrigin: func(req *http.Request) string {
-			return chat.FrameOrigin(req)
-		},
-		EmbedDenied: func(req *http.Request) bool {
-			return chat.Resolve(req) != nil && chat.Denied(req.URL.Path, req.Method)
-		},
-		ImportCommitting: isImportCommitting,
+		Secure:           cfg.Secure,
+		PublicURL:        cfg.PublicURL,
+		AppVersion:       cfg.AppVersion,
+		TrustProxy:       cfg.TrustProxy,
+		MountCORS:        func(w http.ResponseWriter, req *http.Request) (bool, bool) { return fed.MountCORS(w, req) },
+		EmbedFrameOrigin: func(req *http.Request) string { return chat.FrameOrigin(req) },
+		EmbedDenied:      func(req *http.Request) bool { return chat.Resolve(req) != nil && chat.Denied(req.URL.Path, req.Method) },
+		ImportCommitting: r.isImportCommitting,
 	}, r.mux)
 	return handler, &Services{
 		Hub:        hub,

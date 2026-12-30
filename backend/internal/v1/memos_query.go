@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/search"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
@@ -51,32 +53,28 @@ func loadBlockTreesByPageIDsQ(q store.Querier, scope string, pageIDs []string, f
 	for _, pid := range pageIDs {
 		grouped[pid] = nil
 	}
-	for i := 0; i < len(pageIDs); i += 400 {
-		chunk := pageIDs[i:min(i+400, len(pageIDs))]
-		marks, idArgs := sqlPlaceholders(chunk)
-		args := append([]any{scope}, idArgs...)
-		rows, err := q.Query(
-			"SELECT id, value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN ("+marks+")",
-			args...,
-		)
-		if err != nil {
-			continue
-		}
-		for rows.Next() {
+	_ = db.QueryInChunks(
+		q,
+		"SELECT id, value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page') IN (",
+		")",
+		[]any{scope},
+		pageIDs,
+		nil,
+		func(rows *sql.Rows) error {
 			var rid, raw string
 			if rows.Scan(&rid, &raw) != nil {
-				continue
+				return nil
 			}
 			var m store.Row
 			if json.Unmarshal([]byte(raw), &m) != nil {
-				continue
+				return nil
 			}
 			if pid := strVal(m["page"]); pid != "" {
 				grouped[pid] = append(grouped[pid], store.RecordRow{ID: rid, Value: m})
 			}
-		}
-		rows.Close()
-	}
+			return nil
+		},
+	)
 	out := make(map[string]core.BlockTree, len(pageIDs))
 	for _, pid := range pageIDs {
 		out[pid] = parseBlockTreeRows(pid, grouped[pid], fallbackRoot)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/search"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -563,18 +564,14 @@ func PublicChatFileRefs(st *store.Store, scope string, pageIDs []string) []core.
 	}
 	var refs []core.StoredFile
 	_ = st.WithLock(func() error {
-		for i := 0; i < len(pageIDs); i += 400 {
-			end := min(i+400, len(pageIDs))
-			marks, args := inPlaceholders(pageIDs[i:end])
-			args = append([]any{scope}, args...)
-			rows, err := st.DB.Query(
-				"SELECT attachments_json FROM page_messages WHERE scope=? AND page_id IN ("+marks+") AND attachments_json != '[]'",
-				args...,
-			)
-			if err != nil {
-				continue
-			}
-			for rows.Next() {
+		return db.QueryInChunks(
+			st.DB,
+			"SELECT attachments_json FROM page_messages WHERE scope=? AND page_id IN (",
+			") AND attachments_json != '[]'",
+			[]any{scope},
+			pageIDs,
+			nil,
+			func(rows *sql.Rows) error {
 				var raw string
 				if rows.Scan(&raw) == nil {
 					for _, f := range parseStoredFilesJSON(raw) {
@@ -583,10 +580,9 @@ func PublicChatFileRefs(st *store.Store, scope string, pageIDs []string) []core.
 						}
 					}
 				}
-			}
-			rows.Close()
-		}
-		return nil
+				return nil
+			},
+		)
 	})
 	return refs
 }
@@ -598,27 +594,22 @@ func ChatCountsForPages(st *store.Store, scope string, pageIDs []string) map[str
 		return counts
 	}
 	_ = st.WithLock(func() error {
-		for i := 0; i < len(pageIDs); i += 400 {
-			end := min(i+400, len(pageIDs))
-			marks, args := inPlaceholders(pageIDs[i:end])
-			args = append([]any{scope}, args...)
-			rows, err := st.DB.Query(
-				"SELECT page_id, COUNT(*) FROM page_messages WHERE scope=? AND page_id IN ("+marks+") GROUP BY page_id",
-				args...,
-			)
-			if err != nil {
-				continue
-			}
-			for rows.Next() {
+		return db.QueryInChunks(
+			st.DB,
+			"SELECT page_id, COUNT(*) FROM page_messages WHERE scope=? AND page_id IN (",
+			") GROUP BY page_id",
+			[]any{scope},
+			pageIDs,
+			nil,
+			func(rows *sql.Rows) error {
 				var pid string
 				var n int
 				if rows.Scan(&pid, &n) == nil {
 					counts[pid] = n
 				}
-			}
-			rows.Close()
-		}
-		return nil
+				return nil
+			},
+		)
 	})
 	return counts
 }
@@ -651,13 +642,7 @@ func WorkspacePermissionsQ(st *store.Store, q store.Querier, who store.Actor, sc
 }
 
 func inPlaceholders(items []string) (string, []any) {
-	marks := make([]string, len(items))
-	args := make([]any, len(items))
-	for i, v := range items {
-		marks[i] = "?"
-		args[i] = v
-	}
-	return strings.Join(marks, ","), args
+	return db.InPlaceholders(items)
 }
 
 func sliceRunes(s string, maxLen int) string {

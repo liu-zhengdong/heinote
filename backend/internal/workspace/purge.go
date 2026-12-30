@@ -167,10 +167,19 @@ func (s *Service) purgePage(tx *sql.Tx, a store.Actor, name, id string) (string,
 }
 
 func (s *Service) nestedShares(tx *sql.Tx, a store.Actor, root purgeRoot) ([]purgeRoot, error) {
-	// Only walk ancestors of actual share pointers. A large private folder
-	// without shares needs no recursive traversal in the request handler.
-	rows, err := tx.Query(`SELECT id,json_extract(value,'$.share_space_id') FROM records
- WHERE scope=? AND collection='pages' AND id<>? AND json_extract(value,'$.share_space_id') IS NOT NULL`, root.scope, root.id)
+	// Only walk ancestors of actual share pointers in a single recursive CTE.
+	// A large private folder without shares needs no recursive traversal.
+	rows, err := tx.Query(`WITH RECURSIVE walk(start_id, share_space_id, cur_id) AS (
+ SELECT id, json_extract(value,'$.share_space_id'), id FROM records
+ WHERE scope=? AND collection='pages' AND id<>?
+   AND json_extract(value,'$.share_space_id') IS NOT NULL
+   AND json_extract(value,'$.share_space_id') <> ''
+ UNION
+ SELECT w.start_id, w.share_space_id, json_extract(r.value,'$.parent_id')
+ FROM walk w JOIN records r ON r.scope=? AND r.collection='pages' AND r.id=w.cur_id
+ WHERE w.cur_id IS NOT NULL AND w.cur_id<>?
+ ) SELECT DISTINCT start_id, share_space_id FROM walk WHERE cur_id=?`,
+		root.scope, root.id, root.scope, root.id, root.id)
 	if err != nil {
 		return nil, err
 	}
@@ -191,14 +200,7 @@ func (s *Service) nestedShares(tx *sql.Tx, a store.Actor, root purgeRoot) ([]pur
 	}
 	var nested []purgeRoot
 	for _, p := range pointers {
-		var child bool
-		if err = tx.QueryRow(`WITH RECURSIVE parents(id) AS (
-   SELECT ? UNION SELECT json_extract(r.value,'$.parent_id') FROM parents p JOIN records r ON
-   r.scope=? AND r.collection='pages' AND r.id=p.id
-   ) SELECT EXISTS(SELECT 1 FROM parents WHERE id=?)`, p.id, root.scope, root.id).Scan(&child); err != nil {
-			return nil, err
-		}
-		if !child || s.Store.KnowledgeBaseQ(tx, p.scope) != nil {
+		if s.Store.KnowledgeBaseQ(tx, p.scope) != nil {
 			continue
 		}
 		if !s.Store.OwnsScopeQ(tx, a, p.scope) {

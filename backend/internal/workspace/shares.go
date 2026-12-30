@@ -149,6 +149,8 @@ func (a *shareRecord) patch(q store.Querier, fields row, user store.User) error 
 	if len(fields) == 0 {
 		return bad
 	}
+	var hasSlug bool
+	var pendingSlug *string
 	for k, v := range fields {
 		switch k {
 		case "allowJoin", "isSiteHome":
@@ -179,21 +181,25 @@ func (a *shareRecord) patch(q store.Querier, fields row, user store.User) error 
 			if err != nil {
 				return err
 			}
-			if slug != nil {
-				var taken bool
-				if err := q.QueryRow("SELECT EXISTS(SELECT 1 FROM shares WHERE (slug=? OR token=?) AND id<>?)", *slug, *slug, a.ID).Scan(&taken); err != nil {
-					return err
-				}
-				if taken {
-					return httpx.Fail(409, "该短链已被占用，请换一个名称。", "conflict")
-				}
-			}
-			a.Slug = slug
+			hasSlug = true
+			pendingSlug = slug
 		default:
 			if a.ID != "" {
 				return bad
 			}
 		}
+	}
+	if hasSlug {
+		if pendingSlug != nil {
+			var taken bool
+			if err := q.QueryRow("SELECT EXISTS(SELECT 1 FROM shares WHERE (slug=? OR token=?) AND id<>?)", *pendingSlug, *pendingSlug, a.ID).Scan(&taken); err != nil {
+				return err
+			}
+			if taken {
+				return httpx.Fail(409, "该短链已被占用，请换一个名称。", "conflict")
+			}
+		}
+		a.Slug = pendingSlug
 	}
 	return nil
 }

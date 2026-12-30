@@ -134,17 +134,15 @@ func sendOnboardingMarkdown(w http.ResponseWriter, r *http.Request, body, tag st
 	_, _ = w.Write([]byte(body))
 }
 
-// PrefersHTML negotiates "/" between browsers (text/html) and AI/CLI clients (text/markdown or */*).
-func PrefersHTML(accept string) bool {
-	htmlQ, mdQ := -1.0, -1.0
+func parseAcceptHTMLMarkdownQ(accept string) (htmlQ, mdQ float64) {
+	htmlQ, mdQ = -1.0, -1.0
 	for _, part := range strings.Split(accept, ",") {
 		segs := strings.Split(part, ";")
 		mediaType := strings.ToLower(strings.TrimSpace(segs[0]))
 		if mediaType != "text/html" && mediaType != "application/xhtml+xml" && mediaType != "text/markdown" {
 			continue
 		}
-		q := 1.0
-		valid := true
+		q, valid := 1.0, true
 		for _, param := range segs[1:] {
 			kv := strings.SplitN(param, "=", 2)
 			if len(kv) != 2 || !strings.EqualFold(strings.TrimSpace(kv[0]), "q") {
@@ -173,6 +171,12 @@ func PrefersHTML(accept string) bool {
 			htmlQ = q
 		}
 	}
+	return htmlQ, mdQ
+}
+
+// PrefersHTML negotiates "/" between browsers (text/html) and AI/CLI clients (text/markdown or */*).
+func PrefersHTML(accept string) bool {
+	htmlQ, mdQ := parseAcceptHTMLMarkdownQ(accept)
 	return htmlQ > 0 && htmlQ > mdQ
 }
 

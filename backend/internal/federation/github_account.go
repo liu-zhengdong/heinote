@@ -75,17 +75,39 @@ func githubNewHandle(tx *sql.Tx, p githubProfile, confirmed bool) (string, error
 		base = "gh-" + base
 	}
 	base = base[:min(40, len(base))]
-	name := base
-	for suffix := 2; ; suffix++ {
+	if !confirmed {
 		var taken bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE handle=?)", name).Scan(&taken); err != nil {
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE handle=?)", base).Scan(&taken); err != nil {
 			return "", err
 		}
-		if !taken {
-			return name, nil
-		}
-		if !confirmed {
+		if taken {
 			return "", nil
+		}
+		return base, nil
+	}
+	prefix := base[:min(len(base), 30)]
+	upper := prefix[:len(prefix)-1] + string(prefix[len(prefix)-1]+1)
+	rows, err := tx.Query("SELECT handle FROM users WHERE handle >= ? AND handle < ?", prefix, upper)
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool)
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			rows.Close()
+			return "", err
+		}
+		taken[h] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	name := base
+	for suffix := 2; ; suffix++ {
+		if !taken[name] {
+			return name, nil
 		}
 		ending := "-" + strconv.Itoa(suffix)
 		name = base[:min(len(base), 40-len(ending))] + ending

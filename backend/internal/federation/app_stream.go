@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 )
 
@@ -59,23 +61,40 @@ func (s *Service) appStreamTargets(p *publicApp) map[string]string {
 
 func (s *Service) appStreamRows(bound map[string]string) (map[string]string, error) {
 	known := map[string]string{}
+	if len(bound) == 0 {
+		return known, nil
+	}
+	scopeSet := make(map[string]bool, len(bound))
+	scopes := make([]string, 0, len(bound))
+	dbIDs := make([]string, 0, len(bound))
 	for id, scope := range bound {
-		rs, err := s.Store.DB.Query(`SELECT id FROM records WHERE scope=? AND collection='pages' AND json_extract(value,'$.parent_id')=?`, scope, id)
-		if err != nil {
-			return nil, err
+		dbIDs = append(dbIDs, id)
+		if !scopeSet[scope] {
+			scopeSet[scope] = true
+			scopes = append(scopes, scope)
 		}
-		for rs.Next() {
-			var rowID string
-			if err = rs.Scan(&rowID); err != nil {
-				rs.Close()
-				return nil, err
+	}
+	scopeMarks, scopeArgs := db.InPlaceholders(scopes)
+	err := db.QueryInChunks(
+		s.Store.DB,
+		"SELECT scope, id, json_extract(value,'$.parent_id') FROM records WHERE scope IN ("+scopeMarks+") AND collection='pages' AND json_extract(value,'$.parent_id') IN (",
+		")",
+		scopeArgs,
+		dbIDs,
+		nil,
+		func(rs *sql.Rows) error {
+			var scope, rowID, parentID string
+			if err := rs.Scan(&scope, &rowID, &parentID); err != nil {
+				return err
 			}
-			known[rowID] = id
-		}
-		rs.Close()
-		if err = rs.Err(); err != nil {
-			return nil, err
-		}
+			if bound[parentID] == scope {
+				known[rowID] = parentID
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
 	return known, nil
 }

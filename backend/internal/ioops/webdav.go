@@ -45,13 +45,15 @@ func (s *Service) newDAV(cfg davConfig) (*webDAV, error) {
 		return nil, err
 	}
 	origin := u.Scheme + "://" + u.Host
-	base := origin
+	var base strings.Builder
+	base.WriteString(origin)
 	for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
 		if segment != "" {
-			base += "/" + segment
+			base.WriteByte('/')
+			base.WriteString(segment)
 		}
 	}
-	d := &webDAV{config: cfg, origin: origin, base: base}
+	d := &webDAV{config: cfg, origin: origin, base: base.String()}
 	if s.HTTPClient != nil {
 		d.client = *s.HTTPClient
 	}
@@ -116,13 +118,15 @@ func (d *webDAV) call(ctx context.Context, method, endpoint, contentType string,
 }
 
 func (d *webDAV) ensure(ctx context.Context) error {
-	prefix := d.origin
+	var prefix strings.Builder
+	prefix.WriteString(d.origin)
 	for part := range strings.SplitSeq(strings.TrimPrefix(d.base, d.origin), "/") {
 		if part == "" {
 			continue
 		}
-		prefix += "/" + part
-		if _, err := d.call(ctx, "MKCOL", prefix+"/", "", nil, 0, 200, 201, 204, 405); err != nil {
+		prefix.WriteByte('/')
+		prefix.WriteString(part)
+		if _, err := d.call(ctx, "MKCOL", prefix.String()+"/", "", nil, 0, 200, 201, 204, 405); err != nil {
 			return err
 		}
 	}

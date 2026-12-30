@@ -326,6 +326,17 @@ func normalizeMarksFromMap(v any, isMention bool) *InlineMarks {
 // and strips stray MentionChar from non-mention text runs.
 func NormalizeInlineContent(content InlineContent) InlineContent {
 	result := make(InlineContent, 0, len(content))
+	var pendingText strings.Builder
+	var pendingMarks *InlineMarks
+	hasPending := false
+	flushPending := func() {
+		if !hasPending {
+			return
+		}
+		result = append(result, InlineRun{Text: pendingText.String(), Marks: pendingMarks})
+		pendingText.Reset()
+		hasPending = false
+	}
 	for _, run := range content {
 		if run.Text == "" {
 			continue
@@ -333,6 +344,7 @@ func NormalizeInlineContent(content InlineContent) InlineContent {
 		mention := NormalizeMention(run.Mention)
 		marks := NormalizeMarks(run.Marks, mention != nil)
 		if mention != nil {
+			flushPending()
 			result = append(result, InlineRun{
 				Text:    MentionChar,
 				Marks:   marks,
@@ -344,12 +356,16 @@ func NormalizeInlineContent(content InlineContent) InlineContent {
 		if text == "" {
 			continue
 		}
-		if n := len(result); n > 0 && result[n-1].Mention == nil && result[n-1].Marks.Equal(marks) {
-			result[n-1].Text += text
+		if hasPending && pendingMarks.Equal(marks) {
+			pendingText.WriteString(text)
 		} else {
-			result = append(result, InlineRun{Text: text, Marks: marks})
+			flushPending()
+			pendingText.WriteString(text)
+			pendingMarks = marks
+			hasPending = true
 		}
 	}
+	flushPending()
 	return result
 }
 

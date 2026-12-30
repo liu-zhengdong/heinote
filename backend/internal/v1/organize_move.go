@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -384,11 +385,5 @@ func moveSubtreeRecordsBulkQ(q store.Querier, fromScope, toScope string, descend
 }
 
 func sqlPlaceholders(items []string) (string, []any) {
-	marks := make([]string, len(items))
-	args := make([]any, len(items))
-	for i, s := range items {
-		marks[i] = "?"
-		args[i] = s
-	}
-	return strings.Join(marks, ","), args
+	return db.InPlaceholders(items)
 }

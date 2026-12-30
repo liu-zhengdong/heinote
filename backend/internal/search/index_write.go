@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 )
 
 func lookupTitleQ(q querier, scope, pageID string, cache map[string]string) string {
@@ -409,59 +410,119 @@ func refreshDependentsOfRenamedPagesQ(q querier, renamed map[string]struct{}) er
 	titleCache := make(map[string]string)
 	userCache := make(map[string]string)
 
-	for i := 0; i < len(ids); i += 400 {
-		end := min(i+400, len(ids))
-		marks, args := placeholders(ids[i:end])
-		rows, err := q.Query(
-			"SELECT DISTINCT scope, source_kind, source_id FROM search_refs WHERE ref_page_id IN ("+marks+")",
-			args...,
-		)
-		if err != nil {
-			return err
-		}
-		type refRow struct{ scope, kind, id string }
-		var refs []refRow
-		for rows.Next() {
+	type refRow struct{ scope, kind, id string }
+	var refs []refRow
+	if err := db.QueryInChunks(
+		q,
+		"SELECT DISTINCT scope, source_kind, source_id FROM search_refs WHERE ref_page_id IN (",
+		")",
+		nil,
+		ids,
+		nil,
+		func(rows *sql.Rows) error {
 			var r refRow
 			if err := rows.Scan(&r.scope, &r.kind, &r.id); err != nil {
-				rows.Close()
 				return err
 			}
 			refs = append(refs, r)
+			return nil
+		},
+	); err != nil {
+		return err
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+
+	blockScopes := make([]string, 0)
+	blockScopeSeen := make(map[string]bool)
+	blockIDs := make([]string, 0)
+	blockIDSeen := make(map[string]bool)
+	chatIDs := make([]string, 0)
+	chatIDSeen := make(map[string]bool)
+	for _, ref := range refs {
+		switch ref.kind {
+		case "block":
+			if !blockScopeSeen[ref.scope] {
+				blockScopeSeen[ref.scope] = true
+				blockScopes = append(blockScopes, ref.scope)
+			}
+			if !blockIDSeen[ref.id] {
+				blockIDSeen[ref.id] = true
+				blockIDs = append(blockIDs, ref.id)
+			}
+		case "chat":
+			if !chatIDSeen[ref.id] {
+				chatIDSeen[ref.id] = true
+				chatIDs = append(chatIDs, ref.id)
+			}
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+	}
+
+	blockVals := make(map[[2]string]string, len(blockIDs))
+	if len(blockIDs) > 0 {
+		scopeMarks, scopeArgs := db.InPlaceholders(blockScopes)
+		if err := db.QueryInChunks(
+			q,
+			"SELECT scope, id, value FROM records WHERE scope IN ("+scopeMarks+") AND collection='blocks' AND id IN (",
+			")",
+			scopeArgs,
+			blockIDs,
+			nil,
+			func(rows *sql.Rows) error {
+				var sc, bid, val string
+				if err := rows.Scan(&sc, &bid, &val); err != nil {
+					return err
+				}
+				blockVals[[2]string{sc, bid}] = val
+				return nil
+			},
+		); err != nil {
 			return err
 		}
+	}
 
-		for _, ref := range refs {
-			switch ref.kind {
-			case "block":
-				var val string
-				err := q.QueryRow("SELECT value FROM records WHERE scope=? AND collection='blocks' AND id=?", ref.scope, ref.id).Scan(&val)
-				if err == nil {
-					if err := upsertBlockRecordQ(q, ref.scope, ref.id, val, titleCache); err != nil {
-						return err
-					}
-				} else if err == sql.ErrNoRows {
-					if err := deleteBlockRecordQ(q, ref.scope, ref.id); err != nil {
-						return err
-					}
-				} else {
+	chatMsgs := make(map[string]rawChatMsg, len(chatIDs))
+	if len(chatIDs) > 0 {
+		if err := db.QueryInChunks(
+			q,
+			"SELECT id, scope, page_id, body, quote_preview, created_at FROM page_messages WHERE id IN (",
+			")",
+			nil,
+			chatIDs,
+			nil,
+			func(rows *sql.Rows) error {
+				var msg rawChatMsg
+				var quote sql.NullString
+				if err := rows.Scan(&msg.ID, &msg.Scope, &msg.PageID, &msg.Body, &quote, &msg.CreatedAt); err != nil {
 					return err
 				}
-			case "chat":
-				msg, ok, err := readChatMsgQ(q, ref.id)
-				if err != nil {
+				msg.QuotePreview = quote.String
+				chatMsgs[msg.ID] = msg
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+	}
+
+	for _, ref := range refs {
+		switch ref.kind {
+		case "block":
+			if val, ok := blockVals[[2]string{ref.scope, ref.id}]; ok {
+				if err := upsertBlockRecordQ(q, ref.scope, ref.id, val, titleCache); err != nil {
 					return err
 				}
-				if ok {
-					if err := upsertChatMessageQ(q, msg, titleCache, userCache); err != nil {
-						return err
-					}
-				} else if err := deleteChatMessageQ(q, ref.id); err != nil {
+			} else if err := deleteBlockRecordQ(q, ref.scope, ref.id); err != nil {
+				return err
+			}
+		case "chat":
+			if msg, ok := chatMsgs[ref.id]; ok {
+				if err := upsertChatMessageQ(q, msg, titleCache, userCache); err != nil {
 					return err
 				}
+			} else if err := deleteChatMessageQ(q, ref.id); err != nil {
+				return err
 			}
 		}
 	}

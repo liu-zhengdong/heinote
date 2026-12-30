@@ -41,13 +41,14 @@ func (s *Service) registerTypst(mux *http.ServeMux) {
 }
 
 func typstMirrors(key, suffix string, defaults ...string) []string {
+	out := make([]string, 0, len(defaults)+1)
 	if first := strings.TrimRight(strings.TrimSpace(os.Getenv(key)), "/"); first != "" {
-		defaults = append([]string{first}, defaults...)
+		out = append(out, first+"/"+suffix)
 	}
-	for i := range defaults {
-		defaults[i] += "/" + suffix
+	for _, base := range defaults {
+		out = append(out, base+"/"+suffix)
 	}
-	return defaults
+	return out
 }
 
 func (s *Service) typstAsset(w http.ResponseWriter, r *http.Request) error {

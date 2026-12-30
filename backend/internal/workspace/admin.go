@@ -291,41 +291,66 @@ func (s *Service) adminPatchSettings(w http.ResponseWriter, r *http.Request, who
 	}
 	fallback := s.adminSettingsMap()
 	err = s.adminWrite(who, func(b *collab.Batch) error {
-		found := false
+		type pendingSetting struct {
+			key, action, label, on, off string
+			value                       bool
+		}
+		pending := make([]pendingSetting, 0, len(settings))
+		keys := make([]string, 0, len(settings))
 		for _, item := range settings {
 			raw, has := in[item.key]
 			if !has {
 				continue
 			}
-			found = true
 			v, ok := raw.(bool)
 			if !ok {
 				return adminBad("站点设置格式错误。")
 			}
-			previous := fallback[item.key]
-			var saved string
-			e := b.Tx.QueryRow("SELECT value FROM site_settings WHERE key=?", item.key).Scan(&saved)
-			if e == nil {
-				previous = saved == "true"
-			} else if e != sql.ErrNoRows {
+			pending = append(pending, pendingSetting{
+				key: item.key, action: item.action, label: item.label, on: item.on, off: item.off, value: v,
+			})
+			keys = append(keys, item.key)
+		}
+		if len(pending) == 0 {
+			return adminBad("至少需要提供一个站点设置项。")
+		}
+		savedVals := make(map[string]bool, len(keys))
+		if e := db.QueryInChunks(
+			b.Tx,
+			"SELECT key, value FROM site_settings WHERE key IN (",
+			")",
+			nil,
+			keys,
+			nil,
+			func(rows *sql.Rows) error {
+				var k, v string
+				if err := rows.Scan(&k, &v); err != nil {
+					return err
+				}
+				savedVals[k] = v == "true"
+				return nil
+			},
+		); e != nil {
+			return e
+		}
+		for _, item := range pending {
+			previous, hasSaved := savedVals[item.key]
+			if !hasSaved {
+				previous = fallback[item.key]
+			}
+			if _, e := b.Tx.Exec("INSERT OR REPLACE INTO site_settings(key,value) VALUES(?,?)", item.key, strconv.FormatBool(item.value)); e != nil {
 				return e
 			}
-			if _, e = b.Tx.Exec("INSERT OR REPLACE INTO site_settings(key,value) VALUES(?,?)", item.key, strconv.FormatBool(v)); e != nil {
-				return e
-			}
-			if previous == v {
+			if previous == item.value {
 				continue
 			}
 			detail := item.off
-			if v {
+			if item.value {
 				detail = item.on
 			}
-			if e = s.auditAdmin(b.Tx, who, item.action, "site", item.key, item.label, detail); e != nil {
+			if e := s.auditAdmin(b.Tx, who, item.action, "site", item.key, item.label, detail); e != nil {
 				return e
 			}
-		}
-		if !found {
-			return adminBad("至少需要提供一个站点设置项。")
 		}
 		return nil
 	})
