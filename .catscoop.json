@@ -275,9 +275,7 @@
         "backend/internal/ioops",
         "backend/internal/search",
         "backend/internal/site",
-        "github.com/*",
-        "golang.org/*",
-        "modernc.org/*"
+        "*.*/**"
       ],
       "rule": "arch/backend-ot-zero-external-deps",
       "severity": "hard",

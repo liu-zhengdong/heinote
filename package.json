@@ -25,7 +25,7 @@
     "health:hotspots": "node scripts/catscoop.mjs hotspots --top 15",
     "health:targets": "node scripts/catscoop.mjs targets --json",
     "health:ratchet": "node scripts/catscoop.mjs ratchet",
-    "health:report": "node scripts/catscoop.mjs export . --out dist/health/index.html --name heinote --limit 240",
+    "health:report": "node scripts/catscoop.mjs export . --out dist/health/index.html --name heinote --limit 240 --bench-file dist/health/bench-history.json",
     "bench": "node scripts/bench/run.mjs",
     "bench:compare": "node scripts/bench/run.mjs --compare",
     "bench:web": "node scripts/bench/web_perf.mjs",

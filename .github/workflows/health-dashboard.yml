@@ -85,6 +85,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -s /tmp/gh-pages/health/bench-history.json ]; then
+            node scripts/bench/record.mjs --history /tmp/gh-pages/health/bench-history.json --normalize-only
+          fi
           find /tmp/gh-pages/health -mindepth 1 -maxdepth 1 \
             ! -name 'bench-history.json' ! -name 'ci-cache.json' ! -name '.fingerprint' \
             -exec rm -rf {} +
@@ -114,6 +117,20 @@ jobs:
           }
           const html = fs.readFileSync(htmlPath, "utf8");
           if (!html.trim()) throw new Error("index.html is empty; refusing to overwrite last good dashboard");
+          const benchPath = `${dir}/bench-history.json`;
+          if (fs.existsSync(benchPath)) {
+            const bh = JSON.parse(fs.readFileSync(benchPath, "utf8"));
+            const expected = (bh?.records || []).filter((r) => Object.keys(r?.go || r?.server || {}).length > 0).length;
+            if (expected > 0) {
+              const perfPath = `${dir}/data/${repo.id}/perf.json`;
+              if (!fs.existsSync(perfPath)) throw new Error(`missing ${perfPath} while bench-history has ${expected} records`);
+              const perf = JSON.parse(fs.readFileSync(perfPath, "utf8"));
+              const hasIdx = (perf?.records || []).some((r) => Number.isFinite(r?.perfIdx));
+              if (!perf?.goCount || !(perf?.goKeys?.length > 0) || !hasIdx) {
+                throw new Error(`perf.json broken: goCount=${perf?.goCount}, goKeys=${perf?.goKeys?.length || 0}, hasIdx=${hasIdx}`);
+              }
+            }
+          }
           console.log(`[health] validated ${repo.commitCount} commits (head ${(repo.headSha || "").slice(0, 8)}, overview-180 ${Number(repo.overview180KB || 0).toFixed(1)} KB, CI ${repo.ciMeasured}, bench ${repo.benchCount})`);
           JS
 

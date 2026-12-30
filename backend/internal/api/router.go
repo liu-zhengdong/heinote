@@ -383,22 +383,7 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 	})
 	r.MCP = mcpSvc
 
-	chat.SetRunners(mcpSvc.Runners, func(evt chatnet.ChatWebhookEventInput) {
-		mcpSvc.HandleChatMessage(mcp.RunnerChatDispatchInput{
-			CanonicalScope:         evt.CanonicalScope,
-			PageID:                 evt.PageID,
-			PageTitle:              evt.PageTitle,
-			PageKind:               evt.PageKind,
-			Message:                evt.Message,
-			Source:                 evt.Source,
-			SenderUserID:           evt.SenderUserID,
-			SenderTokenID:          evt.SenderTokenID,
-			MentionedAgentTokenIDs: evt.MentionedAgentTokenIDs,
-			ReplyToTokenID:         evt.ReplyToTokenID,
-			AgentHop:               evt.AgentHop,
-			SiteURLOverride:        evt.SiteURLOverride,
-		})
-	})
+	wireChatRunners(chat, mcpSvc)
 
 	siteSvc := r.registerSiteService(ws, ioSvc)
 	r.Site = siteSvc
@@ -428,6 +413,25 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 		MCP:        mcpSvc,
 		Site:       siteSvc,
 	}
+}
+
+func wireChatRunners(chat *chatnet.Service, mcpSvc *mcp.Service) {
+	chat.SetRunners(mcpSvc.Runners, func(evt chatnet.ChatWebhookEventInput) {
+		mcpSvc.HandleChatMessage(mcp.RunnerChatDispatchInput{
+			CanonicalScope:         evt.CanonicalScope,
+			PageID:                 evt.PageID,
+			PageTitle:              evt.PageTitle,
+			PageKind:               evt.PageKind,
+			Message:                evt.Message,
+			Source:                 evt.Source,
+			SenderUserID:           evt.SenderUserID,
+			SenderTokenID:          evt.SenderTokenID,
+			MentionedAgentTokenIDs: evt.MentionedAgentTokenIDs,
+			ReplyToTokenID:         evt.ReplyToTokenID,
+			AgentHop:               evt.AgentHop,
+			SiteURLOverride:        evt.SiteURLOverride,
+		})
+	})
 }
 
 func (rt *Router) handle(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {

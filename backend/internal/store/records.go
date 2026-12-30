@@ -289,15 +289,24 @@ func (s *Store) RecordsByIDs(scope, collection string, ids []string) ([]RecordRo
 	if len(ids) == 0 {
 		return []RecordRow{}, nil
 	}
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]RecordRow, 0, len(ids))
+	out := make([]RecordRow, 0, len(unique))
 	err := db.QueryInChunks(
 		s.DB,
 		"SELECT id, value FROM records WHERE scope=? AND collection=? AND id IN (",
 		")",
 		[]any{scope, collection},
-		ids,
+		unique,
 		nil,
 		func(qRows *sql.Rows) error {
 			var id, raw string

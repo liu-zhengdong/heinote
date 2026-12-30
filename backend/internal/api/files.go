@@ -72,14 +72,26 @@ func (rt *Router) handleListTokens(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) error {
-	who, err := rt.actor(r)
-	if err != nil {
-		return err
-	}
-	if who.TokenID != "" {
-		return httpx.Fail(403, "令牌管理使用浏览器会话。", "forbidden")
-	}
+type createTokenSpec struct {
+	name            string
+	access          string
+	avRef           string
+	dnVal           any
+	devID           any
+	devName         any
+	embedFlag       int
+	adminReadFlag   int
+	hasScopes       bool
+	allowedScopes   []string
+	whURLVal        any
+	whSecretVal     any
+	createdWhSecret string
+	whEventsJSON    string
+	whEnabled       int
+	whShared        int
+}
+
+func (rt *Router) parseCreateTokenSpec(r *http.Request, isAdmin bool) (*createTokenSpec, error) {
 	var body struct {
 		Name                 string   `json:"name"`
 		DisplayName          *string  `json:"displayName"`
@@ -89,7 +101,6 @@ func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 		Embed                bool     `json:"embed"`
 		AdminRead            bool     `json:"adminRead"`
 		AllowedScopes        []string `json:"allowedScopes"`
-		HasScopes            bool     `json:"-"`
 		DeviceID             *string  `json:"deviceId"`
 		DeviceName           *string  `json:"deviceName"`
 		WebhookURL           *string  `json:"webhookUrl"`
@@ -98,103 +109,114 @@ func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 	}
 	var rawMap map[string]any
 	if err := httpx.ReadJSON(r, 1<<20, &rawMap); err != nil {
-		return err
+		return nil, err
 	}
 	rawBytes, _ := json.Marshal(rawMap)
 	if err := json.Unmarshal(rawBytes, &body); err != nil {
-		return httpx.Fail(400, "输入格式无效。", "bad_request")
-	}
-	if v, ok := rawMap["allowedScopes"]; ok && v != nil {
-		body.HasScopes = true
+		return nil, httpx.Fail(400, "输入格式无效。", "bad_request")
 	}
 
 	name := strings.TrimSpace(body.Name)
 	if name == "" || ot.UTF16Len(name) > 100 {
-		return httpx.Fail(400, "令牌名称无效。", "bad_request")
+		return nil, httpx.Fail(400, "令牌名称无效。", "bad_request")
 	}
 	if body.Access != "read" && body.Access != "write" {
-		return httpx.Fail(400, "权限级别无效。", "bad_request")
+		return nil, httpx.Fail(400, "权限级别无效。", "bad_request")
 	}
-	if body.AdminRead && who.User.SiteRole != "admin" {
-		return httpx.Fail(403, "只有站点管理员可为令牌开启只读运维数据权限。", "forbidden")
+	if body.AdminRead && !isAdmin {
+		return nil, httpx.Fail(403, "只有站点管理员可为令牌开启只读运维数据权限。", "forbidden")
 	}
-	avRef := "initial"
+
+	spec := &createTokenSpec{
+		name:          name,
+		access:        body.Access,
+		avRef:         "initial",
+		hasScopes:     rawMap["allowedScopes"] != nil,
+		allowedScopes: body.AllowedScopes,
+		whShared:      1,
+	}
+	if body.Embed {
+		spec.embedFlag = 1
+	}
+	if body.AdminRead {
+		spec.adminReadFlag = 1
+	}
+	if body.DisplayName != nil {
+		trimmed := strings.TrimSpace(*body.DisplayName)
+		if trimmed == "" || ot.UTF16Len(trimmed) > 100 {
+			return nil, httpx.Fail(400, "显示名称无效。", "bad_request")
+		}
+		spec.dnVal = trimmed
+	}
 	if body.Avatar != nil {
 		if err := validateTokenAvatarRef(*body.Avatar); err != nil {
-			return err
+			return nil, err
 		}
-		avRef = *body.Avatar
+		spec.avRef = *body.Avatar
 	} else if body.AvatarPreset != nil {
 		if !tokenAvatarSet[*body.AvatarPreset] {
-			return httpx.Fail(400, "预设头像不存在。", "bad_request")
+			return nil, httpx.Fail(400, "预设头像不存在。", "bad_request")
 		}
-		avRef = "preset:" + *body.AvatarPreset
+		spec.avRef = "preset:" + *body.AvatarPreset
 	}
-	var devID, devName any
 	if body.DeviceID != nil {
 		d := strings.TrimSpace(*body.DeviceID)
 		if d == "" || len(d) > 120 || !tokenDeviceIDRe.MatchString(d) {
-			return httpx.Fail(400, "deviceId 仅支持字母、数字、点、下划线和连字符。", "bad_request")
+			return nil, httpx.Fail(400, "deviceId 仅支持字母、数字、点、下划线和连字符。", "bad_request")
 		}
-		devID = d
+		spec.devID = d
 		dn := name
 		if body.DeviceName != nil && strings.TrimSpace(*body.DeviceName) != "" {
 			dn = strings.TrimSpace(*body.DeviceName)
 		} else if body.DisplayName != nil && strings.TrimSpace(*body.DisplayName) != "" {
 			dn = strings.TrimSpace(*body.DisplayName)
 		}
-		devName = dn
+		spec.devName = dn
 	}
-
-	var whURLVal, whSecretVal any
-	var createdWhSecret string
-	whEnabled := 0
-	whShared := 1
 	if body.WebhookSharedTrigger != nil && !*body.WebhookSharedTrigger {
-		whShared = 0
+		spec.whShared = 0
 	}
 	whEvents := []string{"chat.mention"}
 	if len(body.WebhookEvents) > 0 {
 		validated, err := chatnet.ValidateWebhookEvents(body.WebhookEvents)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		whEvents = validated
 	}
 	whEventsBytes, _ := json.Marshal(whEvents)
+	spec.whEventsJSON = string(whEventsBytes)
 	if body.WebhookURL != nil && strings.TrimSpace(*body.WebhookURL) != "" {
 		if rt.Chatnet == nil || rt.Chatnet.Webhooks == nil {
-			return httpx.Fail(400, "Webhook 服务未就绪。", "bad_request")
+			return nil, httpx.Fail(400, "Webhook 服务未就绪。", "bad_request")
 		}
 		normURL, err := rt.Chatnet.Webhooks.ValidateURL(strings.TrimSpace(*body.WebhookURL))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		whURLVal = normURL
-		createdWhSecret = chatnet.GenerateWebhookSecret()
-		whSecretVal = createdWhSecret
-		whEnabled = 1
+		spec.whURLVal = normURL
+		spec.createdWhSecret = chatnet.GenerateWebhookSecret()
+		spec.whSecretVal = spec.createdWhSecret
+		spec.whEnabled = 1
+	}
+	return spec, nil
+}
+
+func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) error {
+	who, err := rt.actor(r)
+	if err != nil {
+		return err
+	}
+	if who.TokenID != "" {
+		return httpx.Fail(403, "令牌管理使用浏览器会话。", "forbidden")
+	}
+	spec, err := rt.parseCreateTokenSpec(r, who.User.SiteRole == "admin")
+	if err != nil {
+		return err
 	}
 
 	rawToken := "notes_" + httpx.RandomSecret()
 	tokenID := httpx.NewUUID()
-	var dnVal any
-	if body.DisplayName != nil {
-		trimmed := strings.TrimSpace(*body.DisplayName)
-		if trimmed == "" || ot.UTF16Len(trimmed) > 100 {
-			return httpx.Fail(400, "显示名称无效。", "bad_request")
-		}
-		dnVal = trimmed
-	}
-	embedFlag := 0
-	if body.Embed {
-		embedFlag = 1
-	}
-	adminReadFlag := 0
-	if body.AdminRead {
-		adminReadFlag = 1
-	}
-
 	var dto map[string]any
 	err = rt.cfg.Store.Transaction(func(tx *sql.Tx) error {
 		var count int
@@ -203,8 +225,8 @@ func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 			return httpx.Fail(429, "单个账号最多创建 50 个 Agent 令牌，请先撤销不再使用的令牌。", "token_limit")
 		}
 		var scopesJSON any
-		if body.HasScopes {
-			norm, err := normalizeAllowedScopes(tx, who.User.ID, body.AllowedScopes)
+		if spec.hasScopes {
+			norm, err := normalizeAllowedScopes(tx, who.User.ID, spec.allowedScopes)
 			if err != nil {
 				return err
 			}
@@ -214,7 +236,7 @@ func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 		_, err := tx.Exec(`
 			INSERT INTO tokens(id,hash,user_id,name,display_name,avatar,access,created_at,last_used_at,embed,admin_read,allowed_scopes,device_id,device_name,webhook_url,webhook_secret,webhook_events,webhook_enabled,webhook_shared_trigger)
 			VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?,?,?,?)
-		`, tokenID, httpx.SHA256Hex(rawToken), who.User.ID, name, dnVal, avRef, body.Access, httpx.NowISO(), embedFlag, adminReadFlag, scopesJSON, devID, devName, whURLVal, whSecretVal, string(whEventsBytes), whEnabled, whShared)
+		`, tokenID, httpx.SHA256Hex(rawToken), who.User.ID, spec.name, spec.dnVal, spec.avRef, spec.access, httpx.NowISO(), spec.embedFlag, spec.adminReadFlag, scopesJSON, spec.devID, spec.devName, spec.whURLVal, spec.whSecretVal, spec.whEventsJSON, spec.whEnabled, spec.whShared)
 		if err != nil {
 			return err
 		}
@@ -225,8 +247,8 @@ func (rt *Router) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	dto["token"] = rawToken
-	if createdWhSecret != "" {
-		dto["webhookSecret"] = createdWhSecret
+	if spec.createdWhSecret != "" {
+		dto["webhookSecret"] = spec.createdWhSecret
 	}
 	httpx.WriteJSON(w, 201, dto)
 	return nil

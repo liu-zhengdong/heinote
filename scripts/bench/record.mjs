@@ -17,12 +17,26 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
+function serverToCatScoopGo(server) {
+  const out = {};
+  if (!server || typeof server !== "object") return out;
+  for (const [k, v] of Object.entries(server)) {
+    const ns = Number(v?.ns);
+    if (Number.isFinite(ns) && ns > 0) {
+      // Only map latency (ns): Node harness heap bytes must not be mislabeled as Go B/op allocations.
+      out[k] = { ns };
+    }
+  }
+  return out;
+}
+
 function normalizeRecord(rec) {
   if (!rec || typeof rec !== "object") return rec;
   const server = rec.server && typeof rec.server === "object" ? rec.server : {};
-  const custom = rec.custom && typeof rec.custom === "object" ? rec.custom : {};
-  const mergedCustom = Object.keys(custom).length > 0 ? custom : server;
-  return { ...rec, server, custom: mergedCustom };
+  const existingGo = rec.go && typeof rec.go === "object" ? rec.go : {};
+  const go = Object.keys(existingGo).length > 0 ? existingGo : serverToCatScoopGo(server);
+  const { custom: _dropCustom, ...rest } = rec;
+  return { ...rest, server, go };
 }
 
 export function loadBenchHistory(filePath) {
@@ -52,7 +66,7 @@ export function mergeBenchRecord(history, entry) {
       ...prev,
       ...entry,
       server,
-      custom: { ...prev.custom, ...server },
+      go: { ...prev.go, ...serverToCatScoopGo(server) },
       web: { ...prev.web, ...entry.web },
     };
   } else {
@@ -66,7 +80,7 @@ export function mergeBenchRecord(history, entry) {
       env: entry.env || "",
       ...(Number(entry.memEpoch) > 1 ? { memEpoch: Number(entry.memEpoch) } : {}),
       server,
-      custom: { ...server },
+      go: serverToCatScoopGo(server),
       web: entry.web || {},
     });
   }
@@ -109,6 +123,7 @@ function parseArgs(argv) {
     count: 3,
     benchMs: 250,
     skipIfPresent: false,
+    normalizeOnly: false,
     ref: "HEAD",
     env: "",
     tag: "",
@@ -123,6 +138,7 @@ function parseArgs(argv) {
     else if (a === "--count" && argv[i + 1]) opts.count = Math.max(1, Number(argv[++i]) || 3);
     else if (a === "--benchms" && argv[i + 1]) opts.benchMs = Math.max(50, Number(argv[++i]) || 250);
     else if (a === "--skip-if-present") opts.skipIfPresent = true;
+    else if (a === "--normalize-only") opts.normalizeOnly = true;
     else if (a === "--ref" && argv[i + 1]) opts.ref = argv[++i];
     else if (a === "--env" && argv[i + 1]) opts.env = argv[++i];
     else if (a === "--tag" && argv[i + 1]) opts.tag = argv[++i];
@@ -164,6 +180,13 @@ function runWebBenchToTemp() {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.normalizeOnly) {
+    if (!fs.existsSync(opts.history)) return;
+    const normalized = loadBenchHistory(opts.history);
+    fs.mkdirSync(path.dirname(opts.history), { recursive: true });
+    fs.writeFileSync(opts.history, JSON.stringify(normalized, null, 2) + "\n");
+    return;
+  }
   const meta = readGitCommitMeta(opts.ref);
   const history = loadBenchHistory(opts.history);
 
