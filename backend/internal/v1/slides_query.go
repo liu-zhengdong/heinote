@@ -344,6 +344,11 @@ func serializeSlidesForAgent(page *core.NotePage, slideRef string) map[string]an
 	}
 }
 
+// SlidesMarkdown renders a slides page to Markdown for export reuse.
+func SlidesMarkdown(page *core.NotePage, href core.FileHref) string {
+	return slidesPageToMarkdown(page, href)
+}
+
 func slidesPageToMarkdown(page *core.NotePage, href core.FileHref) string {
 	slides := orderedSlides(page.BlockTree)
 	if len(slides) == 0 {

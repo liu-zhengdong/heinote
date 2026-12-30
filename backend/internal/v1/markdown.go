@@ -366,6 +366,15 @@ type sourceFileSpec struct {
 	mode     string
 }
 
+// SourceForExport returns the exported filename and raw source text for source/typst pages.
+func SourceForExport(page *core.NotePage, titles map[string]string) (string, string) {
+	spec := resolveSourceFileExport(page)
+	if spec == nil {
+		return "", ""
+	}
+	return spec.fileName, extractSourceFileContent(page, spec.mode, titles)
+}
+
 func resolveSourceFileExport(page *core.NotePage) *sourceFileSpec {
 	title := strings.TrimSpace(core.PageName(page, nil))
 	if page.Kind == "typst" {
