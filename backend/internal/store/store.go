@@ -28,11 +28,14 @@ const (
 	DefaultTeamCreationLimit int64 = 5
 )
 
-type querier interface {
+// Querier is satisfied by both *sql.DB and *sql.Tx.
+type Querier interface {
 	Exec(query string, args ...any) (sql.Result, error)
 	Query(query string, args ...any) (*sql.Rows, error)
 	QueryRow(query string, args ...any) *sql.Row
 }
+
+type querier = Querier
 
 // Store owns the SQLite database, transactions, permissions, records, files, and quotas.
 type Store struct {
@@ -624,6 +627,42 @@ func (s *Store) Quota(subject string) QuotaDetail {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.quotaQ(s.DB, subject)
+}
+func (s *Store) UserByIDQ(q Querier, userID string) (*User, error) { return s.userByIDQ(q, userID) }
+func (s *Store) QuotaQ(q Querier, subject string) QuotaDetail       { return s.quotaQ(q, subject) }
+func (s *Store) RecordQ(q Querier, scope, collection, id string) (Row, error) {
+	return s.recordQ(q, scope, collection, id)
+}
+func (s *Store) PutQ(q Querier, scope, collection, id string, val Row) error {
+	return s.putQ(q, scope, collection, id, val)
+}
+func (s *Store) BlocksOfQ(q Querier, scope, pageID string) ([]RecordRow, error) {
+	return s.blocksOfQ(q, scope, pageID)
+}
+func (s *Store) RecordsQ(q Querier, scope, collection string, excludeKinds ...string) ([]RecordRow, error) {
+	return s.recordsQ(q, scope, collection, excludeKinds)
+}
+func (s *Store) PageTrashStateQ(q Querier, scope, pageID string) (archived, purging bool) {
+	return s.pageTrashStateQ(q, scope, pageID)
+}
+func (s *Store) AssertPageLocationQ(q Querier, scope, pageID string, actor *Actor) error {
+	return s.assertPageLocationQ(q, scope, pageID, actor)
+}
+func (s *Store) RecordPageEventQ(q Querier, actor Actor, scope, pageID string, labels, targets []string) {
+	s.recordPageEventQ(q, actor, scope, pageID, labels, targets)
+	s.pruneEventsQ(q, scope, pageID)
+}
+func (s *Store) PruneHistoryPageQ(q Querier, scope, pageID string) {
+	s.pruneHistoryPageQ(q, scope, pageID)
+}
+func ValidateStrictFields(collection string, row Row) error {
+	return validateStrictFields(collection, row)
+}
+func (s *Store) QuotaDefaultsQ(q Querier) (personalBytes, teamBytes, teamCreation int64) {
+	return s.quotaDefaultsQ(q)
+}
+func (s *Store) QuotaLimitQ(q Querier, subject string) (int64, string) {
+	return s.quotaLimitQ(q, subject)
 }
 
 func (s *Store) TeamQuota(userID string) (count, limit int64, source string) {
