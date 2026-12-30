@@ -74,6 +74,7 @@ type Deps struct {
 	AuthRequestTTL     time.Duration
 	WebhookOptions     WebhookOptions
 	Runners            RunnerBridge
+	OnChatWebhookEvent func(ChatWebhookEventInput)
 	ResolvePublicShare func(token string) (*PublicShareTree, error)
 	Now                func() time.Time
 }
@@ -179,6 +180,10 @@ func (s *Service) OnPageMutation(change PageMutationEvent) {
 	s.Webhooks.EnqueuePageMutationEvent(change)
 }
 func (s *Service) DisconnectTokenStreams(tokenID string) { s.Webhooks.DisconnectTokenStreams(tokenID) }
+func (s *Service) SetRunners(runners RunnerBridge, onChatEvent func(ChatWebhookEventInput)) {
+	s.deps.Runners = runners
+	s.deps.OnChatWebhookEvent = onChatEvent
+}
 func (s *Service) PendingAuthRequests(userID string, unclaimed bool) []map[string]any {
 	return s.auth.pendingRequests(userID, unclaimed)
 }

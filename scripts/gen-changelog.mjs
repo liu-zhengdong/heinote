@@ -10,13 +10,14 @@
  *   node scripts/gen-changelog.mjs --release-notes TAG Print Markdown notes for TAG (empty if none)
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE_PATH = join(ROOT, "changelog.json");
 const OUT_PATH = join(ROOT, "server", "changelog-content.ts");
+const GO_OUT_PATH = join(ROOT, "backend", "internal", "site", "assets", "changelog.json");
 const VALID_CATEGORIES = new Set(["feature", "improvement", "fix"]);
 
 function normalizeVersion(raw) {
@@ -255,14 +256,22 @@ if (notesIdx !== -1) {
 }
 
 const rendered = renderModule(releases);
+const goJson = `${JSON.stringify(releases, null, 2)}\n`;
 if (args.includes("--check")) {
   const current = existsSync(OUT_PATH) ? readFileSync(OUT_PATH, "utf8").replace(/\r\n/g, "\n") : "";
   if (current !== rendered) {
     console.error("server/changelog-content.ts is out of date; run `node scripts/gen-changelog.mjs`.");
     process.exit(1);
   }
-  console.log("changelog-content.ts is in sync.");
+  const currentGo = existsSync(GO_OUT_PATH) ? readFileSync(GO_OUT_PATH, "utf8").replace(/\r\n/g, "\n") : "";
+  if (currentGo !== goJson) {
+    console.error("backend/internal/site/assets/changelog.json is out of date; run `node scripts/gen-changelog.mjs`.");
+    process.exit(1);
+  }
+  console.log("changelog-content.ts and Go changelog asset are in sync.");
 } else {
   writeFileSync(OUT_PATH, rendered, "utf8");
-  console.log(`wrote ${OUT_PATH} (${releases.length} releases)`);
+  mkdirSync(dirname(GO_OUT_PATH), { recursive: true });
+  writeFileSync(GO_OUT_PATH, goJson, "utf8");
+  console.log(`wrote ${OUT_PATH} and ${GO_OUT_PATH} (${releases.length} releases)`);
 }

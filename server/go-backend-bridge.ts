@@ -44,12 +44,28 @@ export async function startGoServerBridge(options: StartServerOptions) {
   else if (options.publicUrl) env.PUBLIC_URL = options.publicUrl;
   if (options.buildId !== undefined) env.BUILD_ID = options.buildId;
   if (options.trustProxy !== undefined) env.TRUST_PROXY = String(options.trustProxy);
+  if (options.serveStatic !== undefined) env.HEINOTE_SERVE_STATIC = options.serveStatic ? "true" : "false";
+  if (options.htmlTemplate !== undefined) env.HEINOTE_HTML_TEMPLATE = options.htmlTemplate;
   if (options.desktopSecret) env.HEINOTE_DESKTOP_SECRET = options.desktopSecret;
+  if (options.desktopControlUrl) env.HEINOTE_DESKTOP_CONTROL_URL = options.desktopControlUrl;
+  if (options.desktopExport?.defaultDir) env.HEINOTE_DESKTOP_EXPORT_DEFAULT_DIR = options.desktopExport.defaultDir;
+  if (options.desktopExport?.maxBytes !== undefined) env.HEINOTE_DESKTOP_EXPORT_MAX_BYTES = String(options.desktopExport.maxBytes);
+  if (options.update?.apiBase) env.HEINOTE_UPDATE_API_BASE = options.update.apiBase;
+  if (options.update?.runnerPath) env.HEINOTE_UPDATE_RUNNER_PATH = options.update.runnerPath;
+  if (options.cliDistribution?.releaseBaseUrl) env.HEINOTE_CLI_RELEASE_BASE_URL = options.cliDistribution.releaseBaseUrl;
+  if (options.cliDistribution?.localBinDir) env.HEINOTE_CLI_LOCAL_BIN_DIR = options.cliDistribution.localBinDir;
+  if (options.backupRetryDelays !== undefined) env.HEINOTE_BACKUP_RETRY_DELAYS = JSON.stringify(options.backupRetryDelays);
   if (options.lanAddresses !== undefined) env.HEINOTE_LAN_ADDRESSES = JSON.stringify(options.lanAddresses);
   if (options.github !== undefined) env.HEINOTE_GITHUB_CONFIG = JSON.stringify(options.github);
   if (options.qrLoginTtlMs !== undefined) env.HEINOTE_QR_TTL_MS = String(options.qrLoginTtlMs);
   if (options.authRequestTtlMs !== undefined) env.HEINOTE_AUTH_REQUEST_TTL_MS = String(options.authRequestTtlMs);
   if (options.webhooks?.allowPrivateNet !== undefined) env.WEBHOOK_ALLOW_PRIVATE_NET = options.webhooks.allowPrivateNet ? "true" : "false";
+  if (options.webhooks?.retryDelaysMs !== undefined) env.HEINOTE_WEBHOOK_RETRY_DELAYS = JSON.stringify(options.webhooks.retryDelaysMs);
+  if (options.webhooks?.timeoutMs !== undefined) env.HEINOTE_WEBHOOK_TIMEOUT_MS = String(options.webhooks.timeoutMs);
+  if (options.webhooks?.maxConsecutiveFailures !== undefined) env.HEINOTE_WEBHOOK_MAX_FAILURES = String(options.webhooks.maxConsecutiveFailures);
+  if (options.webhooks?.rateLimitPerMinute !== undefined) env.HEINOTE_WEBHOOK_RATE_LIMIT = String(options.webhooks.rateLimitPerMinute);
+  if (options.webhooks?.sseHeartbeatMs !== undefined) env.HEINOTE_WEBHOOK_SSE_HEARTBEAT_MS = String(options.webhooks.sseHeartbeatMs);
+  if (options.webhooks?.allowedHosts !== undefined) env.HEINOTE_WEBHOOK_ALLOWED_HOSTS = JSON.stringify(options.webhooks.allowedHosts);
 
   const child = spawn(binPath, [], { env, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";

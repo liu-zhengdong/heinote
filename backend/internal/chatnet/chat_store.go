@@ -410,12 +410,16 @@ func (h *chatHandler) postWorkspaceMessage(who store.Actor, pageID string, input
 			"replyToAuthorId": replyPtr,
 		})
 	}
-	h.svc.Webhooks.EnqueueChatMessageEvent(ChatWebhookEventInput{
+	evt := ChatWebhookEventInput{
 		CanonicalScope: meta.canonical, PageID: pageID, PageTitle: meta.pageTitle, PageKind: meta.pageKind,
 		Message: meta.dto, Source: meta.source, SenderUserID: who.User.ID, SenderTokenID: who.TokenID,
 		MentionedAgentTokenIDs: meta.mentionedAgents, ReplyToTokenID: meta.replyTokenID, AgentHop: meta.agentHop,
 		SiteURLOverride: siteURL,
-	})
+	}
+	h.svc.Webhooks.EnqueueChatMessageEvent(evt)
+	if h.svc.deps.OnChatWebhookEvent != nil {
+		h.svc.deps.OnChatWebhookEvent(evt)
+	}
 	return meta.dto, nil
 }
 

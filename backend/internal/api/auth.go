@@ -28,11 +28,20 @@ func (rt *Router) isRegistrationOpen() bool {
 	return rt.cfg.Store.GetBoolSetting("registrationOpen", rt.cfg.RegistrationOpen)
 }
 
-func (rt *Router) canRegister() bool {
+func (rt *Router) canRegister(r *http.Request) bool {
 	if rt.isRegistrationOpen() {
 		return true
 	}
-	return !rt.cfg.Store.HasAnyUsers()
+	if rt.cfg.Store.HasAnyUsers() {
+		return false
+	}
+	if rt.Site != nil && rt.Site.DesktopAuth != nil {
+		if r != nil {
+			return rt.Site.DesktopAuth.IsFirstUserAllowed(r)
+		}
+		return !rt.Site.DesktopAuth.Enabled()
+	}
+	return true
 }
 
 func (rt *Router) clearLoginThrottle(handle string) {
@@ -71,12 +80,20 @@ func (rt *Router) registerAuthRoutes() {
 		if buildID == "" {
 			buildID = rt.cfg.AppVersion
 		}
-		httpx.WriteJSON(w, 200, map[string]any{
+		resp := map[string]any{
 			"name":      rt.cfg.AppName,
 			"version":   rt.cfg.AppVersion,
 			"buildId":   buildID,
 			"startedAt": rt.cfg.StartedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
-		})
+		}
+		if rt.Site != nil && rt.Site.DesktopUpdate != nil && rt.Site.DesktopUpdate.Enabled() && (rt.Chatnet == nil || rt.Chatnet.Resolve(r) == nil) {
+			if who := rt.sessionUser(r); who != nil && who.SiteRole == "admin" {
+				if st := rt.Site.DesktopUpdate.GetStatus(r.Context()); st != nil {
+					resp["desktopUpdate"] = st
+				}
+			}
+		}
+		httpx.WriteJSON(w, 200, resp)
 		return nil
 	})
 
@@ -88,7 +105,7 @@ func (rt *Router) registerAuthRoutes() {
 				httpx.WriteJSON(w, 200, map[string]any{
 					"user":              embedded.User,
 					"embed":             true,
-					"registrationOpen":  rt.canRegister(),
+					"registrationOpen":  rt.canRegister(r),
 					"githubEnabled":     false,
 					"limits":            limits,
 					"shareOrigin":       netInfo.ShareOrigin,
@@ -102,7 +119,7 @@ func (rt *Router) registerAuthRoutes() {
 		ghEnabled := rt.Federation != nil && rt.Federation.GitHubEnabled()
 		resp := map[string]any{
 			"user":              user,
-			"registrationOpen":  rt.canRegister(),
+			"registrationOpen":  rt.canRegister(r),
 			"githubEnabled":     ghEnabled,
 			"limits":            limits,
 			"shareOrigin":       netInfo.ShareOrigin,
@@ -119,7 +136,11 @@ func (rt *Router) registerAuthRoutes() {
 			})
 			resp["hasPassword"] = pwd != ""
 		}
-		if rt.cfg.DesktopMode {
+		desktopEnabled := rt.cfg.DesktopMode || (rt.Site != nil && rt.Site.DesktopAuth != nil && rt.Site.DesktopAuth.Enabled())
+		if user == nil && rt.Site != nil && rt.Site.DesktopAuth != nil && rt.Site.DesktopAuth.HasSetupGrant(r) {
+			resp["desktopSetup"] = true
+		}
+		if desktopEnabled {
 			port := 0
 			if rt.cfg.ListenPort != nil {
 				port = rt.cfg.ListenPort()
@@ -266,7 +287,7 @@ func (rt *Router) registerAuthRoutes() {
 		if !handlePattern.MatchString(handle) || len(displayName) < 1 || len(displayName) > 100 || len(body.Password) < 10 || len(body.Password) > 256 {
 			return httpx.Fail(400, "输入格式无效。", "bad_request")
 		}
-		if !rt.canRegister() {
+		if !rt.canRegister(r) {
 			return httpx.Fail(403, "注册已关闭。")
 		}
 		encoded, err := httpx.PasswordHash(body.Password)
@@ -274,6 +295,8 @@ func (rt *Router) registerAuthRoutes() {
 			return err
 		}
 		userID := httpx.NewUUID()
+		becameFirstAdmin := false
+		desktopEnabled := rt.cfg.DesktopMode || (rt.Site != nil && rt.Site.DesktopAuth != nil && rt.Site.DesktopAuth.Enabled())
 		err = rt.cfg.Store.Transaction(func(tx *sql.Tx) error {
 			var exists int
 			_ = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE handle=?)", handle).Scan(&exists)
@@ -285,6 +308,7 @@ func (rt *Router) registerAuthRoutes() {
 			siteRole := "user"
 			if anyUser == 0 {
 				siteRole = "admin"
+				becameFirstAdmin = true
 			}
 			_, err := tx.Exec(
 				"INSERT INTO users(id,handle,display_name,password,site_role,created_at) VALUES(?,?,?,?,?,?)",
@@ -293,13 +317,16 @@ func (rt *Router) registerAuthRoutes() {
 			if err != nil {
 				return err
 			}
-			if siteRole == "admin" && rt.cfg.DesktopMode {
+			if becameFirstAdmin && desktopEnabled {
 				_, _ = tx.Exec("INSERT OR REPLACE INTO site_settings(key,value) VALUES('desktopOwnerUserId',?)", userID)
 			}
 			return nil
 		})
 		if err != nil {
 			return err
+		}
+		if becameFirstAdmin && desktopEnabled && rt.Site != nil && rt.Site.DesktopAuth != nil {
+			rt.Site.DesktopAuth.ClearSetupCookie(w)
 		}
 		if err := rt.establishSession(w, r, userID, "register"); err != nil {
 			return err

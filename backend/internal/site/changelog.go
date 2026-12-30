@@ -234,6 +234,11 @@ func (s *Service) baseChangelogReleases() []ChangelogRelease {
 			return rels
 		}
 	}
+	if len(embeddedChangelogJSON) > 0 {
+		if rels := SanitizeChangelogReleases(embeddedChangelogJSON); rels != nil {
+			return rels
+		}
+	}
 	return []ChangelogRelease{}
 }
 

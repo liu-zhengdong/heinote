@@ -3,6 +3,7 @@ package ioops
 import (
 	"archive/zip"
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -73,7 +74,21 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Service) exportSnapshot(r *http.Request, a store.Actor, only string) ([]*exportPart, map[string]string, error) {
-	tx, err := s.Store.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+	return s.exportSnapshotCtx(r.Context(), a, only)
+}
+
+// WriteAccountExport streams the account (or single-scope) ZIP archive directly
+// into out, used by desktop native export to save straight to disk.
+func (s *Service) WriteAccountExport(ctx context.Context, out io.Writer, a store.Actor, only string) error {
+	parts, titles, err := s.exportSnapshotCtx(ctx, a, only)
+	if err != nil {
+		return err
+	}
+	return s.writeExport(out, a, parts, titles)
+}
+
+func (s *Service) exportSnapshotCtx(ctx context.Context, a store.Actor, only string) ([]*exportPart, map[string]string, error) {
+	tx, err := s.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -398,6 +398,12 @@ func (s *Store) RecordLogin(userID, method, ip, userAgent string) {
 	s.touchActivityLocked(userID, "web", "")
 }
 
+func (s *Store) TouchActivity(userID, kind string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touchActivityLocked(userID, kind, "")
+}
+
 func (s *Store) touchActivityLocked(userID, kind, sessionHash string) {
 	now := httpx.NowISO()
 	day := now[:10]

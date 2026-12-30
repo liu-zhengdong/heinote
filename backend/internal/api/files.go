@@ -581,6 +581,9 @@ func (rt *Router) registerTokenRoutes() {
 		if rt.Chatnet != nil {
 			rt.Chatnet.DisconnectTokenStreams(tid)
 		}
+		if rt.MCP != nil {
+			rt.MCP.DisconnectRunnerByToken(tid)
+		}
 		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{TokenID: tid})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil

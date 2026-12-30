@@ -3,12 +3,13 @@
 // `node scripts/gen-agent-onboarding.mjs` after editing the sources, or pass
 // `--check` to verify the committed copy is in sync (tests do this).
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "server/agent-onboarding-content.ts");
+const goAssetsDir = join(root, "backend/internal/site/assets");
 
 // Normalize line endings: a Windows checkout with core.autocrlf hands back CRLF,
 // which would embed \r\n in the generated file and make --check fail on a tree
@@ -111,13 +112,29 @@ export const skillMd = ${JSON.stringify(skillMd)};
 export const agentApiMd = ${JSON.stringify(agentApi)};
 `;
 
+const goAssets = [
+  ["llms.txt", llmsTxt],
+  ["skill.md", skillMd],
+  ["agent-api.md", agentApi],
+];
+
 if (process.argv.includes("--check")) {
   if (read("server/agent-onboarding-content.ts") !== emit) {
     console.error("server/agent-onboarding-content.ts is out of date; run `node scripts/gen-agent-onboarding.mjs`.");
     process.exit(1);
   }
-  console.log("agent-onboarding-content.ts is in sync.");
+  for (const [name, expected] of goAssets) {
+    if (read(`backend/internal/site/assets/${name}`) !== expected) {
+      console.error(`backend/internal/site/assets/${name} is out of date; run \`node scripts/gen-agent-onboarding.mjs\`.`);
+      process.exit(1);
+    }
+  }
+  console.log("agent-onboarding-content.ts and Go onboarding assets are in sync.");
 } else {
   writeFileSync(out, emit);
-  console.log(`wrote ${out}`);
+  mkdirSync(goAssetsDir, { recursive: true });
+  for (const [name, content] of goAssets) {
+    writeFileSync(join(goAssetsDir, name), content);
+  }
+  console.log(`wrote ${out} and ${goAssetsDir}`);
 }

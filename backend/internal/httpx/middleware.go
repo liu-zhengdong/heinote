@@ -16,6 +16,7 @@ type SecurityConfig struct {
 	MountCORS        func(w http.ResponseWriter, r *http.Request) (handled, allowCrossSite bool)
 	EmbedFrameOrigin func(r *http.Request) string
 	EmbedDenied      func(r *http.Request) bool
+	ImportCommitting func() bool
 }
 
 var gzipPool = sync.Pool{
@@ -176,6 +177,23 @@ func WithSecurity(cfg SecurityConfig, next http.Handler) http.Handler {
 		if strings.HasPrefix(path, "/api/") && cfg.EmbedDenied != nil && cfg.EmbedDenied(r) {
 			WriteError(w, Fail(403, "嵌入会话不可访问账号管理。", "forbidden"))
 			return
+		}
+
+		if strings.HasPrefix(path, "/api/") && cfg.ImportCommitting != nil &&
+			r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			apiSub := strings.TrimPrefix(path, "/api")
+			exempt := strings.HasPrefix(apiSub, "/account/import") ||
+				strings.HasPrefix(apiSub, "/v1/imports") ||
+				strings.HasPrefix(apiSub, "/admin/update-apply") ||
+				strings.HasPrefix(apiSub, "/admin/update-upload") ||
+				strings.HasPrefix(apiSub, "/admin/desktop-update/") ||
+				strings.HasPrefix(apiSub, "/admin/desktop-export/") ||
+				strings.HasPrefix(apiSub, "/auth/") ||
+				strings.HasPrefix(apiSub, "/v1/embed/")
+			if !exempt && cfg.ImportCommitting() {
+				WriteError(w, Fail(503, "导入提交中，请稍后再试。", "import_running"))
+				return
+			}
 		}
 
 		// Gzip non-SSE responses when client accepts gzip.

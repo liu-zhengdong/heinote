@@ -14,33 +14,84 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/federation"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
+	"github.com/liu-zhengdong/heinote/backend/internal/ioops"
+	"github.com/liu-zhengdong/heinote/backend/internal/mcp"
+	"github.com/liu-zhengdong/heinote/backend/internal/site"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 	"github.com/liu-zhengdong/heinote/backend/internal/workspace"
 )
 
-// GitHubConfig aliases federation.GitHubConfig for callers configuring OAuth.
-type GitHubConfig = federation.GitHubConfig
+// Exported type aliases so desktop/ and cmd/heinote-server can configure bridges cleanly.
+type (
+	GitHubConfig            = federation.GitHubConfig
+	LanAddress              = httpx.LanAddress
+	WebhookOptions          = chatnet.WebhookOptions
+	OnboardingDocs          = site.OnboardingDocs
+	ChangelogRelease        = site.ChangelogRelease
+	ChangelogItem           = site.ChangelogItem
+	UpdateConfig            = site.UpdateConfig
+	DesktopUpdateBridge     = site.DesktopUpdateBridge
+	DesktopUpdateStatus     = site.DesktopUpdateStatus
+	DesktopStorageBridge    = site.DesktopStorageBridge
+	DesktopStorageStatus    = site.DesktopStorageStatus
+	DesktopStorageInspect   = site.DesktopStorageInspectResult
+	DesktopStoragePick      = site.DesktopStoragePickResult
+	DesktopLocalFilesBridge = site.DesktopLocalFilesBridge
+	LocalFileSummary        = site.LocalFileSummary
+	LocalFileDocument       = site.LocalFileDocument
+	LocalFilePickResult     = site.LocalFilePickResult
+	LocalFileSaveResult     = site.LocalFileSaveResult
+	DesktopMarkdownInput    = site.DesktopMarkdownImportInput
+	DesktopMarkdownAttach   = site.DesktopMarkdownAttachment
+	DesktopExportRunner     = site.DesktopExportRunner
+	DesktopSaveDialogResult = site.DesktopSaveDialogResult
+	CimdFetcher             = mcp.CimdFetcher
+)
 
 // Config configures an in-process or standalone HeiNote Go backend server.
 // Designed to be imported directly by both cmd/heinote-server and desktop/.
 type Config struct {
-	DataDir                string
-	Host                   string
-	Port                   int
-	PublicURL              string
-	AppVersion             string
-	AppRepository          string
-	AppContact             string
-	BuildID                string
-	RegistrationOpen       bool
-	WebhookAllowPrivateNet bool
-	TrustProxy             bool
-	DesktopMode            bool
-	GitHub                 *GitHubConfig
-	QRTTL                  time.Duration
-	AuthRequestTTL         time.Duration
-	LanAddresses           []httpx.LanAddress
-	UseCustomLan           bool
+	DataDir                 string
+	RepoRoot                string
+	DistDir                 string
+	PublicDir               string
+	ServeStatic             *bool
+	HTMLTemplate            *string
+	Host                    string
+	Port                    int
+	PublicURL               string
+	AppVersion              string
+	AppRepository           string
+	AppContact              string
+	BuildID                 string
+	RegistrationOpen        bool
+	WebhookAllowPrivateNet  bool
+	WebhookOptions          WebhookOptions
+	TrustProxy              bool
+	DesktopMode             bool
+	DesktopSecret           string
+	DesktopControlURL       string
+	DesktopUpdate           DesktopUpdateBridge
+	DesktopStorage          DesktopStorageBridge
+	DesktopLocalFiles       DesktopLocalFilesBridge
+	DesktopExportRunner     DesktopExportRunner
+	DesktopExportMaxBytes   int64
+	DesktopExportDefaultDir string
+	UpdateAPIBase           string
+	UpdateRunnerPath        string
+	UpdateConfig            *UpdateConfig
+	CLIReleaseBaseURL       string
+	CLILocalBinDir          string
+	OnboardingDocs          *OnboardingDocs
+	ChangelogReleases       []ChangelogRelease
+	CimdFetcher             CimdFetcher
+	BackupRetryDelays       []time.Duration
+	TypstDir                string
+	GitHub                  *GitHubConfig
+	QRTTL                   time.Duration
+	AuthRequestTTL          time.Duration
+	LanAddresses            []LanAddress
+	UseCustomLan            bool
 }
 
 // Server wraps a running HeiNote Go HTTP server and SQLite Store.
@@ -54,6 +105,9 @@ type Server struct {
 	Workspace   *workspace.Service
 	Chatnet     *chatnet.Service
 	Federation  *federation.Service
+	IOOps       *ioops.Service
+	MCP         *mcp.Service
+	Site        *site.Service
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -95,36 +149,72 @@ func Start(cfg Config) (*Server, error) {
 	}
 
 	handler, svcs := api.NewHandler(api.Config{
-		Store:                  st,
-		AppName:                "heinote",
-		AppVersion:             cfg.AppVersion,
-		AppRepository:          cfg.AppRepository,
-		AppContact:             cfg.AppContact,
-		BuildID:                cfg.BuildID,
-		StartedAt:              time.Now().UTC(),
-		PublicURL:              publicURL,
-		Secure:                 secure,
-		TrustProxy:             cfg.TrustProxy,
-		RegistrationOpen:       cfg.RegistrationOpen,
-		WebhookAllowPrivateNet: cfg.WebhookAllowPrivateNet,
-		DesktopMode:            cfg.DesktopMode,
-		GitHub:                 cfg.GitHub,
-		QRTTL:                  cfg.QRTTL,
-		AuthRequestTTL:         cfg.AuthRequestTTL,
-		ListenPort:             func() int { return listenPort },
-		LanAddresses:           lanAddrs,
-		UseCustomLan:           useCustomLan,
+		Store:                   st,
+		AppName:                 "heinote",
+		AppVersion:              cfg.AppVersion,
+		AppRepository:           cfg.AppRepository,
+		AppContact:              cfg.AppContact,
+		BuildID:                 cfg.BuildID,
+		StartedAt:               time.Now().UTC(),
+		DataDir:                 cfg.DataDir,
+		RepoRoot:                cfg.RepoRoot,
+		DistDir:                 cfg.DistDir,
+		PublicDir:               cfg.PublicDir,
+		ServeStatic:             cfg.ServeStatic,
+		HTMLTemplate:            cfg.HTMLTemplate,
+		PublicURL:               publicURL,
+		Secure:                  secure,
+		TrustProxy:              cfg.TrustProxy,
+		RegistrationOpen:        cfg.RegistrationOpen,
+		WebhookAllowPrivateNet:  cfg.WebhookAllowPrivateNet,
+		WebhookOptions:          cfg.WebhookOptions,
+		DesktopMode:             cfg.DesktopMode,
+		DesktopSecret:           cfg.DesktopSecret,
+		DesktopControlURL:       cfg.DesktopControlURL,
+		DesktopUpdate:           cfg.DesktopUpdate,
+		DesktopStorage:          cfg.DesktopStorage,
+		DesktopLocalFiles:       cfg.DesktopLocalFiles,
+		DesktopExportRunner:     cfg.DesktopExportRunner,
+		DesktopExportMaxBytes:   cfg.DesktopExportMaxBytes,
+		DesktopExportDefaultDir: cfg.DesktopExportDefaultDir,
+		UpdateAPIBase:           cfg.UpdateAPIBase,
+		UpdateRunnerPath:        cfg.UpdateRunnerPath,
+		UpdateConfig:            cfg.UpdateConfig,
+		CLIReleaseBaseURL:       cfg.CLIReleaseBaseURL,
+		CLILocalBinDir:          cfg.CLILocalBinDir,
+		OnboardingDocs:          cfg.OnboardingDocs,
+		ChangelogReleases:       cfg.ChangelogReleases,
+		CimdFetcher:             cfg.CimdFetcher,
+		BackupRetryDelays:       cfg.BackupRetryDelays,
+		TypstDir:                cfg.TypstDir,
+		GitHub:                  cfg.GitHub,
+		QRTTL:                   cfg.QRTTL,
+		AuthRequestTTL:          cfg.AuthRequestTTL,
+		ListenPort:              func() int { return listenPort },
+		LanAddresses:            lanAddrs,
+		UseCustomLan:            useCustomLan,
 	})
+
+	site.ReconcileUpdateOnBoot(site.UpdateConfig{
+		Repository: cfg.AppRepository,
+		Version:    cfg.AppVersion,
+		DataDir:    cfg.DataDir,
+		APIBase:    cfg.UpdateAPIBase,
+		RunnerPath: cfg.UpdateRunnerPath,
+	})
+
 	svcs.Workspace.Start()
 	svcs.Chatnet.Start()
 	svcs.Federation.Start()
+	svcs.IOOps.Start()
+	svcs.MCP.Start()
 
 	httpSrv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       65 * time.Second,
-		ReadTimeout:       120 * time.Second,
-		WriteTimeout:      120 * time.Second,
+		ReadTimeout:       0, // streaming uploads/exports/SSE manage per-request limits
+		WriteTimeout:      0,
 	}
 
 	displayHost := cfg.Host
@@ -148,6 +238,9 @@ func Start(cfg Config) (*Server, error) {
 		Workspace:   svcs.Workspace,
 		Chatnet:     svcs.Chatnet,
 		Federation:  svcs.Federation,
+		IOOps:       svcs.IOOps,
+		MCP:         svcs.MCP,
+		Site:        svcs.Site,
 		httpServer:  httpSrv,
 		listener:    ln,
 	}
@@ -163,6 +256,9 @@ func Start(cfg Config) (*Server, error) {
 func (s *Server) Close(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
+		if s.MCP != nil {
+			s.MCP.Stop()
+		}
 		if s.Hub != nil {
 			s.Hub.Close()
 		}
@@ -171,6 +267,9 @@ func (s *Server) Close(ctx context.Context) error {
 		}
 		if s.Federation != nil {
 			s.Federation.Stop()
+		}
+		if s.IOOps != nil {
+			s.IOOps.Stop()
 		}
 		if s.Workspace != nil {
 			s.Workspace.Stop()
