@@ -922,6 +922,8 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
 
   // 1. Test `heinote listen --once`
   const listenChild = spawn(cliBin, ["listen", "--once"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { try { listenChild.kill(); } catch { /* ignore */ } });
+  const listenExitPromise = new Promise<number | null>((r) => listenChild.once("close", r));
   let listenOut = "";
   listenChild.stdout.on("data", (d: Buffer) => { listenOut += d.toString("utf8"); });
   await new Promise<void>((resolveReady, rejectReady) => {
@@ -939,7 +941,7 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
     body: { body: `@[agent:${tokenId}:ClaudeLocal] 触发 listen` },
   }), 201);
 
-  const listenExit = await new Promise<number | null>((r) => listenChild.on("close", r));
+  const listenExit = await listenExitPromise;
   assert.equal(listenExit, 0);
   const listened = JSON.parse(listenOut.trim());
   assert.equal(listened.event, "chat.mention");
@@ -948,6 +950,7 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
   // 2. Test `heinote channel` (Claude Code MCP stdio Channel)
   const chanChild = spawn(cliBin, ["channel"], { env, stdio: ["pipe", "pipe", "pipe"] });
   t.after(() => { try { chanChild.kill(); } catch { /* ignore */ } });
+  const chanExitPromise = new Promise<number | null>((r) => chanChild.once("close", r));
 
   let chanBuf = "";
   const queuedLines: string[] = [];
@@ -1031,7 +1034,7 @@ test("Real heinote CLI binary: listen --once and Claude Code MCP stdio channel w
   assert.ok(messages.some((m: Json) => m.body === "已通过 Claude Code channel 收到并回复！" && m.replyTo?.id === mentionMsg.id));
 
   chanChild.stdin.end();
-  const chanExit = await new Promise<number | null>((r) => chanChild.on("close", r));
+  const chanExit = await chanExitPromise;
   assert.equal(chanExit, 0);
 });
 
@@ -1395,6 +1398,7 @@ test("Compiled CLI binary: listen --exec/--forward/--cursor-file and channel sta
     { env, stdio: ["ignore", "pipe", "pipe"] },
   );
   t.after(() => { try { listenChild.kill(); } catch { /* ignore */ } });
+  const listenExitPromise = new Promise<number | null>((r) => listenChild.once("close", r));
   let execStdout = "";
   listenChild.stdout.on("data", (d: Buffer) => { execStdout += d.toString("utf8"); });
   await new Promise<void>((resolveReady, rejectReady) => {
@@ -1412,7 +1416,7 @@ test("Compiled CLI binary: listen --exec/--forward/--cursor-file and channel sta
     body: { requestId: "req-cli-row-1", baseRevision: await cliDbRev(), title: "需要自动处理", properties: { p_st: "待处理" } },
   }), 201);
 
-  const listenExit = await new Promise<number | null>((r) => listenChild.on("close", r));
+  const listenExit = await listenExitPromise;
   assert.equal(listenExit, 0);
   assert.equal(execStdout, `database.row.created:${db.id}:${row.id}`);
   assert.equal(forwardReceiver.received.length, 1);
@@ -1427,6 +1431,7 @@ test("Compiled CLI binary: listen --exec/--forward/--cursor-file and channel sta
     stdio: ["pipe", "pipe", "pipe"],
   });
   t.after(() => { try { chanChild.kill(); } catch { /* ignore */ } });
+  const chanExitPromise = new Promise<number | null>((r) => chanChild.once("close", r));
 
   let chanBuf = "";
   const queuedLines: string[] = [];
@@ -1501,6 +1506,6 @@ test("Compiled CLI binary: listen --exec/--forward/--cursor-file and channel sta
   assert.equal(inboxData.events[0].event, "database.row.updated");
 
   chanChild.stdin.end();
-  const chanExit = await new Promise<number | null>((r) => chanChild.on("close", r));
+  const chanExit = await chanExitPromise;
   assert.equal(chanExit, 0);
 });
