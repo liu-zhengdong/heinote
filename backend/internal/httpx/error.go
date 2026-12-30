@@ -152,7 +152,7 @@ func DecodeStrictJSON(r *http.Request, maxBytes int64, dst any) error {
 		return BadRequest("请求参数无效：" + err.Error())
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return BadRequest("请求体包含多余数据。")
 	}
 	return nil
@@ -179,6 +179,10 @@ func DecodeOptionalStrictJSON(r *http.Request, maxBytes int64, dst any) (bool, e
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return false, BadRequest("请求参数无效：" + err.Error())
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return false, BadRequest("请求体包含多余数据。")
 	}
 	return true, nil
 }

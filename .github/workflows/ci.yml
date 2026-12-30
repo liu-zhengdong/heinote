@@ -24,7 +24,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          node --test scripts/health/bundle_budget.test.mjs
+          node --test scripts/health/bundle_budget.test.mjs scripts/bench/record.test.mjs
           node scripts/catscoop.mjs check --ci --format github --summary-file "$GITHUB_STEP_SUMMARY"
       - name: Check generated onboarding & changelog sync
         run: |

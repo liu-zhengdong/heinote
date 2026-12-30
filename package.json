@@ -40,7 +40,7 @@
     "lint:fix": "oxlint --type-aware --fix",
     "typecheck": "tsc --noEmit",
     "test:go": "node scripts/run-go-tests.mjs",
-    "test": "node --test scripts/health/bundle_budget.test.mjs && npm run health:check && npm run lint && vitest run src && npm run test:go && npm run test:server",
+    "test": "node --test scripts/health/bundle_budget.test.mjs scripts/bench/record.test.mjs && npm run health:check && npm run lint && vitest run src && npm run test:go && npm run test:server",
     "test:server": "node scripts/run-server-tests.mjs",
     "test:watch": "vitest src"
   },
