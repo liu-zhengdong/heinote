@@ -110,8 +110,8 @@
 如需从源码本地打包桌面安装包：
 
 ```bash
-npm run build:desktop -- --target darwin-arm64 --use-local-node   # macOS Apple Silicon
-npm run build:desktop -- --target win-x64                         # Windows x64（CI/Windows 环境自动生成 .exe）
+npm run build:desktop -- --target darwin-arm64   # macOS Apple Silicon
+npm run build:desktop -- --target win-x64        # Windows x64（自动生成便携版 .zip 与 .exe 安装器）
 ```
 
 ### Docker Compose（推荐服务器部署）

@@ -1,23 +1,22 @@
 # 小黑笔记（HeiNote）开发入口
 
-- 这是独立 Node.js / SQLite 应用。运行时无需 Terminus 平台。
-- 本地和 Docker 使用同一个服务入口 `server/index.ts`。
-- `schema.ts` 定义记录字段。浏览器与服务器共享该声明。
-- `server/store.ts` 执行权限与记录事务。界面权限不能代替服务器检查。
-- `server/files.ts` 管理附件元数据与不可变文件。附件字节保存在 `DATA_DIR/attachments/`，完整数据副本同时包含数据库与附件目录。
-- `npm run build` 检查类型并构建生产资源。
-- `npm test` 运行原有核心回归及 HTTP 验收。
-- `npm run test:e2e` 运行真实浏览器流程，使用临时数据库。
+- 这是独立纯 Go（零 CGO、`modernc.org/sqlite`）/ SQLite + React/Vite 应用。服务端与桌面端均不依赖 Node.js 运行时，无需 Terminus 平台。
+- 独立部署与 Docker 入口为 `backend/cmd/heinote-server/main.go`（核心库在 `backend/server.go`），桌面端（`desktop/`）直接以 Go 模块进程内嵌入 `backend.Start(...)` 合体单二进制运行。
+- `schema.ts` 与 `backend/internal/core/` 定义共享记录与模型契约（由 `tests/fixtures/{ot,core}-golden.json` 跨语言黄金向量锁死一致）。
+- `backend/internal/store/` 执行权限与序列化 SQLite 事务（配额与权限检查均在服务端执行，界面权限不能代替服务器检查）；附件元数据与不可变内容寻址文件由 `backend/internal/store/files.go` 管理，字节保存在 `DATA_DIR/attachments/`，完整数据副本同时包含数据库与附件目录。
+- `npm run build` 重新生成嵌入式导览/更新日志、检查前端类型并构建生产静态资源 `dist/`。
+- `npm test` 运行防腐化门禁、`oxlint`、前端 Vitest、Go 后端/CLI/桌面端 `go vet` + 测试以及 HTTP/WS 黑盒验收。
+- `npm run test:e2e` 运行真实 Chromium 浏览器全链路流程（自动拉起纯 Go 后端与临时数据库）。
 - 测试必须保持全绿。交付前运行相关测试；UI 改动同步更新受其影响的用例；发现主干红时先修复再合入。
-- **桌面端与原生调用真实路径验收**：改动涉及桌面宿主（`desktop/`、Wails WebView、`/api/admin/desktop-*`）或 OS 原生命令（`osascript`/`powershell`/`open`）时，先核对同仓真实入口拓扑（桌面窗口默认通过本机局域网 IP 访问本地服务，本机直连判定复用 `server/network.ts` 的 `isLocalMachineAddress`，勿另写仅认 `127.0.0.1` 的校验）；验收须按真实本机局域网 IP 与真实系统命令至少端到端实测一次，不得仅凭 mock runner + `127.0.0.1` + Headless 浏览器放行发版。
+- **桌面端与原生调用真实路径验收**：改动涉及桌面宿主（`desktop/`、Wails WebView、`/api/admin/desktop-*`）或 OS 原生命令（`osascript`/`powershell`/`open`）时，先核对同仓真实入口拓扑（桌面窗口默认通过本机局域网 IP 访问本地服务，本机直连判定复用 `backend/internal/httpx/network.go` 的 `IsLocalMachineAddress`，勿另写仅认 `127.0.0.1` 的校验）；验收须按真实本机局域网 IP 与真实系统命令至少端到端实测一次，不得仅凭 mock runner + `127.0.0.1` + Headless 浏览器放行发版。
 - 部署方式见 `README.md`。Agent 接口见 `docs/agent-api.md`；HTTP 接入技能在 `skills/heinote/SKILL.md`。
-- 提交代码改动前必须检查对外面是否仍然准确：`docs/agent-api.md`（API 契约）、`skills/heinote/SKILL.md`、`cli/` 静态二进制子命令、导览模板（`scripts/gen-agent-onboarding.mjs` 中的 `llmsTxt`）。改动了行为或接口就要同步更新对应文档；改动 `SKILL.md`、`docs/agent-api.md` 或导览模板后必须运行 `node scripts/gen-agent-onboarding.mjs` 重新生成嵌入内容并一并提交，`--check` 会校验同步。
-- **Agent 原生门禁**：`src/app/agent-capabilities.ts` 是工作区动作、`/api/v1/*` 接口、浏览器内容路由与 `heinote` CLI/MCP 的唯一对齐清单（`tsc --noEmit` 强制穷举 `WorkspaceActionsValue`、`npm test` 通过 `tests/agent-parity.test.ts` 校验文档/CLI/MCP 与零新增缺口棘轮）。新增业务能力优先提供 `/api/v1/*` + `cli/` 快捷子命令 + `docs/agent-api.md`；可用 `npm run agent:audit` 查看当前全部缺口面板。
-- **静态质量与防腐化性能看护**：`npm run lint`（`.oxlintrc.json` + `oxlint --type-aware --deny-warnings`）零告警卡死 React Hooks、异步 Promise 误用、类型与 correctness 缺陷并已串入 `npm test` 与 CI（Go 侧同步跑 `go vet ./...`）；`scripts/health/ratchet.json` 锁定业务文件体积、Server/Web/Go 超长函数、React `useState` 密度、净跨模块耦合边/链深/循环节点、债务标记、首屏 JS/CSS gzip 体积（`npm run health:bundle`）与 `AGENTS.md` 体积水位（新增严卡、存量冻水+缓冲、只降不升）；多层性能与跨端守卫由 `tests/perf-guard.test.ts`（前后端 Oxc AST）、`tests/sql-perf-contract.test.ts`（20x vs 200x O(1) SQL + 实时 `EXPLAIN QUERY PLAN`）及 `cli/perf_audit_test.go`、`desktop/perf_audit_test.go` 强制拦截。常用命令：`npm run lint`、`npm run health:check`、`npm run health:hotspots`、`npm run health:ratchet`、`node scripts/health/check.mjs --rsi-probe`、`npm run bench` / `npm run bench:web` / `npm run bench:record`、`npm run health:report`（生成「工程结构 + 性能基准 + 进化闭环」三舱本地看板 `dist/health/index.html`，线上经 `.github/workflows/deploy-pages.yml` 发布至 GitHub Pages `/health/`）。
+- 提交代码改动前必须检查对外面是否仍然准确：`docs/agent-api.md`（API 契约）、`skills/heinote/SKILL.md`、`cli/` 静态二进制子命令、导览模板（`scripts/gen-agent-onboarding.mjs` 中的 `llmsTxt`）。改动了行为或接口就要同步更新对应文档；改动 `SKILL.md`、`docs/agent-api.md` 或导览模板后必须运行 `node scripts/gen-agent-onboarding.mjs` 重新生成 `backend/internal/site/assets/*` 嵌入内容并一并提交，`--check` 会校验同步。
+- **Agent 原生门禁**：`src/app/agent-capabilities.ts` 是工作区动作、`/api/v1/*` 接口、浏览器内容路由与 `heinote` CLI/MCP 的唯一对齐清单（`tsc --noEmit` 强制穷举 `WorkspaceActionsValue`、`npm test` 通过 `tests/agent-parity.test.ts` 校验 Go 路由/文档/CLI/MCP 与零新增缺口棘轮）。新增业务能力优先提供 `/api/v1/*` + `cli/` 快捷子命令 + `docs/agent-api.md`；可用 `npm run agent:audit` 查看当前全部缺口面板。
+- **静态质量与防腐化性能看护**：`npm run lint`（`.oxlintrc.json` + `oxlint --type-aware --deny-warnings`）零告警卡死 React Hooks、异步 Promise 误用、类型与 correctness 缺陷并已串入 `npm test` 与 CI（Go 侧同步跑 `go vet ./...`）；`scripts/health/ratchet.json` 锁定业务文件体积、Web/Go 超长函数、React `useState` 密度、净跨模块耦合边/链深/循环节点、债务标记、首屏 JS/CSS gzip 体积（`npm run health:bundle`）与 `AGENTS.md` 体积水位（新增严卡、存量冻水+缓冲、只降不升）；多层性能与跨端守卫由 `tests/perf-guard.test.ts`（前端 Oxc AST）、`backend/internal/store/sql_perf_contract_test.go`（20x vs 200x O(1) SQL + 实时 `EXPLAIN QUERY PLAN`）及 `cli/perf_audit_test.go`、`desktop/perf_audit_test.go` 强制拦截。常用命令：`npm run lint`、`npm run health:check`、`npm run health:hotspots`、`npm run health:ratchet`、`node scripts/health/check.mjs --rsi-probe`、`npm run bench` / `npm run bench:web` / `npm run bench:record`、`npm run health:report`（生成本地看板 `dist/health/index.html`，线上经 `.github/workflows/deploy-pages.yml` 发布至 GitHub Pages `/health/`）。
 - **Android 原生壳（`android/`）**：极薄 Kotlin WebView 壳（`cn.babelgo.heinote`），通过 `src/platform/android-bridge.ts` 仅对受信任服务器 origin 顶层注入原生桥；`npm run test:android` 跑 Kotlin 单测，`npm run build:android -- --variant release --require-signing` 编正式签名 APK（读取 `~/.config/heinote/android-signing.env`，已接入 `npm run release` 与 `release.yml`）。
 - 系统说明以代码与测试为准；历史 Atlas 文档已归档至 Obsidian `设计/atlas 归档/`，不再在仓库内维护。
 - 共编架构见 [ADR-004](docs/adr/0004-semantic-collaboration.md)（替代 ADR-002）。`records` 是唯一永久事实源；`collaboration_ops` 保存有界滑动窗口语义操作，由维护任务按页裁剪；语义变换、投影与权限在同一 SQLite 事务内提交。
-- 协作引擎位于 `src/collaboration/ot/`，零外部协作/差分依赖（不引入 `yjs`、`lib0`、`diff`）。单页文字与语义结构操作（分段、合段、移动、创建、删除、字段）共用同一套个人选择性撤销栈；跨页组合操作走原子记录写入并轮转 `epoch`。
+- 协作引擎双端零外部协作/差分依赖（前端 `src/collaboration/ot/`、后端 `backend/internal/ot/`，不引入 `yjs`、`lib0`、`diff`）。单页文字与语义结构操作（分段、合段、移动、创建、删除、字段）共用同一套个人选择性撤销栈；跨页组合操作走原子记录写入并轮转 `epoch`。
 - 永久拒绝按批次保留账号分区草稿，不暂停整个空间。可重放冲突（含 `epoch_conflict`、`seq_pruned`）按最新快照重放：纯文字经 `fallbackFields` 三路 OT 合并，被删段落或单元格的孤儿文字保留为非模态恢复草稿。
 - 长期事项总览：Obsidian `正在干什么/小黑笔记/小黑笔记.md`。事项卡在 `事项/`，问题卡在 `问题/`，设计笔记与早期交付记录在 `设计/`。
 - 团队知识库：Obsidian `正在干什么/小黑笔记/事项/ITEM-13-维护与查用团队知识库.md`。

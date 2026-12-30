@@ -42,6 +42,7 @@ function parseArgs(argv) {
   let tag = `v${pkg.version}`;
   let skipClientBuild = false;
   let appBundlePath = null;
+  let archivePath = null;
   let cliBinPath = null;
   let outDir = RELEASE_DIR;
 
@@ -51,6 +52,7 @@ function parseArgs(argv) {
     else if (arg === "--tag" && argv[i + 1]) tag = argv[++i];
     else if (arg === "--out" && argv[i + 1]) outDir = resolve(argv[++i]);
     else if (arg === "--app-bundle" && argv[i + 1]) appBundlePath = resolve(argv[++i]);
+    else if (arg === "--archive" && argv[i + 1]) archivePath = resolve(argv[++i]);
     else if (arg === "--cli-bin" && argv[i + 1]) cliBinPath = resolve(argv[++i]);
     else if (arg === "--skip-client-build") skipClientBuild = true;
     else {
@@ -62,7 +64,7 @@ function parseArgs(argv) {
     console.error(`Unsupported --target "${target}". Supported: ${Object.keys(TARGETS).join(", ")}`);
     process.exit(2);
   }
-  return { target, tag, version: tag.replace(/^v/i, ""), skipClientBuild, appBundlePath, cliBinPath, outDir };
+  return { target, tag, version: tag.replace(/^v/i, ""), skipClientBuild, appBundlePath, archivePath, cliBinPath, outDir };
 }
 
 function run(cmd, args, opts = {}) {
@@ -421,6 +423,16 @@ async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "heinote-desktop-build-"));
   try {
     const appBundleDir = join(workDir, "app");
+    if (args.archivePath) {
+      buildDesktopBundle({ outDir: appBundleDir, tag: args.tag, skipClientBuild: args.skipClientBuild });
+      mkdirSync(dirname(args.archivePath), { recursive: true });
+      rmSync(args.archivePath, { force: true });
+      run("tar", ["-czf", args.archivePath, "-C", appBundleDir, "."]);
+      const digest = writeSha256(args.archivePath);
+      console.log(`Desktop web archive ready: ${args.archivePath}`);
+      console.log(`SHA-256: ${digest}`);
+      return;
+    }
     prepareAppBundle({
       appBundlePath: args.appBundlePath,
       outDir: appBundleDir,

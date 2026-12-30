@@ -228,7 +228,7 @@ const deployViaSsh = async () => {
       if (!/^\\d+$/.test(entry)) continue;
       try {
         const cmd = readFileSync("/proc/" + entry + "/cmdline", "utf8").replace(/\\0/g, " ");
-        if (cmd.includes("server/index.ts") && Number(entry) !== process.pid) { serverPid = Number(entry); break; }
+        if ((cmd.includes("heinote-server") || cmd.includes("server/index.ts")) && Number(entry) !== process.pid) { serverPid = Number(entry); break; }
       } catch {}
     }
     const runner = existsSync(dataDir + "/current/scripts/update-runner.mjs")

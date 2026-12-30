@@ -1,33 +1,25 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { cp } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
-import { snapshotDatabaseFile, stagedDirectory } from "../server/snapshot.mjs";
+#!/usr/bin/env node
+/**
+ * Creates a consistent snapshot backup of DATA_DIR (SQLite VACUUM INTO + attachments)
+ * by invoking the Go server's built-in `--backup` command.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const source = realpathSync(resolve(process.env.DATA_DIR ?? "data"));
-const databasePath = join(source, "notes.sqlite");
-if (!existsSync(databasePath)) throw new Error(`Database does not exist: ${databasePath}`);
-const attachments = realpathSync(join(source, "attachments"));
-const requested = resolve(process.argv[2] ?? `backups/notes-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-const checkDestination = (destination) => {
-  if (existsSync(destination)) throw new Error(`Backup already exists: ${destination}`);
-  if (destination === attachments || destination.startsWith(`${attachments}${sep}`)) throw new Error("Backup cannot be inside the attachment directory.");
-};
-checkDestination(requested);
-mkdirSync(dirname(requested), { recursive: true, mode: 0o700 });
-// Resolve the parent too, so a symlink cannot place a backup inside attachments.
-const destination = join(realpathSync(dirname(requested)), basename(requested));
-checkDestination(destination);
-const staging = stagedDirectory(dirname(destination));
-try {
-  await snapshotDatabaseFile(databasePath, staging.dir);
-  // Files commit before their index and remain immutable. Copy after the database snapshot.
-  await cp(attachments, join(staging.dir, "attachments"), {
-    recursive: true,
-    filter: (path) => !basename(path).endsWith(".tmp"),
-  });
-  checkDestination(destination);
-  staging.finalize(basename(destination));
-  console.log(`Backup: ${destination}`);
-} finally {
-  staging.cleanup();
-}
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const target = process.argv[2] ? [resolve(process.argv[2])] : [];
+const prebuilt = [
+  process.env.HEINOTE_GO_BIN,
+  join(ROOT, "heinote-server"),
+  join(ROOT, "backend", "bin", "heinote-server"),
+  join(ROOT, ".cache", "heinote-server"),
+].find((p) => p && existsSync(p));
+
+const res = prebuilt
+  ? spawnSync(prebuilt, ["--backup", ...target], { cwd: ROOT, stdio: "inherit" })
+  : spawnSync("go", ["run", "./cmd/heinote-server", "--backup", ...target], { cwd: join(ROOT, "backend"), stdio: "inherit" });
+
+if (res.error) throw res.error;
+process.exit(res.status ?? 1);

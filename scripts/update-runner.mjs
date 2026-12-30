@@ -196,9 +196,12 @@ const stop = async (pid) => {
 // at the old checkout and omits the --import tsx required by server/index.ts.
 const respawn = (cwd) => {
   if (IN_CONTAINER || !ORIGINAL) return;
-  const child = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
-    detached: true, stdio: "ignore", cwd, env: { ...env, DATA_DIR, PORT: String(PORT) },
-  });
+  const goBin = join(cwd, "heinote-server");
+  const child = existsSync(goBin)
+    ? spawn(goBin, [], { detached: true, stdio: "ignore", cwd, env: { ...env, DATA_DIR, PORT: String(PORT) } })
+    : spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+      detached: true, stdio: "ignore", cwd, env: { ...env, DATA_DIR, PORT: String(PORT) },
+    });
   child.on("error", (error) => logLine(`respawn failed: ${error.message}`));
   child.unref();
   logLine(`respawned: ${cwd} (pid ${child.pid})`);
@@ -243,9 +246,12 @@ const main = async () => {
 
     currentStep = "install";
     step("install");
-    if (env.HEINOTE_UPDATE_SKIP_NPM === "1") logLine("npm ci skipped (test mode)");
-    else run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: unpacked, timeout: 300_000 });
-    logLine("npm ci done");
+    if (env.HEINOTE_UPDATE_SKIP_NPM === "1" || existsSync(join(unpacked, "heinote-server"))) {
+      logLine("npm ci skipped (pure-Go binary or test mode)");
+    } else {
+      run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: unpacked, timeout: 300_000 });
+      logLine("npm ci done");
+    }
 
     currentStep = "switch";
     step("switch");

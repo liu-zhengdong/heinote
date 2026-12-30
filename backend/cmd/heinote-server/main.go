@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -12,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/liu-zhengdong/heinote/backend"
 	"github.com/liu-zhengdong/heinote/backend/internal/federation"
@@ -58,7 +63,161 @@ func parseDurationListMs(raw string) []time.Duration {
 	return out
 }
 
+func runHealthcheck() int {
+	port := envOr("PORT", "3000")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/api/health")
+	if err != nil {
+		return 1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return 0
+	}
+	return 1
+}
+
+func runBackup(destArg string) error {
+	source, err := filepath.EvalSymlinks(envOr("DATA_DIR", "data"))
+	if err != nil {
+		return fmt.Errorf("resolve DATA_DIR: %w", err)
+	}
+	source, err = filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	dbPath := filepath.Join(source, "notes.sqlite")
+	if _, err := os.Stat(dbPath); err != nil {
+		return fmt.Errorf("database does not exist: %s", dbPath)
+	}
+	attachments := filepath.Join(source, "attachments")
+	if realAtt, err := filepath.EvalSymlinks(attachments); err == nil {
+		attachments = realAtt
+	}
+	requested := destArg
+	if requested == "" {
+		stamp := strings.NewReplacer(":", "-", ".", "-").Replace(time.Now().UTC().Format(time.RFC3339Nano))
+		requested = filepath.Join("backups", "notes-"+stamp)
+	}
+	requested, err = filepath.Abs(requested)
+	if err != nil {
+		return err
+	}
+	checkDest := func(dst string) error {
+		if _, err := os.Stat(dst); err == nil {
+			return fmt.Errorf("backup already exists: %s", dst)
+		}
+		if dst == attachments || strings.HasPrefix(dst, attachments+string(filepath.Separator)) {
+			return fmt.Errorf("backup cannot be inside the attachment directory")
+		}
+		return nil
+	}
+	if err := checkDest(requested); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(requested), 0o700); err != nil {
+		return err
+	}
+	parentReal, err := filepath.EvalSymlinks(filepath.Dir(requested))
+	if err != nil {
+		return err
+	}
+	dest := filepath.Join(parentReal, filepath.Base(requested))
+	if err := checkDest(dest); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(parentReal, ".backup-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+
+	sqlDB, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	outDB := filepath.Join(staging, "notes.sqlite")
+	escaped := strings.ReplaceAll(outDB, "'", "''")
+	_, vacErr := sqlDB.Exec("VACUUM INTO '" + escaped + "'")
+	_ = sqlDB.Close()
+	if vacErr != nil {
+		return fmt.Errorf("sqlite snapshot failed: %w", vacErr)
+	}
+
+	outAtt := filepath.Join(staging, "attachments")
+	if err := os.MkdirAll(outAtt, 0o755); err != nil {
+		return err
+	}
+	if info, err := os.Stat(attachments); err == nil && info.IsDir() {
+		err = filepath.WalkDir(attachments, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			rel, err := filepath.Rel(attachments, p)
+			if err != nil || rel == "." {
+				return err
+			}
+			if strings.HasSuffix(d.Name(), ".tmp") {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			dstPath := filepath.Join(outAtt, rel)
+			if d.IsDir() {
+				return os.MkdirAll(dstPath, 0o755)
+			}
+			in, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, in)
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			return closeErr
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if err := checkDest(dest); err != nil {
+		return err
+	}
+	if err := os.Rename(staging, dest); err != nil {
+		return err
+	}
+	fmt.Printf("Backup: %s\n", dest)
+	return nil
+}
+
 func main() {
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "--healthcheck":
+			os.Exit(runHealthcheck())
+		case "--version":
+			fmt.Println(Version)
+			return
+		case "--backup":
+			dest := ""
+			if len(os.Args) >= 3 {
+				dest = os.Args[2]
+			}
+			if err := runBackup(dest); err != nil {
+				fmt.Fprintf(os.Stderr, "HeiNote backup error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
+
 	port := 3000
 	if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
 		if p, err := strconv.Atoi(rawPort); err == nil && p >= 0 && p <= 65535 {
