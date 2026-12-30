@@ -28,7 +28,8 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 1000 --create-home --shell /usr/sbin/nologin heinote \
+ && groupadd --gid 1000 heinote \
+ && useradd --system --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin heinote \
  && mkdir -p /app/data /app/scripts \
  && chown -R heinote:heinote /app
 ENV HOST=0.0.0.0 PORT=3000 DATA_DIR=/app/data
