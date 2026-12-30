@@ -509,18 +509,9 @@ func resolveUpdateRunnerPath(cfg UpdateConfig) (runner string, respawnCWD string
 	if p := strings.TrimSpace(os.Getenv("HEINOTE_UPDATE_RUNNER_PATH")); p != "" {
 		return p, nonEmptyOr(cfg.RepoRoot, filepath.Dir(filepath.Dir(p)))
 	}
-	candidates := []string{}
-	if cfg.RepoRoot != "" {
-		candidates = append(candidates, cfg.RepoRoot)
-	}
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		candidates = append(candidates, cwd, filepath.Dir(cwd))
-	}
-	for _, root := range candidates {
-		cand := filepath.Join(root, "scripts", "update-runner.mjs")
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand, root
-		}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		cwd, _ := os.Getwd()
+		return exe, nonEmptyOr(cfg.RepoRoot, nonEmptyOr(cwd, filepath.Dir(exe)))
 	}
 	return "", cfg.RepoRoot
 }
@@ -537,9 +528,12 @@ func defaultSpawnRunner(cfg UpdateConfig, st UpdateState, localArchive string) (
 	var cmd *exec.Cmd
 	if strings.HasSuffix(runner, ".mjs") || strings.HasSuffix(runner, ".js") {
 		cmd = exec.Command("node", runner)
+	} else if exe, err := os.Executable(); err == nil && runner == exe {
+		cmd = exec.Command(runner, "--apply-update")
 	} else {
 		cmd = exec.Command(runner)
 	}
+	detachCmd(cmd)
 	cmd.Env = append(os.Environ(),
 		"HEINOTE_DATA_DIR="+cfg.DataDir,
 		"HEINOTE_UPDATE_ASSET="+st.AssetURL,

@@ -1,8 +1,10 @@
 package db
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -103,5 +105,134 @@ func TestLegacyV1MigrationToV23(t *testing.T) {
 	var version int
 	if err := sqlDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != LatestVersion {
 		t.Fatalf("expected version %d, got %d err=%v", LatestVersion, version, err)
+	}
+}
+
+func seedMinimalV1DB(t *testing.T, dir string, userVersion int) {
+	t.Helper()
+	sqlDB, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer sqlDB.Close()
+	if _, err := sqlDB.Exec(`
+		CREATE TABLE users(id TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password TEXT NOT NULL, site_role TEXT NOT NULL);
+		CREATE TABLE sessions(hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
+		CREATE TABLE files(scope TEXT NOT NULL, path TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(scope,path));
+		INSERT INTO users(id,handle,display_name,password,site_role) VALUES('u1','alice','Alice','hash','admin');
+	`); err != nil {
+		t.Fatalf("seed v1: %v", err)
+	}
+	if _, err := sqlDB.Exec(`PRAGMA user_version=` + string(rune('0'+userVersion))); err != nil && userVersion < 10 {
+		t.Fatalf("set user_version: %v", err)
+	}
+}
+
+func TestMigrateIdempotentNoExtraSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	seedMinimalV1DB(t, dir, 1)
+
+	if err := MigrateDatabase(dir); err != nil {
+		t.Fatalf("first migrate: %v", err)
+	}
+	if err := MigrateDatabase(dir); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "update-log"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected exactly 1 snapshot after idempotent re-run, got %d err=%v", len(entries), err)
+	}
+}
+
+func TestMigrateFailureRollsBackAndKeepsRestorableSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	seedMinimalV1DB(t, dir, 1)
+
+	broken := []Migration{
+		{
+			Version:     2,
+			Description: "intentional failure",
+			Migrate: func(tx *sql.Tx) error {
+				if _, err := tx.Exec(`ALTER TABLE users ADD COLUMN probe TEXT`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`ALTER TABLE users ADD COLUMN probe TEXT`)
+				return err
+			},
+		},
+	}
+	err := MigrateDatabaseWith(dir, broken)
+	if err == nil || !strings.Contains(err.Error(), "2") {
+		t.Fatalf("expected migration 2 error, got %v", err)
+	}
+
+	sqlDB, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer sqlDB.Close()
+	var version int
+	if err := sqlDB.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 1 {
+		t.Fatalf("expected user_version to stay 1 after rollback, got %d err=%v", version, err)
+	}
+	rows, err := sqlDB.Query(`PRAGMA table_info(users)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		if name == "probe" {
+			t.Fatal("failed migration column was not rolled back")
+		}
+	}
+
+	entries, err := os.ReadDir(filepath.Join(dir, "update-log"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 pre-migration snapshot, got %d err=%v", len(entries), err)
+	}
+	snapDB, err := sql.Open("sqlite", filepath.Join(dir, "update-log", entries[0].Name())+"?mode=ro")
+	if err != nil {
+		t.Fatalf("open snapshot: %v", err)
+	}
+	defer snapDB.Close()
+	var handle string
+	if err := snapDB.QueryRow(`SELECT handle FROM users WHERE id='u1'`).Scan(&handle); err != nil || handle != "alice" {
+		t.Fatalf("snapshot not restorable: handle=%q err=%v", handle, err)
+	}
+}
+
+func TestMigrateRejectsGapAndFutureVersion(t *testing.T) {
+	// 1. Non-contiguous migration list (skipping version 2) must be rejected.
+	gapDir := t.TempDir()
+	seedMinimalV1DB(t, gapDir, 1)
+	gapped := []Migration{
+		{Version: 3, Description: "gap", Migrate: func(tx *sql.Tx) error { return nil }},
+	}
+	if err := MigrateDatabaseWith(gapDir, gapped); err == nil {
+		t.Fatal("expected non-contiguous migration list to fail")
+	}
+
+	// 2. Database stamped with future version > LatestVersion must be refused untouched.
+	futureDir := t.TempDir()
+	sqlDB, err := Open(futureDir)
+	if err != nil {
+		t.Fatalf("Open futureDir: %v", err)
+	}
+	if _, err := sqlDB.Exec(`CREATE TABLE users(id TEXT PRIMARY KEY); PRAGMA user_version=999;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+
+	if err := MigrateDatabase(futureDir); err == nil {
+		t.Fatal("expected MigrateDatabase to refuse future user_version=999")
+	}
+	if _, err := os.Stat(filepath.Join(futureDir, "update-log")); !os.IsNotExist(err) {
+		t.Fatalf("future version refusal must not create snapshots, err=%v", err)
 	}
 }

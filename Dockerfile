@@ -4,9 +4,11 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html tsconfig.json vite.config.ts schema.ts changelog.json ./
 COPY src ./src
+COPY components ./components
 COPY public ./public
 COPY docs ./docs
 COPY skills ./skills
+COPY tests/fixtures ./tests/fixtures
 COPY scripts/gen-agent-onboarding.mjs scripts/gen-changelog.mjs ./scripts/
 RUN npm run build -- --logLevel warn
 

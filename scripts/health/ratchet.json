@@ -40,7 +40,7 @@
     "src/platform/live.ts": 1448
   },
   "funcs": {
-    "backend/cmd/heinote-server/main.go::main": 194,
+    "backend/cmd/heinote-server/main.go::main": 183,
     "backend/internal/api/auth.go::Router.registerAuthRoutes": 363,
     "backend/internal/api/files.go::Router.registerTokenRoutes": 481,
     "backend/internal/api/records.go::Router.registerRecordRoutes": 260,

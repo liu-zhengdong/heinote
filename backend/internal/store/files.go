@@ -70,7 +70,9 @@ func NewFileStore(db *sql.DB, dataDir string) (*FileStore, error) {
 		return nil, err
 	}
 	fs := &FileStore{db: db, Directory: dir, UploadsDir: uploads}
-	fs.reconcileOrphans()
+	if err := fs.reconcileOrphans(); err != nil {
+		return nil, err
+	}
 	return fs, nil
 }
 
@@ -78,10 +80,10 @@ func (f *FileStore) BlobPath(hash string) string {
 	return filepath.Join(f.Directory, hash[:2], hash)
 }
 
-func (f *FileStore) reconcileOrphans() {
+func (f *FileStore) reconcileOrphans() error {
 	entries, err := os.ReadDir(f.Directory)
 	if err != nil {
-		return
+		return err
 	}
 	var indexed map[string]struct{}
 	for _, shard := range entries {
@@ -99,23 +101,38 @@ func (f *FileStore) reconcileOrphans() {
 				continue
 			}
 			if indexed == nil {
-				indexed = make(map[string]struct{})
-				rows, err := f.db.Query("SELECT DISTINCT hash FROM files")
-				if err == nil {
-					for rows.Next() {
-						var h string
-						if rows.Scan(&h) == nil {
-							indexed[h] = struct{}{}
-						}
-					}
-					rows.Close()
+				set, err := f.loadIndexedHashes()
+				if err != nil {
+					return err
 				}
+				indexed = set
 			}
 			if _, ok := indexed[item.Name()]; !ok {
 				_ = os.Remove(filepath.Join(folder, item.Name()))
 			}
 		}
 	}
+	return nil
+}
+
+func (f *FileStore) loadIndexedHashes() (map[string]struct{}, error) {
+	rows, err := f.db.Query("SELECT DISTINCT hash FROM files")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	indexed := make(map[string]struct{})
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		indexed[h] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return indexed, nil
 }
 
 // WriteBlob streams src to a temporary file under attachments/<shard>/, hashes it,
