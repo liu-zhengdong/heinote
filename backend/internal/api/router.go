@@ -8,6 +8,8 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
+	v1 "github.com/liu-zhengdong/heinote/backend/internal/v1"
+	"github.com/liu-zhengdong/heinote/backend/internal/workspace"
 )
 
 type Config struct {
@@ -40,7 +42,7 @@ type Router struct {
 	searchLimiter         *httpx.BoundedRateLimiter
 }
 
-func NewHandler(cfg Config) (http.Handler, *collab.CollabHub) {
+func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service) {
 	if cfg.AppName == "" {
 		cfg.AppName = "heinote"
 	}
@@ -74,10 +76,31 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub) {
 	r.registerAuthRoutes()
 	r.registerSpaceRoutes()
 	r.registerRecordRoutes()
-	r.registerFileRoutes()
 	r.registerAvatarRoutes()
 	r.registerTokenRoutes()
 	r.registerSearchRoutes()
+
+	v1.Register(r.mux, v1.Deps{
+		Store: cfg.Store,
+		Actor: r.actor,
+		Hub:   hub,
+	})
+
+	ws := workspace.Register(r.mux, workspace.Deps{
+		Store:       cfg.Store,
+		Actor:       r.actor,
+		SessionUser: r.sessionUser,
+		Hub:         hub,
+		ShareOrigin: r.shareOriginForRequest,
+		TrustProxy:  cfg.TrustProxy,
+		AdminDeps: workspace.AdminDeps{
+			AppName:            cfg.AppName,
+			AppVersion:         cfg.AppVersion,
+			StartedAt:          cfg.StartedAt,
+			OnPasswordReset:    r.clearLoginThrottle,
+			IsRegistrationOpen: r.isRegistrationOpen,
+		},
+	})
 
 	// Fallback 404 for unknown /api/ paths.
 	r.mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
@@ -90,7 +113,7 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub) {
 		AppVersion: cfg.AppVersion,
 		TrustProxy: cfg.TrustProxy,
 	}, r.mux)
-	return handler, hub
+	return handler, hub, ws
 }
 
 func (rt *Router) handle(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {

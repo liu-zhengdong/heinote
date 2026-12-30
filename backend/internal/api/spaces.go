@@ -177,6 +177,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID, UserID: who.User.ID})
 		httpx.WriteJSON(w, 201, map[string]any{"spaceId": spaceID, "name": name})
 		return nil
 	})
@@ -314,6 +315,9 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		if created {
+			rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID})
+		}
 		httpx.WriteJSON(w, 200, map[string]any{"created": created})
 		return nil
 	})
@@ -353,6 +357,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})
@@ -410,6 +415,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err := httpx.ReadJSON(r, 1<<20, &body); err != nil || body.Accept == nil {
 			return httpx.Fail(400, "输入格式无效。", "bad_request")
 		}
+		var acceptedSpaceID string
 		err = rt.cfg.Store.Transaction(func(tx *sql.Tx) error {
 			var spaceID, role, status string
 			var expires int64
@@ -424,6 +430,7 @@ func (rt *Router) registerSpaceRoutes() {
 			if status != "pending" || expires < time.Now().UnixMilli() {
 				return httpx.Fail(409, "邀请已处理或过期。")
 			}
+			acceptedSpaceID = spaceID
 			if *body.Accept {
 				if kb := rt.cfg.Store.KnowledgeBaseQ(tx, spaceID); kb != nil && kb.Archived {
 					return httpx.Fail(409, "知识库已归档，此邀请不能接受。", "conflict")
@@ -440,6 +447,7 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: acceptedSpaceID, UserID: who.User.ID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})

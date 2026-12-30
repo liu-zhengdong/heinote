@@ -395,6 +395,7 @@ func (s *Store) RecordLogin(userID, method, ip, userAgent string) {
 	_, _ = s.DB.Exec("INSERT INTO login_events(id,user_id,method,ip,user_agent,created_at) VALUES(?,?,?,?,?,?)",
 		httpx.NewUUID(), userID, method, ip, userAgent, now)
 	_, _ = s.DB.Exec("UPDATE users SET last_login_at=?, last_active_at=? WHERE id=?", now, now, userID)
+	s.touchActivityLocked(userID, "web", "")
 }
 
 func (s *Store) touchActivityLocked(userID, kind, sessionHash string) {
@@ -629,7 +630,7 @@ func (s *Store) Quota(subject string) QuotaDetail {
 	return s.quotaQ(s.DB, subject)
 }
 func (s *Store) UserByIDQ(q Querier, userID string) (*User, error) { return s.userByIDQ(q, userID) }
-func (s *Store) QuotaQ(q Querier, subject string) QuotaDetail       { return s.quotaQ(q, subject) }
+func (s *Store) QuotaQ(q Querier, subject string) QuotaDetail      { return s.quotaQ(q, subject) }
 func (s *Store) RecordQ(q Querier, scope, collection, id string) (Row, error) {
 	return s.recordQ(q, scope, collection, id)
 }

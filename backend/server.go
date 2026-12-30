@@ -13,6 +13,7 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
+	"github.com/liu-zhengdong/heinote/backend/internal/workspace"
 )
 
 // Config configures an in-process or standalone HeiNote Go backend server.
@@ -39,6 +40,7 @@ type Server struct {
 	LanOrigins  []string
 	Store       *store.Store
 	Hub         *collab.CollabHub
+	Workspace   *workspace.Service
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -75,7 +77,7 @@ func Start(cfg Config) (*Server, error) {
 		useCustomLan = true
 	}
 
-	handler, hub := api.NewHandler(api.Config{
+	handler, hub, ws := api.NewHandler(api.Config{
 		Store:            st,
 		AppName:          "heinote",
 		AppVersion:       cfg.AppVersion,
@@ -90,6 +92,7 @@ func Start(cfg Config) (*Server, error) {
 		LanAddresses:     lanAddrs,
 		UseCustomLan:     useCustomLan,
 	})
+	ws.Start()
 
 	httpSrv := &http.Server{
 		Handler:           handler,
@@ -117,6 +120,7 @@ func Start(cfg Config) (*Server, error) {
 		LanOrigins:  share.LanOrigins,
 		Store:       st,
 		Hub:         hub,
+		Workspace:   ws,
 		httpServer:  httpSrv,
 		listener:    ln,
 	}
@@ -128,12 +132,15 @@ func Start(cfg Config) (*Server, error) {
 	return srv, nil
 }
 
-// Close gracefully shuts down HTTP listeners, WebSockets, and closes the SQLite database.
+// Close gracefully shuts down HTTP listeners, background workers, WebSockets, and SQLite.
 func (s *Server) Close(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
 		if s.Hub != nil {
 			s.Hub.Close()
+		}
+		if s.Workspace != nil {
+			s.Workspace.Stop()
 		}
 		shutdownErr := s.httpServer.Shutdown(ctx)
 		closeErr := s.Store.Close()
