@@ -28,6 +28,11 @@ func (rt *Router) registerSearchRoutes() {
 
 		var res search.SearchResult
 		err = rt.cfg.Store.WithLock(func() error {
+			if wantedSpace != "" {
+				if _, err := rt.cfg.Store.ScopeQ(rt.cfg.Store.DB, who, wantedSpace, false); err != nil {
+					return err
+				}
+			}
 			scopeCtx, err := search.LoadScopeContext(rt.cfg.Store.DB, who.User.ID, func(sc string) bool {
 				return rt.cfg.Store.ScopeAllowed(who, sc)
 			}, wantedSpace)

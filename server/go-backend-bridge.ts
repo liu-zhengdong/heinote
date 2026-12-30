@@ -52,8 +52,12 @@ export async function startGoServerBridge(options: StartServerOptions) {
   if (options.desktopExport?.maxBytes !== undefined) env.HEINOTE_DESKTOP_EXPORT_MAX_BYTES = String(options.desktopExport.maxBytes);
   if (options.update?.apiBase) env.HEINOTE_UPDATE_API_BASE = options.update.apiBase;
   if (options.update?.runnerPath) env.HEINOTE_UPDATE_RUNNER_PATH = options.update.runnerPath;
-  if (options.cliDistribution?.releaseBaseUrl) env.HEINOTE_CLI_RELEASE_BASE_URL = options.cliDistribution.releaseBaseUrl;
-  if (options.cliDistribution?.localBinDir) env.HEINOTE_CLI_LOCAL_BIN_DIR = options.cliDistribution.localBinDir;
+  if (options.cliDistribution?.repository !== undefined) env.APP_REPOSITORY = options.cliDistribution.repository;
+  if (options.cliDistribution?.releaseBaseUrl !== undefined) {
+    env.HEINOTE_CLI_RELEASE_BASE_URL = options.cliDistribution.releaseBaseUrl;
+    if (options.cliDistribution.releaseBaseUrl === "") delete env.CLI_RELEASE_BASE_URL;
+  }
+  if (options.cliDistribution?.localBinDir !== undefined) env.HEINOTE_CLI_LOCAL_BIN_DIR = options.cliDistribution.localBinDir;
   if (options.backupRetryDelays !== undefined) env.HEINOTE_BACKUP_RETRY_DELAYS = JSON.stringify(options.backupRetryDelays);
   if (options.lanAddresses !== undefined) env.HEINOTE_LAN_ADDRESSES = JSON.stringify(options.lanAddresses);
   if (options.github !== undefined) env.HEINOTE_GITHUB_CONFIG = JSON.stringify(options.github);

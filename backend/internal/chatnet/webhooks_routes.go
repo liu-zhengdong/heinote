@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,23 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
+
+func hostLabelOfURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return sliceRunes(raw, 120)
+}
+
+func recordWebhookTokenEventQ(tx store.Querier, tokenID, action, pageTitle string) {
+	if tokenID == "" {
+		return
+	}
+	_, _ = tx.Exec(
+		"INSERT INTO token_events(id,token_id,action,page_id,page_title,version_id,created_at) VALUES(?,?,?,?,?,NULL,?)",
+		httpx.NewUUID(), tokenID, action, "", pageTitle, httpx.NowISO(),
+	)
+}
 
 func (m *WebhookManager) requireAgentToken(actorFn func(*http.Request) (store.Actor, error), r *http.Request) (store.Actor, error) {
 	who, err := actorFn(r)
@@ -43,7 +61,7 @@ func (m *WebhookManager) handleGetWebhook(actorFn func(*http.Request) (store.Act
 		if err != nil {
 			return err
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"webhook": cfg})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"configured": cfg != nil, "webhook": cfg})
 		return nil
 	}
 }
@@ -141,6 +159,7 @@ func (m *WebhookManager) handlePutWebhook(actorFn func(*http.Request) (store.Act
 			if err != nil {
 				return err
 			}
+			recordWebhookTokenEventQ(tx, who.TokenID, "webhook_update", hostLabelOfURL(nextURL))
 			updated, err := m.loadTokenRowQ(tx, who.TokenID)
 			if err != nil {
 				return err
@@ -154,7 +173,7 @@ func (m *WebhookManager) handlePutWebhook(actorFn func(*http.Request) (store.Act
 		if cfg != nil && !cfg.Enabled {
 			m.CancelDeliveriesForToken(who.TokenID)
 		}
-		resp := map[string]any{"webhook": cfg}
+		resp := map[string]any{"configured": cfg != nil, "webhook": cfg}
 		if revealedSecret != "" {
 			resp["webhookSecret"] = revealedSecret
 		}
@@ -169,19 +188,30 @@ func (m *WebhookManager) handleDeleteWebhook(actorFn func(*http.Request) (store.
 		if err != nil {
 			return err
 		}
-		err = m.store.WithLock(func() error {
-			_, err := m.store.DB.Exec(`
+		defEv, _ := json.Marshal(DefaultWebhookEvents)
+		err = m.store.Transaction(func(tx *sql.Tx) error {
+			var prevURL sql.NullString
+			_ = tx.QueryRow("SELECT webhook_url FROM tokens WHERE id=?", who.TokenID).Scan(&prevURL)
+			if _, err := tx.Exec(`
 				UPDATE tokens
-				SET webhook_url=NULL, webhook_secret=NULL, webhook_enabled=0, webhook_fail_count=0,
+				SET webhook_url=NULL, webhook_secret=NULL, webhook_events=?, webhook_enabled=0, webhook_fail_count=0,
 				    webhook_paused_reason=NULL, webhook_last_status=NULL, webhook_last_at=NULL
-				WHERE id=?`, who.TokenID)
-			return err
+				WHERE id=?`, string(defEv), who.TokenID); err != nil {
+				return err
+			}
+			_, _ = tx.Exec("DELETE FROM webhook_deliveries WHERE token_id=?", who.TokenID)
+			label := "Webhook"
+			if prevURL.Valid && strings.TrimSpace(prevURL.String) != "" {
+				label = hostLabelOfURL(prevURL.String)
+			}
+			recordWebhookTokenEventQ(tx, who.TokenID, "webhook_delete", label)
+			return nil
 		})
 		if err != nil {
 			return err
 		}
 		m.CancelDeliveriesForToken(who.TokenID)
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "configured": false, "webhook": nil})
 		return nil
 	}
 }
@@ -281,7 +311,7 @@ func (m *WebhookManager) handleTokenWebhookRetry(actorFn func(*http.Request) (st
 	}
 }
 
-func parseEventStreamQuery(r *http.Request) (events []string, filter EventStreamFilter, afterSeq int64, hasAfter bool, once bool, err error) {
+func parseEventStreamQuery(r *http.Request) (events []string, filter EventStreamFilter, afterSeq int64, hasAfter bool, once bool, sharedTrigger bool, err error) {
 	q := r.URL.Query()
 	filter.Space = strings.TrimSpace(q.Get("space"))
 	filter.Database = strings.TrimSpace(q.Get("database"))
@@ -290,13 +320,13 @@ func parseEventStreamQuery(r *http.Request) (events []string, filter EventStream
 		v := q.Get("value")
 		filter.Value = &v
 		if filter.Property == "" {
-			return nil, filter, 0, false, false, badReq("指定 value 过滤参数时必须同时指定 property。")
+			return nil, filter, 0, false, false, true, badReq("指定 value 过滤参数时必须同时指定 property。")
 		}
 	}
 	if rawTag := strings.TrimSpace(q.Get("tag")); rawTag != "" {
 		nt := normalizeMemoTag(rawTag)
 		if nt == "" {
-			return nil, filter, 0, false, false, badReq("tag 过滤参数无效。")
+			return nil, filter, 0, false, false, true, badReq("tag 过滤参数无效。")
 		}
 		filter.Tag = nt
 	}
@@ -310,7 +340,7 @@ func parseEventStreamQuery(r *http.Request) (events []string, filter EventStream
 		}
 		events, err = validateWebhookEventsInput(clean)
 		if err != nil {
-			return nil, filter, 0, false, false, err
+			return nil, filter, 0, false, false, true, err
 		}
 	} else {
 		switch {
@@ -329,22 +359,24 @@ func parseEventStreamQuery(r *http.Request) (events []string, filter EventStream
 	if afterRaw != "" {
 		n, parseErr := strconv.ParseInt(afterRaw, 10, 64)
 		if parseErr != nil || n < 0 {
-			return nil, filter, 0, false, false, badReq("Last-Event-ID / after 必须为非负整数。")
+			return nil, filter, 0, false, false, true, badReq("Last-Event-ID / after 必须为非负整数。")
 		}
 		afterSeq, hasAfter = n, true
 	}
+	rawShared := strings.ToLower(strings.TrimSpace(q.Get("sharedTrigger")))
+	sharedTrigger = rawShared != "0" && rawShared != "false"
 	onceRaw := strings.ToLower(strings.TrimSpace(q.Get("once")))
 	once = onceRaw == "1" || onceRaw == "true"
-	return events, filter, afterSeq, hasAfter, once, nil
+	return events, filter, afterSeq, hasAfter, once, sharedTrigger, nil
 }
 
-func (m *WebhookManager) handleEventStream(actorFn func(*http.Request) (store.Actor, error), _ func(*http.Request) string) func(http.ResponseWriter, *http.Request) error {
+func (m *WebhookManager) handleEventStream(actorFn func(*http.Request) (store.Actor, error), siteURLFn func(*http.Request) string) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		who, err := m.requireAgentToken(actorFn, r)
 		if err != nil {
 			return err
 		}
-		events, filter, afterSeq, hasAfter, once, err := parseEventStreamQuery(r)
+		events, filter, afterSeq, hasAfter, once, sharedTrigger, err := parseEventStreamQuery(r)
 		if err != nil {
 			return err
 		}
@@ -388,7 +420,7 @@ func (m *WebhookManager) handleEventStream(actorFn func(*http.Request) (store.Ac
 			userID:        who.User.ID,
 			agentName:     nonEmptyOr(tok.displayName.String, tok.name),
 			allowedScopes: parseAllowedScopes(tok.allowedScopes),
-			sharedTrigger: tok.sharedTrigger == 1,
+			sharedTrigger: sharedTrigger,
 			events:        eventSet,
 			filter:        filter,
 			once:          once,
@@ -420,49 +452,28 @@ func (m *WebhookManager) handleEventStream(actorFn func(*http.Request) (store.Ac
 			return true
 		}
 
+		siteURL := ""
+		if siteURLFn != nil {
+			siteURL = siteURLFn(r)
+		}
 		if !flush(formatSSENamed("ready", map[string]any{
-			"tokenId":   who.TokenID,
-			"events":    events,
-			"filter":    filter,
-			"latestSeq": latestSeq,
+			"event":         "ready",
+			"connectedAt":   httpx.NowISO(),
+			"siteUrl":       siteURL,
+			"agent":         map[string]any{"tokenId": who.TokenID, "name": sub.agentName, "ownerUserId": who.User.ID},
+			"tokenId":       who.TokenID,
+			"events":        events,
+			"sharedTrigger": sub.sharedTrigger,
+			"filters":       filter,
+			"filter":        filter,
+			"latestSeq":     latestSeq,
 		})) {
 			return nil
 		}
 
-		var lastSentSeq int64 = afterSeq
-		replayedMentionMsg := map[string]bool{}
-		for _, ev := range replay {
-			if ev.eventType == "chat.mention" {
-				replayedMentionMsg[ev.resourceID] = true
-			}
+		if stop := flushEventReplay(flush, replay, events, sub, once, truncated, afterSeq, latestSeq); stop {
+			return nil
 		}
-		for _, ev := range replay {
-			if ev.eventType == "chat.message" && slices.Contains(events, "chat.mention") && replayedMentionMsg[ev.resourceID] {
-				continue
-			}
-			var parsed StoredEventPayload
-			if json.Unmarshal([]byte(ev.payloadJSON), &parsed) != nil {
-				continue
-			}
-			body := materializeEventPayload(ev.seq, parsed, sub.tokenID, sub.agentName, sub.userID)
-			if !flush(formatSSEEvent(ev.seq, ev.eventType, body)) {
-				return nil
-			}
-			lastSentSeq = ev.seq
-			if once {
-				return nil
-			}
-		}
-		if truncated {
-			if !flush(formatSSENamed("truncated", map[string]any{
-				"afterSeq":  afterSeq,
-				"latestSeq": latestSeq,
-				"reason":    fmt.Sprintf("超过单次重放上限（%d 条），请拉取最新状态。", maxSSEReplayEvents),
-			})) {
-				return nil
-			}
-		}
-		_ = lastSentSeq
 
 		ticker := time.NewTicker(m.sseHeartbeat)
 		defer ticker.Stop()
@@ -485,4 +496,43 @@ func (m *WebhookManager) handleEventStream(actorFn func(*http.Request) (store.Ac
 			}
 		}
 	}
+}
+
+func flushEventReplay(
+	flush func(string) bool,
+	replay []storedAgentEvent,
+	events []string,
+	sub *sseSubscriber,
+	once, truncated bool,
+	afterSeq, latestSeq int64,
+) bool {
+	replayedMentionMsg := map[string]bool{}
+	for _, ev := range replay {
+		if ev.eventType == "chat.mention" {
+			replayedMentionMsg[ev.resourceID] = true
+		}
+	}
+	for _, ev := range replay {
+		if ev.eventType == "chat.message" && slices.Contains(events, "chat.mention") && replayedMentionMsg[ev.resourceID] {
+			continue
+		}
+		var parsed StoredEventPayload
+		if json.Unmarshal([]byte(ev.payloadJSON), &parsed) != nil {
+			continue
+		}
+		body := materializeEventPayload(ev.seq, parsed, sub.tokenID, sub.agentName, sub.userID)
+		if !flush(formatSSEEvent(ev.seq, ev.eventType, body)) || once {
+			return true
+		}
+	}
+	if truncated {
+		if !flush(formatSSENamed("truncated", map[string]any{
+			"afterSeq":  afterSeq,
+			"latestSeq": latestSeq,
+			"reason":    fmt.Sprintf("超过单次重放上限（%d 条），请拉取最新状态。", maxSSEReplayEvents),
+		})) {
+			return true
+		}
+	}
+	return false
 }

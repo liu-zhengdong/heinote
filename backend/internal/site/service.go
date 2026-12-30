@@ -118,6 +118,7 @@ func NewService(deps Deps) *Service {
 			Repository: deps.Repository,
 			Version:    deps.AppVersion,
 			DataDir:    deps.DataDir,
+			RepoRoot:   deps.RepoRoot,
 			APIBase:    deps.UpdateAPIBase,
 			RunnerPath: deps.UpdateRunnerPath,
 			HTTPClient: deps.HTTPClient,

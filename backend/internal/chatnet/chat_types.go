@@ -339,6 +339,7 @@ func FormatChatPlainText(
 		}
 		return "未公开页面"
 	})
+	s = strings.ReplaceAll(s, "[[private-page]]", "未公开页面")
 	s = reUserMention.ReplaceAllStringFunc(s, func(match string) string {
 		sub := reUserMention.FindStringSubmatch(match)
 		if len(sub) < 2 {
@@ -385,7 +386,7 @@ func RedactPrivatePagesInBody(body string, allowedPageIDs map[string]bool) strin
 		if len(sub) >= 2 && allowedPageIDs[sub[1]] {
 			return match
 		}
-		return "[私密页面]"
+		return "[[private-page]]"
 	})
 }
 

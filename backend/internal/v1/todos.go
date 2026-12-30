@@ -86,6 +86,8 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 		wantedSpace = spaceID
 	}
 	var out map[string]any
+	var mutScope, mutID string
+	var mutNext store.Row
 	err = s.deps.Store.Collab.Transaction("", func(b *collab.Batch) error {
 		tx, st := b.Tx, s.deps.Store
 		scope, err := s.requirePersonalScopeQ(tx, actor, true, wantedSpace, "待办")
@@ -159,6 +161,7 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		saved, _ := st.RecordQ(tx, scope, "pages", todoID)
+		mutScope, mutID, mutNext = scope, todoID, saved
 		recordTokenEventQ(tx, actor.TokenID, "create", todoID, finalTitle, nil)
 		out = serializeTodoDTO(saved, detailTree, s.createLinkedPageResolverQ(tx, actor), titleOf)
 		return nil
@@ -166,7 +169,36 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	s.emitPageMutation(actor, mutScope, mutID, nil, mutNext)
 	httpx.WriteJSON(w, 201, out)
+	return nil
+}
+
+func (s *Service) handleGetTodo(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.actor(r)
+	if err != nil {
+		return err
+	}
+	todoID := r.PathValue("id")
+	var out map[string]any
+	err = s.deps.Store.WithLock(func() error {
+		st, db := s.deps.Store, s.deps.Store.DB
+		scope, err := s.requirePersonalScopeQ(db, actor, false, "", "待办")
+		if err != nil {
+			return err
+		}
+		row, _ := st.RecordQ(db, scope, "pages", todoID)
+		if row == nil || strVal(row["kind"]) != "todo" || row["purging"] == true {
+			return httpx.Fail(404, "待办不存在。", "not_found")
+		}
+		tree := loadBlockTreesByPageIDsQ(db, scope, []string{todoID}, false)[todoID]
+		out = serializeTodoDTO(row, tree, s.createLinkedPageResolverQ(db, actor), s.pageTitleResolverQ(db, actor))
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, 200, out)
 	return nil
 }
 
@@ -228,6 +260,8 @@ func (s *Service) handleUpdateTodo(w http.ResponseWriter, r *http.Request) error
 	}
 	todoID := r.PathValue("id")
 	var out map[string]any
+	var mutScope string
+	var mutPrev, mutNext store.Row
 	err = s.deps.Store.Collab.Transaction("", func(b *collab.Batch) error {
 		tx, st := b.Tx, s.deps.Store
 		scope, err := s.requirePersonalScopeQ(tx, actor, true, "", "待办")
@@ -323,6 +357,7 @@ func (s *Service) handleUpdateTodo(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		saved, _ := st.RecordQ(tx, scope, "pages", todoID)
+		mutScope, mutPrev, mutNext = scope, existing, saved
 		recordTokenEventQ(tx, actor.TokenID, "edit", todoID, nextTitle, nil)
 		out = serializeTodoDTO(saved, nextTree, s.createLinkedPageResolverQ(tx, actor), s.pageTitleResolverQ(tx, actor))
 		return nil
@@ -330,6 +365,7 @@ func (s *Service) handleUpdateTodo(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	s.emitPageMutation(actor, mutScope, todoID, mutPrev, mutNext)
 	httpx.WriteJSON(w, 200, out)
 	return nil
 }

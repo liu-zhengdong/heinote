@@ -56,6 +56,8 @@ func (s *Service) handleCreateMemo(w http.ResponseWriter, r *http.Request) error
 	mentionIDs := rowStringSlice(raw["mentionPageIds"])
 
 	var out map[string]any
+	var mutScope, mutID string
+	var mutNext store.Row
 	err = s.deps.Store.Collab.Transaction("", func(b *collab.Batch) error {
 		tx := b.Tx
 		st := s.deps.Store
@@ -113,6 +115,7 @@ func (s *Service) handleCreateMemo(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		saved, _ := st.RecordQ(tx, scope, "pages", memoID)
+		mutScope, mutID, mutNext = scope, memoID, saved
 		titleOf := s.pageTitleResolverQ(tx, actor)
 		summary := search.MemoSummaryTitle(plainTextOfMemoTree(tree, titleOf))
 		recordTokenEventQ(tx, actor.TokenID, "create", memoID, summary, nil)
@@ -126,7 +129,57 @@ func (s *Service) handleCreateMemo(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	s.emitPageMutation(actor, mutScope, mutID, nil, mutNext)
 	httpx.WriteJSON(w, 201, out)
+	return nil
+}
+
+func (s *Service) handleGetMemo(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.actor(r)
+	if err != nil {
+		return err
+	}
+	memoID := r.PathValue("id")
+	var out map[string]any
+	err = s.deps.Store.WithLock(func() error {
+		st, db := s.deps.Store, s.deps.Store.DB
+		scope, err := s.requirePersonalScopeQ(db, actor, false, "", "闪念")
+		if err != nil {
+			return err
+		}
+		row, _ := st.RecordQ(db, scope, "pages", memoID)
+		if row == nil || strVal(row["kind"]) != "memo" || row["purging"] == true {
+			return httpx.Fail(404, "闪念不存在。", "not_found")
+		}
+		titleOf := s.pageTitleResolverQ(db, actor)
+		if strVal(row["parent_id"]) != "" {
+			tree := loadBlockTreesByPageIDsQ(db, scope, []string{memoID}, false)[memoID]
+			out = serializeMemoComment(row, tree, titleOf)
+			return nil
+		}
+		_, commentsByParent, _ := loadAllPersonalMemoRowsQ(db, scope)
+		cRows := commentsByParent[memoID]
+		pageIDs := make([]string, 0, len(cRows)+1)
+		pageIDs = append(pageIDs, memoID)
+		for _, cr := range cRows {
+			pageIDs = append(pageIDs, strVal(cr["id"]))
+		}
+		trees := loadBlockTreesByPageIDsQ(db, scope, pageIDs, false)
+		comments := make([]struct {
+			row  store.Row
+			tree core.BlockTree
+		}, len(cRows))
+		for i, cr := range cRows {
+			comments[i].row = cr
+			comments[i].tree = trees[strVal(cr["id"])]
+		}
+		out = serializeMemoDTO(row, trees[memoID], comments, titleOf)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, 200, out)
 	return nil
 }
 

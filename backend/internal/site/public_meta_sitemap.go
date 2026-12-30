@@ -2,7 +2,6 @@ package site
 
 import (
 	"database/sql"
-	"html"
 	"net/url"
 	"strings"
 
@@ -214,6 +213,32 @@ func buildRenderDataFromPages(sh shareMetaRow, pages []*core.NotePage, pageID, o
 		article["dateModified"] = active.UpdatedAt
 	}
 	graph = append(graph, article)
+	// Build BreadcrumbList along ancestor chain within the shared tree.
+	var trail []*core.NotePage
+	seenTrail := map[string]bool{}
+	for cur := active; cur != nil && !seenTrail[cur.ID]; {
+		seenTrail[cur.ID] = true
+		trail = append([]*core.NotePage{cur}, trail...)
+		if cur.ID == root.ID || cur.ParentID == nil || *cur.ParentID == "" {
+			break
+		}
+		cur = pagesByID[*cur.ParentID]
+	}
+	if len(trail) > 1 {
+		items := make([]map[string]any, len(trail))
+		for i, p := range trail {
+			items[i] = map[string]any{
+				"@type":    "ListItem",
+				"position": i + 1,
+				"name":     nonEmptyOr(strings.TrimSpace(p.Title), "未命名页面"),
+				"item":     normOrigin + pageLinkPath(basePath, p.ID, root.ID),
+			}
+		}
+		graph = append(graph, map[string]any{
+			"@type":           "BreadcrumbList",
+			"itemListElement": items,
+		})
+	}
 	return &PublicShareRenderData{
 		Meta: meta, ActivePageID: active.ID, RootPageID: root.ID,
 		PreloadImageURL:      preload,
@@ -226,37 +251,38 @@ func buildRenderDataFromPages(sh shareMetaRow, pages []*core.NotePage, pageID, o
 
 // InjectPublicShareHead injects SEO/OG/JSON-LD/SSR HTML/bootstrap JSON into an HTML shell template.
 func InjectPublicShareHead(tpl string, meta PublicShareMetaPayload, bootShareKey, preloadImg, altMD, jsonLD, ssrHTML, bootstrapJSON string) string {
-	escTitle := html.EscapeString(meta.Title)
-	escDesc := html.EscapeString(meta.Description)
+	escTitleText := escapeHTMLText(meta.Title)
+	escTitleAttr := escapeHTMLAttr(meta.Title)
+	escDesc := escapeHTMLAttr(meta.Description)
 	tags := []string{
-		`<link rel="canonical" href="` + html.EscapeString(meta.CanonicalURL) + `" />`,
+		`<link rel="canonical" href="` + escapeHTMLAttr(meta.CanonicalURL) + `" />`,
 	}
 	if altMD != "" {
-		tags = append(tags, `<link rel="alternate" type="text/markdown" href="`+html.EscapeString(altMD)+`" />`)
+		tags = append(tags, `<link rel="alternate" type="text/markdown" href="`+escapeHTMLAttr(altMD)+`" />`)
 	}
 	if preloadImg != "" {
-		tags = append(tags, `<link rel="preload" as="image" href="`+html.EscapeString(preloadImg)+`" fetchpriority="high" />`)
+		tags = append(tags, `<link rel="preload" as="image" href="`+escapeHTMLAttr(preloadImg)+`" fetchpriority="high" />`)
 	}
 	tags = append(tags,
 		`<meta property="og:type" content="website" />`,
-		`<meta property="og:site_name" content="`+html.EscapeString(meta.SiteName)+`" />`,
-		`<meta property="og:title" content="`+escTitle+`" />`,
+		`<meta property="og:site_name" content="`+escapeHTMLAttr(meta.SiteName)+`" />`,
+		`<meta property="og:title" content="`+escTitleAttr+`" />`,
 		`<meta property="og:description" content="`+escDesc+`" />`,
-		`<meta property="og:url" content="`+html.EscapeString(meta.CanonicalURL)+`" />`,
-		`<meta property="og:image" content="`+html.EscapeString(meta.ImageURL)+`" />`,
-		`<meta name="twitter:card" content="`+html.EscapeString(meta.TwitterCard)+`" />`,
-		`<meta name="twitter:title" content="`+escTitle+`" />`,
+		`<meta property="og:url" content="`+escapeHTMLAttr(meta.CanonicalURL)+`" />`,
+		`<meta property="og:image" content="`+escapeHTMLAttr(meta.ImageURL)+`" />`,
+		`<meta name="twitter:card" content="`+escapeHTMLAttr(meta.TwitterCard)+`" />`,
+		`<meta name="twitter:title" content="`+escTitleAttr+`" />`,
 		`<meta name="twitter:description" content="`+escDesc+`" />`,
-		`<meta name="twitter:image" content="`+html.EscapeString(meta.ImageURL)+`" />`,
+		`<meta name="twitter:image" content="`+escapeHTMLAttr(meta.ImageURL)+`" />`,
 	)
 	if bootShareKey != "" {
-		tags = append(tags, `<meta name="heinote-public-share" content="`+html.EscapeString(bootShareKey)+`" />`)
+		tags = append(tags, `<meta name="heinote-public-share" content="`+escapeHTMLAttr(bootShareKey)+`" />`)
 	}
 	if jsonLD != "" {
 		tags = append(tags, `<script type="application/ld+json">`+jsonLD+`</script>`)
 	}
 	out := tpl
-	out = reTitleTag.ReplaceAllStringFunc(out, func(string) string { return "<title>" + escTitle + "</title>" })
+	out = reTitleTag.ReplaceAllStringFunc(out, func(string) string { return "<title>" + escTitleText + "</title>" })
 	out = reDescMetaTag.ReplaceAllStringFunc(out, func(string) string { return `<meta name="description" content="` + escDesc + `" />` })
 	extraBlock := "    " + strings.Join(tags, "\n    ") + "\n  </head>"
 	out = reHeadClose.ReplaceAllStringFunc(out, func(string) string { return extraBlock })
@@ -333,9 +359,9 @@ func BuildSitemapXml(st *store.Store, origin string) string {
 					seen[loc] = true
 					lm := ""
 					if p.UpdatedAt != "" {
-						lm = "<lastmod>" + html.EscapeString(p.UpdatedAt) + "</lastmod>"
+						lm = "<lastmod>" + escapeHTMLText(p.UpdatedAt) + "</lastmod>"
 					}
-					entries = append(entries, "  <url><loc>"+html.EscapeString(loc)+"</loc>"+lm+"</url>")
+					entries = append(entries, "  <url><loc>"+escapeHTMLText(loc)+"</loc>"+lm+"</url>")
 				}
 			}
 			return nil

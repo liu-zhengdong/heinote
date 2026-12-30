@@ -3,7 +3,6 @@ package site
 import (
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/url"
 	"regexp"
 	"sort"
@@ -44,6 +43,16 @@ var (
 	reNoscriptTag = regexp.MustCompile(`(?is)\s*<noscript>.*?</noscript>`)
 	reBodyClose   = regexp.MustCompile(`(?i)</body>`)
 )
+
+func escapeHTMLAttr(v string) string {
+	r := strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;")
+	return r.Replace(v)
+}
+
+func escapeHTMLText(v string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	return r.Replace(v)
+}
 
 // EscapeJSONForHTMLScript safely escapes JSON for embedding inside a <script> tag.
 func EscapeJSONForHTMLScript(v any) string {
@@ -248,23 +257,23 @@ func renderInlineHTML(content core.InlineContent, pagesByID map[string]*core.Not
 			switch run.Mention.Kind {
 			case "page":
 				if linked := pagesByID[run.Mention.PageID]; linked != nil {
-					label := html.EscapeString(nonEmptyOr(strings.TrimSpace(linked.Title), "未命名页面"))
-					href := html.EscapeString(pageLinkPath(basePath, linked.ID, rootID))
+					label := escapeHTMLText(nonEmptyOr(strings.TrimSpace(linked.Title), "未命名页面"))
+					href := escapeHTMLAttr(pageLinkPath(basePath, linked.ID, rootID))
 					b.WriteString(`<a href="` + href + `">` + label + `</a>`)
 				} else {
 					b.WriteString(`<span>未公开页面</span>`)
 				}
 			case "date":
-				b.WriteString(`<time>` + html.EscapeString(run.Mention.Date) + `</time>`)
+				b.WriteString(`<time>` + escapeHTMLText(run.Mention.Date) + `</time>`)
 			case "equation":
-				b.WriteString(`<code>` + html.EscapeString(run.Mention.Expression) + `</code>`)
+				b.WriteString(`<code>` + escapeHTMLText(run.Mention.Expression) + `</code>`)
 			case "image":
 				if ip := storedFileImagePath(run.Mention.File); ip != "" {
 					alt := ""
 					if run.Mention.File != nil {
 						alt = run.Mention.File.Name
 					}
-					b.WriteString(`<img src="` + html.EscapeString(filePublicURL(effectiveKey, ip)) + `" alt="` + html.EscapeString(alt) + `" loading="lazy" decoding="async" />`)
+					b.WriteString(`<img src="` + escapeHTMLAttr(filePublicURL(effectiveKey, ip)) + `" alt="` + escapeHTMLAttr(alt) + `" loading="lazy" decoding="async" />`)
 				}
 			}
 			continue
@@ -273,7 +282,7 @@ func renderInlineHTML(content core.InlineContent, pagesByID map[string]*core.Not
 		if raw == "" {
 			continue
 		}
-		piece := html.EscapeString(raw)
+		piece := escapeHTMLText(raw)
 		if run.Marks != nil {
 			if run.Marks.Code {
 				piece = `<code>` + piece + `</code>`
@@ -288,7 +297,7 @@ func renderInlineHTML(content core.InlineContent, pagesByID map[string]*core.Not
 				piece = `<del>` + piece + `</del>`
 			}
 			if href := safeHref(run.Marks.Link); href != "" {
-				piece = `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer">` + piece + `</a>`
+				piece = `<a href="` + escapeHTMLAttr(href) + `" rel="noopener noreferrer">` + piece + `</a>`
 			}
 		}
 		b.WriteString(piece)
@@ -381,9 +390,9 @@ func renderSSRHTML(root, active *core.NotePage, pages []*core.NotePage, pagesByI
 	children := buildNavChildren(pages)
 	var parts []string
 	if cp := storedFileImagePath(active.CoverImage); cp != "" {
-		parts = append(parts, `<figure class="public-reader-ssr__cover"><img src="`+html.EscapeString(filePublicURL(effectiveKey, cp))+`" alt="`+html.EscapeString(strings.TrimSpace(active.Title))+`" fetchpriority="high" decoding="async" /></figure>`)
+		parts = append(parts, `<figure class="public-reader-ssr__cover"><img src="`+escapeHTMLAttr(filePublicURL(effectiveKey, cp))+`" alt="`+escapeHTMLAttr(strings.TrimSpace(active.Title))+`" fetchpriority="high" decoding="async" /></figure>`)
 	}
-	parts = append(parts, `<h1>`+html.EscapeString(nonEmptyOr(strings.TrimSpace(active.Title), "未命名页面"))+`</h1>`)
+	parts = append(parts, `<h1>`+escapeHTMLText(nonEmptyOr(strings.TrimSpace(active.Title), "未命名页面"))+`</h1>`)
 
 	openList := ""
 	closeList := func() {
@@ -426,14 +435,14 @@ func renderSSRHTML(root, active *core.NotePage, pages []*core.NotePage, pagesByI
 			parts = append(parts, "<hr />")
 		case "code":
 			closeList()
-			parts = append(parts, "<pre><code>"+html.EscapeString(inlinePlainForMeta(blk.Content, pagesByID))+"</code></pre>")
+			parts = append(parts, "<pre><code>"+escapeHTMLText(inlinePlainForMeta(blk.Content, pagesByID))+"</code></pre>")
 		case "file":
 			closeList()
 			if blk.File != nil {
 				if ip := storedFileImagePath(blk.File); ip != "" {
-					parts = append(parts, `<figure><img src="`+html.EscapeString(filePublicURL(effectiveKey, ip))+`" alt="`+html.EscapeString(blk.File.Name)+`" loading="lazy" decoding="async" /></figure>`)
+					parts = append(parts, `<figure><img src="`+escapeHTMLAttr(filePublicURL(effectiveKey, ip))+`" alt="`+escapeHTMLAttr(blk.File.Name)+`" loading="lazy" decoding="async" /></figure>`)
 				} else if blk.File.Path != "" {
-					parts = append(parts, `<p><a href="`+html.EscapeString(filePublicURL(effectiveKey, blk.File.Path))+`">`+html.EscapeString(nonEmptyOr(blk.File.Name, blk.File.Path))+`</a></p>`)
+					parts = append(parts, `<p><a href="`+escapeHTMLAttr(filePublicURL(effectiveKey, blk.File.Path))+`">`+escapeHTMLText(nonEmptyOr(blk.File.Name, blk.File.Path))+`</a></p>`)
 				}
 			}
 		default:
@@ -463,7 +472,7 @@ func renderSSRHTML(root, active *core.NotePage, pages []*core.NotePage, pagesByI
 			var sb strings.Builder
 			sb.WriteString(`<section aria-label="数据库条目"><ul>`)
 			for _, row := range rows {
-				sb.WriteString(`<li><a href="` + html.EscapeString(pageLinkPath(basePath, row.ID, root.ID)) + `">` + html.EscapeString(nonEmptyOr(strings.TrimSpace(row.Title), "未命名条目")) + `</a></li>`)
+				sb.WriteString(`<li><a href="` + escapeHTMLAttr(pageLinkPath(basePath, row.ID, root.ID)) + `">` + escapeHTMLText(nonEmptyOr(strings.TrimSpace(row.Title), "未命名条目")) + `</a></li>`)
 			}
 			sb.WriteString(`</ul></section>`)
 			parts = append(parts, sb.String())
@@ -490,7 +499,7 @@ func renderSSRHTML(root, active *core.NotePage, pages []*core.NotePage, pagesByI
 					sub = ks.String()
 				}
 			}
-			return `<li><a href="` + html.EscapeString(pageLinkPath(basePath, node.ID, root.ID)) + `"` + cur + `>` + html.EscapeString(nonEmptyOr(strings.TrimSpace(node.Title), "未命名页面")) + `</a>` + sub + `</li>`
+			return `<li><a href="` + escapeHTMLAttr(pageLinkPath(basePath, node.ID, root.ID)) + `"` + cur + `>` + escapeHTMLText(nonEmptyOr(strings.TrimSpace(node.Title), "未命名页面")) + `</a>` + sub + `</li>`
 		}
 		navHTML = `<nav class="public-reader-ssr__nav" aria-label="页面目录"><ul>` + renderNode(root, 0) + `</ul></nav>`
 	}

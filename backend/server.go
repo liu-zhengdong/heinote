@@ -43,10 +43,20 @@ type (
 	LocalFileSaveResult     = site.LocalFileSaveResult
 	DesktopMarkdownInput    = site.DesktopMarkdownImportInput
 	DesktopMarkdownAttach   = site.DesktopMarkdownAttachment
+	DesktopMarkdownResult   = site.DesktopMarkdownImportResult
 	DesktopExportRunner     = site.DesktopExportRunner
 	DesktopSaveDialogResult = site.DesktopSaveDialogResult
 	CimdFetcher             = mcp.CimdFetcher
 )
+
+// NewDesktopExportRunner returns the default OS-native Save-As / Reveal runner.
+func NewDesktopExportRunner() DesktopExportRunner { return site.NewDesktopExportRunner() }
+
+// DesktopError constructs a typed HTTP API error for in-process desktop bridges.
+func DesktopError(status int, message, code string) error { return httpx.Fail(status, message, code) }
+
+// LoadChangelogFromFile reads and sanitizes a changelog.json file for staged desktop updates.
+func LoadChangelogFromFile(path string) []ChangelogRelease { return site.LoadChangelogFromFile(path) }
 
 // Config configures an in-process or standalone HeiNote Go backend server.
 // Designed to be imported directly by both cmd/heinote-server and desktop/.
@@ -250,6 +260,14 @@ func Start(cfg Config) (*Server, error) {
 	}()
 
 	return srv, nil
+}
+
+// MintDesktopLaunchTicket issues a one-time desktop launch/setup ticket in-process.
+func (s *Server) MintDesktopLaunchTicket(nextPath string) string {
+	if s == nil || s.Site == nil || s.Site.DesktopAuth == nil {
+		return ""
+	}
+	return s.Site.DesktopAuth.MintLaunchTicket(nextPath)
 }
 
 // Close gracefully shuts down HTTP listeners, background workers, WebSockets, and SQLite.

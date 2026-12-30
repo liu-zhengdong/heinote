@@ -130,7 +130,7 @@ func TestWebhookPingSignatureRedirectRetryAndAutoPause(t *testing.T) {
 	mu.Unlock()
 	tsInt, _ := strconv.ParseInt(got.ts, 10, 64)
 	wantSig := chatnet.SignWebhookPayload(secret, tsInt, got.body)
-	if got.sig != wantSig || got.event != "webhook.ping" || got.tokenID != h.aliceTokID {
+	if got.sig != wantSig || got.event != "ping" || got.tokenID != h.aliceTokID {
 		t.Fatalf("signature/header mismatch: got=%+v wantSig=%s", got, wantSig)
 	}
 
@@ -171,7 +171,7 @@ func TestWebhookPingSignatureRedirectRetryAndAutoPause(t *testing.T) {
 	var lastDlvID string
 	for _, item := range dlvs {
 		m := item.(map[string]any)
-		if m["event"] == "database.row.created" && m["status"] == "success" && m["attempts"].(float64) == 2 {
+		if m["event"] == "database.row.created" && m["status"] == "delivered" && m["attempts"].(float64) == 2 {
 			foundSuccessRetry = true
 			lastDlvID = m["id"].(string)
 		}
@@ -425,7 +425,7 @@ func TestPageChatWorkspacePublicAndAgentHopLimit(t *testing.T) {
 	}
 	pubMsgs := decodeMap(t, raw)["messages"].([]any)
 	firstPubBody := pubMsgs[0].(map[string]any)["body"].(string)
-	if strings.Contains(firstPubBody, h.privatePageID) || !strings.Contains(firstPubBody, "[私密页面]") {
+	if strings.Contains(firstPubBody, h.privatePageID) || !strings.Contains(firstPubBody, "[[private-page]]") {
 		t.Fatalf("expected private page mention redacted on public read, got %q", firstPubBody)
 	}
 	// Outsider posts in open share -> mentions stripped, source="public"

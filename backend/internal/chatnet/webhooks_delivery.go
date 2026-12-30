@@ -347,7 +347,7 @@ func (m *WebhookManager) processDelivery(item *claimedDelivery) {
 		if res.ok {
 			if _, err := tx.Exec(`
 				UPDATE webhook_deliveries
-				SET status='success', attempts=?, http_status=?, duration_ms=?, error_message=NULL, response_excerpt=?, completed_at=?
+				SET status='delivered', attempts=?, http_status=?, duration_ms=?, error_message=NULL, response_excerpt=?, completed_at=?
 				WHERE id=?`, attempts, statusArg, res.durationMs, excerptArg, nowISO, item.id); err != nil {
 				return err
 			}
@@ -530,16 +530,16 @@ func (m *WebhookManager) SendTestPing(tokenID, siteURLOverride string) (*Webhook
 	siteURL := strings.TrimRight(nonEmptyOr(siteURLOverride, m.opts.SiteURL), "/")
 	agentName := nonEmptyOr(tok.displayName.String, tok.name)
 	bodyBytes, _ := core.MarshalJSONNoEscape(map[string]any{
-		"event": "webhook.ping", "deliveryId": deliveryID, "occurredAt": nowISO, "siteUrl": siteURL,
+		"event": "ping", "deliveryId": deliveryID, "occurredAt": nowISO, "siteUrl": siteURL,
 		"agent": map[string]any{"tokenId": tok.id, "name": agentName, "ownerUserId": tok.userID},
 		"data":  map[string]any{"message": "HeiNote webhook ping"},
 	})
 	targetURL := strings.TrimSpace(tok.url.String)
-	res := m.sendSignedHTTP(m.ctx, targetURL, tok.secret.String, "webhook.ping", deliveryID, tok.id, string(bodyBytes))
+	res := m.sendSignedHTTP(m.ctx, targetURL, tok.secret.String, "ping", deliveryID, tok.id, string(bodyBytes))
 
 	status := "failed"
 	if res.ok {
-		status = "success"
+		status = "delivered"
 	}
 	var statusArg, errArg, excerptArg any
 	if res.httpStatus != nil {
@@ -554,7 +554,7 @@ func (m *WebhookManager) SendTestPing(tokenID, siteURLOverride string) (*Webhook
 	_ = m.store.WithLock(func() error {
 		_, _ = m.store.DB.Exec(`
 			INSERT INTO webhook_deliveries(id, token_id, event_type, scope, page_id, message_id, target_url, payload_json, status, attempts, next_attempt_at, http_status, duration_ms, error_message, response_excerpt, created_at, completed_at)
-			VALUES(?, ?, 'webhook.ping', '', '', NULL, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)`,
+			VALUES(?, ?, 'ping', '', '', NULL, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)`,
 			deliveryID, tok.id, targetURL, string(bodyBytes), status, statusArg, res.durationMs, errArg, excerptArg, nowISO, nowISO)
 		if res.ok {
 			_, _ = m.store.DB.Exec("UPDATE tokens SET webhook_last_status=?, webhook_last_at=? WHERE id=?", statusArg, nowISO, tok.id)

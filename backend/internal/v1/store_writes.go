@@ -87,6 +87,9 @@ func (s *Service) RunMutation(
 	if err != nil {
 		return err
 	}
+	for _, mut := range reply.Mutations {
+		s.emitPageMutation(actor, mut.Scope, mut.PageID, mut.Previous, mut.Next)
+	}
 	httpx.WriteJSON(w, reply.Status, reply.Body)
 	return nil
 }

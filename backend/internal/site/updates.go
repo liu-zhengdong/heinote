@@ -38,6 +38,7 @@ type UpdateConfig struct {
 	Repository  string
 	Version     string
 	DataDir     string
+	RepoRoot    string
 	APIBase     string
 	RunnerPath  string
 	HTTPClient  *http.Client
@@ -501,8 +502,31 @@ func BackupPreUpdateDB(st *store.Store, dataDir string) error {
 	return nil
 }
 
+func resolveUpdateRunnerPath(cfg UpdateConfig) (runner string, respawnCWD string) {
+	if p := strings.TrimSpace(cfg.RunnerPath); p != "" {
+		return p, nonEmptyOr(cfg.RepoRoot, filepath.Dir(filepath.Dir(p)))
+	}
+	if p := strings.TrimSpace(os.Getenv("HEINOTE_UPDATE_RUNNER_PATH")); p != "" {
+		return p, nonEmptyOr(cfg.RepoRoot, filepath.Dir(filepath.Dir(p)))
+	}
+	candidates := []string{}
+	if cfg.RepoRoot != "" {
+		candidates = append(candidates, cfg.RepoRoot)
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		candidates = append(candidates, cwd, filepath.Dir(cwd))
+	}
+	for _, root := range candidates {
+		cand := filepath.Join(root, "scripts", "update-runner.mjs")
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand, root
+		}
+	}
+	return "", cfg.RepoRoot
+}
+
 func defaultSpawnRunner(cfg UpdateConfig, st UpdateState, localArchive string) (int, error) {
-	runner := cfg.RunnerPath
+	runner, respawnCWD := resolveUpdateRunnerPath(cfg)
 	if runner == "" {
 		return 0, httpx.Fail(501, "未配置自动更新执行器，请手动升级。", "update_runner_unavailable")
 	}
@@ -525,6 +549,9 @@ func defaultSpawnRunner(cfg UpdateConfig, st UpdateState, localArchive string) (
 		"HEINOTE_UPDATE_PORT="+strconv.Itoa(st.Port),
 		"HEINOTE_UPDATE_IN_CONTAINER="+inContainer,
 		"HEINOTE_UPDATE_PPID="+strconv.Itoa(os.Getpid()),
+		"HEINOTE_RESPAWN_CWD="+respawnCWD,
+		"HEINOTE_UPDATE_TEST_MODE="+os.Getenv("HEINOTE_UPDATE_TEST_MODE"),
+		"HEINOTE_UPDATE_SKIP_NPM="+os.Getenv("HEINOTE_UPDATE_SKIP_NPM"),
 	)
 	if err := cmd.Start(); err != nil {
 		return 0, err

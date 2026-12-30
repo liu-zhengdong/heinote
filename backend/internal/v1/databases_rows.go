@@ -331,6 +331,7 @@ func (s *Service) HandleCreateDatabaseRow(w http.ResponseWriter, r *http.Request
 				}
 			}
 			recordTokenEventQ(tx, actor.TokenID, "create", rowID, strVal(raw["title"]), nil)
+			savedRow, _ := s.deps.Store.RecordQ(tx, db.Scope, "pages", rowID)
 			dto, err := s.rowDTOQ(tx, actor, rowID, db.Config)
 			if err != nil {
 				return Reply{}, err
@@ -339,7 +340,10 @@ func (s *Service) HandleCreateDatabaseRow(w http.ResponseWriter, r *http.Request
 			for _, pw := range peerWrites {
 				pids = append(pids, pw.ID)
 			}
-			return Reply{Status: 201, Body: dto, Scope: db.Scope, PageIDs: pids}, nil
+			return Reply{
+				Status: 201, Body: dto, Scope: db.Scope, PageIDs: pids,
+				Mutations: []PageMutation{{Scope: db.Scope, PageID: rowID, Previous: nil, Next: savedRow}},
+			}, nil
 		},
 		nil,
 	)
@@ -420,10 +424,12 @@ func (s *Service) HandleUpdateDatabaseRow(w http.ResponseWriter, r *http.Request
 			if _, err := s.CheckpointTx(b, actor, rowID, "Agent 数据库修改前", false, false); err != nil {
 				return Reply{}, err
 			}
+			prevRow, _ := s.deps.Store.RecordQ(tx, ra.db.Scope, "pages", rowID)
 			allWrites := append([]store.Write{wRow}, peerWrites...)
 			if _, err := s.applyWritesTx(b, actor, allWrites); err != nil {
 				return Reply{}, err
 			}
+			nextRow, _ := s.deps.Store.RecordQ(tx, ra.db.Scope, "pages", rowID)
 			dto, err := s.rowDTOQ(tx, actor, rowID, ra.db.Config)
 			if err != nil {
 				return Reply{}, err
@@ -433,7 +439,10 @@ func (s *Service) HandleUpdateDatabaseRow(w http.ResponseWriter, r *http.Request
 			for _, pw := range peerWrites {
 				pids = append(pids, pw.ID)
 			}
-			return Reply{Status: 200, Body: dto, Scope: ra.db.Scope, PageIDs: pids}, nil
+			return Reply{
+				Status: 200, Body: dto, Scope: ra.db.Scope, PageIDs: pids,
+				Mutations: []PageMutation{{Scope: ra.db.Scope, PageID: rowID, Previous: prevRow, Next: nextRow}},
+			}, nil
 		},
 		nil,
 	)

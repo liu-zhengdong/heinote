@@ -419,6 +419,18 @@ func (c *DesktopAuthController) register(mux *http.ServeMux) {
 	handleErr(mux, "POST /api/auth/desktop/setup", c.handleSetup)
 }
 
+// MintLaunchTicket creates a short-lived single-use desktop launch ticket for nextPath.
+func (c *DesktopAuthController) MintLaunchTicket(nextPath string) string {
+	next, _ := safeDesktopNextPath(nextPath)
+	now := c.svc.deps.Now()
+	ticket := httpx.RandomSecret()
+	c.mu.Lock()
+	prunePendingMap(c.launchTickets, now)
+	c.launchTickets[httpx.SHA256Hex(ticket)] = desktopPendingEntry{expires: now.Add(desktopTicketTTL), next: next}
+	c.mu.Unlock()
+	return ticket
+}
+
 func (c *DesktopAuthController) handleTicket(w http.ResponseWriter, r *http.Request) error {
 	if err := c.requireLauncherAuth(r); err != nil {
 		return err
@@ -427,13 +439,7 @@ func (c *DesktopAuthController) handleTicket(w http.ResponseWriter, r *http.Requ
 		Next string `json:"next"`
 	}
 	_ = httpx.ReadJSONOptional(r, 16*1024, &body)
-	next, _ := safeDesktopNextPath(body.Next)
-	now := c.svc.deps.Now()
-	ticket := httpx.RandomSecret()
-	c.mu.Lock()
-	prunePendingMap(c.launchTickets, now)
-	c.launchTickets[httpx.SHA256Hex(ticket)] = desktopPendingEntry{expires: now.Add(desktopTicketTTL), next: next}
-	c.mu.Unlock()
+	ticket := c.MintLaunchTicket(body.Next)
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"ticket": ticket, "expiresInMs": int(desktopTicketTTL / time.Millisecond),
 	})

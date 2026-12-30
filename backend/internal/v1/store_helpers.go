@@ -12,12 +12,27 @@ import (
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
 
+// PageMutation captures a committed page-level change to notify post-commit hooks.
+type PageMutation struct {
+	Scope    string
+	PageID   string
+	Previous store.Row
+	Next     store.Row
+}
+
 // Reply is the cached idempotent response envelope used by RunMutation.
 type Reply struct {
-	Status  int      `json:"status"`
-	Body    any      `json:"body"`
-	Scope   string   `json:"scope"`
-	PageIDs []string `json:"pageIds"`
+	Status    int            `json:"status"`
+	Body      any            `json:"body"`
+	Scope     string         `json:"scope"`
+	PageIDs   []string       `json:"pageIds"`
+	Mutations []PageMutation `json:"-"`
+}
+
+func (s *Service) emitPageMutation(actor store.Actor, scope, pageID string, prev, next store.Row) {
+	if s.deps.OnPageMutation != nil && scope != "" && pageID != "" {
+		s.deps.OnPageMutation(actor, scope, pageID, prev, next)
+	}
 }
 
 // LoadedPage holds a projected NotePage alongside its resolved storage scope.

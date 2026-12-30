@@ -182,6 +182,9 @@ func BuildWindowsSaveDialogSpec(defaultFileName, initialDir string) (string, map
 
 type osDesktopExportRunner struct{}
 
+// NewDesktopExportRunner returns the default OS-native save-dialog and reveal runner.
+func NewDesktopExportRunner() DesktopExportRunner { return osDesktopExportRunner{} }
+
 func isExistingDir(p string) bool {
 	if p == "" {
 		return false

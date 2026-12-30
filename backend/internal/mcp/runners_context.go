@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -170,11 +169,15 @@ func (h *AgentRunnerHub) dispatchOneRunner(agentID string, input RunnerChatDispa
 		"type": "run_start", "runId": runID, "agentId": agent.id, "agentKey": agent.key,
 		"agentName": agent.displayName, "scope": extScope, "spaceName": ctxData["spaceName"],
 		"pageId": input.PageID, "pageTitle": input.PageTitle, "pageKind": input.PageKind,
+		"pageBreadcrumb": ctxData["pageBreadcrumb"], "pageUpdatedAt": ctxData["pageUpdatedAt"],
 		"pageUrl": pageURL, "messageId": input.Message.ID, "replyToId": input.Message.ID,
 		"senderName": input.Message.Author.Name, "triggerText": nonEmptyOr(input.Message.PlainText, input.Message.Body),
 		"pageExcerpt": ctxData["pageExcerpt"], "pageTotalChars": ctxData["pageTotalChars"],
 		"pageTruncated": ctxData["pageTruncated"], "recentMessages": ctxData["recentMessages"],
-		"totalMessages": ctxData["totalMessages"], "siteUrl": siteURL, "mcpUrl": mcpURL,
+		"pinnedMessages": ctxData["pinnedMessages"], "totalMessages": ctxData["totalMessages"],
+		"olderMessageCount": ctxData["olderMessageCount"], "quote": ctxData["quote"],
+		"replyTo": ctxData["replyTo"], "mentionedPages": ctxData["mentionedPages"],
+		"attachments": ctxData["attachments"], "siteUrl": siteURL, "mcpUrl": mcpURL,
 		"delegatedToken": rawTok, "tokenAccess": access,
 	}
 	h.sendJSON(conn, payload)
@@ -182,70 +185,7 @@ func (h *AgentRunnerHub) dispatchOneRunner(agentID string, input RunnerChatDispa
 }
 
 func (h *AgentRunnerHub) buildRunContext(actor store.Actor, input RunnerChatDispatchInput, extScope, siteURL string) map[string]any {
-	spaceName := "个人空间"
-	if !strings.HasPrefix(input.CanonicalScope, "user:") {
-		_ = h.svc.deps.Store.WithLock(func() error {
-			var n string
-			if h.svc.deps.Store.DB.QueryRow("SELECT name FROM spaces WHERE id=?", input.CanonicalScope).Scan(&n) == nil && n != "" {
-				spaceName = n
-			} else {
-				spaceName = "共享空间"
-			}
-			return nil
-		})
-	}
-	excerpt, totalChars, truncated := "", 0, false
-	if md, err := h.svc.callInternal(actor, "GET", "/api/v1/pages/"+url.PathEscape(input.PageID)+"/markdown", nil); err == nil {
-		full := "# " + nonEmptyOr(strVal(md["title"]), input.PageTitle) + "\n\n" + strVal(md["markdown"])
-		totalChars = len([]rune(full))
-		if totalChars > maxRunPageExcerptChars {
-			truncated = true
-			excerpt = sliceRunes(full, maxRunPageExcerptChars)
-		} else {
-			excerpt = full
-		}
-	}
-
-	var totalMsgs int
-	recent := make([]map[string]any, 0)
-	_ = h.svc.deps.Store.WithLock(func() error {
-		db := h.svc.deps.Store.DB
-		_ = db.QueryRow("SELECT COUNT(*) FROM page_messages WHERE scope=? AND page_id=?", input.CanonicalScope, input.PageID).Scan(&totalMsgs)
-		rows, err := db.Query(`
-			SELECT id, author_name, author_token_id, body, created_at
-			FROM page_messages WHERE scope=? AND page_id=? AND id!=?
-			ORDER BY created_at DESC, id DESC LIMIT ?`,
-			input.CanonicalScope, input.PageID, input.Message.ID, maxRunRecentMessages)
-		if err != nil {
-			return nil
-		}
-		defer rows.Close()
-		used := 0
-		for rows.Next() {
-			var mid, author, body, createdAt string
-			var tok sql.NullString
-			if rows.Scan(&mid, &author, &tok, &body, &createdAt) != nil {
-				continue
-			}
-			txt := sliceRunes(chatnet.FormatChatPlainText(body, nil, nil, nil), maxRunSingleMsgChars)
-			if len(recent) > 0 && used+len(txt)+48 > maxRunRecentChatChars {
-				break
-			}
-			used += len(txt) + 48
-			recent = append(recent, map[string]any{
-				"id": mid, "author": nonEmptyOr(author, "用户"),
-				"isAgent": tok.Valid && tok.String != "", "text": txt, "createdAt": createdAt,
-			})
-		}
-		return nil
-	})
-	for i, j := 0, len(recent)-1; i < j; i, j = i+1, j-1 {
-		recent[i], recent[j] = recent[j], recent[i]
-	}
-	return map[string]any{
-		"spaceName": spaceName, "pageExcerpt": excerpt, "pageTotalChars": totalChars,
-		"pageTruncated": truncated, "recentMessages": recent, "totalMessages": totalMsgs,
-	}
+	return h.buildFullRunContext(actor, input, extScope, siteURL)
 }
 
 func (h *AgentRunnerHub) CancelRun(who store.Actor, runID string) (map[string]any, error) {

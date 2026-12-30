@@ -465,7 +465,13 @@ func (h *AgentRunnerHub) handleClientFrame(conn *runnerConn, raw []byte, msgType
 		}
 		devID := strings.TrimSpace(msg.DeviceID)
 		if conn.tokenDeviceID != "" && conn.tokenDeviceID != devID {
-			h.sendJSON(conn, map[string]any{"type": "error", "code": "device_mismatch", "message": "该设备授权令牌已绑定其他电脑，不能在此设备上线。"})
+			if data, err := json.Marshal(map[string]any{
+				"type": "error", "code": "device_mismatch", "message": "该设备授权令牌已绑定其他电脑，不能在此设备上线。",
+			}); err == nil {
+				wctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = conn.ws.Write(wctx, websocket.MessageText, data)
+				cancel()
+			}
 			h.disconnectConnection(conn.id, true)
 			return
 		}

@@ -221,7 +221,7 @@ func (s *Service) applyAppPatchQ(q store.Querier, actor store.Actor, scope strin
 			if target.Scope != scope {
 				return badReq("数据源必须与应用处于同一权限范围。")
 			}
-			bindings = append(bindings, core.AppDatabaseAccess{ID: did, Read: rd, Write: wr})
+			bindings = append(bindings, core.AppDatabaseAccess{ID: did, Read: rd || wr, Write: wr})
 		}
 		cfg.Databases = bindings
 	}

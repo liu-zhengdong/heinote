@@ -564,7 +564,9 @@ func (rt *Router) registerTokenRoutes() {
 		tid := r.PathValue("id")
 		err = rt.cfg.Store.Transaction(func(tx *sql.Tx) error {
 			_, _ = tx.Exec("DELETE FROM sessions WHERE token_id=?", tid)
+			_, _ = tx.Exec("UPDATE oauth_codes SET token_id=NULL WHERE token_id=?", tid)
 			_, _ = tx.Exec("DELETE FROM oauth_grants WHERE token_id=?", tid)
+			_, _ = tx.Exec("UPDATE agent_auth_requests SET token_id=NULL, granted_token=NULL, granted_webhook_secret=NULL WHERE token_id=?", tid)
 			_, _ = tx.Exec("DELETE FROM token_events WHERE token_id=?", tid)
 			res, err := tx.Exec("DELETE FROM tokens WHERE id=? AND user_id=?", tid, who.User.ID)
 			if err != nil {

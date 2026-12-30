@@ -305,7 +305,7 @@ func (h *chatHandler) insertWorkspaceMessageTx(tx *sql.Tx, who store.Actor, page
 	authorName := nonEmptyOr(who.DisplayName, who.User.DisplayName)
 	var tokArg, avArg, replyArg, qBlockArg, qPrevArg, qSnapArg any
 	if who.TokenID != "" {
-		tokArg = who.TokenID
+		tokArg = nonEmptyOr(who.AgentProfileID, who.TokenID)
 		if who.Avatar != "" {
 			avArg = who.Avatar
 		}
