@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 )
 
@@ -115,7 +116,7 @@ func LoadScopeContext(db *sql.DB, userID string, scopeAllowed func(scope string)
 }
 
 // SearchWorkspaceChatMessages mirrors server/page-chat-queries.ts searchWorkspaceChatMessages.
-func SearchWorkspaceChatMessages(db *sql.DB, idx *Index, scopes []string, query string) ([]ChatSearchMatch, error) {
+func SearchWorkspaceChatMessages(sqlDB *sql.DB, idx *Index, scopes []string, query string) ([]ChatSearchMatch, error) {
 	q := FoldSearch(strings.TrimSpace(query))
 	if q == "" || len(scopes) == 0 {
 		return nil, nil
@@ -137,26 +138,23 @@ func SearchWorkspaceChatMessages(db *sql.DB, idx *Index, scopes []string, query 
 	for i, c := range candidates {
 		ids[i] = c.MessageID
 	}
-	for i := 0; i < len(ids); i += 400 {
-		end := min(i+400, len(ids))
-		marks, args := placeholders(ids[i:end])
-		rows, err := db.Query(`
-			SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at
-			FROM page_messages
-			WHERE id IN (`+marks+`)
-		`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
+	if err := db.QueryInChunks(
+		sqlDB,
+		`SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at FROM page_messages WHERE id IN (`,
+		`)`,
+		nil,
+		ids,
+		nil,
+		func(rows *sql.Rows) error {
 			var r msgRow
 			if err := rows.Scan(&r.id, &r.scope, &r.pageID, &r.authorUserID, &r.authorTokenID, &r.authorName, &r.body, &r.quotePreview, &r.createdAt); err != nil {
-				rows.Close()
-				return nil, err
+				return err
 			}
 			rowsByID[r.id] = r
-		}
-		rows.Close()
+			return nil
+		},
+	); err != nil {
+		return nil, err
 	}
 
 	titleCache := make(map[string]string)
@@ -167,7 +165,7 @@ func SearchWorkspaceChatMessages(db *sql.DB, idx *Index, scopes []string, query 
 		}
 		var raw string
 		title := ""
-		if db.QueryRow("SELECT value FROM records WHERE scope=? AND collection='pages' AND id=?", scope, pid).Scan(&raw) == nil {
+		if sqlDB.QueryRow("SELECT value FROM records WHERE scope=? AND collection='pages' AND id=?", scope, pid).Scan(&raw) == nil {
 			var m map[string]any
 			if json.Unmarshal([]byte(raw), &m) == nil {
 				title = extractTitleFromRawPage(m)
@@ -178,7 +176,7 @@ func SearchWorkspaceChatMessages(db *sql.DB, idx *Index, scopes []string, query 
 	}
 	userCache := make(map[string]string)
 	resolveUser := func(uid, fb string) string {
-		name := lookupUserNameQ(db, uid, userCache)
+		name := lookupUserNameQ(sqlDB, uid, userCache)
 		if name != "" {
 			return name
 		}
@@ -212,7 +210,7 @@ func SearchWorkspaceChatMessages(db *sql.DB, idx *Index, scopes []string, query 
 		bestByPage[key] = struct{}{}
 		author := row.authorName
 		if !row.authorTokenID.Valid && row.authorUserID != "" {
-			if dn := lookupUserNameQ(db, row.authorUserID, userCache); dn != "" {
+			if dn := lookupUserNameQ(sqlDB, row.authorUserID, userCache); dn != "" {
 				author = dn
 			}
 		}

@@ -3,10 +3,6 @@
 package chatnet
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -214,63 +210,14 @@ func (s *Service) requestSiteURL(r *http.Request) string {
 	return proto + "://" + host
 }
 
-func externalScope(scope string) string {
-	if strings.HasPrefix(scope, "user:") {
-		return "personal"
-	}
-	return scope
-}
+func externalScope(scope string) string { return store.ExternalScope(scope) }
 
-func badReq(msg string) error {
-	return httpx.Fail(400, msg, "bad_request")
-}
+func badReq(msg string) error { return httpx.BadRequest(msg) }
 
 func decodeStrictJSON(r *http.Request, maxBytes int64, dst any) error {
-	if r.Body == nil {
-		return badReq("请求体无效。")
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
-	if err != nil {
-		return badReq("请求体读取失败。")
-	}
-	if int64(len(raw)) > maxBytes {
-		return httpx.Fail(413, "请求体过大。", "too_large")
-	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		trimmed = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return badReq("请求参数无效：" + err.Error())
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
-		return badReq("请求体包含多余数据。")
-	}
-	return nil
+	return httpx.DecodeStrictJSON(r, maxBytes, dst)
 }
 
 func decodeOptionalStrictJSON(r *http.Request, maxBytes int64, dst any) (bool, error) {
-	if r.Body == nil {
-		return false, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
-	if err != nil {
-		return false, badReq("请求体读取失败。")
-	}
-	if int64(len(raw)) > maxBytes {
-		return false, httpx.Fail(413, "请求体过大。", "too_large")
-	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "{}" {
-		return false, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return false, badReq("请求参数无效：" + err.Error())
-	}
-	return true, nil
+	return httpx.DecodeOptionalStrictJSON(r, maxBytes, dst)
 }

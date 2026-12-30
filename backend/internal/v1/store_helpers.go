@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -140,35 +142,14 @@ func (s *Service) PageRecordQ(q store.Querier, actor store.Actor, pageID string)
 	return nil, ""
 }
 
-func (s *Service) loadPartialPlaneQ(q store.Querier, scope string, wantPages, wantBlocks, wantVersions bool) (core.PlaneRecords, error) {
-	st := s.deps.Store
+func (s *Service) loadPagesPlaneQ(q store.Querier, scope string) (core.PlaneRecords, error) {
 	plane := core.EmptyPlane()
-	if wantPages {
-		rows, err := st.RecordsQ(q, scope, "pages")
-		if err != nil {
-			return plane, err
-		}
-		for _, r := range rows {
-			plane.Pages[r.ID] = r.Value
-		}
+	rows, err := s.deps.Store.RecordsQ(q, scope, "pages")
+	if err != nil {
+		return plane, err
 	}
-	if wantBlocks {
-		rows, err := st.RecordsQ(q, scope, "blocks")
-		if err != nil {
-			return plane, err
-		}
-		for _, r := range rows {
-			plane.Blocks[r.ID] = r.Value
-		}
-	}
-	if wantVersions {
-		rows, err := st.RecordsQ(q, scope, "versions")
-		if err != nil {
-			return plane, err
-		}
-		for _, r := range rows {
-			plane.Versions[r.ID] = r.Value
-		}
+	for _, r := range rows {
+		plane.Pages[r.ID] = r.Value
 	}
 	return plane, nil
 }
@@ -179,7 +160,7 @@ func (s *Service) ProjectPagesQ(q store.Querier, actor store.Actor, onlyScope st
 	personal := "user:" + actor.User.ID
 	planes := make(map[string]core.PlaneRecords)
 	if (onlyScope == "" || onlyScope == personal) && st.ScopeAllowed(actor, "personal") {
-		p, err := s.loadPartialPlaneQ(q, personal, true, false, false)
+		p, err := s.loadPagesPlaneQ(q, personal)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +174,7 @@ func (s *Service) ProjectPagesQ(q store.Querier, actor store.Actor, onlyScope st
 		if onlyScope != "" && onlyScope != sid {
 			continue
 		}
-		p, err := s.loadPartialPlaneQ(q, sid, true, false, false)
+		p, err := s.loadPagesPlaneQ(q, sid)
 		if err != nil {
 			return nil, err
 		}
@@ -255,6 +236,7 @@ func (s *Service) pagePlanesQ(q store.Querier, actor store.Actor, pageID string,
 	}
 
 	// Load blocks (and optionally versions) for pageID in every scope that has pageID.
+	matchedScopes := make([]string, 0, len(scopes))
 	for _, sc := range scopes {
 		key := sc
 		if sc == personal {
@@ -264,6 +246,7 @@ func (s *Service) pagePlanesQ(q store.Querier, actor store.Actor, pageID string,
 		if !ok || p.Pages[pageID] == nil {
 			continue
 		}
+		matchedScopes = append(matchedScopes, sc)
 		blocks, err := st.BlocksOfQ(q, sc, pageID)
 		if err != nil {
 			return nil, err
@@ -271,24 +254,33 @@ func (s *Service) pagePlanesQ(q store.Querier, actor store.Actor, pageID string,
 		for _, b := range blocks {
 			p.Blocks[b.ID] = b.Value
 		}
-		if includeVersions {
-			vRows, err := q.Query(
-				"SELECT id, value FROM records WHERE scope=? AND collection='versions' AND json_extract(value,'$.page')=?",
-				sc, pageID,
-			)
-			if err != nil {
-				return nil, err
-			}
-			for vRows.Next() {
-				var rid, raw string
-				if vRows.Scan(&rid, &raw) == nil {
+	}
+	if includeVersions && len(matchedScopes) > 0 {
+		if err := db.QueryInChunks(
+			q,
+			"SELECT scope, id, value FROM records WHERE scope IN (",
+			") AND collection='versions' AND json_extract(value,'$.page')=?",
+			nil,
+			matchedScopes,
+			[]any{pageID},
+			func(vRows *sql.Rows) error {
+				var sc, rid, raw string
+				if vRows.Scan(&sc, &rid, &raw) == nil {
 					var m store.Row
 					if json.Unmarshal([]byte(raw), &m) == nil {
-						p.Versions[rid] = m
+						key := sc
+						if sc == personal {
+							key = core.PersonalPlane
+						}
+						if p, ok := planes[key]; ok {
+							p.Versions[rid] = m
+						}
 					}
 				}
-			}
-			vRows.Close()
+				return nil
+			},
+		); err != nil {
+			return nil, err
 		}
 	}
 	return planes, nil

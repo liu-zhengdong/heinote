@@ -534,13 +534,21 @@ func (h *authRequestHandler) createApprovedTokenTx(tx *sql.Tx, who store.Actor, 
 			}
 		}
 	}
+	spaceIDs := make([]string, 0, len(allowedScopes))
 	for _, sc := range allowedScopes {
-		if sc == "personal" {
-			continue
+		if sc != "personal" {
+			spaceIDs = append(spaceIDs, sc)
 		}
-		var one int
-		if tx.QueryRow("SELECT 1 FROM members WHERE space_id=? AND user_id=?", sc, who.User.ID).Scan(&one) != nil {
-			return nil, httpx.Fail(400, "空间白名单包含当前账号无权访问的空间："+sc, "invalid_scope")
+	}
+	if len(spaceIDs) > 0 {
+		allowed, err := store.MemberSpacesQ(tx, who.User.ID, spaceIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, sc := range spaceIDs {
+			if !allowed[sc] {
+				return nil, httpx.Fail(400, "空间白名单包含当前账号无权访问的空间："+sc, "invalid_scope")
+			}
 		}
 	}
 

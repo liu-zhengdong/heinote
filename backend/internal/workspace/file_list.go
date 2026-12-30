@@ -125,6 +125,7 @@ func collectFileRefs(q store.Querier, scope string, items map[string]*fileItem) 
     WHERE scope=? AND collection='versions' AND json_valid(value) AND json_type(value,'$.payload')='text'
     GROUP BY json_extract(value,'$.page'), json_extract(value,'$.version'), json_extract(value,'$.generation')`},
 	} {
+		// catscoop:allow 固定 4 条异构表扫描（pages/blocks/chat/versions），非 N+1
 		rows, err := q.Query(source.query, scope)
 		if err != nil {
 			return err

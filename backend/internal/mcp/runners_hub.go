@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 )
 
@@ -589,42 +590,81 @@ func (h *AgentRunnerHub) handleClientFrame(conn *runnerConn, raw []byte, msgType
 
 func (h *AgentRunnerHub) syncConnectionAgents(conn *runnerConn, reported []reportedAgent) []*onlineAgent {
 	nowISO := httpx.NowISO()
-	out := make([]*onlineAgent, 0, len(reported))
+	type validItem struct {
+		item    reportedAgent
+		key     string
+		proto   string
+		agentID string
+	}
+	valid := make([]validItem, 0, len(reported))
+	agentIDs := make([]string, 0, len(reported))
+	seenID := make(map[string]bool, len(reported))
+	for _, item := range reported {
+		key := strings.TrimSpace(item.Key)
+		if !reRunnerKey.MatchString(key) || strings.TrimSpace(item.Adapter) == "" || strings.TrimSpace(item.Name) == "" {
+			continue
+		}
+		proto := nonEmptyOr(strings.TrimSpace(item.Protocol), "acp")
+		agentID := stableRunnerAgentID(conn.userID, conn.deviceID, key)
+		valid = append(valid, validItem{item: item, key: key, proto: proto, agentID: agentID})
+		if !seenID[agentID] {
+			seenID[agentID] = true
+			agentIDs = append(agentIDs, agentID)
+		}
+	}
+	out := make([]*onlineAgent, 0, len(valid))
 
 	_ = h.svc.deps.Store.Transaction(func(tx *sql.Tx) error {
-		for _, item := range reported {
-			key := strings.TrimSpace(item.Key)
-			if !reRunnerKey.MatchString(key) || strings.TrimSpace(item.Adapter) == "" || strings.TrimSpace(item.Name) == "" {
-				continue
-			}
-			proto := nonEmptyOr(strings.TrimSpace(item.Protocol), "acp")
-			agentID := stableRunnerAgentID(conn.userID, conn.deviceID, key)
-			var exName, exAvatar string
-			var exShared int
-			err := tx.QueryRow("SELECT display_name, avatar, shared_trigger FROM runner_agents WHERE id=?", agentID).Scan(&exName, &exAvatar, &exShared)
-			displayName := strings.TrimSpace(item.Name)
-			av := normalizeRunnerAvatar(item.Adapter, displayName, item.Avatar)
+		type existingRow struct {
+			name   string
+			avatar string
+			shared int
+		}
+		existing := make(map[string]existingRow, len(agentIDs))
+		if err := db.QueryInChunks(
+			tx,
+			"SELECT id, display_name, avatar, shared_trigger FROM runner_agents WHERE id IN (",
+			")",
+			nil,
+			agentIDs,
+			nil,
+			func(rows *sql.Rows) error {
+				var id, name, av string
+				var shared int
+				if err := rows.Scan(&id, &name, &av, &shared); err != nil {
+					return err
+				}
+				existing[id] = existingRow{name: name, avatar: av, shared: shared}
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		for _, v := range valid {
+			displayName := strings.TrimSpace(v.item.Name)
+			av := normalizeRunnerAvatar(v.item.Adapter, displayName, v.item.Avatar)
 			shared := false
-			if err == nil {
-				if exName != "" {
-					displayName = exName
+			if ex, ok := existing[v.agentID]; ok {
+				if ex.name != "" {
+					displayName = ex.name
 				}
-				if exAvatar != "" {
-					av = exAvatar
+				if ex.avatar != "" {
+					av = ex.avatar
 				}
-				shared = exShared == 1
+				shared = ex.shared == 1
 				_, _ = tx.Exec("UPDATE runner_agents SET device_name=?, adapter=?, protocol=?, last_seen_at=? WHERE id=?",
-					conn.deviceName, item.Adapter, proto, nowISO, agentID)
+					conn.deviceName, v.item.Adapter, v.proto, nowISO, v.agentID)
 			} else {
 				_, _ = tx.Exec(`
 					INSERT INTO runner_agents(id, user_id, device_id, device_name, agent_key, adapter, display_name, avatar, protocol, shared_trigger, created_at, last_seen_at)
 					VALUES(?,?,?,?,?,?,?,?,?,0,?,?)`,
-					agentID, conn.userID, conn.deviceID, conn.deviceName, key, item.Adapter, displayName, av, proto, nowISO, nowISO)
+					v.agentID, conn.userID, conn.deviceID, conn.deviceName, v.key, v.item.Adapter, displayName, av, v.proto, nowISO, nowISO)
+				existing[v.agentID] = existingRow{name: displayName, avatar: av, shared: 0}
 			}
 			out = append(out, &onlineAgent{
-				id: agentID, userID: conn.userID, deviceID: conn.deviceID, deviceName: conn.deviceName,
-				key: key, adapter: item.Adapter, displayName: displayName, avatar: av,
-				protocol: proto, supportsSteer: item.SupportsSteer, sharedTrigger: shared, version: item.Version,
+				id: v.agentID, userID: conn.userID, deviceID: conn.deviceID, deviceName: conn.deviceName,
+				key: v.key, adapter: v.item.Adapter, displayName: displayName, avatar: av,
+				protocol: v.proto, supportsSteer: v.item.SupportsSteer, sharedTrigger: shared, version: v.item.Version,
 			})
 		}
 		return nil

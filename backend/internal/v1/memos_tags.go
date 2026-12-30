@@ -208,14 +208,13 @@ func buildMemoTagTree(tagLists [][]string) []*MemoTagNode {
 				continue
 			}
 			parts := strings.Split(tag, "/")
-			acc := ""
-			for _, p := range parts {
-				if acc != "" {
-					acc += "/" + p
-				} else {
-					acc = p
+			var acc strings.Builder
+			for i, p := range parts {
+				if i > 0 {
+					acc.WriteByte('/')
 				}
-				allPaths[acc] = true
+				acc.WriteString(p)
+				allPaths[acc.String()] = true
 			}
 		}
 	}

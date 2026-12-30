@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
@@ -68,42 +67,7 @@ func EscapeJSONForHTMLScript(v any) string {
 
 // PrefersMarkdownExplicitly returns true only when Accept explicitly prefers text/markdown >= text/html.
 func PrefersMarkdownExplicitly(accept string) bool {
-	htmlQ, mdQ := -1.0, -1.0
-	for _, part := range strings.Split(accept, ",") {
-		segs := strings.Split(part, ";")
-		mediaType := strings.ToLower(strings.TrimSpace(segs[0]))
-		if mediaType != "text/html" && mediaType != "application/xhtml+xml" && mediaType != "text/markdown" {
-			continue
-		}
-		q, valid := 1.0, true
-		for _, param := range segs[1:] {
-			kv := strings.SplitN(param, "=", 2)
-			if len(kv) != 2 || !strings.EqualFold(strings.TrimSpace(kv[0]), "q") {
-				continue
-			}
-			rawQ := strings.TrimSpace(kv[1])
-			if !reQValue.MatchString(rawQ) {
-				valid = false
-				break
-			}
-			v, err := strconv.ParseFloat(rawQ, 64)
-			if err != nil {
-				valid = false
-				break
-			}
-			q = v
-		}
-		if !valid {
-			continue
-		}
-		if mediaType == "text/markdown" {
-			if q > mdQ {
-				mdQ = q
-			}
-		} else if q > htmlQ {
-			htmlQ = q
-		}
-	}
+	htmlQ, mdQ := parseAcceptHTMLMarkdownQ(accept)
 	return mdQ > 0 && mdQ >= htmlQ
 }
 

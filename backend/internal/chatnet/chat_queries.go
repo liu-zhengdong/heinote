@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/search"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -268,7 +269,7 @@ func (h *chatHandler) getChatUnreadSummary(who store.Actor) (ChatUnreadSummary, 
 	summary := ChatUnreadSummary{Pages: []ChatUnreadItem{}}
 	st := h.svc.deps.Store
 	err := st.WithLock(func() error {
-		db := st.DB
+		sqlDB := st.DB
 		userID := who.User.ID
 		var scopes []string
 		spaceNames := map[string]string{}
@@ -276,7 +277,7 @@ func (h *chatHandler) getChatUnreadSummary(who store.Actor) (ChatUnreadSummary, 
 			scopes = append(scopes, "user:"+userID)
 			spaceNames["user:"+userID] = "个人空间"
 		}
-		srows, err := db.Query("SELECT s.id, s.name FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=?", userID)
+		srows, err := sqlDB.Query("SELECT s.id, s.name FROM spaces s JOIN members m ON s.id=m.space_id WHERE m.user_id=?", userID)
 		if err != nil {
 			return err
 		}
@@ -298,7 +299,7 @@ func (h *chatHandler) getChatUnreadSummary(who store.Actor) (ChatUnreadSummary, 
 		args = append(args, scopeArgs...)
 		args = append(args, userID)
 
-		rows, err := queryMessageRowsQ(db, `
+		rows, err := queryMessageRowsQ(sqlDB, `
 			SELECT m.id, m.scope, m.page_id, m.author_user_id, m.author_token_id, m.author_name, m.author_avatar,
 			       m.source, m.body, m.mentions_json, m.attachments_json, m.reply_to_id, m.quote_block_id, m.quote_preview,
 			       m.quote_snapshot_json, m.pinned, m.pinned_at, m.pinned_by, m.edited_at, m.agent_hop, m.created_at
@@ -321,35 +322,35 @@ func (h *chatHandler) getChatUnreadSummary(who store.Actor) (ChatUnreadSummary, 
 			}
 		}
 		replyAuthors := map[string]string{}
-		for i := 0; i < len(replyIDs); i += 400 {
-			end := min(i+400, len(replyIDs))
-			rMarks, rArgs := inPlaceholders(replyIDs[i:end])
-			rr, err := db.Query("SELECT id, author_user_id FROM page_messages WHERE id IN ("+rMarks+")", rArgs...)
-			if err != nil {
-				continue
-			}
-			for rr.Next() {
+		_ = db.QueryInChunks(
+			sqlDB,
+			"SELECT id, author_user_id FROM page_messages WHERE id IN (",
+			")",
+			nil,
+			replyIDs,
+			nil,
+			func(rr *sql.Rows) error {
 				var id, uid string
 				if rr.Scan(&id, &uid) == nil {
 					replyAuthors[id] = uid
 				}
-			}
-			rr.Close()
-		}
+				return nil
+			},
+		)
 
 		userCache := map[string]*store.User{}
 		getUser := func(uid string) *store.User {
 			if u, ok := userCache[uid]; ok {
 				return u
 			}
-			u := lookupUserQ(db, uid)
+			u := lookupUserQ(sqlDB, uid)
 			userCache[uid] = u
 			return u
 		}
 
 		grouped := map[string]*ChatUnreadItem{}
 		for _, row := range rows {
-			accumulateUnreadRowQ(st, db, userID, spaceNames, replyAuthors, getUser, grouped, row)
+			accumulateUnreadRowQ(st, sqlDB, userID, spaceNames, replyAuthors, getUser, grouped, row)
 		}
 		for _, item := range grouped {
 			summary.Pages = append(summary.Pages, *item)

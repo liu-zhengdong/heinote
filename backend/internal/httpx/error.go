@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -33,6 +34,11 @@ func Fail(status int, message string, code ...string) *APIError {
 		c = code[0]
 	}
 	return &APIError{Status: status, Message: message, Code: c}
+}
+
+// BadRequest constructs a 400 APIError with code "bad_request".
+func BadRequest(message string) *APIError {
+	return Fail(http.StatusBadRequest, message, "bad_request")
 }
 
 // WriteJSON writes a JSON response with status code and UTF-8 content type.
@@ -121,6 +127,60 @@ func ReadJSONOptional(r *http.Request, maxBytes int64, dst any) error {
 		return Fail(400, "JSON 格式无效。", "bad_request")
 	}
 	return nil
+}
+
+// DecodeStrictJSON decodes a bounded JSON object body rejecting unknown fields and trailing data.
+// An empty body is decoded as "{}".
+func DecodeStrictJSON(r *http.Request, maxBytes int64, dst any) error {
+	if r.Body == nil {
+		return BadRequest("请求体无效。")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		return BadRequest("请求体读取失败。")
+	}
+	if int64(len(raw)) > maxBytes {
+		return Fail(http.StatusRequestEntityTooLarge, "请求体过大。", "too_large")
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return BadRequest("请求参数无效：" + err.Error())
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
+		return BadRequest("请求体包含多余数据。")
+	}
+	return nil
+}
+
+// DecodeOptionalStrictJSON decodes a bounded strict JSON body when non-empty and not "{}".
+// Returns (true, nil) when a payload was decoded, or (false, nil) when the body was absent/empty.
+func DecodeOptionalStrictJSON(r *http.Request, maxBytes int64, dst any) (bool, error) {
+	if r.Body == nil {
+		return false, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		return false, BadRequest("请求体读取失败。")
+	}
+	if int64(len(raw)) > maxBytes {
+		return false, Fail(http.StatusRequestEntityTooLarge, "请求体过大。", "too_large")
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "{}" {
+		return false, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return false, BadRequest("请求参数无效：" + err.Error())
+	}
+	return true, nil
 }
 
 // SHA256Hex returns the lowercase hex SHA-256 digest of s.

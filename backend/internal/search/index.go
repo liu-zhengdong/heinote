@@ -2,8 +2,9 @@ package search
 
 import (
 	"database/sql"
-	"strings"
 	"sync"
+
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 )
 
 const searchIndexSchemaVersion = "1"
@@ -543,11 +544,5 @@ func uniqueNonEmpty(items []string) []string {
 }
 
 func placeholders(items []string) (string, []any) {
-	marks := make([]string, len(items))
-	args := make([]any, len(items))
-	for i, v := range items {
-		marks[i] = "?"
-		args[i] = v
-	}
-	return strings.Join(marks, ","), args
+	return db.InPlaceholders(items)
 }

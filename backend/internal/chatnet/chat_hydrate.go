@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 )
@@ -52,24 +53,21 @@ func batchReactionsQ(q store.Querier, msgIDs []string, getUser func(string) *sto
 		msgID, userID, emoji string
 	}
 	var all []rawReact
-	for i := 0; i < len(msgIDs); i += 400 {
-		end := min(i+400, len(msgIDs))
-		marks, args := inPlaceholders(msgIDs[i:end])
-		rows, err := q.Query(
-			"SELECT message_id, user_id, emoji FROM page_message_reactions WHERE message_id IN ("+marks+") ORDER BY created_at ASC",
-			args...,
-		)
-		if err != nil {
-			continue
-		}
-		for rows.Next() {
+	_ = db.QueryInChunks(
+		q,
+		"SELECT message_id, user_id, emoji FROM page_message_reactions WHERE message_id IN (",
+		") ORDER BY created_at ASC",
+		nil,
+		msgIDs,
+		nil,
+		func(rows *sql.Rows) error {
 			var rr rawReact
 			if rows.Scan(&rr.msgID, &rr.userID, &rr.emoji) == nil {
 				all = append(all, rr)
 			}
-		}
-		rows.Close()
-	}
+			return nil
+		},
+	)
 
 	type emojiBucket struct {
 		order []string
@@ -479,19 +477,54 @@ func validateAndNormalizeAttachmentsQ(q store.Querier, who store.Actor, scope st
 	if len(items) > maxChatAttachments {
 		return nil, badReq("单条消息最多附加 8 个文件。")
 	}
-	out := make([]core.StoredFile, 0, len(items))
+	needSet := make(map[string]bool, len(items)*2)
+	needPaths := make([]string, 0, len(items)*2)
 	for _, item := range items {
 		if item.Path == "" || len(item.Path) > 512 || item.Name == "" || len(item.Name) > 255 || item.Type == "" {
 			return nil, badReq("附件参数无效。")
 		}
-		var fileType string
-		var fileSize int
-		if q.QueryRow("SELECT type, size FROM files WHERE scope=? AND path=?", scope, item.Path).Scan(&fileType, &fileSize) != nil {
+		if !needSet[item.Path] {
+			needSet[item.Path] = true
+			needPaths = append(needPaths, item.Path)
+		}
+		if item.Preview != "" && !needSet[item.Preview] {
+			needSet[item.Preview] = true
+			needPaths = append(needPaths, item.Preview)
+		}
+	}
+	type fileInfo struct {
+		fileType string
+		fileSize int
+	}
+	existing := make(map[string]fileInfo, len(needPaths))
+	if err := db.QueryInChunks(
+		q,
+		"SELECT path, type, size FROM files WHERE scope=? AND path IN (",
+		")",
+		[]any{scope},
+		needPaths,
+		nil,
+		func(rows *sql.Rows) error {
+			var p, ft string
+			var fs int
+			if err := rows.Scan(&p, &ft, &fs); err != nil {
+				return err
+			}
+			existing[p] = fileInfo{fileType: ft, fileSize: fs}
+			return nil
+		},
+	); err != nil {
+		return nil, err
+	}
+
+	out := make([]core.StoredFile, 0, len(items))
+	for _, item := range items {
+		info, ok := existing[item.Path]
+		if !ok {
 			return nil, httpx.Fail(400, "附件 "+item.Name+" 尚未上传到当前页面空间。", "attachment_missing")
 		}
 		if item.Preview != "" {
-			var one int
-			if q.QueryRow("SELECT 1 FROM files WHERE scope=? AND path=?", scope, item.Preview).Scan(&one) != nil {
+			if _, ok := existing[item.Preview]; !ok {
 				return nil, httpx.Fail(400, "附件预览 "+item.Name+" 缺失。", "attachment_missing")
 			}
 		}
@@ -505,7 +538,7 @@ func validateAndNormalizeAttachmentsQ(q store.Querier, who store.Actor, scope st
 		}
 		out = append(out, core.StoredFile{
 			Path: item.Path, Owner: owner, Space: space, Name: item.Name,
-			Size: fileSize, Type: nonEmptyOr(fileType, item.Type),
+			Size: info.fileSize, Type: nonEmptyOr(info.fileType, item.Type),
 			Width: item.Width, Height: item.Height, Preview: item.Preview,
 		})
 	}

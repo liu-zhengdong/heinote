@@ -194,6 +194,22 @@ func (h *AgentRunnerHub) ListMentionableForScope(who store.Actor, canonicalScope
 	}
 	h.mu.Unlock()
 
+	var memberSet map[string]bool
+	if !isPersonal {
+		otherUsers := make([]string, 0, len(snaps))
+		seenUser := make(map[string]bool, len(snaps))
+		for _, c := range snaps {
+			if c.userID == who.User.ID || seenUser[c.userID] || !scopeMatchesAllowed(c.userID, canonicalScope, c.allowedScopes) {
+				continue
+			}
+			seenUser[c.userID] = true
+			otherUsers = append(otherUsers, c.userID)
+		}
+		if len(otherUsers) > 0 {
+			memberSet, _ = store.SpaceMembersQ(h.svc.deps.Store.DB, canonicalScope, otherUsers)
+		}
+	}
+
 	selfID := nonEmptyOr(who.AgentProfileID, who.TokenID)
 	var out []chatnet.ChatAgentCandidate
 	for _, c := range snaps {
@@ -202,11 +218,7 @@ func (h *AgentRunnerHub) ListMentionableForScope(who store.Actor, canonicalScope
 		}
 		isOwn := c.userID == who.User.ID
 		if !isOwn {
-			if isPersonal {
-				continue
-			}
-			var one int
-			if h.svc.deps.Store.DB.QueryRow("SELECT 1 FROM members WHERE space_id=? AND user_id=?", canonicalScope, c.userID).Scan(&one) != nil {
+			if isPersonal || !memberSet[c.userID] {
 				continue
 			}
 		}
