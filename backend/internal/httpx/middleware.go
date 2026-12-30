@@ -9,10 +9,13 @@ import (
 )
 
 type SecurityConfig struct {
-	Secure     bool
-	PublicURL  string
-	AppVersion string
-	TrustProxy bool
+	Secure           bool
+	PublicURL        string
+	AppVersion       string
+	TrustProxy       bool
+	MountCORS        func(w http.ResponseWriter, r *http.Request) (handled, allowCrossSite bool)
+	EmbedFrameOrigin func(r *http.Request) string
+	EmbedDenied      func(r *http.Request) bool
 }
 
 var gzipPool = sync.Pool{
@@ -116,9 +119,27 @@ func WithSecurity(cfg SecurityConfig, next http.Handler) http.Handler {
 		if cfg.Secure {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		h.Set("X-Frame-Options", "DENY")
+
+		var mountCrossSite bool
+		if cfg.MountCORS != nil {
+			handled, allowCross := cfg.MountCORS(w, r)
+			if handled {
+				return
+			}
+			mountCrossSite = allowCross
+		}
 
 		path := r.URL.Path
+		frameOrigin := ""
+		if cfg.EmbedFrameOrigin != nil && !strings.HasPrefix(path, "/api/") {
+			frameOrigin = cfg.EmbedFrameOrigin(r)
+		}
+		if frameOrigin != "" {
+			h.Set("Content-Security-Policy", "frame-ancestors 'self' "+frameOrigin)
+		} else {
+			h.Set("X-Frame-Options", "DENY")
+		}
+
 		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/oauth/") || path == "/mcp" {
 			h.Set("Cache-Control", "no-store")
 		}
@@ -131,7 +152,8 @@ func WithSecurity(cfg SecurityConfig, next http.Handler) http.Handler {
 
 		// CSRF check for mutating requests (matching server-middleware.ts).
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			crossSiteAllowed := path == "/api/v1/embed/tickets" ||
+			crossSiteAllowed := mountCrossSite ||
+				path == "/api/v1/embed/tickets" ||
 				path == "/mcp" ||
 				path == "/oauth/register" ||
 				path == "/oauth/token" ||
@@ -149,6 +171,11 @@ func WithSecurity(cfg SecurityConfig, next http.Handler) http.Handler {
 					return
 				}
 			}
+		}
+
+		if strings.HasPrefix(path, "/api/") && cfg.EmbedDenied != nil && cfg.EmbedDenied(r) {
+			WriteError(w, Fail(403, "嵌入会话不可访问账号管理。", "forbidden"))
+			return
 		}
 
 		// Gzip non-SSE responses when client accepts gzip.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
@@ -82,11 +83,27 @@ func (rt *Router) registerAuthRoutes() {
 	rt.handle("GET /api/session", func(w http.ResponseWriter, r *http.Request) error {
 		limits := store.CurrentFileUploadLimits()
 		netInfo := rt.shareOriginForRequest(r)
+		if rt.Chatnet != nil {
+			if embedded := rt.Chatnet.Resolve(r); embedded != nil {
+				httpx.WriteJSON(w, 200, map[string]any{
+					"user":              embedded.User,
+					"embed":             true,
+					"registrationOpen":  rt.canRegister(),
+					"githubEnabled":     false,
+					"limits":            limits,
+					"shareOrigin":       netInfo.ShareOrigin,
+					"shareOriginSource": netInfo.ShareOriginSource,
+					"lanOrigins":        netInfo.LanOrigins,
+				})
+				return nil
+			}
+		}
 		user := rt.sessionUser(r)
+		ghEnabled := rt.Federation != nil && rt.Federation.GitHubEnabled()
 		resp := map[string]any{
 			"user":              user,
 			"registrationOpen":  rt.canRegister(),
-			"githubEnabled":     false,
+			"githubEnabled":     ghEnabled,
 			"limits":            limits,
 			"shareOrigin":       netInfo.ShareOrigin,
 			"shareOriginSource": netInfo.ShareOriginSource,
@@ -221,6 +238,9 @@ func (rt *Router) registerAuthRoutes() {
 			rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{SessionHash: rh})
 		}
 		rt.clearLoginThrottle(who.User.Handle)
+		if rt.Federation != nil {
+			rt.Federation.RevokeUserTickets(who.User.ID)
+		}
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true, "hasPassword": true})
 		return nil
 	})
@@ -345,6 +365,17 @@ func (rt *Router) registerAuthRoutes() {
 	})
 
 	rt.handle("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
+		var embedded *chatnet.EmbedSession
+		if rt.Chatnet != nil {
+			embedded = rt.Chatnet.Resolve(r)
+		}
+		if embedded != nil {
+			_ = rt.cfg.Store.WithLock(func() error {
+				_, err := rt.cfg.Store.DB.Exec("DELETE FROM sessions WHERE hash=?", embedded.Key)
+				return err
+			})
+			rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{SessionHash: embedded.Key})
+		}
 		if raw := sessionCookieValue(r); raw != "" {
 			h := httpx.SHA256Hex(raw)
 			_ = rt.cfg.Store.WithLock(func() error {
@@ -362,6 +393,9 @@ func (rt *Router) registerAuthRoutes() {
 			Secure:   rt.cfg.Secure,
 			MaxAge:   -1,
 		})
+		if embedded != nil {
+			chatnet.ClearEmbedCookie(w)
+		}
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
 	})

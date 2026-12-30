@@ -52,6 +52,10 @@ var allowedCollectionFields = map[string]map[string]bool{
 	},
 }
 
+func isValidWriteCollection(c string) bool {
+	return c == "pages" || c == "blocks" || c == "versions" || c == "workspace_settings"
+}
+
 func validateStrictFields(collection string, row Row) error {
 	allowed, ok := allowedCollectionFields[collection]
 	if !ok {
@@ -785,6 +789,9 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOp
 
 		// Pre-validate ownership, purging state, and share root protections.
 		for _, w := range writes {
+			if w.Scope == "" || len(w.Scope) > 256 || w.ID == "" || len(w.ID) > 512 || !isValidWriteCollection(w.Collection) {
+				return httpx.Fail(400, "输入格式无效。", "bad_request")
+			}
 			scope, err := s.ScopeQ(tx, actor, w.Scope, true)
 			if err != nil {
 				return err
@@ -828,9 +835,12 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOp
 					if existing != nil && existing["share_space_id"] == scope {
 						nextArch, _ := existing["archived"].(bool)
 						nextShelved, _ := existing["shelved"].(bool)
+						curParent, _ := existing["parent_id"].(string)
+						nextParent := curParent
 						if w.Action == "put" && w.Value != nil {
 							nextArch, _ = w.Value["archived"].(bool)
 							nextShelved, _ = w.Value["shelved"].(bool)
+							nextParent, _ = w.Value["parent_id"].(string)
 						} else if w.Action == "patch" && w.Patch != nil {
 							if v, ok := w.Patch["archived"]; ok {
 								nextArch, _ = v.(bool)
@@ -838,10 +848,13 @@ func (s *Store) ApplyBatch(actor Actor, writes []Write, requestID string, pageOp
 							if v, ok := w.Patch["shelved"]; ok {
 								nextShelved, _ = v.(bool)
 							}
+							if v, ok := w.Patch["parent_id"]; ok {
+								nextParent, _ = v.(string)
+							}
 						}
 						curArch, _ := existing["archived"].(bool)
 						curShelved, _ := existing["shelved"].(bool)
-						if nextArch != curArch || nextShelved != curShelved {
+						if nextArch != curArch || nextShelved != curShelved || nextParent != curParent {
 							if role, _ := s.RoleQ(tx, actor, scope); role != "owner" {
 								return httpx.Fail(403, "只有所有者可以移入、归档或恢复共享根页面。", "owner_required")
 							}

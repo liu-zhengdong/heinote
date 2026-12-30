@@ -5,7 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
+	"github.com/liu-zhengdong/heinote/backend/internal/federation"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 	v1 "github.com/liu-zhengdong/heinote/backend/internal/v1"
@@ -13,27 +15,41 @@ import (
 )
 
 type Config struct {
-	Store            *store.Store
-	AppName          string
-	AppVersion       string
-	AppRepository    string
-	AppContact       string
-	BuildID          string
-	StartedAt        time.Time
-	PublicURL        string
-	Secure           bool
-	TrustProxy       bool
-	RegistrationOpen bool
-	DesktopMode      bool
-	ListenPort       func() int
-	LanAddresses     []httpx.LanAddress
-	UseCustomLan     bool
+	Store                  *store.Store
+	AppName                string
+	AppVersion             string
+	AppRepository          string
+	AppContact             string
+	BuildID                string
+	StartedAt              time.Time
+	PublicURL              string
+	Secure                 bool
+	TrustProxy             bool
+	RegistrationOpen       bool
+	WebhookAllowPrivateNet bool
+	DesktopMode            bool
+	GitHub                 *federation.GitHubConfig
+	QRTTL                  time.Duration
+	AuthRequestTTL         time.Duration
+	ListenPort             func() int
+	LanAddresses           []httpx.LanAddress
+	UseCustomLan           bool
+}
+
+type Services struct {
+	Hub        *collab.CollabHub
+	V1         *v1.Service
+	Workspace  *workspace.Service
+	Chatnet    *chatnet.Service
+	Federation *federation.Service
 }
 
 type Router struct {
-	cfg Config
-	mux *http.ServeMux
-	Hub *collab.CollabHub
+	cfg        Config
+	mux        *http.ServeMux
+	Hub        *collab.CollabHub
+	Chatnet    *chatnet.Service
+	Federation *federation.Service
 
 	loginHandleLimiter    *httpx.BoundedRateLimiter
 	loginIPLimiter        *httpx.BoundedRateLimiter
@@ -44,7 +60,7 @@ type Router struct {
 	searchLimiter         *httpx.BoundedRateLimiter
 }
 
-func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service) {
+func NewHandler(cfg Config) (http.Handler, *Services) {
 	if cfg.AppName == "" {
 		cfg.AppName = "heinote"
 	}
@@ -55,17 +71,10 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service
 	if buildID == "" {
 		buildID = cfg.AppVersion
 	}
-	hub := collab.NewHub(cfg.Store.Collab, collab.HubConfig{
-		Version:    cfg.AppVersion,
-		BuildID:    buildID,
-		PublicURL:  cfg.PublicURL,
-		Secure:     cfg.Secure,
-		TrustProxy: cfg.TrustProxy,
-	})
+
 	r := &Router{
 		cfg:                   cfg,
 		mux:                   http.NewServeMux(),
-		Hub:                   hub,
 		loginHandleLimiter:    httpx.NewBoundedRateLimiter(10*time.Minute, 15),
 		loginIPLimiter:        httpx.NewBoundedRateLimiter(10*time.Minute, 60),
 		registerIPLimiter:     httpx.NewBoundedRateLimiter(10*time.Minute, 15),
@@ -75,6 +84,25 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service
 		searchLimiter:         httpx.NewBoundedRateLimiter(1*time.Minute, 120),
 	}
 
+	hub := collab.NewHub(cfg.Store.Collab, collab.HubConfig{
+		Version:    cfg.AppVersion,
+		BuildID:    buildID,
+		PublicURL:  cfg.PublicURL,
+		Secure:     cfg.Secure,
+		TrustProxy: cfg.TrustProxy,
+		ConsumeMountTicket: func(ticket string) (string, string, bool) {
+			if r.Federation == nil {
+				return "", "", false
+			}
+			return r.Federation.ConsumeMountTicket(ticket)
+		},
+	})
+	r.Hub = hub
+
+	isWebhookPrivateNet := func() bool {
+		return cfg.Store.GetBoolSetting("webhookAllowPrivateNet", cfg.WebhookAllowPrivateNet)
+	}
+
 	r.registerAuthRoutes()
 	r.registerSpaceRoutes()
 	r.registerRecordRoutes()
@@ -82,10 +110,21 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service
 	r.registerTokenRoutes()
 	r.registerSearchRoutes()
 
-	v1.Register(r.mux, v1.Deps{
+	v1Svc := v1.Register(r.mux, v1.Deps{
 		Store: cfg.Store,
 		Actor: r.actor,
 		Hub:   hub,
+		OnPageMutation: func(actor store.Actor, scope, pageID string, previous, next store.Row) {
+			if r.Chatnet != nil {
+				r.Chatnet.OnPageMutation(chatnet.PageMutationEvent{
+					Actor:    actor,
+					Scope:    scope,
+					PageID:   pageID,
+					Previous: previous,
+					Next:     next,
+				})
+			}
+		},
 	})
 
 	ws := workspace.Register(r.mux, workspace.Deps{
@@ -96,15 +135,51 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service
 		ShareOrigin: r.shareOriginForRequest,
 		TrustProxy:  cfg.TrustProxy,
 		AdminDeps: workspace.AdminDeps{
-			AppName:            cfg.AppName,
-			AppVersion:         cfg.AppVersion,
-			Repository:         cfg.AppRepository,
-			Contact:            cfg.AppContact,
-			StartedAt:          cfg.StartedAt,
-			OnPasswordReset:    r.clearLoginThrottle,
-			IsRegistrationOpen: r.isRegistrationOpen,
+			AppName:                    cfg.AppName,
+			AppVersion:                 cfg.AppVersion,
+			Repository:                 cfg.AppRepository,
+			Contact:                    cfg.AppContact,
+			StartedAt:                  cfg.StartedAt,
+			OnPasswordReset:            r.clearLoginThrottle,
+			IsRegistrationOpen:         r.isRegistrationOpen,
+			IsGitHubEnabled:            func() bool { return r.Federation != nil && r.Federation.GitHubEnabled() },
+			IsWebhookPrivateNetAllowed: isWebhookPrivateNet,
 		},
 	})
+
+	chat := chatnet.Register(r.mux, chatnet.Deps{
+		Store:              cfg.Store,
+		Actor:              r.actor,
+		SessionUser:        r.sessionUser,
+		Hub:                hub,
+		PublicURL:          cfg.PublicURL,
+		TrustProxy:         cfg.TrustProxy,
+		Secure:             cfg.Secure,
+		GetAllowPrivateNet: isWebhookPrivateNet,
+		AuthRequestTTL:     cfg.AuthRequestTTL,
+	})
+	r.Chatnet = chat
+
+	fed := federation.Register(r.mux, federation.Deps{
+		Store:              cfg.Store,
+		Hub:                hub,
+		V1:                 v1Svc,
+		Workspace:          ws,
+		Actor:              r.actor,
+		SessionUser:        r.sessionUser,
+		Login:              r.establishSession,
+		IsRegistrationOpen: r.isRegistrationOpen,
+		IsEmbed:            func(req *http.Request) bool { return chat.Resolve(req) != nil },
+		PublicURL:          cfg.PublicURL,
+		Secure:             cfg.Secure,
+		TrustProxy:         cfg.TrustProxy,
+		GitHub:             cfg.GitHub,
+		QRTTL:              cfg.QRTTL,
+		AppConfig: federation.AppConfig{
+			IsPrivateNetAllowed: isWebhookPrivateNet,
+		},
+	})
+	r.Federation = fed
 
 	// Fallback 404 for unknown /api/ paths.
 	r.mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
@@ -116,8 +191,23 @@ func NewHandler(cfg Config) (http.Handler, *collab.CollabHub, *workspace.Service
 		PublicURL:  cfg.PublicURL,
 		AppVersion: cfg.AppVersion,
 		TrustProxy: cfg.TrustProxy,
+		MountCORS: func(w http.ResponseWriter, req *http.Request) (bool, bool) {
+			return fed.MountCORS(w, req)
+		},
+		EmbedFrameOrigin: func(req *http.Request) string {
+			return chat.FrameOrigin(req)
+		},
+		EmbedDenied: func(req *http.Request) bool {
+			return chat.Resolve(req) != nil && chat.Denied(req.URL.Path, req.Method)
+		},
 	}, r.mux)
-	return handler, hub, ws
+	return handler, &Services{
+		Hub:        hub,
+		V1:         v1Svc,
+		Workspace:  ws,
+		Chatnet:    chat,
+		Federation: fed,
+	}
 }
 
 func (rt *Router) handle(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
@@ -146,6 +236,14 @@ func (rt *Router) sessionUser(r *http.Request) *store.User {
 }
 
 func (rt *Router) actor(r *http.Request) (store.Actor, error) {
+	if rt.Federation != nil {
+		if mounted, err := rt.Federation.ResolveMountActor(r); err != nil || mounted != nil {
+			if err != nil {
+				return store.Actor{}, err
+			}
+			return *mounted, nil
+		}
+	}
 	if authz := r.Header.Get("Authorization"); authz != "" {
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			return store.Actor{}, httpx.Fail(403, "Agent 令牌仅可调用内容 API。")
@@ -158,6 +256,14 @@ func (rt *Router) actor(r *http.Request) (store.Actor, error) {
 			return store.Actor{}, err
 		}
 		return *act, nil
+	}
+	if rt.Chatnet != nil {
+		if embedded, err := rt.Chatnet.ActorFor(r); err != nil || embedded != nil {
+			if err != nil {
+				return store.Actor{}, err
+			}
+			return *embedded, nil
+		}
 	}
 	u := rt.sessionUser(r)
 	if u == nil {

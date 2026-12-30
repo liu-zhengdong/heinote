@@ -10,28 +10,37 @@ import (
 	"time"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/api"
+	"github.com/liu-zhengdong/heinote/backend/internal/chatnet"
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
+	"github.com/liu-zhengdong/heinote/backend/internal/federation"
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/store"
 	"github.com/liu-zhengdong/heinote/backend/internal/workspace"
 )
 
+// GitHubConfig aliases federation.GitHubConfig for callers configuring OAuth.
+type GitHubConfig = federation.GitHubConfig
+
 // Config configures an in-process or standalone HeiNote Go backend server.
 // Designed to be imported directly by both cmd/heinote-server and desktop/.
 type Config struct {
-	DataDir          string
-	Host             string
-	Port             int
-	PublicURL        string
-	AppVersion       string
-	AppRepository    string
-	AppContact       string
-	BuildID          string
-	RegistrationOpen bool
-	TrustProxy       bool
-	DesktopMode      bool
-	LanAddresses     []httpx.LanAddress
-	UseCustomLan     bool
+	DataDir                string
+	Host                   string
+	Port                   int
+	PublicURL              string
+	AppVersion             string
+	AppRepository          string
+	AppContact             string
+	BuildID                string
+	RegistrationOpen       bool
+	WebhookAllowPrivateNet bool
+	TrustProxy             bool
+	DesktopMode            bool
+	GitHub                 *GitHubConfig
+	QRTTL                  time.Duration
+	AuthRequestTTL         time.Duration
+	LanAddresses           []httpx.LanAddress
+	UseCustomLan           bool
 }
 
 // Server wraps a running HeiNote Go HTTP server and SQLite Store.
@@ -43,6 +52,8 @@ type Server struct {
 	Store       *store.Store
 	Hub         *collab.CollabHub
 	Workspace   *workspace.Service
+	Chatnet     *chatnet.Service
+	Federation  *federation.Service
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -70,7 +81,11 @@ func Start(cfg Config) (*Server, error) {
 	tcpAddr := ln.Addr().(*net.TCPAddr)
 	listenPort := tcpAddr.Port
 
-	secure := strings.HasPrefix(strings.ToLower(cfg.PublicURL), "https://")
+	publicURL := cfg.PublicURL
+	if publicURL == "" && cfg.GitHub != nil && cfg.GitHub.PublicURL != "" {
+		publicURL = cfg.GitHub.PublicURL
+	}
+	secure := strings.HasPrefix(strings.ToLower(publicURL), "https://")
 	boundLoopbackOnly := cfg.Host != "0.0.0.0" && cfg.Host != "::" && httpx.IsLoopbackHost(cfg.Host)
 	lanAddrs := cfg.LanAddresses
 	useCustomLan := cfg.UseCustomLan
@@ -79,24 +94,30 @@ func Start(cfg Config) (*Server, error) {
 		useCustomLan = true
 	}
 
-	handler, hub, ws := api.NewHandler(api.Config{
-		Store:            st,
-		AppName:          "heinote",
-		AppVersion:       cfg.AppVersion,
-		AppRepository:    cfg.AppRepository,
-		AppContact:       cfg.AppContact,
-		BuildID:          cfg.BuildID,
-		StartedAt:        time.Now().UTC(),
-		PublicURL:        cfg.PublicURL,
-		Secure:           secure,
-		TrustProxy:       cfg.TrustProxy,
-		RegistrationOpen: cfg.RegistrationOpen,
-		DesktopMode:      cfg.DesktopMode,
-		ListenPort:       func() int { return listenPort },
-		LanAddresses:     lanAddrs,
-		UseCustomLan:     useCustomLan,
+	handler, svcs := api.NewHandler(api.Config{
+		Store:                  st,
+		AppName:                "heinote",
+		AppVersion:             cfg.AppVersion,
+		AppRepository:          cfg.AppRepository,
+		AppContact:             cfg.AppContact,
+		BuildID:                cfg.BuildID,
+		StartedAt:              time.Now().UTC(),
+		PublicURL:              publicURL,
+		Secure:                 secure,
+		TrustProxy:             cfg.TrustProxy,
+		RegistrationOpen:       cfg.RegistrationOpen,
+		WebhookAllowPrivateNet: cfg.WebhookAllowPrivateNet,
+		DesktopMode:            cfg.DesktopMode,
+		GitHub:                 cfg.GitHub,
+		QRTTL:                  cfg.QRTTL,
+		AuthRequestTTL:         cfg.AuthRequestTTL,
+		ListenPort:             func() int { return listenPort },
+		LanAddresses:           lanAddrs,
+		UseCustomLan:           useCustomLan,
 	})
-	ws.Start()
+	svcs.Workspace.Start()
+	svcs.Chatnet.Start()
+	svcs.Federation.Start()
 
 	httpSrv := &http.Server{
 		Handler:           handler,
@@ -111,7 +132,7 @@ func Start(cfg Config) (*Server, error) {
 		displayHost = "127.0.0.1"
 	}
 	urlStr := fmt.Sprintf("http://%s:%d", displayHost, listenPort)
-	share := httpx.ResolveShareOrigin(cfg.PublicURL, "", "http", listenPort, lanAddrs, useCustomLan)
+	share := httpx.ResolveShareOrigin(publicURL, "", "http", listenPort, lanAddrs, useCustomLan)
 	shareOrigin := urlStr
 	if share.ShareOrigin != nil {
 		shareOrigin = *share.ShareOrigin
@@ -123,8 +144,10 @@ func Start(cfg Config) (*Server, error) {
 		ShareOrigin: shareOrigin,
 		LanOrigins:  share.LanOrigins,
 		Store:       st,
-		Hub:         hub,
-		Workspace:   ws,
+		Hub:         svcs.Hub,
+		Workspace:   svcs.Workspace,
+		Chatnet:     svcs.Chatnet,
+		Federation:  svcs.Federation,
 		httpServer:  httpSrv,
 		listener:    ln,
 	}
@@ -142,6 +165,12 @@ func (s *Server) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
 		if s.Hub != nil {
 			s.Hub.Close()
+		}
+		if s.Chatnet != nil {
+			s.Chatnet.Stop()
+		}
+		if s.Federation != nil {
+			s.Federation.Stop()
 		}
 		if s.Workspace != nil {
 			s.Workspace.Stop()

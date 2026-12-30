@@ -520,6 +520,9 @@ func (rt *Router) registerSpaceRoutes() {
 		if err != nil {
 			return err
 		}
+		if rt.Federation != nil {
+			_ = rt.Federation.RevokeGrantsForMember(spaceID, targetUID)
+		}
 		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID, UserID: targetUID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})
 		return nil
@@ -544,6 +547,9 @@ func (rt *Router) registerSpaceRoutes() {
 		})
 		if err != nil {
 			return err
+		}
+		if rt.Federation != nil {
+			_ = rt.Federation.RevokeGrantsForMember(spaceID, who.User.ID)
 		}
 		rt.cfg.Store.Collab.NotifyPermissionChange(collab.PermissionChangeFilter{Scope: spaceID, UserID: who.User.ID})
 		httpx.WriteJSON(w, 200, map[string]any{"ok": true})

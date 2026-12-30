@@ -46,6 +46,10 @@ export async function startGoServerBridge(options: StartServerOptions) {
   if (options.trustProxy !== undefined) env.TRUST_PROXY = String(options.trustProxy);
   if (options.desktopSecret) env.HEINOTE_DESKTOP_SECRET = options.desktopSecret;
   if (options.lanAddresses !== undefined) env.HEINOTE_LAN_ADDRESSES = JSON.stringify(options.lanAddresses);
+  if (options.github !== undefined) env.HEINOTE_GITHUB_CONFIG = JSON.stringify(options.github);
+  if (options.qrLoginTtlMs !== undefined) env.HEINOTE_QR_TTL_MS = String(options.qrLoginTtlMs);
+  if (options.authRequestTtlMs !== undefined) env.HEINOTE_AUTH_REQUEST_TTL_MS = String(options.authRequestTtlMs);
+  if (options.webhooks?.allowPrivateNet !== undefined) env.WEBHOOK_ALLOW_PRIVATE_NET = options.webhooks.allowPrivateNet ? "true" : "false";
 
   const child = spawn(binPath, [], { env, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
