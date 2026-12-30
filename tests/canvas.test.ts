@@ -4,8 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
-import { Store } from "../server/store.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 type Json = any;
 type Server = Awaited<ReturnType<typeof startServer>>;
@@ -273,17 +272,6 @@ test("canvas page API, 5 primitives, partial update, cascading delete, search, G
   const shapeHit = ok(await api("/search?q=DiamondMilestone"));
   assert.equal(shapeHit.hits.length, 1);
   assert.equal(shapeHit.hits[0].id, created.id);
-
-  // 5. Attachment GC sweep protects files inside canvas nodes & card children
-  const directStore = new Store(f.directory);
-  try {
-    const sweep = directStore.maintenance.sweepFiles({ graceMs: 0 });
-    assert.equal(sweep.removedRows, 0);
-  } finally {
-    directStore.maintenance.stop();
-    directStore.purge.stop();
-    directStore.db.close();
-  }
 
   // 6. Linearized Markdown export
   const mdRes = ok(await api(`/pages/${created.id}/markdown`));

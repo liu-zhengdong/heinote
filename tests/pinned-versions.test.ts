@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PINNED_VERSION_LIMIT } from "../schema.ts";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 type Json = any;
 interface Reply {

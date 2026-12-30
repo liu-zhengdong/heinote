@@ -26,7 +26,7 @@ test("agent-native parity lint: detects new unregistered routes, CLI drift, and 
     ...base,
     serverRoutes: [
       ...base.serverRoutes,
-      { key: "POST /api/pages/:id/magic-convert", method: "POST", path: "/api/pages/:id/magic-convert", file: "server/index.ts" },
+      { key: "POST /api/pages/:id/magic-convert", method: "POST", path: "/api/pages/:id/magic-convert", file: "backend/internal/workspace/service.go" },
     ],
   };
   const browserErr = evaluateAgentParity(withBrowserRoute);
@@ -37,7 +37,7 @@ test("agent-native parity lint: detects new unregistered routes, CLI drift, and 
     ...base,
     serverRoutes: [
       ...base.serverRoutes,
-      { key: "POST /api/v1/pages/:id/magic", method: "POST", path: "/api/v1/pages/:id/magic", file: "server/agent-pages.ts" },
+      { key: "POST /api/v1/pages/:id/magic", method: "POST", path: "/api/v1/pages/:id/magic", file: "backend/internal/v1/deps.go" },
     ],
   };
   const agentErr = evaluateAgentParity(withAgentRoute);
@@ -72,14 +72,22 @@ test("agent-native parity lint: detects new unregistered routes, CLI drift, and 
   assert.ok(ratchetErr.errors.some((e) => e.includes("newUiOnlyFeature")), "should reject new un-ratcheted capability gap");
 });
 
-test("agent-native parity lint: CLI scanner only counts commands reachable from func init()", () => {
+test("agent-native parity lint: CLI scanner only counts commands reachable from func init() and parses Go ServeMux routes", () => {
   const dir = mkdtempSync(join(tmpdir(), "heinote-parity-cli-"));
   try {
-    mkdirSync(join(dir, "server"), { recursive: true });
+    mkdirSync(join(dir, "backend/internal/mcp"), { recursive: true });
+    mkdirSync(join(dir, "backend/internal/v1"), { recursive: true });
     mkdirSync(join(dir, "cli"), { recursive: true });
     mkdirSync(join(dir, "docs"), { recursive: true });
     mkdirSync(join(dir, "skills/heinote"), { recursive: true });
-    writeFileSync(join(dir, "server/mcp.ts"), "const TOOLS = [];\n");
+    writeFileSync(
+      join(dir, "backend/internal/mcp/mcp_tools.go"),
+      'package mcp\nfunc buildReadTools() []mcpToolDef { return []mcpToolDef{{name: "demo_tool"}} }\n',
+    );
+    writeFileSync(
+      join(dir, "backend/internal/v1/routes.go"),
+      'package v1\nfunc reg(mux *http.ServeMux) { mux.HandleFunc("GET /api/v1/demo/{id}", nil) }\n',
+    );
     writeFileSync(join(dir, "docs/agent-api.md"), "");
     writeFileSync(join(dir, "skills/heinote/SKILL.md"), "");
     writeFileSync(join(dir, "cli/main.go"), "package main\nfunc init() {\n\tregisterLive()\n}\n");
@@ -95,6 +103,8 @@ test("agent-native parity lint: CLI scanner only counts commands reachable from 
     const snap = scanRepoParity(dir);
     assert.equal(snap.cliCommands.has("live-cmd"), true);
     assert.equal(snap.cliCommands.has("dead-cmd"), false, "unreachable register() helper must not be counted");
+    assert.equal(snap.mcpTools.has("demo_tool"), true);
+    assert.equal(snap.serverRoutes.some((r) => r.key === "GET /api/v1/demo/:id"), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -97,6 +97,7 @@ test("debt marker detector catches real debt comments & skips without false posi
 test("ratchet gate passes clean baseline and blocks new monoliths, long funcs, state overload, edges, AGENTS bloat, and debt", () => {
   const repo = makeTempRepo({
     "AGENTS.md": "# Rules\n" + "a".repeat(2000),
+    "backend/internal/v1/legacy.go": goFile("v1", [{ name: "LegacyBackend", lines: 175, branches: 8 }]),
     "server/a.ts": tsFile([{ name: "legacyBig", lines: 180, branches: 12, withOptionsObj: true }], ["../schema.ts"]),
     "schema.ts": "export const VERSION = 1;\n",
     "cli/cmd.go": goFile("main", [{ name: "LegacyGo", lines: 170, branches: 6 }]),
@@ -107,6 +108,7 @@ test("ratchet gate passes clean baseline and blocks new monoliths, long funcs, s
   try {
     const baseScan = scanWorkspace(repo.dir, { files: repo.files });
     assert.equal(baseScan.bizFiles.has("src/features/editor/emoji-data.ts"), false, "generated file must be excluded");
+    assert.ok(baseScan.funcs.has("backend/internal/v1/legacy.go::LegacyBackend"), "backend Go func must be detected");
     assert.ok(baseScan.funcs.has("server/a.ts::legacyBig"), "TS func with options object signature must be detected");
     assert.ok(baseScan.funcs.has("cli/cmd.go::LegacyGo"), "Go func must be detected");
 

@@ -477,14 +477,14 @@ func execToolReadPage(s *Service, who store.Actor, args map[string]any) (any, er
 	case "database":
 		return s.v1Svc.GetDatabaseSummary(who, pageID)
 	case "memo":
-		m, err := s.callInternal(who, "GET", "/api/v1/memos/"+url.PathEscape(pageID), nil)
+		m, err := s.v1Svc.GetMemo(who, pageID)
 		if err != nil {
 			return nil, err
 		}
 		m["kind"] = "memo"
 		return m, nil
 	case "todo":
-		td, err := s.callInternal(who, "GET", "/api/v1/todos/"+url.PathEscape(pageID), nil)
+		td, err := s.v1Svc.GetTodo(who, pageID)
 		if err != nil {
 			return nil, err
 		}

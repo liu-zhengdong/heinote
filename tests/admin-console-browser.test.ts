@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, basename } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // UC-16 admin console browser flow: open the console from account settings,
 // inspect users and teams, adjust a limit, and read the account quota line.

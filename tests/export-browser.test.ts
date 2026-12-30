@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 /* UC-54: a member exports a page or a database from the ··· menu — Markdown
    for a document, CSV for a database's view, a zip once children ride along.

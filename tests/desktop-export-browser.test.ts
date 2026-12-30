@@ -1,10 +1,22 @@
 import { test, expect, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectLanAddresses } from "../server/network.ts";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
+
+function detectLanAddresses(): Array<{ name: string; address: string }> {
+  const out: Array<{ name: string; address: string }> = [];
+  for (const [name, list] of Object.entries(networkInterfaces())) {
+    for (const info of list ?? []) {
+      if (info.internal || info.family !== "IPv4") continue;
+      if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(info.address)) {
+        out.push({ name, address: info.address });
+      }
+    }
+  }
+  return out;
+}
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 

@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page, type TestInfo } from "@playwrigh
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, basename } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 let server: Awaited<ReturnType<typeof startServer>>;
 let directory: string;

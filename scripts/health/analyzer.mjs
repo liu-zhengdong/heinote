@@ -24,7 +24,7 @@ export const COMPLEXITY_BASE = {
 };
 
 // Composition roots that legitimately wire features/modules together.
-export const ASSEMBLY_MODS = new Set(["src", "src/app", "server", "src/previews"]);
+export const ASSEMBLY_MODS = new Set(["src", "src/app", "server", "backend", "backend/cmd", "backend/internal/api", "src/previews"]);
 
 // Pure leaf foundations with no business-domain knowledge.
 export const LEAF_FOUNDATION_MODS = new Set(["schema", "src/shared", "src/styles"]);
@@ -43,11 +43,15 @@ const NON_SOURCE_EXT_RE = /\.(?:md|mdx|txt|json|jsonc|jsonl|lock|yaml|yml|toml|i
 const TEST_PATH_RE = /(?:_test\.go$|(?:^|\/)(?:tests?|__tests__|testdata|fixtures)\/|\.(?:test|spec)\.[^/]+$)/i;
 const GENERATED_PATH_RE = /(?:^|\/)(?:dist|node_modules|vendor|build|out|\.git|release|\.gradle|\.kotlin)\//;
 const EXPRESS_ROUTE_RE = /\b(?:app|router)\.(get|post|put|patch|delete|head|options)\s*\(\s*["'`](\/[^"'`\r\n]*)["'`]/g;
+const GO_ROUTE_RE = /"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/api\/[^"\r\n\s]*)"/g;
 const INNER_FIX_LINE_RE = /^\s*\*\s*(?:fix|hotfix|bugfix)(?:\(|:|\s)/i;
 
 export const isServerBizTs = (p) =>
   (p === "schema.ts" || (p.startsWith("server/") && /\.(ts|tsx)$/.test(p) && !/(\.test\.|\.spec\.)/.test(p)))
   && !GENERATED_FILES.has(p);
+
+export const isBackendBiz = (p) =>
+  isServerBizTs(p) || (p.startsWith("backend/") && p.endsWith(".go") && !p.endsWith("_test.go"));
 
 export const isAdrOrRulesDoc = (p) => ADR_RULE_DOCS.has(p) || /^docs\/adr\/.+\.md$/i.test(p);
 
@@ -152,6 +156,11 @@ export function extractHttpRoutes(text) {
   while ((m = EXPRESS_ROUTE_RE.exec(clean)) !== null) {
     out.add(`${m[1].toUpperCase()} ${m[2]}`);
   }
+  GO_ROUTE_RE.lastIndex = 0;
+  while ((m = GO_ROUTE_RE.exec(clean)) !== null) {
+    const norm = m[2].replace(/\{([A-Za-z_][A-Za-z0-9_]*)(?:\.\.\.)?\}/g, ":$1");
+    out.add(`${m[1].toUpperCase()} ${norm}`);
+  }
   return [...out].sort((a, b) => a.localeCompare(b));
 }
 
@@ -181,7 +190,7 @@ export function isNonTestSource(filePath) {
   if (!filePath || GENERATED_FILES.has(filePath) || GENERATED_PATH_RE.test(filePath) || NON_SOURCE_EXT_RE.test(filePath) || TEST_PATH_RE.test(filePath)) {
     return false;
   }
-  return /^(?:server|src|cli|desktop|android\/app\/src\/main)\//.test(filePath) || filePath === "schema.ts";
+  return /^(?:backend|server|src|cli|desktop|android\/app\/src\/main)\//.test(filePath) || filePath === "schema.ts";
 }
 
 export function isTestSource(filePath) {
@@ -191,6 +200,14 @@ export function isTestSource(filePath) {
 
 export function subsystemOf(filePath) {
   if (filePath === "schema.ts") return "schema";
+  if (filePath.startsWith("backend/internal/")) {
+    const parts = filePath.split("/");
+    return parts.length >= 4 ? `backend/internal/${parts[2]}` : "backend/internal";
+  }
+  if (filePath.startsWith("backend/")) {
+    const parts = filePath.split("/");
+    return parts.length >= 3 ? `backend/${parts[1]}` : "backend";
+  }
   if (filePath.startsWith("server/")) {
     const parts = filePath.split("/");
     return parts.length >= 3 ? `server/${parts[1]}` : "server";
@@ -392,7 +409,7 @@ export function buildModuleTopology({ bizFiles, edgeSet, tsImportsByFile, tsRunt
   for (const e of [...(edgeSet || [])].sort((a, b) => a.localeCompare(b))) {
     const [src, dst] = e.split("->");
     if (!src || !dst) continue;
-    const kindOf = (m) => (m === "cli" || m === "desktop" ? "g" : m === "server" || m.startsWith("server/") || m === "schema" ? "s" : "w");
+    const kindOf = (m) => (m === "cli" || m === "desktop" || m === "backend" || m.startsWith("backend/") ? "g" : m === "server" || m.startsWith("server/") || m === "schema" ? "s" : "w");
     const a = ensureMod(src, kindOf(src)), b = ensureMod(dst, kindOf(dst));
     const isCyc = cycSccOf.has(src) && cycSccOf.get(src) === cycSccOf.get(dst);
     const isNet = !isCyc && !isHealthyStructuralEdge(e);
@@ -665,7 +682,7 @@ export class DuplicationTracker {
 
 export function classifyFile(filePath) {
   if (GENERATED_FILES.has(filePath)) return { cat: "other", isCode: false };
-  if ((filePath.startsWith("cli/") || filePath.startsWith("desktop/")) && filePath.endsWith(".go")) {
+  if ((filePath.startsWith("backend/") || filePath.startsWith("cli/") || filePath.startsWith("desktop/")) && filePath.endsWith(".go")) {
     return { cat: filePath.endsWith("_test.go") ? "go_test" : "go_biz", isCode: true };
   }
   if (filePath.startsWith("tests/") && /\.(ts|tsx|js|mjs)$/.test(filePath)) return { cat: "server_test", isCode: true };
@@ -691,12 +708,21 @@ export function isTestFile(filePath) {
 }
 export function isDebtTracked(filePath) {
   if (GENERATED_FILES.has(filePath)) return false;
-  return filePath === "schema.ts" || filePath.startsWith("server/") || filePath.startsWith("src/") || filePath.startsWith("cli/") || filePath.startsWith("desktop/");
+  return filePath === "schema.ts" || filePath.startsWith("backend/") || filePath.startsWith("server/") || filePath.startsWith("src/") || filePath.startsWith("cli/") || filePath.startsWith("desktop/");
 }
 
 export function logicalModule(filePath) {
   const norm = filePath.replace(/\/+$/, "");
   if (norm === "schema" || norm === "schema.ts" || norm === "schema.js") return "schema";
+  if (norm.startsWith("backend/internal/")) {
+    const parts = norm.split("/");
+    return parts.length >= 4 ? `backend/internal/${parts[2]}` : "backend/internal";
+  }
+  if (norm.startsWith("backend/")) {
+    const parts = norm.split("/");
+    return parts.length >= 3 ? `backend/${parts[1]}` : "backend";
+  }
+  if (norm === "backend") return "backend";
   if (norm.startsWith("server/")) {
     const parts = norm.split("/");
     return parts.length >= 3 ? `server/${parts[1]}` : "server";
@@ -958,8 +984,8 @@ export function analyzeSourceBuffer(filePath, buf, { includeSymbols = false } = 
   const codeDebtCount = isDebtTracked(filePath) ? countCodeDebtMarkers(text) : 0;
   const testSkipCount = isDebtTracked(filePath) && isTestFile(filePath) ? countTestSkips(text) : 0;
   const debtCount = isDebtTracked(filePath) ? countDebtMarkers(text) : 0;
-  const httpRoutes = isServerBizTs(filePath) ? extractHttpRoutes(text) : [];
-  const sqliteTables = isServerBizTs(filePath) ? extractSqliteTableNames(text, { includeVirtual: true }) : [];
+  const httpRoutes = isBackendBiz(filePath) ? extractHttpRoutes(text) : [];
+  const sqliteTables = isBackendBiz(filePath) ? extractSqliteTableNames(text, { includeVirtual: true }) : [];
 
   if (filePath.endsWith(".go") && !filePath.endsWith("_test.go")) {
     const goStats = extractGoStats(filePath, lines);

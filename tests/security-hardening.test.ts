@@ -3,45 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { deflateRawSync } from "node:zlib";
-import { startServer } from "../server/index.ts";
-import { readZip } from "../server/import-zip.ts";
-import { BoundedRateLimiter, readBufferWithLimit, readTextWithLimit } from "../server/rate-limit.ts";
-import { PresenceHub } from "../server/collaboration-socket.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { APP_CSP, APP_SHIM, appDocument } from "../src/core/artifact.ts";
-
-function buildSingleDeflateZip(name: string, compressed: Buffer, declaredSize: number): Buffer {
-  const nameBuf = Buffer.from(name, "utf8");
-  const local = Buffer.alloc(30 + nameBuf.length);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(8, 8); // deflate
-  local.writeUInt32LE(compressed.length, 18);
-  local.writeUInt32LE(declaredSize >>> 0, 22);
-  local.writeUInt16LE(nameBuf.length, 26);
-  nameBuf.copy(local, 30);
-
-  const cdOffset = local.length + compressed.length;
-  const cd = Buffer.alloc(46 + nameBuf.length);
-  cd.writeUInt32LE(0x02014b50, 0);
-  cd.writeUInt16LE(20, 4);
-  cd.writeUInt16LE(20, 6);
-  cd.writeUInt16LE(8, 10); // deflate
-  cd.writeUInt32LE(compressed.length, 20);
-  cd.writeUInt32LE(declaredSize >>> 0, 24);
-  cd.writeUInt16LE(nameBuf.length, 28);
-  cd.writeUInt32LE(0, 42);
-  nameBuf.copy(cd, 46);
-
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(cd.length, 12);
-  eocd.writeUInt32LE(cdOffset, 16);
-
-  return Buffer.concat([local, compressed, cd, eocd]);
-}
 
 async function createTestServer(t: test.TestContext, opts: Parameters<typeof startServer>[0] = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "heinote-sec-"));
@@ -53,68 +16,6 @@ async function createTestServer(t: test.TestContext, opts: Parameters<typeof sta
   return server;
 }
 
-test("BoundedRateLimiter evicts old entries and enforces maxEntries ceiling", () => {
-  const limiter = new BoundedRateLimiter({ windowMs: 60_000, max: 2, maxEntries: 64 });
-  const t0 = 1_000_000;
-  for (let i = 0; i < 200; i += 1) {
-    assert.equal(limiter.hit(`ip-${i}`, t0 + i), true);
-  }
-  assert.ok(limiter.size <= 64, `size ${limiter.size} should stay <= 64`);
-  assert.equal(limiter.hit("ip-199", t0 + 201), true);
-  assert.equal(limiter.hit("ip-199", t0 + 202), false);
-});
-
-test("BoundedRateLimiter delete, deleteWhere, and release handle active counts and IPv6 keys", () => {
-  const limiter = new BoundedRateLimiter({ windowMs: 60_000, max: 3 });
-  const t0 = 2_000_000;
-  limiter.record("::1:alice", t0);
-  limiter.record("::1:alice", t0 + 10);
-  limiter.record("127.0.0.1:alice", t0 + 20);
-  limiter.record("127.0.0.1:bob", t0 + 30);
-  limiter.record("::1:alice_old", t0 - 120_000);
-
-  const removed = limiter.deleteWhere((key) => key.endsWith(":alice"), t0 + 50);
-  assert.deepEqual(removed, [
-    { key: "::1:alice", count: 2 },
-    { key: "127.0.0.1:alice", count: 1 },
-  ]);
-  assert.equal(limiter.count("::1:alice", t0 + 50), 0);
-  assert.equal(limiter.count("127.0.0.1:bob", t0 + 50), 1);
-
-  const ipLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 3 });
-  ipLimiter.record("::1", t0);
-  ipLimiter.record("::1", t0 + 10);
-  ipLimiter.record("::1", t0 + 20);
-  assert.equal(ipLimiter.allowed("::1", t0 + 30), false);
-  assert.equal(ipLimiter.release("::1", 2, t0 + 30), 2);
-  assert.equal(ipLimiter.count("::1", t0 + 30), 1);
-  assert.equal(ipLimiter.allowed("::1", t0 + 30), true);
-  assert.equal(ipLimiter.release("::1", 5, t0 + 30), 1);
-  assert.equal(ipLimiter.count("::1", t0 + 30), 0);
-  assert.equal(ipLimiter.delete("missing"), false);
-});
-
-test("readTextWithLimit and readBufferWithLimit abort oversized streaming responses", async () => {
-  let chunksProduced = 0;
-  const makeStream = () => new ReadableStream<Uint8Array>({
-    pull(controller) {
-      chunksProduced += 1;
-      controller.enqueue(new Uint8Array(1024).fill(65));
-      if (chunksProduced > 100) controller.close();
-    },
-  });
-
-  const textRes = new Response(makeStream());
-  const text = await readTextWithLimit(textRes, 2500);
-  assert.equal(text.length, 2500);
-  assert.ok(chunksProduced <= 5, `stream should cancel promptly, produced ${chunksProduced}`);
-
-  chunksProduced = 0;
-  const binRes = new Response(makeStream());
-  await assert.rejects(() => readBufferWithLimit(binRes, 2500), /上限/);
-  assert.ok(chunksProduced <= 5, `binary stream should cancel promptly, produced ${chunksProduced}`);
-});
-
 test("appDocument ignores commented or scripted <head> tags when injecting CSP", () => {
   const crafted = "<!--<head>--><script>const s = '<head>';</script><html><head><title>x</title></head><body>ok</body></html>";
   const out = appDocument(crafted, "dark");
@@ -124,27 +25,6 @@ test("appDocument ignores commented or scripted <head> tags when injecting CSP",
   const realHeadIdx = out.indexOf("<head><meta http-equiv=\"Content-Security-Policy\"");
   assert.ok(realHeadIdx > out.indexOf("</script>"), "CSP meta must be inside real <head> after <script>");
   assert.ok(out.includes('<html data-theme="dark">'), "data-theme must be attached to real <html>");
-});
-
-test("import-zip blocks zip bomb deflate expansion via maxOutputLength", () => {
-  // 260 MiB of zeros compresses to ~260 KiB, well above the 256 MiB single-entry cap,
-  // while lying in the central directory that declaredSize is 10 bytes.
-  const bomb = Buffer.alloc(260 * 1024 * 1024, 0);
-  const compressed = deflateRawSync(bomb, { level: 1 });
-  const zip = buildSingleDeflateZip("bomb.txt", compressed, 10);
-  const entries = readZip(zip);
-  assert.equal(entries.length, 1);
-  assert.throws(() => entries[0]!.bytes(), /超出安全上限/);
-});
-
-test("PresenceHub enforces payload size limit and per-user client cap", () => {
-  const hub = new PresenceHub();
-  assert.throws(() => hub.set("s1", "u1", "c1", { blob: "x".repeat(5000) }), /过大/);
-  for (let i = 0; i < 15; i += 1) {
-    hub.set("s1", "u1", `client-${i}`, { cursor: i });
-  }
-  // Should not throw and should cap internal entries cleanly.
-  hub.set("s1", "u1", "client-0", null);
 });
 
 test("Pre-auth import routes reject unauthenticated callers before buffering raw bodies", async (t) => {

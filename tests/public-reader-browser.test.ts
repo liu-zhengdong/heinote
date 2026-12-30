@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 /* ISS-14 / ISS-23 / ISS-24: the public reader uses the same rendering engine
  *  as the workspace in read-only mode — highlighting code blocks, rendering

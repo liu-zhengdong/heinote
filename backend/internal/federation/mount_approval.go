@@ -103,7 +103,7 @@ func (s *Service) deleteGrant(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	id := r.PathValue("id")
+	id := r.PathValue("grantId")
 	var scope, target string
 	err = s.Store.Transaction(func(tx *sql.Tx) error {
 		err := tx.QueryRow("SELECT space_id,user_id FROM mount_grants WHERE id=?", id).Scan(&scope, &target)

@@ -134,14 +134,9 @@ func (s *Service) handleCreateMemo(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (s *Service) handleGetMemo(w http.ResponseWriter, r *http.Request) error {
-	actor, err := s.actor(r)
-	if err != nil {
-		return err
-	}
-	memoID := r.PathValue("id")
+func (s *Service) GetMemo(actor store.Actor, memoID string) (map[string]any, error) {
 	var out map[string]any
-	err = s.deps.Store.WithLock(func() error {
+	err := s.deps.Store.WithLock(func() error {
 		st, db := s.deps.Store, s.deps.Store.DB
 		scope, err := s.requirePersonalScopeQ(db, actor, false, "", "闪念")
 		if err != nil {
@@ -176,11 +171,7 @@ func (s *Service) handleGetMemo(w http.ResponseWriter, r *http.Request) error {
 		out = serializeMemoDTO(row, trees[memoID], comments, titleOf)
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, 200, out)
-	return nil
+	return out, err
 }
 
 func (s *Service) handleUpdateMemo(w http.ResponseWriter, r *http.Request) error {

@@ -4,8 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { startServer } from "../server/index.ts";
-import { readDotPath, resolveConnectionUrl } from "../server/app-connections.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 async function startUpstream(handler: (req: IncomingMessage, res: ServerResponse, body: string) => void) {
   const server = createServer((req, res) => {
@@ -61,20 +60,6 @@ async function apiJson(baseUrl: string, token: string, method: string, path: str
   });
   return { status: res.status, body: await res.json() };
 }
-
-test("resolveConnectionUrl and readDotPath enforce strict path prefix and safe traversal", () => {
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1/", "users/me?x=1"), "https://api.example.com/v1/users/me?x=1");
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1", "/users"), "https://api.example.com/v1/users");
-  assert.equal(resolveConnectionUrl("https://api.example.com/v1/items", "?page=2"), "https://api.example.com/v1/items?page=2");
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "../admin"), /基址范围/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "https://evil.com/x"), /相对路径/);
-  assert.throws(() => resolveConnectionUrl("https://api.example.com/v1/", "//evil.com/x"), /相对路径/);
-
-  const obj = { data: { items: [{ author: { name: "Alice" } }] } };
-  assert.equal(readDotPath(obj, "data.items.0.author.name"), "Alice");
-  assert.equal(readDotPath(obj, "__proto__.polluted"), undefined);
-  assert.equal(readDotPath(obj, "constructor.name"), undefined);
-});
 
 test("app connections proxy secrets, cache GET, block redirects/disallowed methods, enforce public rules, and run declarative DB sync", async () => {
   let upstreamHits = 0;

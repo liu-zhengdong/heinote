@@ -12,8 +12,8 @@
   },
   "repository": "https://github.com/liu-zhengdong/heinote",
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=.env server/index.ts --dev",
-    "start": "node --env-file-if-exists=.env --import tsx server/index.ts",
+    "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
+    "start": "node --env-file-if-exists=.env scripts/dev.mjs --start",
     "backup": "node --env-file-if-exists=.env scripts/backup.mjs",
     "test:e2e": "playwright test --project=functional && playwright test --project=perf --workers=1",
     "test:container": "node tests/container-smoke.mjs",
@@ -37,8 +37,9 @@
     "release": "node scripts/release-local.mjs",
     "lint": "oxlint --type-aware --deny-warnings",
     "lint:fix": "oxlint --type-aware --fix",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "test": "node --test scripts/health/check.test.mjs scripts/health/collect.test.mjs && npm run health:check && npm run lint && vitest run src && npm run test:server",
+    "typecheck": "tsc --noEmit",
+    "test:go": "node scripts/run-go-tests.mjs",
+    "test": "node --test scripts/health/check.test.mjs scripts/health/collect.test.mjs && npm run health:check && npm run lint && vitest run src && npm run test:go && npm run test:server",
     "test:server": "node scripts/run-server-tests.mjs",
     "test:watch": "vitest src"
   },
@@ -46,8 +47,6 @@
     "@fontsource-variable/noto-sans-mono": "^5.3.1",
     "@fontsource-variable/noto-sans-sc": "^5.3.1",
     "@plantuml/core": "^1.2026.10",
-    "compression": "^1.8.2",
-    "express": "^5.1.0",
     "highlight.js": "11.12.0",
     "katex": "^0.19.1",
     "lucide-react": "1.31.0",
@@ -55,15 +54,10 @@
     "pele": "1.13.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "sharp": "^0.35.5",
-    "tsx": "^4.20.0",
-    "ws": "^8.22.1",
     "zod": "^4.1.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
-    "@types/compression": "^1.8.1",
-    "@types/express": "^5.0.0",
     "@types/katex": "^0.16.8",
     "@types/node": "^24.0.0",
     "@types/react": "19.2.18",
@@ -73,8 +67,11 @@
     "emojibase-data": "^18.0.0",
     "oxlint": "^1.99.0",
     "oxlint-tsgolint": "^7.1.2000",
+    "sharp": "^0.35.5",
+    "tsx": "^4.20.0",
     "typescript": "7.0.2",
     "vite": "8.3.4",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "ws": "^8.22.1"
   }
 }

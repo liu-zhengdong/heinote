@@ -37,7 +37,7 @@ func (s *Service) registerMounts(mux *http.ServeMux) {
 	handle(mux, "GET /api/v1/mount-links", s.listLinks)
 	handle(mux, "POST /api/v1/mount-links", s.saveLink)
 	handle(mux, "DELETE /api/v1/mount-links/{id}", s.deleteLink)
-	handle(mux, "DELETE /api/mount-links/grants/{id}", s.deleteGrant)
+	handle(mux, "DELETE /api/mount-links/grants/{grantId}", s.deleteGrant)
 	handle(mux, "GET /api/mount-links/join-requests", s.listMountRequests)
 	handle(mux, "POST /api/mount-links/join-requests/{id}/resolve", s.resolveMountRequest)
 	handle(mux, "GET /api/remote-mounts", s.listPointers)

@@ -169,7 +169,7 @@ const sumGrepCounts = (out, filterFn = null) => out.split("\n").reduce((sum, ln)
 }, 0);
 
 function countTestsAndDebt(hash, fileAnalysis) {
-  const goTests = sumGrepCounts(tryGitText(["grep", "-c", "-E", "^func Test", hash, "--", "cli/", "desktop/"]), (f) => f.endsWith("_test.go"));
+  const goTests = sumGrepCounts(tryGitText(["grep", "-c", "-E", "^func Test", hash, "--", "backend/", "cli/", "desktop/"]), (f) => f.endsWith("_test.go"));
   const webTests = sumGrepCounts(tryGitText(["grep", "-c", "-E", "(^|[^a-zA-Z0-9_])(it|test)\\(", hash, "--", "src/"]), (f) => f.includes(".test.") || f.includes(".spec."));
   const serverTests = sumGrepCounts(tryGitText(["grep", "-c", "-E", "(^|[^a-zA-Z0-9_])(it|test)\\(", hash, "--", "tests/"]), (f) => f.includes(".test.") || f.includes(".spec."));
   let codeDebt = 0, testSkips = 0;
@@ -180,7 +180,7 @@ function countTestsAndDebt(hash, fileAnalysis) {
   }
   const candOut = tryGitText([
     "grep", "-l", "-E", "TODO|FIXME|HACK|@ts-ignore|@ts-expect-error|eslint-disable|t\\.Skip|(it|test|describe)\\.skip",
-    hash, "--", "server/", "src/", "cli/", "desktop/", "schema.ts",
+    hash, "--", "backend/", "server/", "src/", "cli/", "desktop/", "schema.ts",
   ]);
   const extraSpecs = [], extraPaths = [];
   for (const line of candOut.split("\n")) {
@@ -458,12 +458,12 @@ async function main() {
       if (isCode) { addedCode += a; deletedCode += d; modules.add(topModule(newP)); }
       if (cat === "server_biz" || cat === "web_biz" || cat === "go_biz") touchedBizFiles.add(newP);
       if (newP === "package.json") touchedPkg = true;
-      if (newP === "cli/go.mod" || newP === "desktop/go.mod") touchedGoMod = true;
+      if (newP === "backend/go.mod" || newP === "cli/go.mod" || newP === "desktop/go.mod") touchedGoMod = true;
     }
     for (const f of touchedNonTestFiles) lastTouchIdx.set(f, idx);
 
     if (idx === 0 || touchedPkg) curNpmDeps = countNpmDeps(c.hash);
-    if (idx === 0 || touchedGoMod) curGoDeps = countGoModDeps(c.hash, "cli/go.mod") + countGoModDeps(c.hash, "desktop/go.mod");
+    if (idx === 0 || touchedGoMod) curGoDeps = countGoModDeps(c.hash, "backend/go.mod") + countGoModDeps(c.hash, "cli/go.mod") + countGoModDeps(c.hash, "desktop/go.mod");
     const curTables = new Set([...sqliteTablesByFile.values()].flat()).size;
     if (sampleIndices.has(idx)) {
       const snap = countTestsAndDebt(c.hash, fileAnalysis);

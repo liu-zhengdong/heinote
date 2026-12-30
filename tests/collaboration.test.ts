@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import WebSocket from "ws";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { applyPageOp, pageStateFromRecords, readField } from "../src/collaboration/ot/page.ts";
 import { richTextPlain } from "../src/collaboration/ot/text.ts";
 import type { PageOp } from "../src/collaboration/ot/types.ts";

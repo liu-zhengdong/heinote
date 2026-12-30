@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // UC-41：匿名 Agent 申请令牌；深链认领；批准签发一次性令牌；拒绝与过期。

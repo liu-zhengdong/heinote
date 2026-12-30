@@ -4,9 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import WebSocket from "ws";
-import { startServer } from "../server/index.ts";
-import { isLocalMachineAddress } from "../server/network.ts";
-import { deriveDesktopHandle, isLoopbackAddress } from "../server/desktop-auth.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 class CookieClient {
   private readonly cookies = new Map<string, string>();
@@ -85,22 +83,6 @@ async function bootServer(t: TestContext, options: Parameters<typeof startServer
   });
   return { server, dataDir };
 }
-
-test("deriveDesktopHandle and isLoopbackAddress cover edge inputs", () => {
-  assert.equal(deriveDesktopHandle("张三"), "owner");
-  assert.equal(deriveDesktopHandle("  Alice Chen  "), "alice-chen");
-  assert.equal(deriveDesktopHandle("A"), "owner");
-  assert.equal(deriveDesktopHandle("---"), "owner");
-  assert.equal(deriveDesktopHandle("Bob_2026.dev"), "bob_2026.dev");
-  assert.equal(deriveDesktopHandle("a".repeat(60)).length, 40);
-
-  assert.equal(isLoopbackAddress("127.0.0.1"), true);
-  assert.equal(isLoopbackAddress("::1"), true);
-  assert.equal(isLoopbackAddress("::ffff:127.0.0.1"), true);
-  assert.equal(isLoopbackAddress("10.0.0.8"), false);
-  assert.equal(isLoopbackAddress("192.168.1.20"), false);
-  assert.equal(isLoopbackAddress(undefined), false);
-});
 
 test("desktop auth endpoints are disabled when desktopSecret is absent", async (t) => {
   const { server } = await bootServer(t, { desktopSecret: "" });
@@ -432,12 +414,6 @@ test("desktop launcher imports a local markdown file with images and redirects d
 });
 
 test("POST /api/auth/desktop/navigate validates secret/path and pushes desktop_navigate over local WS", async (t) => {
-  assert.equal(isLocalMachineAddress("127.0.0.1"), true);
-  assert.equal(isLocalMachineAddress("::1"), true);
-  assert.equal(isLocalMachineAddress("::ffff:127.0.0.1"), true);
-  assert.equal(isLocalMachineAddress("192.0.2.99"), false);
-  assert.equal(isLocalMachineAddress(undefined), false);
-
   const desktopSecret = "desktop-navigate-secret-0123456789";
   const { server } = await bootServer(t, { desktopSecret });
   const launcher = new CookieClient(() => server.url);

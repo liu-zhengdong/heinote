@@ -135,9 +135,28 @@ function heinotePwaSw(): Plugin {
   };
 }
 
+const devBackend = process.env.HEINOTE_DEV_BACKEND;
+
 export default defineConfig({
   base: "/",
   plugins: [browserSchema(), react(), heinotePwaSw()],
+  ...(devBackend
+    ? {
+        server: {
+          proxy: {
+            "/api": { target: devBackend, ws: true, changeOrigin: false },
+            "/s": { target: devBackend, changeOrigin: false },
+            "/mcp": { target: devBackend, changeOrigin: false },
+            "/oauth": { target: devBackend, changeOrigin: false },
+            "/.well-known": { target: devBackend, changeOrigin: false },
+            "/llms.txt": { target: devBackend, changeOrigin: false },
+            "/share-target": { target: devBackend, changeOrigin: false },
+            "/robots.txt": { target: devBackend, changeOrigin: false },
+            "/sitemap.xml": { target: devBackend, changeOrigin: false },
+          },
+        },
+      }
+    : {}),
   test: {
     css: {
       include: [/(?:content-tokens|content-rich|export-reader)\.css/],

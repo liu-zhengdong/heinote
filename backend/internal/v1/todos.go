@@ -174,14 +174,9 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (s *Service) handleGetTodo(w http.ResponseWriter, r *http.Request) error {
-	actor, err := s.actor(r)
-	if err != nil {
-		return err
-	}
-	todoID := r.PathValue("id")
+func (s *Service) GetTodo(actor store.Actor, todoID string) (map[string]any, error) {
 	var out map[string]any
-	err = s.deps.Store.WithLock(func() error {
+	err := s.deps.Store.WithLock(func() error {
 		st, db := s.deps.Store, s.deps.Store.DB
 		scope, err := s.requirePersonalScopeQ(db, actor, false, "", "待办")
 		if err != nil {
@@ -195,11 +190,7 @@ func (s *Service) handleGetTodo(w http.ResponseWriter, r *http.Request) error {
 		out = serializeTodoDTO(row, tree, s.createLinkedPageResolverQ(db, actor), s.pageTitleResolverQ(db, actor))
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, 200, out)
-	return nil
+	return out, err
 }
 
 func (s *Service) resolveUpdatedTodoTreeQ(tx store.Querier, actor store.Actor, scope string, curTree core.BlockTree, raw map[string]any) (core.BlockTree, error) {

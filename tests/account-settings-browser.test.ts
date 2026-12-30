@@ -2,7 +2,7 @@ import { test as base, expect, type Locator, type Page, type Route, type TestInf
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // UC-12: drive the production bundle and verify results through public HTTP APIs.
 type App = Awaited<ReturnType<typeof startServer>>;

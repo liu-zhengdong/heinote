@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   batchReadGitBlobs, countLines, extractHttpRoutes, extractSqliteTableNames, isAdrOrRulesDoc,
-  isNonTestSource, isServerBizTs, isTestSource, readFileIfFile, subsystemOf, tryExecGit,
+  isBackendBiz, isNonTestSource, isTestSource, readFileIfFile, subsystemOf, tryExecGit,
 } from "./analyzer.mjs";
 import { parseChurnLog } from "./churn.mjs";
 
@@ -74,7 +74,11 @@ function collectItems(rootDir, { commit, subdir, filter, workspaceFiles, extract
 
 export function collectServerRoutes(rootDir, { commit = null, workspaceFiles = null } = {}) {
   const extract = (_rel, txt, out) => { for (const r of extractHttpRoutes(txt)) out.add(r); };
-  return [...collectItems(rootDir, { commit, subdir: "server", filter: isServerBizTs, workspaceFiles, extract })].sort((a, b) => a.localeCompare(b));
+  const merged = new Set();
+  for (const subdir of ["backend", "server"]) {
+    for (const r of collectItems(rootDir, { commit, subdir, filter: isBackendBiz, workspaceFiles, extract })) merged.add(r);
+  }
+  return [...merged].sort((a, b) => a.localeCompare(b));
 }
 
 export function resolveReviewBase(rootDir, { baseRef = "", headRef, env = process.env } = {}) {
@@ -166,16 +170,22 @@ export function scanSemanticReviewDelta(
 
   const adrDocs = [...changedFiles].filter(isAdrOrRulesDoc).sort((a, b) => a.localeCompare(b));
   let addedRoutes = [];
-  if ([...changedFiles].some(isServerBizTs)) {
+  if ([...changedFiles].some(isBackendBiz)) {
     const baseRoutes = new Set(collectServerRoutes(rootDir, { commit: base.commit }));
     addedRoutes = collectServerRoutes(rootDir, { commit: base.headCommit, workspaceFiles }).filter((r) => !baseRoutes.has(r));
   }
 
   let addedTables = [];
-  if ([...changedFiles].some(isServerBizTs) && typeof parseStoreTables === "function") {
+  if ([...changedFiles].some(isBackendBiz) && typeof parseStoreTables === "function") {
     const extract = (_rel, txt, out) => { for (const t of parseStoreTables(txt)) out.add(t); };
-    const baseTables = collectItems(rootDir, { commit: base.commit, subdir: "server", filter: isServerBizTs, extract });
-    const curTables = collectItems(rootDir, { commit: base.headCommit, subdir: "server", filter: isServerBizTs, workspaceFiles, extract });
+    const baseTables = new Set([
+      ...collectItems(rootDir, { commit: base.commit, subdir: "backend", filter: isBackendBiz, extract }),
+      ...collectItems(rootDir, { commit: base.commit, subdir: "server", filter: isBackendBiz, extract }),
+    ]);
+    const curTables = new Set([
+      ...collectItems(rootDir, { commit: base.headCommit, subdir: "backend", filter: isBackendBiz, workspaceFiles, extract }),
+      ...collectItems(rootDir, { commit: base.headCommit, subdir: "server", filter: isBackendBiz, workspaceFiles, extract }),
+    ]);
     addedTables = [...curTables].filter((k) => !baseTables.has(k)).sort((a, b) => a.localeCompare(b));
   }
 

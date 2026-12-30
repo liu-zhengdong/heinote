@@ -2,7 +2,7 @@ import { test as base, expect, type Page, type Request } from "@playwright/test"
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import { githubConfig, startGithubStub, type GithubStub } from "./helpers/github.ts";
 
 // UC-12 recovery: real Notes storage, browser sessions, editor, and OAuth redirects.

@@ -1,10 +1,14 @@
 import { test as base, expect, type Page } from "@playwright/test";
+import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { startServer } from "../server/index.ts";
-import { signWebhookPayload } from "../server/webhooks.ts";
+import { startServer } from "./helpers/go-server.ts";
+
+function signWebhookPayload(secret: string, ts: number | string, rawBody: string): string {
+  return `sha256=${createHmac("sha256", secret).update(`${ts}.${rawBody}`).digest("hex")}`;
+}
 
 type App = Awaited<ReturnType<typeof startServer>>;
 const password = "Webhook-browser-2026!";
@@ -178,8 +182,7 @@ test("ITEM-81 E2E: auth-request webhook consent -> settings ping/logs/rotate -> 
     await expect(agentCapsule).toContainText("@Claude 研发助手");
 
     // Wait for async webhook delivery & verify HMAC signature with rotated secret
-    await app.webhooks.waitForIdle();
-    expect(received.length).toBe(2);
+    await expect.poll(() => received.length, { timeout: 5000 }).toBe(2);
     const mentionHook = received[1];
     expect(mentionHook.headers["x-heinote-event"]).toBe("chat.mention");
     const ts1 = String(mentionHook.headers["x-heinote-timestamp"]);
@@ -208,7 +211,11 @@ test("ITEM-81 E2E: auth-request webhook consent -> settings ping/logs/rotate -> 
     await expect(drawer).toContainText("收到！已整理三条核心结论。");
 
     // Agent's own message must NOT echo a webhook back to itself
-    await app.webhooks.waitForIdle();
+    await page.waitForTimeout(200);
+    const dlvAfterReply = await (await page.request.get(`${app.url}/api/v1/webhook/deliveries?limit=10`, {
+      headers: { Authorization: `Bearer ${poll1.token}` },
+    })).json();
+    expect(dlvAfterReply.deliveries.every((d: { status: string }) => d.status === "delivered" || d.status === "failed")).toBe(true);
     expect(received.length).toBe(2);
 
     expect(errors).toEqual([]);

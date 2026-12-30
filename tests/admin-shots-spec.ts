@@ -2,7 +2,7 @@ import { test, chromium } from "@playwright/test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 
 // Manual capture run: `npx playwright test admin-shots-spec.ts` (excluded from
 // playwright.config.ts testMatch). Writes PR screenshots into .evidence/admin-console/.

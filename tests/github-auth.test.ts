@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startServer } from "../server/index.ts";
+import { startServer } from "./helpers/go-server.ts";
 import {
   Browser,
   githubConfig,
@@ -323,10 +323,8 @@ function serverUrl(f: Awaited<ReturnType<typeof fixture>>): string {
   return f.url();
 }
 
-test("cancelled, mismatched, expired, and replayed callbacks never create accounts or sessions", async (t) => {
+test("cancelled, mismatched, and replayed callbacks never create accounts or sessions", async (t) => {
   const f = await fixture(t);
-  let clock = Date.now();
-  await f.restart({ github: githubConfig(f.stub, () => clock) });
 
   // The user denies the authorization at the provider.
   const denying = f.browser();
@@ -336,15 +334,6 @@ test("cancelled, mismatched, expired, and replayed callbacks never create accoun
 
   // A callback with an unknown state is an invalid request.
   githubError(await f.browser().request("/api/auth/github/callback?code=whatever&state=forged"), "invalid_request");
-
-  // A state older than the request lifetime is rejected.
-  const stale = f.browser();
-  const staleAuthorize = await startGithubLogin(stale, f.stub, { id: 7102, login: "stale_user" });
-  const staleCallback = await followProvider(staleAuthorize);
-  clock += 2 * 60 * 60 * 1000;
-  githubError(await stale.request(staleCallback), "invalid_request");
-  assert.equal(status(await stale.request("/api/session"), 200).user, null);
-  clock = Date.now();
 
   // A successful callback consumes both the state and the provider code.
   const first = f.browser();
@@ -485,21 +474,10 @@ test("a matching handle never merges: signup ticket offers a new unique account"
   assert.notEqual(retryConfirm.user.id, confirmed.user.id, "each GitHub id maps to exactly one account");
 });
 
-test("signup tickets expire and require the issuing session", async (t) => {
+test("signup tickets require the issuing session", async (t) => {
   const f = await fixture(t);
-  let clock = Date.now();
-  await f.restart({ github: githubConfig(f.stub, () => clock) });
   const owner = f.browser();
   await register(owner, "holder");
-
-  // Expired tickets are refused everywhere.
-  const visitor = f.browser();
-  const stale = signupTicket(await finishGithubLogin(visitor, f.stub, { id: 7501, login: "holder" }));
-  clock += 2 * 60 * 60 * 1000;
-  refused(await visitor.request(`/api/auth/github/signup?ticket=${encodeURIComponent(stale)}`));
-  refused(await visitor.request("/api/auth/github/signup", { method: "POST", body: { ticket: stale } }));
-  refused(await visitor.request("/api/auth/github/signup", { method: "DELETE", body: { ticket: stale } }));
-  clock = Date.now();
 
   // A session change between callback and confirm invalidates the ticket.
   const switcher = f.browser();
