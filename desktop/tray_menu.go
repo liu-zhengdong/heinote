@@ -49,7 +49,7 @@ func (a *DesktopApp) setupMainWindow() {
 	// (WKWebView) and Windows (WebView2). On Windows, WebviewWindowOptions.JS
 	// is skipped if SetURL races ahead of initial inline HTML setup, and
 	// Wails v3's WebviewWindow.ExecJS queues scripts until "wails:runtime:ready"
-	// has been handled. Since HeiNote serves its own local Node HTTP app without
+	// has been handled. Since HeiNote serves its own local HTTP app without
 	// bundling @wailsio/runtime, explicitly mark runtime ready on first completed
 	// navigation so ExecJS and window state pushes always execute immediately.
 	injectBridge := func(_ *application.WindowEvent) {
@@ -203,7 +203,7 @@ func (a *DesktopApp) setupSystemTrayMenu() {
 
 func (a *DesktopApp) selectPreferredIP(ip string) {
 	a.mu.Lock()
-	if a.cfg.PreferredIP == ip && a.cfg.PublicURL == "" {
+	if a.migrating || a.updating || a.starting || (a.cfg.PreferredIP == ip && a.cfg.PublicURL == "") {
 		a.mu.Unlock()
 		return
 	}
@@ -233,7 +233,12 @@ func (a *DesktopApp) refreshMenu() {
 		urls = ResolveActiveURLs(cfg, port, addrs)
 	}
 	a.urls = urls
+	pending := a.pendingOpenWindow || len(a.pendingOpenFiles) > 0 || len(a.pendingOpenURLs) > 0
 	a.mu.Unlock()
+
+	if running && pending {
+		a.openPending()
+	}
 
 	if running && port > 0 {
 		_ = WriteRuntimeState(a.baseDir, RuntimeState{

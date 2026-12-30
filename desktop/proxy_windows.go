@@ -11,21 +11,21 @@ import (
 )
 
 const (
-	winHTTPAutoProxyAutoDetect       = 0x00000001
-	winHTTPAutoProxyConfigURL        = 0x00000002
-	winHTTPAutoDetectTypeDHCP        = 0x00000001
-	winHTTPAutoDetectTypeDNSA        = 0x00000002
-	winHTTPAccessTypeNoProxy         = 1
-	winHTTPAccessTypeNamedProxy      = 3
-	winInternetSettingsRegistryPath  = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+	winHTTPAutoProxyAutoDetect      = 0x00000001
+	winHTTPAutoProxyConfigURL       = 0x00000002
+	winHTTPAutoDetectTypeDHCP       = 0x00000001
+	winHTTPAutoDetectTypeDNSA       = 0x00000002
+	winHTTPAccessTypeNoProxy        = 1
+	winHTTPAccessTypeNamedProxy     = 3
+	winInternetSettingsRegistryPath = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 )
 
 var (
-	winhttpDLL                              = windows.NewLazySystemDLL("winhttp.dll")
-	procWinHttpGetIEProxyConfigForCurUser   = winhttpDLL.NewProc("WinHttpGetIEProxyConfigForCurrentUser")
-	procWinHttpOpen                         = winhttpDLL.NewProc("WinHttpOpen")
-	procWinHttpCloseHandle                  = winhttpDLL.NewProc("WinHttpCloseHandle")
-	procWinHttpGetProxyForUrl               = winhttpDLL.NewProc("WinHttpGetProxyForUrl")
+	winhttpDLL                            = windows.NewLazySystemDLL("winhttp.dll")
+	procWinHttpGetIEProxyConfigForCurUser = winhttpDLL.NewProc("WinHttpGetIEProxyConfigForCurrentUser")
+	procWinHttpOpen                       = winhttpDLL.NewProc("WinHttpOpen")
+	procWinHttpCloseHandle                = winhttpDLL.NewProc("WinHttpCloseHandle")
+	procWinHttpGetProxyForUrl             = winhttpDLL.NewProc("WinHttpGetProxyForUrl")
 )
 
 type winHTTPCurrentUserIEProxyConfig struct {
@@ -36,11 +36,11 @@ type winHTTPCurrentUserIEProxyConfig struct {
 }
 
 type winHTTPAutoProxyOptions struct {
-	Flags                uint32
-	AutoDetectFlags      uint32
-	AutoConfigURL        *uint16
-	Reserved1            uintptr
-	Reserved2            uint32
+	Flags                 uint32
+	AutoDetectFlags       uint32
+	AutoConfigURL         *uint16
+	Reserved1             uintptr
+	Reserved2             uint32
 	AutoLogonIfChallenged int32
 }
 

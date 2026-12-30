@@ -27,29 +27,29 @@ const (
 )
 
 var (
-	dwmapi                     = windows.NewLazySystemDLL("dwmapi.dll")
-	procDwmSetWindowAttr       = dwmapi.NewProc("DwmSetWindowAttribute")
-	user32                     = windows.NewLazySystemDLL("user32.dll")
-	kernel32                   = windows.NewLazySystemDLL("kernel32.dll")
-	procOpenClip               = user32.NewProc("OpenClipboard")
-	procCloseClip              = user32.NewProc("CloseClipboard")
-	procEmptyClip              = user32.NewProc("EmptyClipboard")
-	procSetClipData            = user32.NewProc("SetClipboardData")
-	procAllowSetForegroundWin  = user32.NewProc("AllowSetForegroundWindow")
-	procGetForegroundWindow    = user32.NewProc("GetForegroundWindow")
-	procGetWindowThreadProcId  = user32.NewProc("GetWindowThreadProcessId")
-	procAttachThreadInput      = user32.NewProc("AttachThreadInput")
-	procShowWindow             = user32.NewProc("ShowWindow")
-	procIsIconic               = user32.NewProc("IsIconic")
-	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
-	procBringWindowToTop       = user32.NewProc("BringWindowToTop")
-	procSetActiveWindow        = user32.NewProc("SetActiveWindow")
-	procSetWindowPos           = user32.NewProc("SetWindowPos")
-	procGetCurrentThreadId     = kernel32.NewProc("GetCurrentThreadId")
-	procGlobalAlloc            = kernel32.NewProc("GlobalAlloc")
-	procGlobalLock             = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock           = kernel32.NewProc("GlobalUnlock")
-	procGlobalFree             = kernel32.NewProc("GlobalFree")
+	dwmapi                    = windows.NewLazySystemDLL("dwmapi.dll")
+	procDwmSetWindowAttr      = dwmapi.NewProc("DwmSetWindowAttribute")
+	user32                    = windows.NewLazySystemDLL("user32.dll")
+	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
+	procOpenClip              = user32.NewProc("OpenClipboard")
+	procCloseClip             = user32.NewProc("CloseClipboard")
+	procEmptyClip             = user32.NewProc("EmptyClipboard")
+	procSetClipData           = user32.NewProc("SetClipboardData")
+	procAllowSetForegroundWin = user32.NewProc("AllowSetForegroundWindow")
+	procGetForegroundWindow   = user32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcId = user32.NewProc("GetWindowThreadProcessId")
+	procAttachThreadInput     = user32.NewProc("AttachThreadInput")
+	procShowWindow            = user32.NewProc("ShowWindow")
+	procIsIconic              = user32.NewProc("IsIconic")
+	procSetForegroundWindow   = user32.NewProc("SetForegroundWindow")
+	procBringWindowToTop      = user32.NewProc("BringWindowToTop")
+	procSetActiveWindow       = user32.NewProc("SetActiveWindow")
+	procSetWindowPos          = user32.NewProc("SetWindowPos")
+	procGetCurrentThreadId    = kernel32.NewProc("GetCurrentThreadId")
+	procGlobalAlloc           = kernel32.NewProc("GlobalAlloc")
+	procGlobalLock            = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock          = kernel32.NewProc("GlobalUnlock")
+	procGlobalFree            = kernel32.NewProc("GlobalFree")
 )
 
 func platformTrayIcon() []byte {
@@ -96,10 +96,6 @@ func hideConsoleWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.CREATE_NO_WINDOW,
 	}
-}
-
-func requestGracefulStop(_ *exec.Cmd) {
-	// Windows child shutdown is coordinated cleanly via stdin EOF in ServerManager.Stop.
 }
 
 func tryLockFile(f *os.File) error {

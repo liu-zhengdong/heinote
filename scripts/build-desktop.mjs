@@ -10,11 +10,11 @@
  *       HeiNote-Setup-<tag>-win-x64.exe (+ .sha256)   [via NSIS makensis (cross-platform) or Inno Setup ISCC]
  *
  * Usage:
- *   node scripts/build-desktop.mjs --target darwin-arm64 [--tag v0.1.85] [--use-local-node] [--skip-client-build]
+ *   node scripts/build-desktop.mjs --target darwin-arm64 [--tag v0.1.85] [--skip-client-build]
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -23,12 +23,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DESKTOP_DIR = join(ROOT, "desktop");
 const CLI_DIR = join(ROOT, "cli");
 const RELEASE_DIR = join(ROOT, "release");
-const CACHE_DIR = join(ROOT, ".cache", "node-runtime");
 
 const TARGETS = {
-  "darwin-arm64": { goos: "darwin", goarch: "arm64", nodeDist: "darwin-arm64", archiveExt: "tar.gz", nodeBinName: "node" },
-  "darwin-x64": { goos: "darwin", goarch: "amd64", nodeDist: "darwin-x64", archiveExt: "tar.gz", nodeBinName: "node" },
-  "win-x64": { goos: "windows", goarch: "amd64", nodeDist: "win-x64", archiveExt: "zip", nodeBinName: "node.exe" },
+  "darwin-arm64": { goos: "darwin", goarch: "arm64" },
+  "darwin-x64": { goos: "darwin", goarch: "amd64" },
+  "win-x64": { goos: "windows", goarch: "amd64" },
 };
 
 function defaultTargetForHost() {
@@ -41,22 +40,18 @@ function parseArgs(argv) {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   let target = defaultTargetForHost();
   let tag = `v${pkg.version}`;
-  let useLocalNode = false;
   let skipClientBuild = false;
   let appBundlePath = null;
   let cliBinPath = null;
-  let nodeVersion = process.env.HEINOTE_NODE_VERSION || process.version;
   let outDir = RELEASE_DIR;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--target" && argv[i + 1]) target = argv[++i];
     else if (arg === "--tag" && argv[i + 1]) tag = argv[++i];
-    else if (arg === "--node-version" && argv[i + 1]) nodeVersion = argv[++i];
     else if (arg === "--out" && argv[i + 1]) outDir = resolve(argv[++i]);
     else if (arg === "--app-bundle" && argv[i + 1]) appBundlePath = resolve(argv[++i]);
     else if (arg === "--cli-bin" && argv[i + 1]) cliBinPath = resolve(argv[++i]);
-    else if (arg === "--use-local-node") useLocalNode = true;
     else if (arg === "--skip-client-build") skipClientBuild = true;
     else {
       console.error(`Unknown argument: ${arg}`);
@@ -67,8 +62,7 @@ function parseArgs(argv) {
     console.error(`Unsupported --target "${target}". Supported: ${Object.keys(TARGETS).join(", ")}`);
     process.exit(2);
   }
-  if (!nodeVersion.startsWith("v")) nodeVersion = `v${nodeVersion}`;
-  return { target, tag, version: tag.replace(/^v/i, ""), useLocalNode, skipClientBuild, appBundlePath, cliBinPath, nodeVersion, outDir };
+  return { target, tag, version: tag.replace(/^v/i, ""), skipClientBuild, appBundlePath, cliBinPath, outDir };
 }
 
 function run(cmd, args, opts = {}) {
@@ -84,84 +78,6 @@ function writeSha256(filePath) {
   const name = filePath.split(/[\\/]/).pop();
   writeFileSync(`${filePath}.sha256`, `${digest}  ${name}\n`, "utf8");
   return digest;
-}
-
-function hostMatchesTarget(target) {
-  return (
-    (target === "darwin-arm64" && process.platform === "darwin" && process.arch === "arm64")
-    || (target === "darwin-x64" && process.platform === "darwin" && process.arch === "x64")
-    || (target === "win-x64" && process.platform === "win32" && process.arch === "x64")
-  );
-}
-
-async function resolveNodeBinary({ target, nodeVersion, useLocalNode }) {
-  const spec = TARGETS[target];
-  if (useLocalNode && hostMatchesTarget(target)) {
-    console.log(`Using host Node binary: ${process.execPath}`);
-    return process.execPath;
-  }
-
-  mkdirSync(CACHE_DIR, { recursive: true });
-  const cachedBin = join(CACHE_DIR, `${nodeVersion}-${spec.nodeDist}-${spec.nodeBinName}`);
-  if (existsSync(cachedBin)) {
-    console.log(`Using cached Node runtime: ${cachedBin}`);
-    return cachedBin;
-  }
-
-  const baseName = `node-${nodeVersion}-${spec.nodeDist}`;
-  const archiveName = `${baseName}.${spec.archiveExt}`;
-  const baseUrl = (process.env.HEINOTE_NODE_MIRROR || "https://nodejs.org/dist").replace(/\/+$/, "");
-  const shasumsUrl = `${baseUrl}/${nodeVersion}/SHASUMS256.txt`;
-  const archiveUrl = `${baseUrl}/${nodeVersion}/${archiveName}`;
-
-  console.log(`Fetching ${archiveUrl} ...`);
-  const shasumsResp = await fetch(shasumsUrl);
-  if (!shasumsResp.ok) {
-    throw new Error(`Failed to fetch ${shasumsUrl}: HTTP ${shasumsResp.status}`);
-  }
-  const shasumsText = await shasumsResp.text();
-  const expectedLine = shasumsText
-    .split(/\r?\n/)
-    .find((line) => line.trim().endsWith(` ${archiveName}`) || line.trim().endsWith(`  ${archiveName}`));
-  if (!expectedLine) {
-    throw new Error(`Checksum for ${archiveName} not found in SHASUMS256.txt`);
-  }
-  const expectedSha = expectedLine.trim().split(/\s+/)[0].toLowerCase();
-
-  const resp = await fetch(archiveUrl);
-  if (!resp.ok) {
-    throw new Error(`Failed to download ${archiveUrl}: HTTP ${resp.status}`);
-  }
-  const archiveBuf = Buffer.from(await resp.arrayBuffer());
-  const actualSha = createHash("sha256").update(archiveBuf).digest("hex").toLowerCase();
-  if (actualSha !== expectedSha) {
-    throw new Error(`SHA-256 mismatch for ${archiveName}: expected ${expectedSha}, got ${actualSha}`);
-  }
-
-  const tmp = mkdtempSync(join(tmpdir(), "heinote-node-extract-"));
-  try {
-    const archivePath = join(tmp, archiveName);
-    writeFileSync(archivePath, archiveBuf);
-    if (spec.archiveExt === "tar.gz") {
-      run("tar", ["-xzf", archivePath, "-C", tmp, `${baseName}/bin/node`]);
-      cpSync(join(tmp, baseName, "bin", "node"), cachedBin);
-      chmodSync(cachedBin, 0o755);
-    } else {
-      if (process.platform === "win32") {
-        run("powershell", [
-          "-NoProfile",
-          "-Command",
-          `Expand-Archive -Path '${archivePath}' -DestinationPath '${tmp}' -Force`,
-        ]);
-      } else {
-        run("unzip", ["-q", archivePath, `${baseName}/node.exe`, "-d", tmp]);
-      }
-      cpSync(join(tmp, baseName, "node.exe"), cachedBin);
-    }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
-  return cachedBin;
 }
 
 function buildGoLauncher({ target, version, outBinary }) {
@@ -211,7 +127,7 @@ function buildGoCli({ target, tag, version, outDir }) {
     chmodSync(outBinary, 0o755);
   }
   // Intentionally omit a static .sha256 file here: macOS ad-hoc `codesign --deep`
-  // mutates Mach-O binaries inside Contents/Resources/, and server/cli-distribution.ts
+  // mutates Mach-O binaries inside Contents/Resources/, and the embedded backend
   // hashes the exact on-disk binary bytes directly (cached by size + mtime).
   console.log(`Bundled host CLI binary: ${assetName}`);
   return outBinary;
@@ -285,7 +201,7 @@ function findISCC() {
   return null;
 }
 
-async function buildMacInstaller({ target, tag, version, nodeBin, appBundleDir, outDir }) {
+async function buildMacInstaller({ target, tag, version, appBundleDir, outDir }) {
   if (process.platform !== "darwin") {
     throw new Error(`Building ${target} (.app + .dmg) requires macOS.`);
   }
@@ -296,14 +212,12 @@ async function buildMacInstaller({ target, tag, version, nodeBin, appBundleDir, 
     const macosDir = join(appPath, "Contents", "MacOS");
     const resourcesDir = join(appPath, "Contents", "Resources");
     mkdirSync(macosDir, { recursive: true });
-    mkdirSync(join(resourcesDir, "runtime"), { recursive: true });
+    mkdirSync(resourcesDir, { recursive: true });
 
     const launcherBin = join(macosDir, "HeiNote");
     buildGoLauncher({ target, version, outBinary: launcherBin });
     chmodSync(launcherBin, 0o755);
 
-    cpSync(nodeBin, join(resourcesDir, "runtime", "node"));
-    chmodSync(join(resourcesDir, "runtime", "node"), 0o755);
     cpSync(appBundleDir, join(resourcesDir, "app"), { recursive: true });
 
     generateMacIcns(join(resourcesDir, "AppIcon.icns"));
@@ -343,14 +257,13 @@ async function buildMacInstaller({ target, tag, version, nodeBin, appBundleDir, 
   }
 }
 
-async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleDir, outDir }) {
+async function buildWindowsInstaller({ target, tag, version, appBundleDir, outDir }) {
   const stage = mkdtempSync(join(tmpdir(), "heinote-win-x64-"));
   try {
     const payloadDir = join(stage, "HeiNote");
-    mkdirSync(join(payloadDir, "runtime"), { recursive: true });
+    mkdirSync(payloadDir, { recursive: true });
 
     buildGoLauncher({ target, version, outBinary: join(payloadDir, "HeiNote.exe") });
-    cpSync(nodeBin, join(payloadDir, "runtime", "node.exe"));
     cpSync(appBundleDir, join(payloadDir, "app"), { recursive: true });
     cpSync(join(DESKTOP_DIR, "assets", "tray.ico"), join(payloadDir, "heinote.ico"));
 
@@ -423,11 +336,34 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
   }
 }
 
-async function prepareAppBundle({ appBundlePath, outDir, tag, skipClientBuild }) {
-  if (!appBundlePath) {
-    const { buildServerBundle } = await import("./build-server-bundle.mjs");
-    return buildServerBundle({ outDir, tag, skipClientBuild });
+const WEB_BUNDLE = "heinote-desktop-web";
+const versionPattern = /^[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?$/;
+const webFiles = ["dist", "public", "changelog.json"];
+
+// A web-only hot update must explicitly declare compatibility with older
+// launchers. By default the release needs its matching embedded Go backend.
+export function buildDesktopBundle({ outDir, tag, skipClientBuild = false }) {
+  const version = (tag || JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version).replace(/^v/i, "");
+  const minLauncherVersion = (process.env.HEINOTE_MIN_LAUNCHER_VERSION || version).replace(/^v/i, "");
+  if (!versionPattern.test(version) || !versionPattern.test(minLauncherVersion)) {
+    throw new Error("Expected a desktop version and minimum launcher version in x.y.z format");
   }
+  if (!skipClientBuild || !existsSync(join(ROOT, "dist", "index.html"))) {
+    run("npm", ["run", "build"], { cwd: ROOT, shell: process.platform === "win32" });
+  }
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  for (const name of webFiles) {
+    const src = join(ROOT, name);
+    if (existsSync(src)) cpSync(src, join(outDir, name), { recursive: true });
+  }
+  const manifest = { name: WEB_BUNDLE, version, minLauncherVersion };
+  writeFileSync(join(outDir, "desktop-app-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  return outDir;
+}
+
+function prepareAppBundle({ appBundlePath, outDir, tag, skipClientBuild }) {
+  if (!appBundlePath) return buildDesktopBundle({ outDir, tag, skipClientBuild });
   if (!existsSync(appBundlePath)) {
     throw new Error(`Prebuilt --app-bundle not found: ${appBundlePath}`);
   }
@@ -451,6 +387,15 @@ async function prepareAppBundle({ appBundlePath, outDir, tag, skipClientBuild })
     } finally {
       closeSync(fd);
     }
+  }
+  const manifest = JSON.parse(readFileSync(join(outDir, "desktop-app-manifest.json"), "utf8"));
+  if (manifest.name !== WEB_BUNDLE || manifest.version !== tag.replace(/^v/i, "") ||
+      !versionPattern.test(manifest.minLauncherVersion || "") || !existsSync(join(outDir, "dist", "index.html"))) {
+    throw new Error("Incompatible prebuilt desktop web bundle");
+  }
+  const allowed = new Set([...webFiles, "desktop-app-manifest.json"]);
+  for (const name of readdirSync(outDir)) {
+    if (!allowed.has(name)) throw new Error(`Unexpected desktop bundle entry: ${name}`);
   }
   console.log(`Using prebuilt app bundle: ${appBundlePath}`);
   return outDir;
@@ -476,7 +421,7 @@ async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "heinote-desktop-build-"));
   try {
     const appBundleDir = join(workDir, "app");
-    await prepareAppBundle({
+    prepareAppBundle({
       appBundlePath: args.appBundlePath,
       outDir: appBundleDir,
       tag: args.tag,
@@ -487,12 +432,11 @@ async function main() {
     } else {
       buildGoCli({ target: args.target, tag: args.tag, version: args.version, outDir: join(appBundleDir, "cli") });
     }
-    const nodeBin = await resolveNodeBinary(args);
 
     if (args.target.startsWith("darwin-")) {
-      await buildMacInstaller({ ...args, nodeBin, appBundleDir });
+      await buildMacInstaller({ ...args, appBundleDir });
     } else {
-      await buildWindowsInstaller({ ...args, nodeBin, appBundleDir });
+      await buildWindowsInstaller({ ...args, appBundleDir });
     }
   } finally {
     rmSync(workDir, { recursive: true, force: true });

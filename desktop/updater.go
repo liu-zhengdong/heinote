@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -62,7 +63,6 @@ type DesktopAppManifest struct {
 	Name               string `json:"name"`
 	Version            string `json:"version"`
 	MinLauncherVersion string `json:"minLauncherVersion"`
-	MinNodeMajor       int    `json:"minNodeMajor"`
 }
 
 type ActiveApp struct {
@@ -219,17 +219,10 @@ func IsNewerVersion(candidate, current string) bool {
 }
 
 func ReadAppVersionFromDir(appDir, fallback string) string {
-	raw, err := os.ReadFile(filepath.Join(appDir, "package.json"))
-	if err != nil {
-		return normalizeVersion(fallback)
+	if manifest, err := readDesktopAppManifest(appDir); err == nil && manifest.Name == webBundleName && releaseVersion.MatchString(manifest.Version) {
+		return normalizeVersion(manifest.Version)
 	}
-	var pkg struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(raw, &pkg); err != nil || strings.TrimSpace(pkg.Version) == "" {
-		return normalizeVersion(fallback)
-	}
-	return normalizeVersion(pkg.Version)
+	return normalizeVersion(fallback)
 }
 
 func LoadActiveAppRecord(baseDir string) (*ActiveAppRecord, error) {
@@ -381,37 +374,29 @@ func readDesktopAppManifest(appDir string) (DesktopAppManifest, error) {
 	return manifest, nil
 }
 
-// IsStagedAppReady verifies that an already-extracted hot-update directory is
-// complete, matches expectedVersion (when given), and is compatible with
-// launcherVersion.
-func IsStagedAppReady(appDir, expectedVersion, launcherVersion string) (DesktopAppManifest, bool) {
-	if strings.TrimSpace(appDir) == "" {
+const webBundleName = "heinote-desktop-web"
+
+var releaseVersion = regexp.MustCompile(`^v?[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.-]+)?$`)
+
+// The executable owns all backend code. Never promote a legacy server bundle,
+// a manifest without an explicit compatibility floor, or a future launcher.
+func (m DesktopAppManifest) compatible(launcher string) bool {
+	return m.Name == webBundleName && releaseVersion.MatchString(m.MinLauncherVersion) &&
+		releaseVersion.MatchString(launcher) && CompareSemver(launcher, m.MinLauncherVersion) >= 0
+}
+
+func IsStagedAppReady(dir, expected, launcher string) (DesktopAppManifest, bool) {
+	if strings.TrimSpace(dir) == "" {
 		return DesktopAppManifest{}, false
 	}
-	for _, rel := range []string{
-		filepath.Join("server", "index.mjs"),
-		filepath.Join("dist", "index.html"),
-		"package.json",
-		"desktop-app-manifest.json",
-	} {
-		if !fileExists(filepath.Join(appDir, rel)) {
-			return DesktopAppManifest{}, false
-		}
-	}
-	manifest, err := readDesktopAppManifest(appDir)
-	if err != nil {
-		return DesktopAppManifest{}, false
-	}
-	if manifest.MinLauncherVersion != "" && launcherVersion != "" && CompareSemver(launcherVersion, manifest.MinLauncherVersion) < 0 {
-		return manifest, false
-	}
-	if expected := normalizeVersion(expectedVersion); expected != "" {
-		actual := ReadAppVersionFromDir(appDir, manifest.Version)
-		if CompareSemver(actual, expected) != 0 {
-			return manifest, false
-		}
-	}
-	return manifest, true
+	m, err := readDesktopAppManifest(dir)
+	return m, err == nil && m.compatible(launcher) && releaseVersion.MatchString(m.Version) &&
+		normalizeVersion(m.Version) == normalizeVersion(expected) && fileExists(filepath.Join(dir, "dist", "index.html"))
+}
+
+func compatiblePreviousApp(rec *ActiveAppRecord, launcher string) bool {
+	_, ok := IsStagedAppReady(rec.PreviousAppDir, rec.PreviousVersion, launcher)
+	return ok
 }
 
 // ResolveActiveApp picks between the installer-bundled app directory, any
@@ -427,8 +412,7 @@ func ResolveActiveApp(baseDir, bundledAppDir, bundledVersion string) ActiveApp {
 	}
 
 	if rec, err := LoadActiveAppRecord(baseDir); err == nil && rec != nil && rec.AppDir != "" {
-		entry := filepath.Join(rec.AppDir, "server", "index.mjs")
-		if fileExists(entry) && IsNewerVersion(rec.Version, bundledVer) {
+		if _, ok := IsStagedAppReady(rec.AppDir, rec.Version, bundledVersion); ok && IsNewerVersion(rec.Version, bundledVer) {
 			selected = ActiveApp{
 				Version: normalizeVersion(rec.Version),
 				AppDir:  rec.AppDir,
@@ -442,7 +426,7 @@ func ResolveActiveApp(baseDir, bundledAppDir, bundledVersion string) ActiveApp {
 
 	if pending, err := LoadPendingAppRecord(baseDir); err == nil && pending != nil && pending.AppDir != "" {
 		pendingVer := normalizeVersion(pending.Version)
-		if _, ok := IsStagedAppReady(pending.AppDir, pendingVer, Version); ok && IsNewerVersion(pendingVer, selected.Version) {
+		if _, ok := IsStagedAppReady(pending.AppDir, pendingVer, bundledVersion); ok && IsNewerVersion(pendingVer, selected.Version) {
 			prevDir := selected.AppDir
 			prevVer := selected.Version
 			_ = SaveActiveAppRecord(baseDir, ActiveAppRecord{
@@ -855,13 +839,10 @@ func DownloadAndStageAppUpdate(client *http.Client, baseDir string, check Update
 	versionLabel := normalizeVersion(check.LatestVersion)
 	manifest, ready := IsStagedAppReady(extractDir, versionLabel, launcherVersion)
 	if !ready {
-		if manifest.MinLauncherVersion != "" && CompareSemver(launcherVersion, manifest.MinLauncherVersion) < 0 {
+		if !manifest.compatible(launcherVersion) {
 			return "", manifest, ErrLauncherUpdateRequired
 		}
 		return "", manifest, errors.New("更新包文件不完整或版本不匹配")
-	}
-	if versionLabel == "" {
-		versionLabel = normalizeVersion(manifest.Version)
 	}
 	versionsDir := updateVersionsDir(baseDir)
 	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
@@ -945,48 +926,37 @@ func extractTarGzSafely(archivePath, destDir string) error {
 	return nil
 }
 
-// BackupSQLiteBeforeUpdate copies notes.sqlite from the default data directory
-// after the old server has stopped cleanly, keeping the newest 3 backups.
-func BackupSQLiteBeforeUpdate(baseDir, targetVersion string) error {
-	return BackupSQLiteFromDir(baseDir, dataDirPath(baseDir), targetVersion)
-}
-
-// BackupSQLiteFromDir copies notes.sqlite from dataDir into baseDir/updates/backups
-// after the old server has stopped cleanly, keeping the newest 3 backups.
-func BackupSQLiteFromDir(baseDir, dataDir, targetVersion string) error {
-	if strings.TrimSpace(dataDir) == "" {
-		dataDir = dataDirPath(baseDir)
+// The active WAL can contain committed changes not yet in notes.sqlite.
+// Snapshot through SQLite, and publish only a completed database.
+func (m *ServerManager) backupSQLite(targetVersion string) error {
+	m.mu.RLock()
+	srv := m.server
+	m.mu.RUnlock()
+	if srv == nil {
+		return errors.New("服务未启动")
 	}
-	src := filepath.Join(dataDir, "notes.sqlite")
-	if !fileExists(src) {
-		return nil
-	}
-	backupDir := updateBackupsDir(baseDir)
-	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+	dir := updateBackupsDir(m.app.baseDir)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	stamp := time.Now().UTC().Format("20060102-150405")
-	safeVer := strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(normalizeVersion(targetVersion))
-	dst := filepath.Join(backupDir, fmt.Sprintf("notes-pre-%s-%s.sqlite", safeVer, stamp))
-
-	in, err := os.Open(src)
+	tmp, err := os.MkdirTemp(dir, ".snapshot-")
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
+	defer os.RemoveAll(tmp)
+	path := filepath.Join(tmp, "notes.sqlite")
+	if _, err = srv.Store.DB.Exec("VACUUM INTO ?", path); err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
+	if err = os.Chmod(path, 0600); err != nil {
 		return err
 	}
-	if err := out.Close(); err != nil {
+	stamp := time.Now().UTC().Format("20060102-150405.000000000")
+	name := fmt.Sprintf("notes-pre-%s-%s.sqlite", filepath.Base(normalizeVersion(targetVersion)), stamp)
+	if err = os.Rename(path, filepath.Join(dir, name)); err != nil {
 		return err
 	}
-	pruneFilesByMtime(backupDir, 3)
+	pruneFilesByMtime(dir, 3)
 	return nil
 }
 

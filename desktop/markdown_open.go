@@ -1,19 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 const (
@@ -27,19 +21,6 @@ var (
 	mdImagePattern   = regexp.MustCompile(`!\[[^\]\n]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)`)
 	wikiImagePattern = regexp.MustCompile(`!\[\[([^\]|\n]+?)(?:\|[^\]\n]*)?\]\]`)
 )
-
-type desktopMarkdownAttachment struct {
-	Ref        string `json:"ref"`
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	DataBase64 string `json:"dataBase64"`
-}
-
-type desktopMarkdownImportPayload struct {
-	FileName    string                      `json:"fileName"`
-	Markdown    string                      `json:"markdown"`
-	Attachments []desktopMarkdownAttachment `json:"attachments,omitempty"`
-}
 
 func isMarkdownPath(p string) bool {
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(p)))
@@ -193,60 +174,4 @@ func collectLocalMarkdownPayloadFromContent(filePath, markdown string) desktopMa
 		Markdown:    markdown,
 		Attachments: attachments,
 	}
-}
-
-// ImportLocalMarkdownFile reads a local `.md` file (and relative local images
-// inside its directory tree) and posts it to the local desktop backend to create
-// a new personal note, returning the page path (e.g. "/?page=<id>").
-func (m *ServerManager) ImportLocalMarkdownFile(filePath string) (string, error) {
-	m.mu.Lock()
-	running := m.running
-	port := m.port
-	secret := m.desktopSecret
-	m.mu.Unlock()
-	if !running || port <= 0 || secret == "" {
-		return "", errors.New("desktop server not ready")
-	}
-
-	payload, err := collectLocalMarkdownPayload(filePath)
-	if err != nil {
-		return "", err
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/auth/desktop/import-markdown", port)
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(encoded))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("X-Desktop-Secret", secret)
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: &http.Transport{Proxy: nil},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", fmt.Errorf("import markdown failed: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var out struct {
-		PageID string `json:"pageId"`
-		Path   string `json:"path"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&out); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(out.Path) == "" {
-		return "", errors.New("empty imported page path")
-	}
-	return strings.TrimSpace(out.Path), nil
 }

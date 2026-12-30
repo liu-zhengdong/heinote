@@ -1,14 +1,7 @@
 package main
 
 import (
-	"encoding/json"
-	"io"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 )
@@ -128,59 +121,6 @@ func TestAcquireSingleInstanceWithLaunchForwardsFilesAndURLs(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for forwarded launch args")
-	}
-}
-
-func TestNavigateExistingWindowRoundTrip(t *testing.T) {
-	const secret = "desktop-secret-test-0123456789ab"
-	var gotSecret string
-	var gotPath string
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/auth/desktop/navigate" || r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		gotSecret = r.Header.Get("X-Desktop-Secret")
-		if gotSecret != secret {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		raw, _ := io.ReadAll(r.Body)
-		var body struct {
-			Path string `json:"path"`
-		}
-		_ = json.Unmarshal(raw, &body)
-		gotPath = body.Path
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"delivered":1,"path":"/?page=Page_1"}`))
-	}))
-	defer srv.Close()
-
-	parsed, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, portStr, err := net.SplitHostPort(parsed.Host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	mgr := &ServerManager{
-		running:       true,
-		port:          port,
-		desktopSecret: secret,
-	}
-	delivered, err := mgr.NavigateExistingWindow("/?page=Page_1")
-	if err != nil {
-		t.Fatalf("NavigateExistingWindow failed: %v", err)
-	}
-	if delivered != 1 || gotSecret != secret || gotPath != "/?page=Page_1" {
-		t.Fatalf("unexpected navigate call: delivered=%d secret=%q path=%q", delivered, gotSecret, gotPath)
 	}
 }
 

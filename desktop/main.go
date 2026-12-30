@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,7 +22,6 @@ const (
 type DesktopApp struct {
 	baseDir           string
 	bundledAppDir     string
-	layout            ServerLayout
 	autoStart         bool
 	noOpenFlag        bool
 	pendingOpenFiles  []string
@@ -36,7 +36,6 @@ type DesktopApp struct {
 	addrs            []LANAddress
 	urls             ActiveURLs
 	server           *ServerManager
-	controlServer    *DesktopControlServer
 	localFiles       *LocalFilesManager
 	instance         *SingleInstance
 	wailsApp         *application.App
@@ -111,6 +110,8 @@ func main() {
 		cfg = DefaultConfig()
 	}
 	_ = SaveConfig(baseDir, cfg)
+	// Install the same proxy policy before any backend or tray worker starts.
+	http.DefaultTransport = NewUpdateHTTPClient(0, cfg.ProxyURL).Transport
 
 	initialFiles := collectMarkdownArgs(flag.Args())
 	initialURLs := collectDeepLinkArgs(flag.Args())
@@ -122,11 +123,14 @@ func main() {
 		pendingOpenFiles: initialFiles,
 		pendingOpenURLs:  initialURLs,
 		cfg:              cfg,
-		localFiles:       NewLocalFilesManager(baseDir),
 		stopCh:           make(chan struct{}),
 	}
 
+	// The activation listener can accept a second launch while we resolve
+	// the active bundle and build the native window.
+	ready := make(chan struct{})
 	instance, alreadyRunning, err := AcquireSingleInstanceWithLaunch(baseDir, initialFiles, initialURLs, func(files []string, urls []string) {
+		<-ready
 		if len(files) > 0 {
 			app.openWithFiles(files)
 		}
@@ -146,40 +150,13 @@ func main() {
 	}
 	app.instance = instance
 
-	layout, err := ResolveServerLayout()
+	bundledAppDir, err := resolveAppDir()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "HeiNote layout error: %v\n", err)
 		instance.Close()
 		os.Exit(1)
 	}
-	bundledAppDir := layout.AppDir
-	active := ResolveActiveApp(baseDir, bundledAppDir, Version)
-	layout.AppDir = active.AppDir
-	layout.Entrypoint = active.AppDir + string(os.PathSeparator) + "server" + string(os.PathSeparator) + "index.mjs"
-	app.bundledAppDir = bundledAppDir
-	app.activeApp = active
-	app.layout = layout
-	app.server = NewServerManager(baseDir, layout, func(_ error) {
-		app.refreshMenu()
-	})
-	if ctrl, ctrlErr := StartDesktopControlServer(DesktopControlHandlers{
-		GetSecret:        app.server.DesktopSecret,
-		GetStatus:        app.desktopUpdateStatus,
-		GetStagedDir:     app.stagedUpdateDir,
-		TriggerCheck:     app.triggerCheckFromUI,
-		TriggerApply:     app.triggerApplyFromUI,
-		GetStorageStatus: app.desktopStorageStatus,
-		InspectStorage:   app.inspectStorageFromUI,
-		PickStorageDir:   app.pickStorageDirFromUI,
-		OpenStorageDir:   app.openCurrentDataDir,
-		MigrateStorage:   app.triggerStorageMigrateFromUI,
-		LocalFiles:       app.localFiles,
-	}); ctrlErr == nil {
-		app.controlServer = ctrl
-		app.server.SetControlURL(ctrl.URL())
-	} else {
-		app.appendUpdateLog("desktop control server disabled: %v", ctrlErr)
-	}
+	app.initServer(bundledAppDir)
 
 	wailsApp := application.New(application.Options{
 		Name:        "小黑笔记",
@@ -206,6 +183,7 @@ func main() {
 	app.wailsApp = wailsApp
 
 	app.setupWindowAndMenus()
+	close(ready)
 
 	if err := wailsApp.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "HeiNote desktop runtime error: %v\n", err)
@@ -240,9 +218,10 @@ func (a *DesktopApp) requestQuit() {
 func (a *DesktopApp) onReady() {
 	// Start server in background so tray icon appears immediately.
 	ensureProtocolRegistered()
-	go func() {
-		a.startAndSync(!a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup)
-	}()
+	a.mu.Lock()
+	open := !a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup
+	a.mu.Unlock()
+	go a.startAndSync(open)
 
 	// Silent background update check: 10s after boot, then every 10 minutes.
 	go func() {
@@ -281,12 +260,12 @@ func (a *DesktopApp) onReady() {
 
 func (a *DesktopApp) onExit() {
 	a.stopOnce.Do(func() {
+		a.quitting.Store(true)
 		close(a.stopCh)
-		if a.controlServer != nil {
-			a.controlServer.Close()
-		}
 		if a.server != nil {
-			a.server.Stop()
+			if err := a.server.Stop(); err != nil {
+				a.appendUpdateLog("关闭服务失败: %v", err)
+			}
 		}
 		RemoveRuntimeState(a.baseDir)
 		if a.instance != nil {
@@ -318,7 +297,7 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	if openAfterStart {
 		a.pendingOpenWindow = true
 	}
-	if a.starting {
+	if a.starting || a.migrating || a.updating {
 		a.mu.Unlock()
 		return
 	}
@@ -341,7 +320,7 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 		fallbackSource := "bundled"
 		if rec, recErr := LoadActiveAppRecord(a.baseDir); recErr == nil && rec != nil && rec.PreviousAppDir != "" &&
 			filepath.Clean(rec.PreviousAppDir) != filepath.Clean(active.AppDir) &&
-			fileExists(filepath.Join(rec.PreviousAppDir, "server", "index.mjs")) {
+			compatiblePreviousApp(rec, Version) {
 			fallbackDir = rec.PreviousAppDir
 			fallbackVer = ReadAppVersionFromDir(fallbackDir, rec.PreviousVersion)
 			if filepath.Clean(fallbackDir) != filepath.Clean(bundledDir) {
@@ -350,7 +329,7 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 		}
 		if fallbackDir != "" && filepath.Clean(fallbackDir) != filepath.Clean(active.AppDir) {
 			a.appendUpdateLog("startup with hot update v%s failed (%v); rolling back to v%s", active.Version, err, fallbackVer)
-			a.server.SetAppDir(fallbackDir)
+
 			if fallbackSource == "bundled" {
 				_ = os.Remove(activeAppRecordPath(a.baseDir))
 			} else {
@@ -363,7 +342,7 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 			a.mu.Lock()
 			a.activeApp = ActiveApp{Version: fallbackVer, AppDir: fallbackDir, Source: fallbackSource}
 			a.mu.Unlock()
-			_, err = a.server.Start(cfg)
+			_, err = a.server.startFrom(cfg, fallbackDir)
 		}
 	}
 	a.refreshMenu()
@@ -372,6 +351,14 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	}
 	a.mu.Lock()
 	startedApp := a.activeApp
+	a.mu.Unlock()
+	go a.ensureHostCLICached(cfg, startedApp.AppDir, startedApp.Version)
+}
+
+// File associations and deep links may arrive while SQLite is closed during
+// migration, a restart or an update. Dispatch them once the new URL is known.
+func (a *DesktopApp) openPending() {
+	a.mu.Lock()
 	initialFiles := a.pendingOpenFiles
 	a.pendingOpenFiles = nil
 	initialURLs := a.pendingOpenURLs
@@ -379,7 +366,6 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	shouldOpen := a.pendingOpenWindow
 	a.pendingOpenWindow = false
 	a.mu.Unlock()
-	go a.ensureHostCLICached(cfg, startedApp.AppDir, startedApp.Version)
 	if len(initialFiles) > 0 {
 		a.openWithFiles(initialFiles)
 	}
@@ -392,6 +378,14 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 }
 
 func (a *DesktopApp) restartServer() {
+	a.mu.Lock()
+	if a.starting || a.migrating || a.updating {
+		a.mu.Unlock()
+		return
+	}
+	a.starting = true
+	a.mu.Unlock()
+	defer func() { a.mu.Lock(); a.starting = false; a.mu.Unlock() }()
 	a.onUIThread(func() {
 		if a.mStatus != nil {
 			a.mStatus.SetLabel("状态：正在重启…")
@@ -440,9 +434,6 @@ func (a *DesktopApp) openWithFiles(files []string) {
 		a.mu.Unlock()
 		a.startAndSync(false)
 		return
-	}
-	if a.localFiles == nil {
-		a.localFiles = NewLocalFilesManager(a.baseDir)
 	}
 	registered := a.localFiles.Register(mdFiles)
 	if len(registered) == 0 {
