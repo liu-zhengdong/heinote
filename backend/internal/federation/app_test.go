@@ -81,9 +81,14 @@ func TestAppProxyAndPolicy(t *testing.T) {
 	}
 	f.request(t, "b", "GET", appPath+"connections", nil, 404)
 	f.request(t, "a", "PUT", appConn, row{"baseUrl": "https://different.example.invalid"}, 400)
-	for _, path := range []string{"../off", "//example.invalid/", "https://example.invalid/", "%2e%2e/admin", "x\\y"} {
+	for _, path := range []string{"../off", "//example.invalid/", "https://example.invalid/", "%2e%2e/admin", "%2e%2e%2fadmin", "a%5cb", "x\\y"} {
 		f.request(t, "a", "POST", appConn+"/fetch", row{"path": path}, 400)
 	}
+	encodedOk := f.request(t, "a", "POST", appConn+"/fetch", row{"path": "projects/group%2Frepo/items"}, 200)
+	if encodedOk["json"].(row)["path"] != "/api/projects/group%2Frepo/items" {
+		t.Fatalf("encoded slash path mismatch: %v", encodedOk)
+	}
+	hits.Store(0)
 	f.request(t, "a", "POST", appConn+"/fetch", row{"method": "DELETE"}, 403)
 	if hits.Load() != 0 {
 		t.Fatal("blocked request reached upstream")

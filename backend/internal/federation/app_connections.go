@@ -242,6 +242,22 @@ func (s *Service) appWrite(t appTarget, fn func(*sql.Tx) error) error {
 		return fn(tx)
 	})
 }
+func appOriginPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func appSameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		appOriginPort(a) == appOriginPort(b)
+}
+
 func (s *Service) putAppConnection(w http.ResponseWriter, r *http.Request, t appTarget) error {
 	name := r.PathValue("name")
 	input, err := appInput(r)
@@ -278,7 +294,7 @@ func (s *Service) putAppConnection(w http.ResponseWriter, r *http.Request, t app
 		} else if len(c.Headers) != 0 {
 			// A change of origin must never forward the previous host's credentials.
 			old, parseErr := url.Parse(c.BaseURL)
-			if parseErr != nil || old.Scheme != u.Scheme || !strings.EqualFold(old.Host, u.Host) {
+			if parseErr != nil || !appSameOrigin(old, u) {
 				return httpx.Fail(400, "连接地址已跨域，请重新提供 headers 或传入空对象清除旧凭据。", "bad_request")
 			}
 		}

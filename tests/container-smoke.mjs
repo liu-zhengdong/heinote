@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import WebSocket from "ws";
 
 const engine = process.env.CONTAINER_ENGINE ?? "podman";
@@ -79,20 +83,33 @@ function assertIdentity(before, after, key) {
   assert.deepEqual(fieldRuns(after, key), fieldRuns(before, key));
 }
 function assertDurableState(value) {
-  // A separate container process reads SQLite after receiving the WebSocket event.
-  const script = `import { DatabaseSync } from 'node:sqlite';
-    const db = new DatabaseSync('/app/data/notes.sqlite', {readOnly:true});
+  // A separate container process snapshots SQLite via `VACUUM INTO` after the WebSocket event.
+  const snapDir = `/tmp/durability-${randomUUID()}`;
+  const hostDir = mkdtempSync(join(tmpdir(), "heinote-container-durable-"));
+  try {
+    run("exec", container, "/app/heinote-server", "--backup", snapDir);
+    const hostDb = join(hostDir, "notes.sqlite");
+    run("cp", `${container}:${snapDir}/notes.sqlite`, hostDb);
+    const db = new DatabaseSync(hostDb, { readOnly: true });
+    let persisted;
     try {
-      const [scope,pageId] = process.argv.slice(1);
-      const meta = db.prepare('SELECT epoch,seq FROM collaboration_pages WHERE scope=? AND page_id=?').get(scope,pageId);
-      const page = db.prepare("SELECT value FROM records WHERE scope=? AND collection='pages' AND id=?").get(scope,pageId);
-      const blocks = db.prepare("SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=? ORDER BY id").all(scope,pageId).map(row=>({id:row.id,value:JSON.parse(row.value)}));
-      console.log(JSON.stringify({epoch:meta?.epoch,seq:meta?.seq,records:{page:page?JSON.parse(page.value):null,blocks}}));
-    } finally { db.close(); }`;
-  const persisted = JSON.parse(run("exec", container, "node", "--input-type=module", "-e", script, value.scope, value.pageId));
-  assert.equal(persisted.epoch, value.epoch);
-  assert.equal(persisted.seq, value.seq, "A WebSocket op commit must already exist in SQLite");
-  assert.deepEqual(persisted.records, value.records, "The committed records must match the latest snapshot");
+      const meta = db.prepare("SELECT epoch,seq FROM collaboration_pages WHERE scope=? AND page_id=?").get(value.scope, value.pageId);
+      const page = db.prepare("SELECT value FROM records WHERE scope=? AND collection='pages' AND id=?").get(value.scope, value.pageId);
+      const blocks = db
+        .prepare("SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=? ORDER BY id")
+        .all(value.scope, value.pageId)
+        .map((row) => ({ id: row.id, value: JSON.parse(row.value) }));
+      persisted = { epoch: meta?.epoch, seq: meta?.seq, records: { page: page ? JSON.parse(page.value) : null, blocks } };
+    } finally {
+      db.close();
+    }
+    assert.equal(persisted.epoch, value.epoch);
+    assert.equal(persisted.seq, value.seq, "A WebSocket op commit must already exist in SQLite");
+    assert.deepEqual(persisted.records, value.records, "The committed records must match the latest snapshot");
+  } finally {
+    try { run("exec", container, "rm", "-rf", snapDir); } catch { /* ignore cleanup errors */ }
+    rmSync(hostDir, { recursive: true, force: true });
+  }
 }
 class Feed {
   messages = [];
@@ -269,15 +286,31 @@ try {
   assertIdentity(beforeRecreate, recreated, key);
   assertIdentity(privateBeforeRestart, await snapshot(alice, "personal", page.id), privateKey);
   assert.equal(expectStatus(await bob(`/api/v1/pages/${shared.id}`, { token: collaborator.token }), 200).text, sharedText);
-  run("exec", container, "node", "scripts/backup.mjs", "/app/data/container-test-backup");
-  const integrity = run("exec", container, "node", "--input-type=module", "-e", "import assert from'node:assert/strict';import{DatabaseSync}from'node:sqlite';import{readFileSync,readdirSync}from'node:fs';const root='/app/data/container-test-backup';assert.deepEqual(readdirSync(root).sort(),['attachments','notes.sqlite']);const d=new DatabaseSync(root+'/notes.sqlite',{readOnly:true});assert.ok(!d.prepare('PRAGMA table_info(files)').all().some(c=>c.name==='bytes'));const file=d.prepare('SELECT hash FROM files WHERE path=?').get('attachment.txt');assert.equal(readFileSync(root+'/attachments/'+file.hash.slice(0,2)+'/'+file.hash,'utf8'),'container attachment');console.log(d.prepare('PRAGMA integrity_check').get().integrity_check);d.close()");
-  assert.equal(integrity, "ok");
+  run("exec", container, "/app/heinote-server", "--backup", "/app/data/container-test-backup");
+  const backupCopyParent = mkdtempSync(join(tmpdir(), "heinote-container-backup-"));
+  try {
+    run("cp", `${container}:/app/data/container-test-backup`, backupCopyParent);
+    const root = join(backupCopyParent, "container-test-backup");
+    assert.deepEqual(readdirSync(root).sort(), ["attachments", "notes.sqlite"]);
+    const d = new DatabaseSync(join(root, "notes.sqlite"), { readOnly: true });
+    try {
+      assert.ok(!d.prepare("PRAGMA table_info(files)").all().some((c) => c.name === "bytes"));
+      const file = d.prepare("SELECT hash FROM files WHERE path=?").get("attachment.txt");
+      assert.equal(readFileSync(join(root, "attachments", file.hash.slice(0, 2), file.hash), "utf8"), "container attachment");
+      assert.equal(d.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    } finally {
+      d.close();
+    }
+  } finally {
+    rmSync(backupCopyParent, { recursive: true, force: true });
+  }
   expectStatus(await bob(`/api/tokens/${collaborator.id}`, { method: "DELETE" }), 200);
   expectStatus(await bob(`/api/v1/pages/${shared.id}`, { token: collaborator.token }), 401);
   const shell = await fetch(url); assert.equal(shell.status, 200);
   const html = await shell.text(); const asset = /src="([^"]+\.js)"/.exec(html)?.[1];
   assert.ok(asset); assert.equal((await fetch(new URL(asset, url))).status, 200);
-  run("healthcheck", "run", container);
+  if (engine === "podman") run("healthcheck", "run", container);
+  else run("exec", container, "/app/heinote-server", "--healthcheck");
   console.log("Container acceptance passed: register, two admins, isolation, Agent, versions, publish/revoke, invite/edit, files, semantic OT merge, durable WebSocket commits, Agent operations, epoch barriers, persistence through restart/recreation, offline continuation, backup, assets, healthcheck.");
 } finally {
   await Promise.all([...feeds].map((feed) => feed.close()));

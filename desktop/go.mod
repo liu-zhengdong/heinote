@@ -1,6 +1,6 @@
 module github.com/liu-zhengdong/heinote/desktop
 
-go 1.27.1
+go 1.26.0
 
 require (
 	github.com/coder/websocket v1.8.17

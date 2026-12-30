@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "./helpers/go-server.ts";
@@ -92,29 +92,85 @@ test("Issues #30/#31: Desktop WebView native Save As dialog (cancel vs save + re
     registrationOpen: true,
     desktopSecret: DESKTOP_SECRET,
     desktopControlUrl: "http://127.0.0.1:49998",
-    desktopExport: {
-      defaultDir: outDir,
-      runner: {
-        pickSavePath: async ({ defaultFileName }) => {
-          if (dialogMode === "cancel") {
-            opened++;
-            await cancel.promise;
-            return { cancelled: true };
-          }
-          return { cancelled: false, path: join(outDir, defaultFileName) };
-        },
-        revealPath: async (filePath) => {
-          revealed.push(filePath);
-        },
-      },
-    },
+    desktopExport: { defaultDir: outDir },
   });
 
   try {
-    // 1. Desktop WebView context
+    // 1. Desktop WebView context (stub only the native OS Save-As / Finder dialog endpoints
+    // so CI/headless runs never pop real osascript dialogs; backend native runner behavior
+    // is verified directly in backend/internal/site/site_test.go).
     const desktopCtx = await browser.newContext();
     const page = await desktopCtx.newPage();
     await injectWailsBridge(page);
+
+    let dialogBusy = false;
+    const revealTokens = new Map<string, string>();
+    await page.route("**/api/admin/desktop-export/**", async (route) => {
+      const req = route.request();
+      const pathname = new URL(req.url()).pathname;
+      if (pathname === "/api/admin/desktop-export/reveal") {
+        const body = req.postDataJSON() as { token?: string; path?: string };
+        const target = body.token ? revealTokens.get(body.token) : body.path;
+        if (!target) {
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not found" }) });
+          return;
+        }
+        revealed.push(target);
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+        return;
+      }
+      if (dialogBusy) {
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "当前已有保存对话框正在打开。", code: "desktop_dialog_busy" }),
+        });
+        return;
+      }
+      dialogBusy = true;
+      try {
+        if (dialogMode === "cancel") {
+          opened++;
+          await cancel.promise;
+          await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ saved: false, cancelled: true }) });
+          return;
+        }
+        if (pathname === "/api/admin/desktop-export/save") {
+          const fileName = new URL(req.url()).searchParams.get("name") || "export";
+          const outPath = join(outDir, fileName);
+          const buf = req.postDataBuffer() ?? Buffer.alloc(0);
+          await writeFile(outPath, buf);
+          const revealToken = `tok-${revealTokens.size + 1}`;
+          revealTokens.set(revealToken, outPath);
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ saved: true, cancelled: false, path: outPath, fileName, bytes: buf.length, revealToken }),
+          });
+          return;
+        }
+        if (pathname === "/api/admin/desktop-export/account") {
+          const today = new Date().toISOString().slice(0, 10);
+          const fileName = `notes-export-${today}.zip`;
+          const outPath = join(outDir, fileName);
+          const zipRes = await page.request.get(`${new URL(req.url()).origin}/api/account/export`);
+          expect(zipRes.status()).toBe(200);
+          const buf = await zipRes.body();
+          await writeFile(outPath, buf);
+          const revealToken = `tok-${revealTokens.size + 1}`;
+          revealTokens.set(revealToken, outPath);
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ saved: true, cancelled: false, path: outPath, fileName, bytes: buf.length, revealToken }),
+          });
+          return;
+        }
+        await route.continue();
+      } finally {
+        dialogBusy = false;
+      }
+    });
 
     await register(page, server.url, "desktop_owner");
     // The launcher mints on loopback, then opens the WebView on the LAN URL.
@@ -151,9 +207,16 @@ test("Issues #30/#31: Desktop WebView native Save As dialog (cancel vs save + re
     await dialog.getByRole("button", { name: "导出", exact: true }).click();
     await expect.poll(() => opened).toBe(1);
     await expect(dialog.getByRole("button", { name: "导出中…" })).toBeDisabled();
-    const duplicate = await page.request.post(`${origin}/api/admin/desktop-export/account`, { data: {} });
-    expect(duplicate.status()).toBe(409);
-    expect((await duplicate.json()).code).toBe("desktop_dialog_busy");
+    const duplicate = await page.evaluate(async () => {
+      const res = await fetch("/api/admin/desktop-export/account", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      return { status: res.status, body: await res.json() };
+    });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.code).toBe("desktop_dialog_busy");
     cancel.resolve();
     await expect(dialog.getByRole("button", { name: "导出", exact: true })).toBeEnabled();
     await expect(page.locator(".toast")).toHaveCount(0);

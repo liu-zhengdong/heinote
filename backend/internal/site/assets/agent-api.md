@@ -285,7 +285,7 @@ POST /api/v1/pages/:id/copy
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/pages/:id/connections` | 列出小应用已配置的外部连接摘要（返回 `headerKeys`，绝不回显密钥头值） |
-| PUT | `/pages/:id/connections/:name` | 创建或更新外部连接（`{ baseUrl, methods?, headers?, allowPublic?, cacheSeconds?, timeoutMs? }`；更新时省略 `headers` 保留原密钥，传 `{}` 清空） |
+| PUT | `/pages/:id/connections/:name` | 创建或更新外部连接（`{ baseUrl, methods?, headers?, allowPublic?, cacheSeconds?, timeoutMs? }`；同源更新省略 `headers` 保留原密钥，变更 `baseUrl` 源（协议/主机/端口）且已存密钥时必须显式提供 `headers` 或传 `{}` 清空，否则返回 400） |
 | DELETE | `/pages/:id/connections/:name` | 删除指定外部连接并清空其响应缓存 |
 | POST | `/pages/:id/connections/:name/fetch` | 由服务端代发一次受控 HTTP 请求（`{ path?, method?, headers?, body? }`），受路径前缀校验、SSRF/DNS 防护与 `redirect: "manual"` 保护 |
 | GET | `/pages/:id/sync-jobs` | 列出小应用的定时采集任务及最近执行状态（`lastRunAt`/`lastStatus`/`lastSummary`/`lastError`/`nextRunAt`） |
@@ -294,7 +294,7 @@ POST /api/v1/pages/:id/copy
 | DELETE | `/pages/:id/sync-jobs/:jobId` | 删除指定定时采集任务 |
 | POST | `/pages/:id/sync-jobs/:jobId/run` | 立即手动触发一次采集并返回执行结果摘要 |
 
-安全边界：连接凭证仅存于服务端 `app_connections` 表，不进入 `records`、WebSocket 同步、公开分享或工作区导出；请求 `path` 严格限制在 `baseUrl` 同源与路径前缀内；内网/本机地址默认由 SSRF 防护拦截（沿用管理员 `webhookAllowPrivateNet` 开关）；公开分享默认禁止调用外部连接，仅当显式设置 `allowPublic: true` 时放行（建议同时配置 `cacheSeconds`）。
+安全边界：连接凭证仅存于服务端 `app_connections` 表，不进入 `records`、WebSocket 同步、公开分享或工作区导出；变更 `baseUrl` 源（协议、主机或端口）时绝不沿用旧密钥头（必须显式重传 `headers` 或传 `{}` 清除）；请求 `path` 严格限制在 `baseUrl` 同源与路径前缀内；内网/本机地址默认由 SSRF 防护拦截（沿用管理员 `webhookAllowPrivateNet` 开关）；公开分享默认禁止调用外部连接，仅当显式设置 `allowPublic: true` 时放行（建议同时配置 `cacheSeconds`）。
 
 `mapping` 字段结构：`{ itemsPath?, keyPath?, keyProp?, titlePath?, fields: { "<dbPropId>": "<json.dot.path>" }, pruneMissing? }`。服务端使用安全点路径提取 JSON（拒绝原型链键），当配置 `keyPath` + `keyProp` 时执行增量 Upsert，设 `pruneMissing: true` 会将上游已消失的条目自动移入回收站。
 
