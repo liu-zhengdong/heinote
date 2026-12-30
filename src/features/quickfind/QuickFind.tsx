@@ -14,7 +14,7 @@ import "./quickfind.css";
 import { useUi } from "../../app/ui-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { pageGlyph } from "../editor/block-registry";
-import { clearLanding, foldSearchText, LAND_EVENT, requestLanding } from "../editor/landing";
+import { clearLanding, foldSearchText, LAND_EVENT, requestLanding } from "../../core/landing";
 import { buildSearchExcerpt } from "../share/public-search";
 import { isMountScope, requestForScope, wireScopeOf } from "../../platform/remote-mounts";
 

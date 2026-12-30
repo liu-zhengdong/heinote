@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { startServer } from "../server/index.ts";
 import { readZip } from "../server/import-zip.ts";
 import { BoundedRateLimiter, readBufferWithLimit, readTextWithLimit } from "../server/rate-limit.ts";
 import { PresenceHub } from "../server/collaboration-socket.ts";
-import { appDocument } from "../src/core/artifact.ts";
+import { APP_CSP, APP_SHIM, appDocument } from "../src/core/artifact.ts";
 
 function buildSingleDeflateZip(name: string, compressed: Buffer, declaredSize: number): Buffer {
   const nameBuf = Buffer.from(name, "utf8");
@@ -267,4 +267,12 @@ test("MCP endpoint rejects oversized JSON-RPC batches (>20)", async (t) => {
   const body = await res.json() as { error: { code: number; message: string } };
   assert.equal(body.error.code, -32600);
   assert.match(body.error.message, /20/);
+});
+
+test("cli/cmd_app_shim.go stays byte-identical to src/core/artifact.ts APP_CSP and APP_SHIM", () => {
+  const goSrc = readFileSync(resolve(import.meta.dirname, "../cli/cmd_app_shim.go"), "utf8");
+  const cspMatch = /appCSP\s*=\s*"([^"]+)"/.exec(goSrc);
+  const shimMatch = /const appProductionShim = `([^`]+)`/.exec(goSrc);
+  assert.equal(cspMatch?.[1], APP_CSP);
+  assert.equal(shimMatch?.[1], APP_SHIM);
 });

@@ -143,6 +143,43 @@ func TestBuildAppDocument_PreservesLineNumbersAndSafeInjection(t *testing.T) {
 	if origLine != docLine {
 		t.Fatalf("expected line number preserved (%d), got %d", origLine, docLine)
 	}
+	if !strings.Contains(doc, `emitDiag("error"`) {
+		t.Fatalf("expected appProductionShim to propagate onChange/runtime errors via emitDiag")
+	}
+}
+
+func TestAppShimMatchesTypeScriptSource(t *testing.T) {
+	tsBytes, err := os.ReadFile(filepath.Join("..", "src", "core", "artifact.ts"))
+	if err != nil {
+		t.Fatalf("read ../src/core/artifact.ts: %v", err)
+	}
+	tsSrc := string(tsBytes)
+
+	extractDelimited := func(marker, open, close string) string {
+		t.Helper()
+		idx := strings.Index(tsSrc, marker)
+		if idx < 0 {
+			t.Fatalf("marker %q not found in src/core/artifact.ts", marker)
+		}
+		rest := tsSrc[idx+len(marker):]
+		start := strings.Index(rest, open)
+		if start < 0 {
+			t.Fatalf("opening %q after %q not found", open, marker)
+		}
+		rest = rest[start+len(open):]
+		end := strings.Index(rest, close)
+		if end < 0 {
+			t.Fatalf("closing %q after %q not found", close, marker)
+		}
+		return rest[:end]
+	}
+
+	if got, want := appCSP, extractDelimited("export const APP_CSP =", `"`, `"`); got != want {
+		t.Fatalf("appCSP drifted from src/core/artifact.ts APP_CSP:\n got: %q\nwant: %q", got, want)
+	}
+	if got, want := appProductionShim, extractDelimited("export const APP_SHIM =", "`", "`"); got != want {
+		t.Fatalf("appProductionShim drifted from src/core/artifact.ts APP_SHIM (sync cli/cmd_app_shim.go with src/core/artifact.ts)")
+	}
 }
 
 func TestAppSandboxServer_MockAndReadOnlyGuard(t *testing.T) {

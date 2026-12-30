@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useFold } from "../hooks/useFold";
 import { useMountTransition } from "../hooks/useMountTransition";
 import { BottomSheet } from "./BottomSheet";
-import { useLayer } from "./layer-stack";
+import { useLayer } from "../hooks/layer-stack";
 
 const EXIT_MS = 150;
 

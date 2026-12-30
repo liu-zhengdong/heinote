@@ -1,6 +1,12 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
-import { decodeZipEntryName } from "../src/core/zip.ts";
+import {
+  findEocdOffset,
+  MAX_ZIP_CD_BYTES,
+  parseCentralDirectory,
+  parseZip64Eocd,
+  toSafeNumber,
+} from "../src/core/zip.ts";
 
 export interface ZipEntryRead {
   name: string;
@@ -21,64 +27,9 @@ interface ZipSource {
   readAt(offset: number, length: number): Buffer;
 }
 
-const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
-const UINT32_MAX = 0xffffffff;
-const UINT16_MAX = 0xffff;
 const MAX_ZIP_ENTRIES = 50_000;
-const MAX_ZIP_CD_BYTES = 32 * 1024 * 1024;
 const MAX_ZIP_ENTRY_BYTES = 256 * 1024 * 1024;
 const MAX_ZIP_TOTAL_INFLATED_BYTES = 2 * 1024 * 1024 * 1024;
-
-function toSafeNumber(value: bigint, label: string): number {
-  if (value < 0n || value > MAX_SAFE) throw new Error(`zip ${label} 超出安全整数范围。`);
-  return Number(value);
-}
-
-function decodeDosMtime(dosTime: number, dosDate: number): number {
-  if (!dosDate) return 0;
-  return new Date(
-    ((dosDate >> 9) & 0x7f) + 1980,
-    ((dosDate >> 5) & 0xf) - 1,
-    dosDate & 0x1f,
-    (dosTime >> 11) & 0x1f,
-    (dosTime >> 5) & 0x3f,
-    (dosTime & 0x1f) * 2,
-  ).getTime();
-}
-
-function parseZip64Extra(
-  extra: Buffer,
-  needUncompressed: boolean,
-  needCompressed: boolean,
-  needOffset: boolean,
-): { size?: number; compressedSize?: number; offset?: number } {
-  let at = 0;
-  while (at + 4 <= extra.length) {
-    const headerId = extra.readUInt16LE(at);
-    const dataSize = extra.readUInt16LE(at + 2);
-    const bodyStart = at + 4;
-    const bodyEnd = bodyStart + dataSize;
-    if (bodyEnd > extra.length) break;
-    if (headerId === 0x0001) {
-      let cursor = bodyStart;
-      const result: { size?: number; compressedSize?: number; offset?: number } = {};
-      if (needUncompressed && cursor + 8 <= bodyEnd) {
-        result.size = toSafeNumber(extra.readBigUInt64LE(cursor), "条目大小");
-        cursor += 8;
-      }
-      if (needCompressed && cursor + 8 <= bodyEnd) {
-        result.compressedSize = toSafeNumber(extra.readBigUInt64LE(cursor), "条目压缩大小");
-        cursor += 8;
-      }
-      if (needOffset && cursor + 8 <= bodyEnd) {
-        result.offset = toSafeNumber(extra.readBigUInt64LE(cursor), "条目偏移");
-      }
-      return result;
-    }
-    at = bodyEnd;
-  }
-  return {};
-}
 
 function parseFromSource(source: ZipSource): ZipEntryRead[] {
   const tailLength = Math.min(source.size, 65557);
@@ -86,91 +37,40 @@ function parseFromSource(source: ZipSource): ZipEntryRead[] {
   const tailOffset = source.size - tailLength;
   const tail = source.readAt(tailOffset, tailLength);
 
-  let eocdPos = -1;
-  for (let at = tail.length - 22; at >= 0; at -= 1) {
-    if (tail.readUInt32LE(at) === 0x06054b50) {
-      eocdPos = at;
-      break;
-    }
-  }
+  const eocdPos = findEocdOffset(tail);
   if (eocdPos < 0) throw new Error("不是有效的 zip 文件。");
 
   const eocdFilePos = tailOffset + eocdPos;
-  let entryCount = tail.readUInt16LE(eocdPos + 10);
-  let cdSize = tail.readUInt32LE(eocdPos + 12);
-  let cdOffset = tail.readUInt32LE(eocdPos + 16);
+  let header = {
+    count: tail.readUInt16LE(eocdPos + 10),
+    cdSize: tail.readUInt32LE(eocdPos + 12),
+    cdOffset: tail.readUInt32LE(eocdPos + 16),
+  };
 
   if (eocdFilePos >= 20) {
     const locator = source.readAt(eocdFilePos - 20, 20);
-    if (locator.readUInt32LE(0) === 0x07064b50) {
+    if (locator.length === 20 && locator.readUInt32LE(0) === 0x07064b50) {
       const zip64EocdOffset = toSafeNumber(locator.readBigUInt64LE(8), "ZIP64 EOCD 偏移");
       if (zip64EocdOffset + 56 > source.size) throw new Error("ZIP64 中央目录记录损坏。");
-      const z64 = source.readAt(zip64EocdOffset, 56);
-      if (z64.readUInt32LE(0) !== 0x06064b50) throw new Error("ZIP64 中央目录记录无效。");
-      const z64Entries = toSafeNumber(z64.readBigUInt64LE(32), "ZIP64 条目数");
-      const z64CdSize = toSafeNumber(z64.readBigUInt64LE(40), "ZIP64 中央目录大小");
-      const z64CdOffset = toSafeNumber(z64.readBigUInt64LE(48), "ZIP64 中央目录偏移");
-      if (entryCount === UINT16_MAX) entryCount = z64Entries;
-      if (cdSize === UINT32_MAX) cdSize = z64CdSize;
-      if (cdOffset === UINT32_MAX) cdOffset = z64CdOffset;
+      header = parseZip64Eocd(source.readAt(zip64EocdOffset, 56), header);
     }
   }
 
-  if (entryCount > MAX_ZIP_ENTRIES) {
+  if (header.count > MAX_ZIP_ENTRIES) {
     throw new Error(`zip 条目数过多（上限 ${MAX_ZIP_ENTRIES}）。`);
   }
-  if (cdSize > MAX_ZIP_CD_BYTES) {
+  if (header.cdSize > MAX_ZIP_CD_BYTES) {
     throw new Error("zip 中央目录过大。");
   }
-  if (cdOffset + cdSize > source.size) throw new Error("zip 中央目录超出文件范围。");
-  const cd = source.readAt(cdOffset, cdSize);
+  if (header.cdOffset + header.cdSize > source.size) throw new Error("zip 中央目录超出文件范围。");
+  const cd = source.readAt(header.cdOffset, header.cdSize);
+  const infos = parseCentralDirectory(cd, header.count, { strict: true });
   const entries: ZipEntryRead[] = [];
   let totalInflatedBytes = 0;
-  let at = 0;
 
-  for (let i = 0; i < entryCount && at + 46 <= cd.length; i += 1) {
-    if (cd.readUInt32LE(at) !== 0x02014b50) break;
-    const flags = cd.readUInt16LE(at + 8);
-    const method = cd.readUInt16LE(at + 10);
-    const dosTime = cd.readUInt16LE(at + 12);
-    const dosDate = cd.readUInt16LE(at + 14);
-    let compressedSize = cd.readUInt32LE(at + 20);
-    let size = cd.readUInt32LE(at + 24);
-    const nameLength = cd.readUInt16LE(at + 28);
-    const extraLength = cd.readUInt16LE(at + 30);
-    const commentLength = cd.readUInt16LE(at + 32);
-    let offset = cd.readUInt32LE(at + 42);
-
-    const nameStart = at + 46;
-    const extraStart = nameStart + nameLength;
-    const extraEnd = extraStart + extraLength;
-    if (extraEnd + commentLength > cd.length) throw new Error("zip 中央目录条目截断。");
-    const name = decodeZipEntryName(
-      cd.subarray(nameStart, extraStart),
-      flags,
-      cd.subarray(extraStart, extraEnd),
-    );
-
-    if (size === UINT32_MAX || compressedSize === UINT32_MAX || offset === UINT32_MAX) {
-      const z64 = parseZip64Extra(
-        cd.subarray(extraStart, extraEnd),
-        size === UINT32_MAX,
-        compressedSize === UINT32_MAX,
-        offset === UINT32_MAX,
-      );
-      if (z64.size !== undefined) size = z64.size;
-      if (z64.compressedSize !== undefined) compressedSize = z64.compressedSize;
-      if (z64.offset !== undefined) offset = z64.offset;
-    }
-
-    at = extraEnd + commentLength;
-    if (name.endsWith("/")) continue;
-    if (flags & 1) throw new Error(`加密的 zip 条目无法导入：${name}`);
-
-    const mtime = decodeDosMtime(dosTime, dosDate);
-    const entryOffset = offset;
-    const entryCompressedSize = compressedSize;
-    const entryMethod = method;
+  for (const info of infos) {
+    if (info.flags & 1) throw new Error(`加密的 zip 条目无法导入：${info.name}`);
+    const { name, size, mtime, offset: entryOffset, compressedSize: entryCompressedSize, method: entryMethod } = info;
 
     entries.push({
       name,

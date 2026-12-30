@@ -52,7 +52,7 @@ import type {
   SlideTransition,
   StoredFile,
 } from "../../../core/types";
-import { LAND_EVENT, takeLanding } from "../landing";
+import { LAND_EVENT, takeLanding } from "../../../core/landing";
 import { ImageViewer } from "../ImageViewer";
 import { isImageType, notShown, refuseFiles, showFile, stageFile } from "../file-store";
 import type { MediaActions } from "../MediaBlocks";

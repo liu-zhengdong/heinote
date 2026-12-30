@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { dismissTopLayer } from "../components/layer-stack";
+import { dismissTopLayer } from "../hooks/layer-stack";
 import {
   isAndroidApp,
   materializeAndroidShare,

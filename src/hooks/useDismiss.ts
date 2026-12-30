@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { useLayer } from "../components/layer-stack";
+import { useLayer } from "./layer-stack";
 
 /** Why a popover went: Escape, a press outside it, or a scroll. */
 export type DismissReason = "escape" | "outside" | "scroll";

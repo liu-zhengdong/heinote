@@ -2,7 +2,7 @@ import type { Express, Request } from "express";
 import { z } from "zod";
 import { COLOR_NAMES } from "../schema.ts";
 import { linkifyContent } from "../src/core/autolink.ts";
-import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
+import { blocksInOrder, createBlock, hasBlockTreeContent, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
 import { isImageType } from "../src/core/files.ts";
 import { inlineFromText, inlinePlainText, MENTION_CHAR, sliceInlineContent } from "../src/core/inline-content.ts";
@@ -17,7 +17,7 @@ import {
   TODO_COLOR_LABEL_MAX_LENGTH,
 } from "../src/core/todos.ts";
 import type { Block, BlockTree, ColorName, InlineContent, LoadedNotePage, StoredFile } from "../src/core/types.ts";
-import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
+import { checkedStoredFile, storedFileSchema, validateStoredBlockTree } from "./agent-files.ts";
 import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -196,16 +196,6 @@ function createLinkedPageResolver(store: Store, who: Actor): (pageIds: readonly 
   return (pageIds) => normalizeLinkedPageIds(pageIds).map(resolveOne);
 }
 
-function hasTodoTreeContent(tree: BlockTree): boolean {
-  return Object.values(tree.by_id).some((block) => (
-    block.kind === "divider"
-    || (block.kind === "file" && Boolean(block.file))
-    || (block.kind === "embed" && Boolean(block.embed))
-    || block.kind === "table"
-    || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
-  ));
-}
-
 function parseTodoBlockTree(rows: Array<{ id: string; value: Row }>): BlockTree {
   if (!rows.length) return { by_id: {} };
   const byId: Record<string, unknown> = {};
@@ -215,7 +205,7 @@ function parseTodoBlockTree(rows: Array<{ id: string; value: Row }>): BlockTree 
     byId[rawId] = { ...rest, id: rawId, content: contentOfRuns(rest.content) };
   }
   const tree = normalizeBlockTree({ by_id: byId });
-  return hasTodoTreeContent(tree) ? tree : { by_id: {} };
+  return hasBlockTreeContent(tree) ? tree : { by_id: {} };
 }
 
 function loadBlockTreesByTodoIds(store: Store, scope: string, todoIds: readonly string[]): Map<string, BlockTree> {
@@ -264,7 +254,7 @@ function attachmentsFromTree(tree: BlockTree): StoredFile[] {
 }
 
 function plainTextOfTodoTree(tree: BlockTree, titleOf: (pageId: string) => string): string {
-  if (!hasTodoTreeContent(tree)) return "";
+  if (!hasBlockTreeContent(tree)) return "";
   const describe = readableDescriber(titleOf);
   const lines: string[] = [];
   for (const block of blocksInOrder(tree)) {
@@ -329,7 +319,7 @@ function buildTodoDetailTree(
     ? agentMarkdownToBlockTree(store, who, scope, noteMarkdown, id)
     : { by_id: {} };
   const withFiles = appendAttachmentsToTree(store, who, scope, base, attachments);
-  return hasTodoTreeContent(withFiles) ? withFiles : { by_id: {} };
+  return hasBlockTreeContent(withFiles) ? withFiles : { by_id: {} };
 }
 
 function validateTodoBlockTree(
@@ -338,25 +328,8 @@ function validateTodoBlockTree(
   scope: string,
   rawTree: { by_id: Record<string, unknown> },
 ): BlockTree {
-  const normalized = normalizeBlockTree(rawTree);
-  const nextById: Record<string, Block> = {};
-  for (const [blockId, block] of Object.entries(normalized.by_id)) {
-    const file = block.kind === "file" && block.file
-      ? checkedStoredFile(store, who, scope, block.file, false)
-      : block.file;
-    const content = block.content.map((run) => {
-      if (run.mention?.kind !== "image" && run.mention?.kind !== "file") return run;
-      const verified = checkedStoredFile(store, who, scope, run.mention.file, run.mention.kind === "image");
-      return { ...run, mention: { ...run.mention, file: verified } };
-    });
-    nextById[blockId] = {
-      ...block,
-      content,
-      ...(file ? { file } : {}),
-    };
-  }
-  const tree: BlockTree = { by_id: nextById };
-  return hasTodoTreeContent(tree) ? tree : { by_id: {} };
+  const tree = validateStoredBlockTree(store, who, scope, rawTree);
+  return hasBlockTreeContent(tree) ? tree : { by_id: {} };
 }
 
 function stripStandaloneAttachmentBlocks(tree: BlockTree): BlockTree {
@@ -444,9 +417,9 @@ function serializeTodo(
   const completedAt = typeof row.completed_at === "string" && row.completed_at ? row.completed_at : null;
   const titleContent = titleContentOfRow(row);
   const title = inlinePlainText(titleContent) || titleOfRow(row);
-  const effectiveTree: BlockTree = hasTodoTreeContent(tree) ? tree : { by_id: {} };
+  const effectiveTree: BlockTree = hasBlockTreeContent(tree) ? tree : { by_id: {} };
   const note = plainTextOfTodoTree(effectiveTree, titleOf);
-  const noteMarkdown = hasTodoTreeContent(effectiveTree)
+  const noteMarkdown = hasBlockTreeContent(effectiveTree)
     ? blockTreeToMarkdown(effectiveTree, titleOf, todoFileHref)
     : "";
   const attachments = attachmentsFromTree(effectiveTree);
@@ -705,7 +678,7 @@ export function createPersonalTodo(store: Store, who: Actor, rawInput: unknown):
       ? appendAttachmentsToTree(store, who, scope, validateTodoBlockTree(store, who, scope, input.blockTree), input.attachments)
       : buildTodoDetailTree(store, who, scope, (input.note ?? "").trimEnd(), input.attachments);
     const parsedTitleRuns = normalizeTodoTitleInput(input);
-    const hasDetail = hasTodoTreeContent(detailTree);
+    const hasDetail = hasBlockTreeContent(detailTree);
     if (!parsedTitleRuns.length && !hasDetail) {
       fail(400, "请输入待办内容。", "bad_request");
     }

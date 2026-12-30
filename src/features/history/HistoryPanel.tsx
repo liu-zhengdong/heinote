@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PINNED_VERSION_LIMIT } from "../../../schema";
 import { BottomSheet } from "../../components/BottomSheet";
 import { Modal } from "../../components/Modal";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { useFold } from "../../hooks/useFold";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { imeComposing } from "../../core/keyboard";
@@ -14,7 +14,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { isCurrent, versionList } from "../../core/versions";
-import { LAND_EVENT, requestLanding } from "../editor/landing";
+import { LAND_EVENT, requestLanding } from "../../core/landing";
 import { personName } from "../../components/ProfileAvatar";
 import { AuthorAvatar } from "../../components/AgentMark";
 

@@ -1,4 +1,3 @@
-import type { CollectionHandle } from "../platform/schema";
 import type app from "../../schema";
 import type { CANVAS_BLOCK_KINDS, COLOR_NAMES } from "../../schema";
 
@@ -9,8 +8,9 @@ import type { CANVAS_BLOCK_KINDS, COLOR_NAMES } from "../../schema";
    the maps a record schema keeps as JSON objects — it says so, and reads the
    record through its checks (platform/records.ts). */
 
-/** A record as its collection's handle reads and writes it. */
-type RecordOf<H> = H extends CollectionHandle<infer R> ? R : never;
+/** A record as its collection's handle reads and writes it. Structural match
+ *  avoids a core -> platform back-edge while preserving exact inferred types. */
+type RecordOf<H> = H extends { readonly fields: { parse(data: unknown): infer R } } ? R : never;
 
 export type PageRecord = RecordOf<typeof app.pages>;
 export type BlockRecord = RecordOf<typeof app.blocks>;

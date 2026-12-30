@@ -4,7 +4,8 @@ import type { BlockTree } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import type { TodoDto } from "./todo-api";
-import { ensureEditableTree, hasTodoTreeContent, makeTodoStandalonePage, treeSignature } from "./todo-helpers";
+import { hasBlockTreeContent } from "../../core/block-tree";
+import { ensureEditableTree, makeTodoStandalonePage, treeSignature } from "./todo-helpers";
 
 export interface TodoRowDrawerHandle {
   attachFiles(files: File[]): Promise<void>;
@@ -74,7 +75,7 @@ export function TodoRowDrawer({
     }
     pendingSaveAfterUploadRef.current = false;
     detailBaseSigRef.current = nextSig;
-    const payload: BlockTree = hasTodoTreeContent(latest) ? latest : { by_id: {} };
+    const payload: BlockTree = hasBlockTreeContent(latest) ? latest : { by_id: {} };
     await onSaveDetail(todo, payload);
   }, [clearDetailTimer, onSaveDetail, todo]);
 
@@ -117,7 +118,7 @@ export function TodoRowDrawer({
     setUploadingExternal(true);
     try {
       await commitDetail();
-      const baseTree = hasTodoTreeContent(detailTreeRef.current) ? detailTreeRef.current : todo.blockTree;
+      const baseTree = hasBlockTreeContent(detailTreeRef.current) ? detailTreeRef.current : todo.blockTree;
       await onAttachFilesToTodo(todo, files, baseTree);
     } finally {
       setUploadingExternal(false);

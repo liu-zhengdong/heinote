@@ -43,7 +43,7 @@ import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { TokenAvatar } from "../../components/AgentMark";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { copyText } from "../../core/clipboard";

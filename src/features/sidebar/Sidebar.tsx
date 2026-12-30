@@ -11,7 +11,7 @@ import { pagesInSpace } from "../../core/space-navigation";
 import { pinnedPageIdsInLayout } from "../../core/tab-layout";
 import type { NotePage, PageKind, SidebarView } from "../../core/types";
 import { rectOf, type Placement } from "../../hooks/useAnchoredPosition";
-import { useCopyPageLink } from "../../hooks/useCopyPageLink";
+import { useCopyPageLink } from "../../app/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { retryRemoteMount } from "../../platform/remote-mounts";
 import { AccountSettingsButton } from "../account/AccountMenu";

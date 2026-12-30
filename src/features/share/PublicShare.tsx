@@ -1,7 +1,7 @@
 import { Globe } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useThemeAttribute } from "../../app/ui-context";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { downloadFileName } from "../../core/files";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { imeComposing } from "../../core/keyboard";
@@ -10,7 +10,7 @@ import type { StoredFile } from "../../core/types";
 import { useFold } from "../../hooks/useFold";
 import { api, ApiError, errorMessage } from "../account/api";
 import type { ChatPageCandidate, ChatQuoteDraft } from "../chat/PageChatDrawer";
-import { clearLanding, LAND_EVENT, requestLanding } from "../editor/landing";
+import { clearLanding, LAND_EVENT, requestLanding } from "../../core/landing";
 import { buildTree, type PageTree } from "../sidebar/tree";
 import {
   buildPublicPageHref,

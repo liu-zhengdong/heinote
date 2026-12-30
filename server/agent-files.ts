@@ -2,8 +2,9 @@ import express, { type Express, type Request, type Response } from "express";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import schema from "../schema.ts";
+import { normalizeBlockTree } from "../src/core/block-tree.ts";
 import { isImageType, normalizeMediaType, normalizeStoredFile, validStoredFilePath } from "../src/core/files.ts";
-import type { StoredFile } from "../src/core/types.ts";
+import type { Block, BlockTree, StoredFile } from "../src/core/types.ts";
 import {
   abortFileUploadSession,
   completeFileUploadSession,
@@ -62,6 +63,34 @@ export function checkedStoredFile(store: Store, who: Actor, scope: string, input
   }
   if (image && !isImageType(normalized.type)) fail(400, "附件不是图片。", "bad_request");
   return normalized;
+}
+
+/** Normalizes a raw BlockTree and verifies every stored file block and inline
+ *  image/file mention belongs to `scope` with matching file metadata. */
+export function validateStoredBlockTree(
+  store: Store,
+  who: Actor,
+  scope: string,
+  rawTree: { by_id: Record<string, unknown> },
+): BlockTree {
+  const normalized = normalizeBlockTree(rawTree);
+  const nextById: Record<string, Block> = {};
+  for (const [blockId, block] of Object.entries(normalized.by_id)) {
+    const file = block.kind === "file" && block.file
+      ? checkedStoredFile(store, who, scope, block.file, false)
+      : block.file;
+    const content = block.content.map((run) => {
+      if (run.mention?.kind !== "image" && run.mention?.kind !== "file") return run;
+      const verified = checkedStoredFile(store, who, scope, run.mention.file, run.mention.kind === "image");
+      return { ...run, mention: { ...run.mention, file: verified } };
+    });
+    nextById[blockId] = {
+      ...block,
+      content,
+      ...(file ? { file } : {}),
+    };
+  }
+  return { by_id: nextById };
 }
 
 export function attachAgentFiles(app: Express, store: Store, actor: (req: Request) => Actor): void {

@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowLeft, BarChart3, BookMarked, CheckCircle2, DatabaseBackup, Info, LayoutGrid, Shield, SlidersHorizontal, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { ProfileAvatar, personName } from "../../components/ProfileAvatar";
 import { DesktopTrayStrip } from "../../components/DesktopWindowControls";
 import { useFold } from "../../hooks/useFold";

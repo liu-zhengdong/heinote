@@ -3,7 +3,7 @@ import { AppWindow, ChevronsDownUp, ChevronsUpDown, Database, Maximize2 } from "
 import type { NotePage } from "../../core/types";
 import { appDocument } from "../../core/artifact";
 import { FullscreenExitPill } from "../../components/FullscreenExitPill";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { AppBridge } from "./bridge";
 import { PublicBridge } from "./public-bridge";
 import { usePages, useWorkspaceStore } from "../../app/workspace-store";

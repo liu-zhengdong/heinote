@@ -29,7 +29,7 @@ import { supportsPageChat } from "../../core/page-chat";
 import type { NotePage, StoredFile } from "../../core/types";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
-import { useCopyPageLink } from "../../hooks/useCopyPageLink";
+import { useCopyPageLink } from "../../app/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { KnowledgeBaseHome } from "../knowledge/KnowledgeBaseHome";
 import type { BlockActions } from "./BlockRow";

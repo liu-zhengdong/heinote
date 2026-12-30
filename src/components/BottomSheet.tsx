@@ -11,7 +11,7 @@ import {
   type DragFrame,
   type DragSample,
 } from "./bottom-sheet-drag";
-import { useLayer, type LayerPhase } from "./layer-stack";
+import { useLayer, type LayerPhase } from "../hooks/layer-stack";
 import "./BottomSheet.css";
 
 export type BottomSheetSize = "auto" | "tall" | "staged" | "peek";

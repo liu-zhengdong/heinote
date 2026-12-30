@@ -7,7 +7,7 @@ import { inTrash } from "../../core/page-tree";
 import { navigationSpaceOf } from "../../core/space-navigation";
 import { titleRuns } from "../../core/title";
 import type { Block, BlockTree, InlineContent, LoadedNotePage, NotePage, SpaceSummary, StoredFile } from "../../core/types";
-import { foldSearchText } from "../editor/landing";
+import { foldSearchText } from "../../core/landing";
 import type { TodoDto } from "./todo-api";
 
 export interface PageOption {
@@ -23,16 +23,6 @@ export type InlineMentionEntry =
   | { kind: "create"; title: string };
 
 export const INLINE_MENTION_LIMIT = 8;
-
-export function hasTodoTreeContent(tree: BlockTree): boolean {
-  return Object.values(tree.by_id).some((block) => (
-    block.kind === "divider"
-    || (block.kind === "file" && Boolean(block.file))
-    || (block.kind === "embed" && Boolean(block.embed))
-    || block.kind === "table"
-    || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
-  ));
-}
 
 export function ensureEditableTree(tree: BlockTree | undefined): BlockTree {
   if (tree && Object.keys(tree.by_id).length > 0) return structuredClone(tree);

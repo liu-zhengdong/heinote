@@ -2,7 +2,7 @@ import { MessagesSquare, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal } from "../../components/Modal";
 import { imeComposing } from "../../core/keyboard";
-import { findFoldedMatchSpans } from "../editor/landing";
+import { findFoldedMatchSpans } from "../../core/landing";
 import type { NotePage } from "../../core/types";
 import type { PageTree } from "../sidebar/tree";
 import { api } from "../account/api";

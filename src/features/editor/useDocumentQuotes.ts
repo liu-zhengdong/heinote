@@ -9,7 +9,7 @@ import {
   useShowQuoteAnchors,
 } from "../chat/usePageQuotes";
 import type { EmbedOptions } from "./editor-state";
-import { clearChatQuoteHighlights, findMatchRanges, rangeContainsPoint, setChatQuoteHighlights } from "./landing";
+import { clearChatQuoteHighlights, findMatchRanges, rangeContainsPoint, setChatQuoteHighlights } from "../../core/landing";
 import type { QuotePopoverState, ReadOnlyQuoteState, StandaloneEditorOptions } from "./document-types";
 
 interface DocumentQuotesParams {

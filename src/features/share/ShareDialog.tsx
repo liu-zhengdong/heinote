@@ -26,7 +26,7 @@ import type { NotePage, Person, SpaceInvitation, SpaceMember } from "../../core/
 import { useWorkspace } from "../../app/workspace-context";
 import { descendantPageIds, inTrash, pageAncestry } from "../../core/page-tree";
 import { useUi } from "../../app/ui-context";
-import { useCopyPageLink } from "../../hooks/useCopyPageLink";
+import { useCopyPageLink } from "../../app/useCopyPageLink";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { PublicLinks } from "./PublicLinks";
 import { usePublicLinks } from "./usePublicLinks";

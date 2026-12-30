@@ -3,7 +3,7 @@ import { inlinePlainText, inlineReadableText } from "../../core/inline-content";
 import { pageAncestry } from "../../core/page-tree";
 import { tableCells, tableGrid } from "../../core/simple-table";
 import type { NotePage } from "../../core/types";
-import { findFoldedMatchSpans, foldSearchText } from "../editor/landing";
+import { findFoldedMatchSpans, foldSearchText } from "../../core/landing";
 import { readableDescriber } from "../editor/mentions";
 import type { PageTree } from "../sidebar/tree";
 

@@ -19,7 +19,7 @@ import { Tooltip } from "../../components/Tooltip";
 import { imeComposing } from "../../core/keyboard";
 import type { DatabaseConfig, DatabaseProperty, DatabaseView as View, ViewSort } from "../../core/types";
 import { rectOf } from "../../hooks/useAnchoredPosition";
-import { PAGE_FIND_EVENT } from "../editor/landing";
+import { PAGE_FIND_EVENT } from "../../core/landing";
 import type { DatabaseMenuState } from "./database-editing";
 import { propertyName, viewKindLabel } from "./database-model";
 import { ViewIcon } from "./view-icons";

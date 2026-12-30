@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useUi } from "../app/ui-context";
+import { useUi } from "./ui-context";
 import { copyText } from "../core/clipboard";
 import { resolveShareOrigin } from "../core/share-origin";
 

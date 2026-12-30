@@ -11,7 +11,8 @@ const (
 	appSourceBudgetBytes = 2 * 1024 * 1024
 )
 
-// appProductionShim matches src/core/artifact.ts APP_SHIM behavior 1:1.
+// appProductionShim must stay byte-identical to src/core/artifact.ts APP_SHIM
+// (enforced by tests/security-hardening.test.ts and cli/cmd_app_test.go).
 const appProductionShim = `(() => {
   let instance = null;
   let init = null;
@@ -54,6 +55,8 @@ const appProductionShim = `(() => {
     if (!msg || typeof msg !== "object") return;
     if (msg.t === "init") {
       instance = msg.instance; init = msg;
+      /* A new run replaces this instance; calls sent under the old one get
+       *  no answer, so end them instead of leaving them pending. */
       for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(Object.assign(new Error("小应用已重新启动。"), { code: "restarted" })); }
       window.notes.databases = (msg.databases || []).map(bind);
       window.notes.connections = Array.isArray(msg.connections) ? msg.connections : [];
@@ -66,7 +69,7 @@ const appProductionShim = `(() => {
       const detail = { databaseId: msg.databaseId, at: typeof msg.at === "number" ? msg.at : Date.now() };
       for (const entry of [...changeListeners]) {
         if (entry.dbId && entry.dbId !== detail.databaseId) continue;
-        try { entry.fn(detail); } catch {}
+        try { entry.fn(detail); } catch (err) { emitDiag("error", err instanceof Error ? err.message : String(err || "onChange 回调错误")); }
       }
       window.dispatchEvent(new CustomEvent("notes:change", { detail }));
       return;
@@ -81,6 +84,8 @@ const appProductionShim = `(() => {
     databases: [],
     connections: [],
     preview: false,
+    /* Set by the public reader's init: no databases follow, and calls
+     *  made against the empty list stay errors — the app must degrade. */
     public: false,
     ready: () => new Promise((resolve) => init ? resolve(init) : window.addEventListener("notes:ready", () => resolve(init), { once: true })),
     onChange: (fn) => subscribeChange(fn),
@@ -101,6 +106,24 @@ const appProductionShim = `(() => {
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
       window.parent.postMessage({ t: "escape" }, "*");
     }
+  });
+  const emitDiag = (kind, message, line) => {
+    try {
+      const text = String(message || "").slice(0, 240);
+      window.parent.postMessage({ t: "diag", kind, message: text, ...(line ? { line } : {}) }, "*");
+    } catch {}
+  };
+  window.addEventListener("error", (event) => {
+    emitDiag("error", event.message || (event.error && event.error.message) || "脚本执行错误", event.lineno || 0);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const r = event.reason;
+    emitDiag("unhandledrejection", r instanceof Error ? r.message : String(r || "未处理的异步拒绝"));
+  });
+  document.addEventListener("securitypolicyviolation", (event) => {
+    const dir = event.violatedDirective || event.effectiveDirective || "CSP";
+    const uri = event.blockedURI || "";
+    emitDiag("csp", uri ? dir + ": " + uri : dir, event.lineNumber || 0);
   });
 })();`
 

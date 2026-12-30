@@ -13,9 +13,9 @@ import {
 import { useActiveEditSurface } from "../../app/edit-surface";
 import { LinkSurfaceContext, type LinkSurface } from "../../app/link-surface";
 import { BottomSheet } from "../../components/BottomSheet";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { Tooltip } from "../../components/Tooltip";
-import { useCopyPageLink } from "../../hooks/useCopyPageLink";
+import { useCopyPageLink } from "../../app/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { pageName } from "../../core/block-tree";

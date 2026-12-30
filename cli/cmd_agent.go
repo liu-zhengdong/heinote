@@ -658,10 +658,10 @@ func (r *localAgentRelay) executeRun(parentCtx context.Context, ws *wsConn, msg 
 		var finalSessionID = stateForRun.SessionID
 		var runErr error
 		lastPush := time.Now()
-		pendingDelta := ""
+		var pendingDelta strings.Builder
 
 		flushStream := func(force bool) {
-			if pendingDelta == "" && !force {
+			if pendingDelta.Len() == 0 && !force {
 				return
 			}
 			if !force && time.Since(lastPush) < 250*time.Millisecond {
@@ -671,9 +671,9 @@ func (r *localAgentRelay) executeRun(parentCtx context.Context, ws *wsConn, msg 
 				"type":      "run_status",
 				"runId":     msg.RunID,
 				"phase":     "streaming",
-				"textDelta": pendingDelta,
+				"textDelta": pendingDelta.String(),
 			})
-			pendingDelta = ""
+			pendingDelta.Reset()
 			lastPush = time.Now()
 		}
 
@@ -704,7 +704,7 @@ func (r *localAgentRelay) executeRun(parentCtx context.Context, ws *wsConn, msg 
 				lastPush = time.Now()
 			case evTextDelta:
 				textBuf.WriteString(ev.Text)
-				pendingDelta += ev.Text
+				pendingDelta.WriteString(ev.Text)
 				flushStream(false)
 			case evError:
 				if ev.Err != "" && runErr == nil {

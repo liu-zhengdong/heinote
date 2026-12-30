@@ -8,7 +8,7 @@ import { inTrash, isPurging, pageAncestry } from "../../core/page-tree";
 import { buildQuoteSnapshot, extractQuotableBlocks, supportsPageChat, type ChatMessageDto } from "../../core/page-chat";
 import { useFold } from "../../hooks/useFold";
 import type { StoredFile } from "../../core/types";
-import { LAND_EVENT, requestLanding } from "../editor/landing";
+import { LAND_EVENT, requestLanding } from "../../core/landing";
 import { PageChatDrawer, type ChatMemberCandidate, type ChatPageCandidate } from "./PageChatDrawer";
 import { uploadChatAttachment, useWorkspacePageChat } from "./usePageChat";
 import { buildScopeMediaUrl, wireScopeOf } from "../../platform/remote-mounts";

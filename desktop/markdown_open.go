@@ -117,7 +117,10 @@ func collectLocalMarkdownPayload(filePath string) (desktopMarkdownImportPayload,
 	if err != nil {
 		return desktopMarkdownImportPayload{}, err
 	}
-	markdown := string(rawBytes)
+	return collectLocalMarkdownPayloadFromContent(filePath, string(rawBytes)), nil
+}
+
+func collectLocalMarkdownPayloadFromContent(filePath, markdown string) desktopMarkdownImportPayload {
 	baseDir := filepath.Dir(filePath)
 
 	var refs []string
@@ -189,7 +192,7 @@ func collectLocalMarkdownPayload(filePath string) (desktopMarkdownImportPayload,
 		FileName:    filepath.Base(filePath),
 		Markdown:    markdown,
 		Attachments: attachments,
-	}, nil
+	}
 }
 
 // ImportLocalMarkdownFile reads a local `.md` file (and relative local images

@@ -14,7 +14,7 @@ import {
 import type { ColorName } from "../../core/types";
 import { useAnchoredPosition, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useDismiss } from "../../hooks/useDismiss";
-import { foldSearchText } from "../editor/landing";
+import { foldSearchText } from "../../core/landing";
 import type { TodoDto, TodoLinkedPageDto } from "./todo-api";
 import { shiftDateKey, type InlineMentionEntry, type PageOption } from "./todo-helpers";
 

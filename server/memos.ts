@@ -1,6 +1,6 @@
 import type { Express, Request } from "express";
 import { z } from "zod";
-import { blocksInOrder, createBlock, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
+import { blocksInOrder, createBlock, hasBlockTreeContent, newPage, normalizeBlockTree, normalizePage } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
 import { isImageType } from "../src/core/files.ts";
 import { MENTION_CHAR } from "../src/core/inline-content.ts";
@@ -15,7 +15,7 @@ import {
 } from "../src/core/memos.ts";
 import { contentOfRuns } from "../src/core/stored-runs.ts";
 import type { Block, BlockTree, LoadedNotePage, StoredFile } from "../src/core/types.ts";
-import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
+import { checkedStoredFile, storedFileSchema, validateStoredBlockTree } from "./agent-files.ts";
 import { agentMarkdownToBlockTree } from "./agent-markdown.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -426,41 +426,14 @@ function appendCommentBlocks(
   }
 }
 
-function hasMemoTreeContent(tree: BlockTree): boolean {
-  return Object.values(tree.by_id).some((block) => (
-    block.kind === "divider"
-    || (block.kind === "file" && Boolean(block.file))
-    || (block.kind === "embed" && Boolean(block.embed))
-    || block.kind === "table"
-    || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
-  ));
-}
-
 function validateMemoBlockTree(
   store: Store,
   who: Actor,
   scope: string,
   rawTree: { by_id: Record<string, unknown> },
 ): BlockTree {
-  const normalized = normalizeBlockTree(rawTree);
-  const nextById: Record<string, Block> = {};
-  for (const [blockId, block] of Object.entries(normalized.by_id)) {
-    const file = block.kind === "file" && block.file
-      ? checkedStoredFile(store, who, scope, block.file, false)
-      : block.file;
-    const content = block.content.map((run) => {
-      if (run.mention?.kind !== "image" && run.mention?.kind !== "file") return run;
-      const verified = checkedStoredFile(store, who, scope, run.mention.file, run.mention.kind === "image");
-      return { ...run, mention: { ...run.mention, file: verified } };
-    });
-    nextById[blockId] = {
-      ...block,
-      content,
-      ...(file ? { file } : {}),
-    };
-  }
-  const tree: BlockTree = { by_id: nextById };
-  if (!hasMemoTreeContent(tree)) fail(400, "闪念内容不能为空。", "bad_request");
+  const tree = validateStoredBlockTree(store, who, scope, rawTree);
+  if (!hasBlockTreeContent(tree)) fail(400, "闪念内容不能为空。", "bad_request");
   return tree;
 }
 

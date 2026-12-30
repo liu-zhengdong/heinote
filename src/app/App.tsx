@@ -1,7 +1,7 @@
 import { CircleAlert, NotebookPen } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { DesktopTrayStrip } from "../components/DesktopWindowControls";
-import { useLayer } from "../components/layer-stack";
+import { useLayer } from "../hooks/layer-stack";
 import { clampSplitRatio, SPLIT_PANE_MIN, type PaneId } from "../core/tab-layout";
 import { SIDEBAR_RAIL_WIDTH } from "../core/workspace-state";
 import { subscribeAuthRequests } from "../collaboration/client";

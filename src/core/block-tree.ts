@@ -47,6 +47,17 @@ export function bodyBlock(page: Pick<NotePage, "block_tree"> | null | undefined,
 /** A body with no paragraphs: the shared value for "loaded but empty". */
 export const EMPTY_TREE: BlockTree = { by_id: {} };
 
+/** Whether a BlockTree carries any visible content (text, mention, file, embed, divider, or table). */
+export function hasBlockTreeContent(tree: BlockTree): boolean {
+  return Object.values(tree.by_id).some((block) => (
+    block.kind === "divider"
+    || (block.kind === "file" && Boolean(block.file))
+    || (block.kind === "embed" && Boolean(block.embed))
+    || block.kind === "table"
+    || block.content.some((run) => Boolean(run.mention) || Boolean(run.text.trim()))
+  ));
+}
+
 export function createBlock(
   id: string,
   kind: BlockKind = "text",

@@ -13,7 +13,7 @@ import { localExpandKey, type Composite } from "./composite";
 import { soleLinkOffset, type StandaloneEditorOptions } from "./document-types";
 import { deleteBlocks, updateBlockContent, type EditorTransaction } from "./editor-commands";
 import { VIEW_ONLY, type EmbedOptions, type PendingFocus, type ShownRef } from "./editor-state";
-import { LAND_EVENT, requestLanding } from "./landing";
+import { LAND_EVENT, requestLanding } from "../../core/landing";
 import { homeOf, outsideLinks, type BlockReference } from "./mentions";
 
 interface PageMountOpsParams {

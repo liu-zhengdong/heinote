@@ -1,6 +1,6 @@
 import { Download, FilePlus2, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useLayer } from "../../components/layer-stack";
+import { useLayer } from "../../hooks/layer-stack";
 import { useWorkspace } from "../../app/workspace-context";
 import { addRecovery, clearRecovery, getRecovery, type RecoveryDraft, type RecoveryEntry } from "../../collaboration/recovery";
 import { saveExportFile } from "../../platform/download";

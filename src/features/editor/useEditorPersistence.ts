@@ -24,7 +24,7 @@ import {
   LAND_EVENT,
   scrollToLandingTarget,
   takeLanding,
-} from "./landing";
+} from "../../core/landing";
 import { editableWithin, focusAtEnd, focusRange, rowsWithin, scrollCaretIntoView, selectRanges, selectionPoints, type PendingTextSelection } from "./selection";
 import type { SelectedToken, StandaloneEditorOptions, SubtreeEditorOptions } from "./document-types";
 

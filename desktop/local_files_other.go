@@ -4,16 +4,11 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
 )
-
-func encodeBase64(b []byte) string {
-	return base64.StdEncoding.EncodeToString(b)
-}
 
 func pickMarkdownFilesDialog() ([]string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

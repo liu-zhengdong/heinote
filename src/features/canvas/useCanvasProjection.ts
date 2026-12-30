@@ -27,7 +27,7 @@ import type {
   NotePage,
 } from "../../core/types";
 import { storedBlock } from "../../platform/records";
-import { LAND_EVENT, requestLanding } from "../editor/landing";
+import { LAND_EVENT, requestLanding } from "../../core/landing";
 
 export interface CanvasViewportLike {
   panX: number;

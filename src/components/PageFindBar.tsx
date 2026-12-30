@@ -9,8 +9,8 @@ import {
   scrollToMatchRange,
   setPageFindHighlights,
   stepMatchIndex,
-} from "../features/editor/landing";
-import { useLayer } from "./layer-stack";
+} from "../core/landing";
+import { useLayer } from "../hooks/layer-stack";
 import "./page-find.css";
 
 export interface PageFindOpenDetail {
