@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Appends or merges Server/Web benchmark snapshots into a lightweight commit-keyed
- * `bench-history.json` consumed by `scripts/health/collect.mjs`.
+ * `bench-history.json` consumed by CatScoop (`catscoop export --bench-file`).
  *
  * Usage:
  *   node scripts/bench/record.mjs --history dist/health/bench-history.json --run-server [--count 3] [--benchms 250]
@@ -17,6 +17,14 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
+function normalizeRecord(rec) {
+  if (!rec || typeof rec !== "object") return rec;
+  const server = rec.server && typeof rec.server === "object" ? rec.server : {};
+  const custom = rec.custom && typeof rec.custom === "object" ? rec.custom : {};
+  const mergedCustom = Object.keys(custom).length > 0 ? custom : server;
+  return { ...rec, server, custom: mergedCustom };
+}
+
 export function loadBenchHistory(filePath) {
   if (!filePath || !fs.existsSync(filePath)) {
     return { version: 1, records: [] };
@@ -24,7 +32,7 @@ export function loadBenchHistory(filePath) {
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
     if (raw && Array.isArray(raw.records)) {
-      return { version: raw.version || 1, records: raw.records };
+      return { version: raw.version || 1, records: raw.records.map(normalizeRecord) };
     }
   } catch {
     // ignore corrupt cache and start fresh
@@ -33,19 +41,22 @@ export function loadBenchHistory(filePath) {
 }
 
 export function mergeBenchRecord(history, entry) {
-  const records = Array.isArray(history?.records) ? [...history.records] : [];
+  const records = Array.isArray(history?.records) ? history.records.map(normalizeRecord) : [];
   const idx = records.findIndex(
     (r) => (entry.fullHash && r.fullHash === entry.fullHash) || r.hash === entry.hash,
   );
   if (idx >= 0) {
     const prev = records[idx];
+    const server = { ...prev.server, ...entry.server };
     records[idx] = {
       ...prev,
       ...entry,
-      server: { ...prev.server, ...entry.server },
+      server,
+      custom: { ...prev.custom, ...server },
       web: { ...prev.web, ...entry.web },
     };
   } else {
+    const server = entry.server || {};
     records.push({
       hash: entry.hash,
       fullHash: entry.fullHash || entry.hash,
@@ -54,7 +65,8 @@ export function mergeBenchRecord(history, entry) {
       msg: entry.msg || "",
       env: entry.env || "",
       ...(Number(entry.memEpoch) > 1 ? { memEpoch: Number(entry.memEpoch) } : {}),
-      server: entry.server || {},
+      server,
+      custom: { ...server },
       web: entry.web || {},
     });
   }

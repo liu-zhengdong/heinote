@@ -68,15 +68,13 @@ jobs:
           cp -R site/. _site/
           touch _site/.nojekyll
           if [ "$HEALTH_PAGES_EXISTS" = "true" ]; then
-            if [ ! -s gh-pages/health/index.html ] || [ ! -s gh-pages/health/metrics.json ]; then
-              echo "::error::gh-pages branch exists but health artifacts are missing or empty; aborting deploy." >&2
+            if [ ! -s gh-pages/health/index.html ]; then
+              echo "::error::gh-pages branch exists but gh-pages/health/index.html is missing or empty; aborting deploy." >&2
               exit 1
             fi
             mkdir -p _site/health
             cp -R gh-pages/health/. _site/health/
-            # Keep UI shell in sync with main's site/health when deploying from push to site/**
-            cp -R site/health/. _site/health/
-            echo "Included health dashboard data from gh-pages/health."
+            echo "Included health dashboard from gh-pages/health."
           else
             echo "gh-pages branch not present; deploying site shell only."
           fi

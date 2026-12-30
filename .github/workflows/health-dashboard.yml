@@ -44,6 +44,13 @@ jobs:
           node-version: "24"
           cache: npm
 
+      - name: Setup Go
+        if: github.event_name != 'schedule'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: backend/go.mod
+
       - name: Install dependencies (for server benchmark recording)
         if: github.event_name != 'schedule'
         run: npm ci
@@ -73,17 +80,21 @@ jobs:
             --benchms 200 \
             --skip-if-present
 
-      - name: Collect anti-rot & AI complexity metrics into /health/
+      - name: Export sliced anti-rot dashboard into /health/ via CatScoop
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          node scripts/health/collect.mjs \
+          find /tmp/gh-pages/health -mindepth 1 -maxdepth 1 \
+            ! -name 'bench-history.json' ! -name 'ci-cache.json' ! -name '.fingerprint' \
+            -exec rm -rf {} +
+          node scripts/catscoop.mjs export . \
             --out /tmp/gh-pages/health \
+            --name heinote \
+            --limit 240 \
+            --bench-file /tmp/gh-pages/health/bench-history.json \
             --ci-cache /tmp/gh-pages/health/ci-cache.json \
-            --bench-history /tmp/gh-pages/health/bench-history.json \
-            --ci-limit 100 \
-            --repo "${GITHUB_REPOSITORY}"
+            --ci-sync
 
       - name: Validate health output before publishing
         run: |
@@ -91,18 +102,19 @@ jobs:
           node --input-type=module <<'JS'
           import fs from "node:fs";
           const dir = "/tmp/gh-pages/health";
-          const metricsPath = `${dir}/metrics.json`;
+          const metaPath = `${dir}/data/meta.json`;
           const htmlPath = `${dir}/index.html`;
-          if (!fs.existsSync(metricsPath) || !fs.existsSync(htmlPath)) {
-            throw new Error("missing metrics.json or index.html in collected health output");
+          if (!fs.existsSync(metaPath) || !fs.existsSync(htmlPath)) {
+            throw new Error("missing data/meta.json or index.html in exported health output");
           }
-          const metrics = JSON.parse(fs.readFileSync(metricsPath, "utf8"));
-          if (!Array.isArray(metrics.commits) || metrics.commits.length === 0) {
-            throw new Error("metrics.json has no commits; refusing to overwrite last good dashboard");
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+          const repo = meta?.repos?.[0];
+          if (!repo || !repo.commitCount) {
+            throw new Error("data/meta.json has no commits; refusing to overwrite last good dashboard");
           }
           const html = fs.readFileSync(htmlPath, "utf8");
           if (!html.trim()) throw new Error("index.html is empty; refusing to overwrite last good dashboard");
-          console.log(`[health] validated ${metrics.commits.length} commits (head ${metrics.commits.at(-1).hash?.slice(0, 8)})`);
+          console.log(`[health] validated ${repo.commitCount} commits (head ${(repo.headSha || "").slice(0, 8)}, overview-180 ${Number(repo.overview180KB || 0).toFixed(1)} KB, CI ${repo.ciMeasured}, bench ${repo.benchCount})`);
           JS
 
       - name: Commit & push only /health/ to gh-pages if content changed
@@ -112,7 +124,7 @@ jobs:
           set -euo pipefail
           cd /tmp/gh-pages
 
-          NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+(d.benchCount||0)+":"+d.commits.length)')"
+          NEW_FP="$(node -e 'const m=JSON.parse(require("fs").readFileSync("health/data/meta.json","utf8")); console.log(m.repos?.[0]?.fingerprint || "")')"
           OLD_FP="$(cat health/.fingerprint 2>/dev/null || true)"
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$NEW_FP" = "$OLD_FP" ]; then
             echo "No new commits or CI timings ($NEW_FP); skipping scheduled push."
@@ -122,7 +134,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .nojekyll health/
+          git add -A .nojekyll health/
           if git diff --cached --quiet; then
             echo "No changes to publish."
             exit 0

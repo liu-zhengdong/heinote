@@ -62,7 +62,7 @@
       }
     },
     {
-      "files": ["**/*.mjs", "site/health/**/*.js"],
+      "files": ["**/*.mjs"],
       "rules": {
         "typescript/restrict-plus-operands": "off",
         "typescript/restrict-template-expressions": "off"

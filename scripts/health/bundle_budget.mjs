@@ -15,7 +15,7 @@ import zlib from "node:zlib";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(__dirname, "../..");
 const DEFAULT_DIST_DIR = path.join(DEFAULT_ROOT, "dist");
-const DEFAULT_RATCHET_PATH = path.join(__dirname, "ratchet.json");
+const DEFAULT_RATCHET_PATH = path.join(DEFAULT_ROOT, ".catscoop.ratchet.json");
 
 export function measureEntryBundle(distDir = DEFAULT_DIST_DIR) {
   const htmlPath = path.join(distDir, "index.html");
@@ -53,6 +53,17 @@ export function measureEntryBundle(distDir = DEFAULT_DIST_DIR) {
   };
 }
 
+export function resolveBundleLimits(ratchet) {
+  const custom = ratchet?.custom || {};
+  const legacy = ratchet?.limits || {};
+  const fromCap = (cap) =>
+    typeof cap?.limit === "number" ? cap.limit + (typeof cap.buffer === "number" ? cap.buffer : 0) : undefined;
+  return {
+    maxEntryJsGzipKB: fromCap(custom.entryJsGzipKB) ?? legacy.maxEntryJsGzipKB ?? 130,
+    maxEntryCssGzipKB: fromCap(custom.entryCssGzipKB) ?? legacy.maxEntryCssGzipKB ?? 16,
+  };
+}
+
 export function evaluateBundleBudget(metrics, limits = {}) {
   const violations = [];
   const jsCount = (metrics.entryFiles || []).filter((f) => f.kind === "js").length;
@@ -61,12 +72,12 @@ export function evaluateBundleBudget(metrics, limits = {}) {
   }
   if (typeof limits.maxEntryJsGzipKB === "number" && metrics.entryJsGzipKB > limits.maxEntryJsGzipKB) {
     violations.push(
-      `首屏入口 JS gzip 达 ${metrics.entryJsGzipKB.toFixed(1)} KB，超过预算上限 ${limits.maxEntryJsGzipKB} KB（请检查是否把重库同步引入了主包，改用动态 import()）`
+      `首屏入口 JS gzip 达 ${metrics.entryJsGzipKB.toFixed(1)} KB，超过预算上限 ${limits.maxEntryJsGzipKB.toFixed(1)} KB（请检查是否把重库同步引入了主包，改用动态 import()）`
     );
   }
   if (typeof limits.maxEntryCssGzipKB === "number" && metrics.entryCssGzipKB > limits.maxEntryCssGzipKB) {
     violations.push(
-      `首屏入口 CSS gzip 达 ${metrics.entryCssGzipKB.toFixed(1)} KB，超过预算上限 ${limits.maxEntryCssGzipKB} KB`
+      `首屏入口 CSS gzip 达 ${metrics.entryCssGzipKB.toFixed(1)} KB，超过预算上限 ${limits.maxEntryCssGzipKB.toFixed(1)} KB`
     );
   }
   return { passed: violations.length === 0, violations };
@@ -76,12 +87,12 @@ function runCli() {
   const distDir = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_DIST_DIR;
   const ratchetPath = process.argv[3] ? path.resolve(process.argv[3]) : DEFAULT_RATCHET_PATH;
   const ratchet = JSON.parse(fs.readFileSync(ratchetPath, "utf8"));
-  const limits = ratchet.limits || {};
+  const limits = resolveBundleLimits(ratchet);
   const metrics = measureEntryBundle(distDir);
   const res = evaluateBundleBudget(metrics, limits);
   if (res.passed) {
     console.log(
-      `[bundle-budget] PASS · 首屏 JS ${metrics.entryJsGzipKB.toFixed(1)}/${limits.maxEntryJsGzipKB ?? "-"} KB gz (${metrics.entryFiles.filter((f) => f.kind === "js").length} chunks) | 首屏 CSS ${metrics.entryCssGzipKB.toFixed(1)}/${limits.maxEntryCssGzipKB ?? "-"} KB gz`
+      `[bundle-budget] PASS · 首屏 JS ${metrics.entryJsGzipKB.toFixed(1)}/${limits.maxEntryJsGzipKB.toFixed(1)} KB gz (${metrics.entryFiles.filter((f) => f.kind === "js").length} chunks) | 首屏 CSS ${metrics.entryCssGzipKB.toFixed(1)}/${limits.maxEntryCssGzipKB.toFixed(1)} KB gz`
     );
     return;
   }
