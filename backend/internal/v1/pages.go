@@ -150,12 +150,19 @@ func (s *Service) ListPages(actor store.Actor, opts ListPagesOptions) (any, erro
 		if err != nil {
 			return err
 		}
+		purgingSet := core.PurgingPageIDs(pages)
+		trashedSet := core.TrashedPageIDs(pages)
+		shelvedSet := core.ShelvedPageIDs(pages)
+		isPurging := func(id string) bool { _, ok := purgingSet[id]; return ok }
+		inTrash := func(id string) bool { _, ok := trashedSet[id]; return ok }
+		isShelved := func(id string) bool { _, ok := shelvedSet[id]; return ok }
+
 		childCounts := make(map[string]int)
 		for _, p := range pages {
-			if p.Kind == "memo" || p.Kind == "todo" || core.IsPurging(pages, p.ID) {
+			if p.Kind == "memo" || p.Kind == "todo" || isPurging(p.ID) {
 				continue
 			}
-			if !opts.IncludeTrashed && core.InTrash(pages, p.ID) {
+			if !opts.IncludeTrashed && inTrash(p.ID) {
 				continue
 			}
 			if p.ParentID != nil && *p.ParentID != "" {
@@ -163,11 +170,21 @@ func (s *Service) ListPages(actor store.Actor, opts ListPagesOptions) (any, erro
 			}
 		}
 		var matched []*core.NotePage
+		kbArchivedCache := make(map[string]bool)
+		isKBArchived := func(scope string) bool {
+			if v, ok := kbArchivedCache[scope]; ok {
+				return v
+			}
+			kb := st.KnowledgeBaseQ(q, scope)
+			archived := kb != nil && kb.Archived
+			kbArchivedCache[scope] = archived
+			return archived
+		}
 		for _, p := range pages {
-			if p.Kind == "memo" || p.Kind == "todo" || core.IsPurging(pages, p.ID) {
+			if p.Kind == "memo" || p.Kind == "todo" || isPurging(p.ID) {
 				continue
 			}
-			if !opts.IncludeTrashed && core.InTrash(pages, p.ID) {
+			if !opts.IncludeTrashed && inTrash(p.ID) {
 				continue
 			}
 			ps := resolvePageScopeFromMap(pages, p, actor.User.ID)
@@ -175,8 +192,7 @@ func (s *Service) ListPages(actor store.Actor, opts ListPagesOptions) (any, erro
 				continue
 			}
 			if opts.ExcludeArchived {
-				kb := st.KnowledgeBaseQ(q, ps)
-				if core.IsShelved(pages, p.ID) || (kb != nil && kb.Archived) {
+				if isShelved(p.ID) || isKBArchived(ps) {
 					continue
 				}
 			}
@@ -219,8 +235,8 @@ func (s *Service) ListPages(actor store.Actor, opts ListPagesOptions) (any, erro
 				"scope":      ps,
 				"spaceId":    externalScope(ps),
 				"updated_at": p.UpdatedAt,
-				"shelved":    core.IsShelved(pages, p.ID),
-				"trashed":    core.InTrash(pages, p.ID),
+				"shelved":    isShelved(p.ID),
+				"trashed":    inTrash(p.ID),
 				"childCount": childCounts[p.ID],
 			})
 		}

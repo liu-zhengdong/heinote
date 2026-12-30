@@ -282,28 +282,43 @@ func ShelvedPageIDs(pages map[string]*NotePage) map[string]struct{} {
 	return ancestorMarkedSet(pages, func(p *NotePage) bool { return boolVal(p.Shelved) })
 }
 
-func IsPurging(pages map[string]*NotePage, pageID string) bool {
+func hasAncestorMark(pages map[string]*NotePage, pageID string, pred func(*NotePage) bool) bool {
 	if pageID == "" {
 		return false
 	}
-	_, ok := PurgingPageIDs(pages)[pageID]
-	return ok
+	cur := pages[pageID]
+	var seen map[string]struct{}
+	for hops := 0; cur != nil && cur.ID != ""; hops++ {
+		if pred(cur) {
+			return true
+		}
+		if hops >= 16 {
+			if seen == nil {
+				seen = make(map[string]struct{}, 8)
+			}
+			if _, dup := seen[cur.ID]; dup {
+				return false
+			}
+			seen[cur.ID] = struct{}{}
+		}
+		if cur.ParentID == nil || *cur.ParentID == "" {
+			return false
+		}
+		cur = pages[*cur.ParentID]
+	}
+	return false
+}
+
+func IsPurging(pages map[string]*NotePage, pageID string) bool {
+	return hasAncestorMark(pages, pageID, func(p *NotePage) bool { return boolVal(p.Purging) })
 }
 
 func InTrash(pages map[string]*NotePage, pageID string) bool {
-	if pageID == "" {
-		return false
-	}
-	_, ok := TrashedPageIDs(pages)[pageID]
-	return ok
+	return hasAncestorMark(pages, pageID, func(p *NotePage) bool { return boolVal(p.Archived) || boolVal(p.Purging) })
 }
 
 func IsShelved(pages map[string]*NotePage, pageID string) bool {
-	if pageID == "" {
-		return false
-	}
-	_, ok := ShelvedPageIDs(pages)[pageID]
-	return ok
+	return hasAncestorMark(pages, pageID, func(p *NotePage) bool { return boolVal(p.Shelved) })
 }
 
 // ShelvedRoot returns the outermost shelved ancestor of pageID (or nil).
