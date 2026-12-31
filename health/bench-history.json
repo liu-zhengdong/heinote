@@ -1648,6 +1648,48 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "40f02c2",
+      "fullHash": "40f02c24d280aaf576d3019df0c91a30bc0981a4",
+      "tag": "",
+      "ts": 1798684265,
+      "msg": "feat(editor): support forward Delete block merge and fix slash /file triggers from plus button and IME",
+      "env": "linux/x64 · CI",
+      "memEpoch": 2,
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 3008679,
+          "bytes": 324532,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4087860,
+          "bytes": 211889,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 8555439,
+          "bytes": 146030,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 29253734,
+          "bytes": 207339,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 512503,
+          "bytes": 1275329,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 3239060,
+          "bytes": 176901,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
