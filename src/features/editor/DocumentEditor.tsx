@@ -285,11 +285,6 @@ export function DocumentEditor({
   });
   const blocksEditable = !readOnly && (!mobileBrowseEnabled || editingMode === "block");
 
-  useStandaloneFocusEffects({
-    pageId: page.id, readOnly, mobileBrowseEnabled, blocksEditable, standalone, subtree, subtreeRootId,
-    latestTree, blocksRef, pendingFocus, setSelectedToken, setFocusedBlockId, setEditingMode,
-  });
-
   useEffect(() => {
     setLocalExpanded(new Map());
     setBlockSelection(null);
@@ -299,6 +294,11 @@ export function DocumentEditor({
     setSelectedToken(null);
     resetMobileEditSurface();
   }, [page.id, resetMobileEditSurface, setMention]);
+
+  useStandaloneFocusEffects({
+    pageId: page.id, readOnly, mobileBrowseEnabled, blocksEditable, standalone, subtree, subtreeRootId,
+    latestTree, blocksRef, pendingFocus, setSelectedToken, setFocusedBlockId, setEditingMode,
+  });
 
   const { claimCaret } = useDocumentFocusSync({
     page, pages, pagesRef, tree, readOnly, mobile, mobileBrowseEnabled, blocksEditable,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 export const KEYBOARD_THRESHOLD_PX = 100;
-const KEYBOARD_DISMISS_GROWTH_PX = 50;
+export const CONTENT_RESIZE_KEYBOARD_THRESHOLD_PX = 150;
 const WIDTH_CHANGE_THRESHOLD_PX = 20;
 
 export interface VisualViewportSample {
@@ -15,14 +15,14 @@ export interface VisualViewportSample {
 export interface VisualViewportState {
   keyboardInset: number;
   keyboardOpen: boolean;
-  openVisualHeight: number | null;
+  baselineHeight: number;
   lastInnerWidth: number;
 }
 
 export const INITIAL_VISUAL_VIEWPORT_STATE: VisualViewportState = {
   keyboardInset: 0,
   keyboardOpen: false,
-  openVisualHeight: null,
+  baselineHeight: 0,
   lastInnerWidth: 0,
 };
 
@@ -32,8 +32,11 @@ function readKeyboardInsetFromSample(sample: VisualViewportSample): number {
 
 /** Pure transition for mobile soft-keyboard detection and `--vv-keyboard` inset.
  *  `keyboardInset` tracks the gap below the visual viewport so fixed editing bars
- *  clear the keyboard, while `keyboardOpen` ignores `offsetTop` panning and
- *  transient `resizes-content` layout-viewport catch-up. */
+ *  clear the keyboard, while `keyboardOpen` compares scaled visual height against
+ *  both the current layout viewport (`resizes-visual`, ignoring `offsetTop` panning)
+ *  and the resting baseline height for the current width (`resizes-content`,
+ *  surviving Android WebView padding/inset catch-up and IME toolbar height changes
+ *  without false dismissals). */
 export function stepVisualViewport(
   prev: VisualViewportState,
   sample: VisualViewportSample,
@@ -41,37 +44,22 @@ export function stepVisualViewport(
   const keyboardInset = readKeyboardInsetFromSample(sample);
   const scale = sample.scale > 0 ? sample.scale : 1;
   const visualHeight = Math.round(sample.height * scale);
-  const keyboardHeight = Math.max(0, Math.round(sample.innerHeight - visualHeight));
+  const layoutHeight = Math.round(sample.innerHeight);
   const widthChanged = prev.lastInnerWidth > 0
     && Math.abs(sample.innerWidth - prev.lastInnerWidth) > WIDTH_CHANGE_THRESHOLD_PX;
+  const baselineHeight = widthChanged || prev.baselineHeight === 0
+    ? layoutHeight
+    : Math.max(prev.baselineHeight, layoutHeight);
 
-  if (keyboardHeight > KEYBOARD_THRESHOLD_PX) {
-    return {
-      keyboardInset,
-      keyboardOpen: true,
-      openVisualHeight: visualHeight,
-      lastInnerWidth: sample.innerWidth,
-    };
-  }
-
-  if (
-    !widthChanged
-    && prev.keyboardOpen
-    && prev.openVisualHeight !== null
-    && visualHeight < prev.openVisualHeight + KEYBOARD_DISMISS_GROWTH_PX
-  ) {
-    return {
-      keyboardInset,
-      keyboardOpen: true,
-      openVisualHeight: prev.openVisualHeight,
-      lastInnerWidth: sample.innerWidth,
-    };
-  }
+  const visualGap = Math.max(0, layoutHeight - visualHeight);
+  const contentShrink = Math.max(0, baselineHeight - visualHeight);
+  const keyboardOpen = visualGap > KEYBOARD_THRESHOLD_PX
+    || (!widthChanged && contentShrink > CONTENT_RESIZE_KEYBOARD_THRESHOLD_PX);
 
   return {
     keyboardInset,
-    keyboardOpen: false,
-    openVisualHeight: null,
+    keyboardOpen,
+    baselineHeight,
     lastInnerWidth: sample.innerWidth,
   };
 }

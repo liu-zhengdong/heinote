@@ -91,8 +91,12 @@ export function App() {
     const wasOpen = previousKeyboardOpen.current;
     previousKeyboardOpen.current = keyboardOpen;
     if (!mobile || !wasOpen || keyboardOpen) return;
-    const current = getActiveEditSurface();
-    if (current && !current.subOverlayOpen) current.done();
+    // Wait briefly so transient viewport bounces during IME animation or block focus handoff do not blur the editor.
+    const timer = window.setTimeout(() => {
+      const current = getActiveEditSurface();
+      if (current && !current.subOverlayOpen) current.done();
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [keyboardOpen, mobile]);
 
   /* Same sum the Sidebar does. The shell only needs it for the width of the

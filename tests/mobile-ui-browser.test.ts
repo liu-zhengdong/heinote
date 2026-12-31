@@ -415,21 +415,16 @@ test("UC-55 AC-04: 公开分享底部目录胶囊、历史 peek 抽屉与全屏�
   }
 });
 
-test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触发收起并丢失焦点", async ({ page }) => {
+async function installMockViewport(page: Page) {
   await page.addInitScript(() => {
     const target = new EventTarget();
-    const state = {
-      width: window.innerWidth,
-      height: window.innerHeight,
-      offsetTop: 0,
-      offsetLeft: 0,
-      pageTop: 0,
-      pageLeft: 0,
-      scale: 1,
-    };
+    const realInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")?.get;
+    let overrideInnerHeight: number | null = null;
+    const state = { width: null as number | null, height: null as number | null, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+    const readInnerHeight = () => overrideInnerHeight ?? realInnerHeight?.call(window) ?? window.outerHeight;
     const vv = {
-      get width() { return state.width; },
-      get height() { return state.height; },
+      get width() { return state.width ?? window.innerWidth; },
+      get height() { return state.height ?? readInnerHeight(); },
       get offsetTop() { return state.offsetTop; },
       get offsetLeft() { return state.offsetLeft; },
       get pageTop() { return state.pageTop; },
@@ -439,17 +434,37 @@ test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触
       removeEventListener: target.removeEventListener.bind(target),
       dispatchEvent: target.dispatchEvent.bind(target),
     };
-    Object.defineProperty(window, "visualViewport", {
-      configurable: true,
-      get: () => vv,
-    });
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: readInnerHeight });
+    Object.defineProperty(window, "visualViewport", { configurable: true, get: () => vv });
     (window as Window & {
-      __setVisualViewport?: (patch: Partial<typeof state>, events?: Array<"resize" | "scroll">) => void;
-    }).__setVisualViewport = (patch, events = ["resize"]) => {
-      Object.assign(state, patch);
+      __setViewport?: (patch: { innerHeight?: number; height?: number; offsetTop?: number }, events?: Array<"resize" | "scroll">) => void;
+    }).__setViewport = (patch, events = ["resize"]) => {
+      if (patch.innerHeight !== undefined) overrideInnerHeight = patch.innerHeight;
+      if (patch.height !== undefined) state.height = patch.height;
+      if (patch.offsetTop !== undefined) state.offsetTop = patch.offsetTop;
       for (const type of events) target.dispatchEvent(new Event(type));
+      if (patch.innerHeight !== undefined) window.dispatchEvent(new Event("resize"));
     };
   });
+}
+
+async function setMockViewport(
+  page: Page,
+  patch: { innerHeight?: number; height?: number; offsetTop?: number },
+  events?: Array<"resize" | "scroll">,
+) {
+  await page.evaluate(
+    ({ p, e }) => {
+      (window as Window & {
+        __setViewport?: (patch: { innerHeight?: number; height?: number; offsetTop?: number }, events?: Array<"resize" | "scroll">) => void;
+      }).__setViewport?.(p, e);
+    },
+    { p: patch, e: events },
+  );
+}
+
+test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触发收起并丢失焦点", async ({ page }) => {
+  await installMockViewport(page);
 
   await registerMobile(page, "uc55_peek_kb");
   const token = await createToken(page, "UC-55 Peek Keyboard");
@@ -482,17 +497,11 @@ test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触
   await expect(peekSheet.locator(".side-peek__head--mobile .topbar__done")).toBeVisible();
 
   // 1) Soft keyboard opens: visualViewport.height shrinks while offsetTop is 0.
-  await page.evaluate(() => {
-    (window as Window & { __setVisualViewport?: (p: Record<string, number>, e?: string[]) => void })
-      .__setVisualViewport?.({ height: 508, offsetTop: 0 }, ["resize"]);
-  });
+  await setMockViewport(page, { height: 508, offsetTop: 0 }, ["resize"]);
   await expect(peekEditable).toBeFocused();
 
   // 2) Browser pans visualViewport down (offsetTop increases) to keep the BottomSheet caret visible.
-  await page.evaluate(() => {
-    (window as Window & { __setVisualViewport?: (p: Record<string, number>, e?: string[]) => void })
-      .__setVisualViewport?.({ height: 508, offsetTop: 300 }, ["scroll"]);
-  });
+  await setMockViewport(page, { height: 508, offsetTop: 300 }, ["scroll"]);
   await expect(peekEditable).toBeFocused();
   await expect(peekSheet.locator(".side-peek__head--mobile .topbar__done")).toBeVisible();
 
@@ -500,12 +509,62 @@ test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触
   await expect(peekEditable).toContainText("正常输入内容");
 
   // 3) Genuine keyboard dismissal restores visualViewport.height to full height.
-  await page.evaluate(() => {
-    (window as Window & { __setVisualViewport?: (p: Record<string, number>, e?: string[]) => void })
-      .__setVisualViewport?.({ height: 844, offsetTop: 0 }, ["resize"]);
-  });
+  await setMockViewport(page, { height: 844, offsetTop: 0 }, ["resize"]);
   await expect(peekSheet.getByRole("button", { name: "Close side peek", exact: true })).toBeVisible();
   await expect(peekEditable).not.toBeFocused();
+});
+
+test("移动端点击正文编辑与闪念内联编辑：Android 双压回弹、短暂视口抖动不会把输入法弹回", async ({ page }) => {
+  await installMockViewport(page);
+
+  await registerMobile(page, "uc55_ime_rebound");
+  const doc = await (await api(page, "/api/v1/pages", "POST", { title: "输入法稳定测试", text: "点击这里编辑正文" })).json();
+  await page.goto(`${server.url}?page=${doc.id}`);
+  await waitCollab(page);
+
+  const editable = page.locator(".block__editable").first();
+  await editable.tap();
+  await expect(editable).toBeFocused();
+  const editBar = page.getByRole("toolbar", { name: "正文编辑栏", exact: true });
+  await expect(editBar).toBeVisible();
+
+  // 1) Android WebView unconsumed IME inset double-shrink (524 / 204) then rebound to padded height (524 / 524).
+  await setMockViewport(page, { innerHeight: 524, height: 204 });
+  await setMockViewport(page, { innerHeight: 524, height: 524 });
+  await page.waitForTimeout(180);
+  await expect(editable).toBeFocused();
+  await expect(editBar).toBeVisible();
+
+  // 2) IME suggestion/toolbar height shrink (+70px) while keyboard remains open.
+  await setMockViewport(page, { innerHeight: 594, height: 594 });
+  await page.waitForTimeout(180);
+  await expect(editable).toBeFocused();
+  await expect(editBar).toBeVisible();
+
+  // 3) Transient 40ms viewport bounce back to full height then immediately open again.
+  await page.evaluate(() => {
+    const setVp = (window as Window & { __setViewport?: (p: { innerHeight?: number; height?: number }) => void }).__setViewport;
+    setVp?.({ innerHeight: 844, height: 844 });
+    window.setTimeout(() => setVp?.({ innerHeight: 524, height: 524 }), 40);
+  });
+  await page.waitForTimeout(200);
+  await expect(editable).toBeFocused();
+  await expect(editBar).toBeVisible();
+
+  // 4) Genuine keyboard dismissal still exits edit mode after settle.
+  await setMockViewport(page, { innerHeight: 844, height: 844 });
+  await expect(editBar).toHaveCount(0);
+  await expect(editable).not.toBeFocused();
+
+  // 5) Tapping an existing memo card on mobile enters inline editing with contenteditable=true on first tap.
+  const memoRes = await api(page, "/api/v1/memos", "POST", { text: "手机点击即编辑闪念" });
+  expect(memoRes.status()).toBe(201);
+  await page.locator(".mobile-dock__memo").tap();
+  await expect(page.locator(".memo-body")).toContainText("手机点击即编辑闪念");
+  await page.locator(".memo-body").first().tap();
+  const memoInlineEditable = page.locator(".memo-inline-edit .block__editable").first();
+  await expect(memoInlineEditable).toHaveAttribute("contenteditable", "true");
+  await expect(memoInlineEditable).toBeFocused();
 });
 
 test("UC-55 AC-06: 手机端宽表（含桌面自定义宽标题列）可正常触摸横向滚动，不被粘性首列遮挡或表头调宽劫持", async ({ page, browser }) => {

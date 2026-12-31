@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONTENT_RESIZE_KEYBOARD_THRESHOLD_PX,
   INITIAL_VISUAL_VIEWPORT_STATE,
   KEYBOARD_THRESHOLD_PX,
   stepVisualViewport,
@@ -17,7 +18,7 @@ describe("stepVisualViewport", () => {
     expect(next).toEqual({
       keyboardInset: 0,
       keyboardOpen: false,
-      openVisualHeight: null,
+      baselineHeight: 844,
       lastInnerWidth: 390,
     });
   });
@@ -42,7 +43,7 @@ describe("stepVisualViewport", () => {
     });
     expect(pastThreshold.keyboardInset).toBe(101);
     expect(pastThreshold.keyboardOpen).toBe(true);
-    expect(pastThreshold.openVisualHeight).toBe(743);
+    expect(pastThreshold.baselineHeight).toBe(844);
   });
 
   it("keeps keyboardOpen true while visualViewport pans down (offsetTop increases) and updates keyboardInset", () => {
@@ -85,40 +86,51 @@ describe("stepVisualViewport", () => {
     });
     expect(dismissed.keyboardOpen).toBe(false);
     expect(dismissed.keyboardInset).toBe(0);
-    expect(dismissed.openVisualHeight).toBeNull();
+    expect(dismissed.baselineHeight).toBe(844);
   });
 
-  it("ignores Android resizes-content innerHeight catch-up and minor jitter until height actually grows back", () => {
-    const shrunk = stepVisualViewport(INITIAL_VISUAL_VIEWPORT_STATE, {
+  it("handles Android WebView double-inset rebound, atomic resizes-content, and IME toolbar height changes without false dismiss", () => {
+    const rest = stepVisualViewport(INITIAL_VISUAL_VIEWPORT_STATE, {
       innerWidth: 390,
       innerHeight: 844,
-      height: 508,
+      height: 844,
       offsetTop: 0,
       scale: 1,
     });
-    expect(shrunk.keyboardOpen).toBe(true);
 
-    const layoutCaughtUp = stepVisualViewport(shrunk, {
+    // Unconsumed IME inset double-shrink (innerHeight=524, visualHeight=204) then rebound to 524/524.
+    const doubleShrunk = stepVisualViewport(rest, {
       innerWidth: 390,
-      innerHeight: 508,
-      height: 508,
+      innerHeight: 524,
+      height: 204,
       offsetTop: 0,
       scale: 1,
     });
-    expect(layoutCaughtUp.keyboardOpen).toBe(true);
-    expect(layoutCaughtUp.keyboardInset).toBe(0);
-    expect(layoutCaughtUp.openVisualHeight).toBe(508);
+    expect(doubleShrunk.keyboardOpen).toBe(true);
+    expect(doubleShrunk.baselineHeight).toBe(844);
 
-    const minorJitter = stepVisualViewport(layoutCaughtUp, {
+    const rebounded = stepVisualViewport(doubleShrunk, {
       innerWidth: 390,
-      innerHeight: 557,
-      height: 557,
+      innerHeight: 524,
+      height: 524,
       offsetTop: 0,
       scale: 1,
     });
-    expect(minorJitter.keyboardOpen).toBe(true);
+    expect(rebounded.keyboardOpen).toBe(true);
+    expect(rebounded.keyboardInset).toBe(0);
 
-    const dismissed = stepVisualViewport(minorJitter, {
+    // IME candidate/toolbar bar collapses by 70px while keyboard is still 250px tall.
+    const imeAdjusted = stepVisualViewport(rebounded, {
+      innerWidth: 390,
+      innerHeight: 594,
+      height: 594,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(imeAdjusted.keyboardOpen).toBe(true);
+
+    // Genuine dismissal returns to baseline height.
+    const dismissed = stepVisualViewport(imeAdjusted, {
       innerWidth: 390,
       innerHeight: 844,
       height: 844,
@@ -126,7 +138,65 @@ describe("stepVisualViewport", () => {
       scale: 1,
     });
     expect(dismissed.keyboardOpen).toBe(false);
-    expect(dismissed.openVisualHeight).toBeNull();
+
+    // Atomic resizes-content (innerHeight and visualViewport shrink together from 844 -> 524).
+    const atomicOpen = stepVisualViewport(dismissed, {
+      innerWidth: 390,
+      innerHeight: 524,
+      height: 524,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(atomicOpen.keyboardOpen).toBe(true);
+    expect(atomicOpen.keyboardInset).toBe(0);
+
+    const atomicClosed = stepVisualViewport(atomicOpen, {
+      innerWidth: 390,
+      innerHeight: 844,
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(atomicClosed.keyboardOpen).toBe(false);
+  });
+
+  it("ignores browser URL/toolbar chrome height changes without false opening or blocking dismissal", () => {
+    const chromeHidden = stepVisualViewport(INITIAL_VISUAL_VIEWPORT_STATE, {
+      innerWidth: 390,
+      innerHeight: 844,
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+    });
+
+    // Browser URL + bottom chrome appears (~120px <= 150px threshold): not a soft keyboard.
+    const chromeVisible = stepVisualViewport(chromeHidden, {
+      innerWidth: 390,
+      innerHeight: 844 - (CONTENT_RESIZE_KEYBOARD_THRESHOLD_PX - 30),
+      height: 844 - (CONTENT_RESIZE_KEYBOARD_THRESHOLD_PX - 30),
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(chromeVisible.keyboardOpen).toBe(false);
+
+    // Soft keyboard opens while browser chrome is visible, then closes while chrome remains visible.
+    const kbOpen = stepVisualViewport(chromeVisible, {
+      innerWidth: 390,
+      innerHeight: 724,
+      height: 404,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(kbOpen.keyboardOpen).toBe(true);
+
+    const kbClosedWithChrome = stepVisualViewport(kbOpen, {
+      innerWidth: 390,
+      innerHeight: 724,
+      height: 724,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(kbClosedWithChrome.keyboardOpen).toBe(false);
   });
 
   it("accounts for pinch-zoom scale and guards against invalid zero scale", () => {
@@ -156,10 +226,10 @@ describe("stepVisualViewport", () => {
       scale: 0,
     });
     expect(zeroScaleOpen.keyboardOpen).toBe(true);
-    expect(zeroScaleOpen.openVisualHeight).toBe(508);
+    expect(zeroScaleOpen.baselineHeight).toBe(844);
   });
 
-  it("resets keyboardOpen when viewport width changes significantly (orientation change)", () => {
+  it("resets keyboardOpen and baselineHeight when viewport width changes significantly (orientation change)", () => {
     const opened = stepVisualViewport(INITIAL_VISUAL_VIEWPORT_STATE, {
       innerWidth: 390,
       innerHeight: 844,
@@ -177,7 +247,37 @@ describe("stepVisualViewport", () => {
       scale: 1,
     });
     expect(rotated.keyboardOpen).toBe(false);
-    expect(rotated.openVisualHeight).toBeNull();
+    expect(rotated.baselineHeight).toBe(390);
     expect(rotated.lastInnerWidth).toBe(844);
+  });
+
+  it("does not let an oversized visualViewport height poison baselineHeight", () => {
+    const initial = stepVisualViewport(INITIAL_VISUAL_VIEWPORT_STATE, {
+      innerWidth: 390,
+      innerHeight: 844,
+      height: 2120,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(initial.baselineHeight).toBe(844);
+    expect(initial.keyboardOpen).toBe(false);
+
+    const opened = stepVisualViewport(initial, {
+      innerWidth: 390,
+      innerHeight: 844,
+      height: 508,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(opened.keyboardOpen).toBe(true);
+
+    const closed = stepVisualViewport(opened, {
+      innerWidth: 390,
+      innerHeight: 844,
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+    });
+    expect(closed.keyboardOpen).toBe(false);
   });
 });
