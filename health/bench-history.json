@@ -1606,6 +1606,48 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "1766e15",
+      "fullHash": "1766e15a555e6b725469f941c6c8e0db9f8f3d5b",
+      "tag": "",
+      "ts": 1798683930,
+      "msg": "fix(editor): decouple convertBlock focus, auto-preserve structural caret, and unify Backspace merge boundaries",
+      "env": "linux/x64 · CI",
+      "memEpoch": 2,
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 3321242,
+          "bytes": 324618,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4064398,
+          "bytes": 215594,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 9745353,
+          "bytes": 146042,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 5178486,
+          "bytes": 208723,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 691403,
+          "bytes": 1276857,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2932309,
+          "bytes": 177106,
+          "samples": 3
+        }
+      },
+      "web": {}
     }
   ]
 }
