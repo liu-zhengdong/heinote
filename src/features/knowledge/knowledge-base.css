@@ -1,12 +1,12 @@
 .space-switcher {
   display: flex;
   min-width: 0;
-  min-height: 40px;
+  min-height: 36px;
   flex: 1;
   align-items: center;
   gap: 7px;
   padding: 4px 5px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   color: var(--ink);
   text-align: left;
   transition: background var(--t-fast) var(--e-out);
@@ -15,17 +15,13 @@
 .space-switcher.is-active { background: var(--fill-hover); }
 .space-switcher > .avatar,
 .space-switcher__chevron { flex: none; }
-.space-switcher__copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
+.space-switcher__copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 0; }
 .space-switcher__user,
 .space-switcher__current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.space-switcher__user { font-size: 13.5px; font-weight: 500; line-height: 18px; }
-.space-switcher__current { color: var(--ink-2); font-size: 12.5px; line-height: 16px; }
-.space-switcher--header { min-height: 34px; padding: 3px 6px; gap: 7px; border-radius: var(--r-md); }
-.space-switcher--header .space-switcher__copy { gap: 0; }
-.space-switcher--header .space-switcher__current { color: var(--ink); font-size: 13.5px; font-weight: 600; line-height: 17px; }
-.space-switcher--header .space-switcher__user { color: var(--ink-3); font-size: 11px; font-weight: 400; line-height: 14px; }
+.space-switcher__current { color: var(--ink); font-size: 13px; font-weight: 600; line-height: 17px; }
+.space-switcher__user { color: var(--ink-3); font-size: 11px; font-weight: 400; line-height: 14px; }
 .space-switcher__chevron { color: var(--ink-3); }
-.space-switcher--compact { width: 32px; min-height: 32px; flex: none; justify-content: center; padding: 5px; }
+.space-switcher--compact { width: 32px; min-height: 30px; flex: none; justify-content: center; padding: 0; }
 .space-switcher--compact .space-switcher__copy,
 .space-switcher--compact .space-switcher__chevron { display: none; }
 .space-switcher-popover { width: min(280px, calc(100vw - 24px)); }

@@ -4,10 +4,10 @@ import {
   ChevronsDownUp,
   Globe,
   MessagesSquare,
-  PanelLeft,
   Plus,
   RefreshCw,
   Search,
+  Shield,
   SquarePen,
   Trash2,
   Unplug,
@@ -18,6 +18,7 @@ import { capitalized } from "../../core/title";
 import type { SidebarSort, SidebarView, SpaceSummary } from "../../core/types";
 import { rectOf, type AnchorRect, type Placement } from "../../hooks/useAnchoredPosition";
 import { remoteMountHostLabel } from "../../platform/remote-mounts";
+import { AccountSettingsButton } from "../account/AccountMenu";
 import { SpaceSwitcher } from "../knowledge/SpaceSwitcher";
 import { handleTabListKeyDown, MOBILE_VIEW_LABELS, SECTION_LABELS, VIEW_ICONS } from "./sidebar-constants";
 import { SORT_LABELS } from "./tree";
@@ -25,8 +26,6 @@ import { SORT_LABELS } from "./tree";
 export interface SidebarHeaderProps {
   mobile: boolean;
   writable: boolean;
-  inRemote: boolean;
-  activeSpace: SpaceSummary | null | undefined;
   view: SidebarView;
   sort: SidebarSort;
   visibleViews: readonly SidebarView[];
@@ -48,11 +47,7 @@ export interface SidebarHeaderProps {
   onToggleUnreadChat(anchor: AnchorRect): void;
   onToggleNewMenu(button: HTMLButtonElement, options?: { includeDocument: boolean; placement: Placement }): void;
   onSelectView(view: SidebarView): void;
-  onAfterNavigate(): void;
-  onCollapseToRail(): void;
   onCreateDocument(): void;
-  onRetryRemote(): void;
-  onLeaveRemote(): void;
   onToggleMobileSelectMode(clearWhenExiting: boolean): void;
   onOpenEmptyTrash(): void;
   onOpenSortMenu(anchor: AnchorRect): void;
@@ -62,8 +57,6 @@ export interface SidebarHeaderProps {
 export function SidebarHeader({
   mobile,
   writable,
-  inRemote,
-  activeSpace,
   view,
   sort,
   visibleViews,
@@ -85,11 +78,7 @@ export function SidebarHeader({
   onToggleUnreadChat,
   onToggleNewMenu,
   onSelectView,
-  onAfterNavigate,
-  onCollapseToRail,
   onCreateDocument,
-  onRetryRemote,
-  onLeaveRemote,
   onToggleMobileSelectMode,
   onOpenEmptyTrash,
   onOpenSortMenu,
@@ -164,20 +153,7 @@ export function SidebarHeader({
           </div>
         </div>
       ) : (
-        <>
-          <div className="sidebar__head sidebar__head--pane" data-window-drag="true">
-            <SpaceSwitcher header placement="bottom-start" onSwitch={onAfterNavigate} />
-            <Tooltip label="Collapse to rail" hint="⌘\">
-              <button
-                type="button"
-                className="icon-btn sidebar__collapse"
-                aria-label="Collapse to rail"
-                onClick={onCollapseToRail}
-              >
-                <PanelLeft size={15} />
-              </button>
-            </Tooltip>
-          </div>
+        <div className="sidebar__head sidebar__head--pane" data-window-drag="true">
           <div className={`sidebar__new-split ${!writable ? "is-disabled" : ""}`}>
             <Tooltip label={writable ? "新建笔记" : "当前空间只读"} hint={newShortcutTooltip}>
               <button
@@ -210,58 +186,8 @@ export function SidebarHeader({
               </button>
             </Tooltip>
           </div>
-        </>
-      )}
-
-      {inRemote && activeSpace?.remote ? (
-        <div
-          className="sidebar__remote-bar"
-          role="status"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 6,
-            margin: "0 10px 6px",
-            padding: "5px 8px",
-            borderRadius: 6,
-            border: "1px solid var(--border)",
-            fontSize: 12,
-            color: "var(--ink-secondary)",
-          }}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            <Globe size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-              {remoteMountHostLabel(activeSpace.remote.origin)}
-            </span>
-            {activeSpace.remote.status === "offline" ? <span style={{ color: "var(--warn, #b45309)" }}>· 离线</span> : null}
-            {activeSpace.remote.status === "revoked" ? <span style={{ color: "var(--danger, #b91c1c)" }}>· 已失效</span> : null}
-          </span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
-            {activeSpace.remote.status === "offline" ? (
-              <button
-                type="button"
-                className="icon-btn"
-                title="重试连接远程实例"
-                aria-label="重试连接远程实例"
-                onClick={onRetryRemote}
-              >
-                <RefreshCw size={12} />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="icon-btn"
-              title="卸载远程挂载"
-              aria-label="卸载远程挂载"
-              onClick={onLeaveRemote}
-            >
-              <Unplug size={12} />
-            </button>
-          </span>
         </div>
-      ) : null}
+      )}
 
       <div className="sidebar__tools" role="toolbar" aria-label={capitalized(view)}>
         <span className="sidebar__section-title">
@@ -327,5 +253,87 @@ export function SidebarHeader({
         ) : null}
       </div>
     </>
+  );
+}
+
+export interface SidebarFooterProps {
+  mobile: boolean;
+  isAdmin: boolean;
+  adminOpen: boolean;
+  inRemote: boolean;
+  activeSpace: SpaceSummary | null | undefined;
+  onSwitchSpace(): void;
+  onToggleAdmin(): void;
+  onBeforeAccountSettings(): void;
+  onRetryRemote(): void;
+  onLeaveRemote(): void;
+}
+
+export function SidebarFooter({
+  mobile,
+  isAdmin,
+  adminOpen,
+  inRemote,
+  activeSpace,
+  onSwitchSpace,
+  onToggleAdmin,
+  onBeforeAccountSettings,
+  onRetryRemote,
+  onLeaveRemote,
+}: SidebarFooterProps) {
+  return (
+    <footer className="sidebar__foot">
+      {inRemote && activeSpace?.remote ? (
+        <div className="sidebar__remote-bar" role="status">
+          <span className="sidebar__remote-host">
+            <Globe size={12} aria-hidden="true" />
+            <span className="sidebar__remote-label">{remoteMountHostLabel(activeSpace.remote.origin)}</span>
+            {activeSpace.remote.status === "offline" ? <span className="sidebar__remote-warn">· 离线</span> : null}
+            {activeSpace.remote.status === "revoked" ? <span className="sidebar__remote-danger">· 已失效</span> : null}
+          </span>
+          <span className="sidebar__remote-actions">
+            {activeSpace.remote.status === "offline" ? (
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                title="重试连接远程实例"
+                aria-label="重试连接远程实例"
+                onClick={onRetryRemote}
+              >
+                <RefreshCw size={12} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              title="卸载远程挂载"
+              aria-label="卸载远程挂载"
+              onClick={onLeaveRemote}
+            >
+              <Unplug size={12} />
+            </button>
+          </span>
+        </div>
+      ) : null}
+      <div className="sidebar__foot-row">
+        <SpaceSwitcher compact={false} placement="top-start" onSwitch={onSwitchSpace} />
+        <span className="sidebar__foot-actions">
+          {!mobile && isAdmin ? (
+            <Tooltip label={adminOpen ? "返回笔记" : "后台管理"} placement="top-start">
+              <button
+                type="button"
+                className={`icon-btn ${adminOpen ? "is-active" : ""}`}
+                aria-label="后台管理"
+                aria-pressed={adminOpen}
+                onClick={onToggleAdmin}
+              >
+                <Shield size={15} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          ) : null}
+          <AccountSettingsButton onOpen={onBeforeAccountSettings} />
+        </span>
+      </div>
+    </footer>
   );
 }

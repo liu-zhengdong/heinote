@@ -202,26 +202,28 @@ test("UC-16 console: quota enforcement dialog shows for over-limit KB", async ({
   await shots("team-limit-set");
 });
 
-test("UC-16 account quota line renders in profile settings and non-admin hides rail admin trigger", async ({ page }) => {
+test("UC-16 account quota line renders in profile settings and non-admin hides admin trigger", async ({ page }) => {
   await register(page, "viewer");
-  const rail = page.getByRole("navigation", { name: "HeiNote navigation", exact: true });
-  await expect(rail.getByRole("button", { name: "后台管理", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "后台管理", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "我的账号", exact: true }).click();
   await expect(page.locator(".settings-quota")).toContainText("存储");
   await expect(page.locator(".settings-quota")).toContainText("团队知识库");
 });
 
-test("admin toggles integrated console directly from left rail without overlapping", async ({ page }, info) => {
+test("admin toggles integrated console directly from sidebar footer and rail without overlapping", async ({ page }, info) => {
   await login(page, "admin");
   const rail = page.getByRole("navigation", { name: "HeiNote navigation", exact: true });
-  const adminBtn = rail.getByRole("button", { name: "后台管理", exact: true });
-  await expect(adminBtn).toBeVisible();
-  await expect(adminBtn).toHaveAttribute("aria-pressed", "false");
+  const sidebarFoot = page.locator(".sidebar__foot");
+  const dockAdminBtn = sidebarFoot.getByRole("button", { name: "后台管理", exact: true });
+  await expect(dockAdminBtn).toBeVisible();
+  await expect(dockAdminBtn).toHaveAttribute("aria-pressed", "false");
 
-  await adminBtn.click();
+  await dockAdminBtn.click();
   await expect(page).toHaveURL(/\/admin$/);
-  await expect(adminBtn).toHaveAttribute("aria-pressed", "true");
+  const railAdminBtn = rail.getByRole("button", { name: "后台管理", exact: true });
+  await expect(railAdminBtn).toBeVisible();
+  await expect(railAdminBtn).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".admin__island")).toBeVisible();
   await expect(page.locator(".ac-disk-bar")).toBeVisible();
 

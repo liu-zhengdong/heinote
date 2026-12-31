@@ -172,7 +172,7 @@ test("Windows frameless desktop shell integrates caption buttons into TabBar, Fe
   await captureShot(page, "win-memos-light.png");
 
   // 5. Admin console (first registered user is site admin) also gets the 36px tray strip.
-  await page.locator(".rail").getByRole("button", { name: "后台管理", exact: true }).click();
+  await page.locator(".sidebar__foot").getByRole("button", { name: "后台管理", exact: true }).click();
   await expect(page.locator(".admin .desktop-tray-strip .desktop-win-controls")).toHaveCount(1);
   const adminIslandTop = Math.round((await page.locator(".admin__island").boundingBox())!.y);
   expect(adminIslandTop).toBe(notesIslandTop);

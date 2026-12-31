@@ -205,13 +205,14 @@
 .sidebar__head--pane {
   flex-direction: row;
   align-items: center;
-  gap: 4px;
-  padding: 10px 8px 6px 4px;
+  gap: 0;
+  padding: 10px 8px 6px 6px;
 }
 
-.sidebar__head--pane > .space-switcher {
+.sidebar__head--pane > .sidebar__new-split {
   flex: 1;
   min-width: 0;
+  margin: 0;
 }
 
 .sidebar__topbar {
@@ -366,7 +367,7 @@
   color: var(--ink-strong);
 }
 
-@container (max-width: 184px) {
+@container (max-width: 158px) {
   .sidebar__new-kbd {
     display: none;
   }
@@ -391,17 +392,6 @@
 .rail-invite:hover {
   background: var(--fill-hover);
   color: var(--ink);
-}
-
-.sidebar__collapse {
-  flex: none;
-  opacity: 0.45;
-  transition: opacity var(--t-fast) var(--e-out);
-}
-
-.sidebar:hover .sidebar__collapse,
-.sidebar__collapse:focus-visible {
-  opacity: 1;
 }
 
 .sidebar__views {
@@ -544,8 +534,7 @@
 }
 
 @media (hover: none), (pointer: coarse) {
-  .sidebar__section-actions,
-  .sidebar__collapse {
+  .sidebar__section-actions {
     opacity: 1;
   }
 }
@@ -569,7 +558,7 @@
   flex: 1;
   flex-direction: column;
   gap: 1px;
-  padding: 4px 8px 48px 4px;
+  padding: 4px 8px 16px 4px;
   border-radius: var(--r-sm);
   -webkit-user-select: none;
   user-select: none;
@@ -596,15 +585,14 @@
 }
 
 .sidebar__selection-bar {
-  position: absolute;
+  position: static;
   z-index: 7;
-  right: 10px;
-  bottom: 10px;
-  left: 6px;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 3px;
   min-height: 34px;
+  margin: 4px 8px 6px 6px;
   padding: 4px 6px 4px 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--r-md);
@@ -616,8 +604,6 @@
 }
 
 .sidebar--sheet .sidebar__selection-bar {
-  position: static;
-  flex: none;
   margin: 4px 10px 6px;
 }
 
@@ -1220,18 +1206,120 @@
   font-size: 13.5px;
 }
 
-/* Workspace-level chrome, not content: centring it stops the row reading as
-   the bottom of the page list. */
-/* Workspace-level chrome, not content. A hairline above it says so, and stops
-   three loose icons reading as the end of the page list. */
+/* Workspace-level chrome, not content. Sits cleanly at the foot of both the
+   desktop directory pane (SpaceSwitcher + Admin/Settings dock) and the mobile
+   drawer, staying spatially anchored with the railed footer. */
 .sidebar__foot {
   display: flex;
   flex: none;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   gap: 4px;
-  padding: 5px 8px 6px;
-  box-shadow: inset 0 0.5px 0 var(--hairline);
+  margin: 0 8px 0 6px;
+  padding: 7px 0 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.sidebar__foot-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  container-type: inline-size;
+}
+
+.sidebar__foot-row > .space-switcher {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar__foot-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding-left: 4px;
+  border-left: 1px solid var(--hairline);
+}
+
+.sidebar__foot-actions > .icon-btn {
+  width: 26px;
+  height: 26px;
+  color: var(--ink-3);
+}
+
+.sidebar__foot-actions > .icon-btn:hover {
+  color: var(--ink);
+}
+
+@container (max-width: 174px) {
+  .sidebar__foot-row {
+    gap: 2px;
+  }
+
+  .sidebar__foot-row > .space-switcher {
+    gap: 5px;
+    padding: 4px 3px;
+  }
+
+  .sidebar__foot-row .space-switcher__chevron {
+    display: none;
+  }
+
+  .sidebar__foot-actions {
+    gap: 0;
+    padding-left: 2px;
+  }
+
+  .sidebar__foot-actions > .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+.sidebar__remote-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.sidebar__remote-host {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__remote-host > svg {
+  flex: none;
+}
+
+.sidebar__remote-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar__remote-warn {
+  color: var(--yellow);
+}
+
+.sidebar__remote-danger {
+  color: var(--danger);
+}
+
+.sidebar__remote-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
 }
 
 /* Who you are sits with the other account-level chrome, as an avatar only.
@@ -1244,18 +1332,8 @@
   place-items: center;
 }
 
-@media (max-width: 559.98px) {
-  .sidebar__collapse {
-    display: none;
-  }
-}
-
-/* Keep the existing navigator layout and use its tokens for the new footer. */
-.sidebar__foot > .space-switcher { flex: 1; }
-.sidebar__foot > .icon-btn { flex: none; }
 .sidebar :is(.icon-btn, .rail-invite, .sidebar__new):disabled,
 .rail :is(.icon-btn, .sidebar__new):disabled { cursor: default; opacity: .4; }
-.sidebar__head--pane .space-switcher:focus-visible,
 .sidebar__foot .space-switcher:focus-visible,
 .rail__group--foot .space-switcher:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
@@ -1390,9 +1468,10 @@
   .sidebar--sheet .tree-row__actions { opacity: 1; }
   .sidebar--sheet .tree-row__action,
   .sidebar--sheet .tree-row__toggle { min-width: 34px; min-height: 34px; }
-  .sidebar--sheet .sidebar__foot { padding: 8px 10px 4px; }
+  .sidebar--sheet .sidebar__foot { margin: 0; padding: 8px 10px 4px; border-top: 0; box-shadow: inset 0 0.5px 0 var(--hairline); }
+  .sidebar--sheet .sidebar__foot-actions { padding-left: 0; border-left: 0; }
   .sidebar--sheet .sidebar__foot .space-switcher { min-height: 44px; }
-  .sidebar--sheet .sidebar__foot .icon-btn { min-width: 44px; min-height: 44px; }
+  .sidebar--sheet .sidebar__foot .icon-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 
 @media (forced-colors: active) {

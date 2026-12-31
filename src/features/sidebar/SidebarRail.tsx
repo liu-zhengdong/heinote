@@ -26,6 +26,7 @@ export interface SidebarRailProps {
   onToggleUnreadChat(anchor: AnchorRect): void;
   onSelectView(view: SidebarView): void;
   onShowList(): void;
+  onCollapseToRail(): void;
   onToggleAdmin(): void;
   onAfterNavigate(): void;
   onBeforeAccountSettings(): void;
@@ -50,6 +51,7 @@ export function SidebarRail({
   onToggleUnreadChat,
   onSelectView,
   onShowList,
+  onCollapseToRail,
   onToggleAdmin,
   onAfterNavigate,
   onBeforeAccountSettings,
@@ -57,6 +59,18 @@ export function SidebarRail({
   return (
     <nav className={`rail ${railed ? "rail--collapsed" : ""}`} aria-label="HeiNote navigation" data-window-drag="true">
       <div className="rail__group rail__group--verbs">
+        {!adminOpen ? (
+          <Tooltip label={railed ? "Show the list" : "Collapse to rail"} hint="⌘\" placement="right-start">
+            <button
+              type="button"
+              className="icon-btn rail__btn"
+              aria-label={railed ? "All pages" : "Collapse to rail"}
+              onClick={railed ? onShowList : onCollapseToRail}
+            >
+              <PanelLeft size={16} aria-hidden="true" />
+            </button>
+          </Tooltip>
+        ) : null}
         {railed || adminOpen ? (
           <Tooltip label={writable ? "新建笔记（右键更多类型）" : "当前空间只读"} hint={newShortcutTooltip} placement="right-start">
             <button
@@ -137,37 +151,27 @@ export function SidebarRail({
         })}
       </div>
 
-      <div className="rail__group rail__group--foot">
-        {railed && !adminOpen ? (
-          <>
-            <Tooltip label="Show the list" hint="⌘\" placement="right-start">
+      {railed || adminOpen ? (
+        <div className="rail__group rail__group--foot">
+          {railed && !adminOpen ? (
+            <SpaceSwitcher compact placement="right-start" onSwitch={onAfterNavigate} />
+          ) : null}
+          {isAdmin ? (
+            <Tooltip label={adminOpen ? "返回笔记" : "后台管理"} placement="right-start">
               <button
                 type="button"
-                className="icon-btn rail__btn"
-                aria-label="All pages"
-                onClick={onShowList}
+                className={`icon-btn rail__btn rail__tab rail__tab--admin ${adminOpen ? "is-active" : ""}`}
+                aria-label="后台管理"
+                aria-pressed={adminOpen}
+                onClick={onToggleAdmin}
               >
-                <PanelLeft size={16} />
+                <span className="sidebar__view-icon sidebar__view-icon--admin"><Shield size={16} aria-hidden="true" /></span>
               </button>
             </Tooltip>
-            <SpaceSwitcher compact placement="right-start" onSwitch={onAfterNavigate} />
-          </>
-        ) : null}
-        {isAdmin ? (
-          <Tooltip label={adminOpen ? "返回笔记" : "后台管理"} placement="right-start">
-            <button
-              type="button"
-              className={`icon-btn rail__btn rail__tab rail__tab--admin ${adminOpen ? "is-active" : ""}`}
-              aria-label="后台管理"
-              aria-pressed={adminOpen}
-              onClick={onToggleAdmin}
-            >
-              <span className="sidebar__view-icon sidebar__view-icon--admin"><Shield size={16} aria-hidden="true" /></span>
-            </button>
-          </Tooltip>
-        ) : null}
-        <AccountSettingsButton onOpen={onBeforeAccountSettings} />
-      </div>
+          ) : null}
+          <AccountSettingsButton onOpen={onBeforeAccountSettings} />
+        </div>
+      ) : null}
     </nav>
   );
 }

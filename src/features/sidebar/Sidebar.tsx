@@ -14,11 +14,9 @@ import { rectOf, type Placement } from "../../hooks/useAnchoredPosition";
 import { useCopyPageLink } from "../../app/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { retryRemoteMount } from "../../platform/remote-mounts";
-import { AccountSettingsButton } from "../account/AccountMenu";
 import { useSession } from "../account/AuthGate";
 import { useChatUnread } from "../chat/usePageChat";
 import { useLocalFilesState } from "../editor/local-files/local-files-store";
-import { SpaceSwitcher } from "../knowledge/SpaceSwitcher";
 import { useJoinRequests } from "../share/useJoinRequests";
 import { usePublicLinks } from "../share/usePublicLinks";
 import { BatchSelectionBar } from "./BatchSelectionBar";
@@ -43,7 +41,7 @@ import {
   type DropIndicatorState,
 } from "./sidebar-drag";
 import { resolveCapturedDrop, type CapturedDrop } from "../../core/browser-drop";
-import { SidebarHeader } from "./SidebarHeader";
+import { SidebarFooter, SidebarHeader } from "./SidebarHeader";
 import { SidebarMenus, type SidebarConfirmDialog, type SidebarMenuOverlay } from "./SidebarMenus";
 import { SidebarRail } from "./SidebarRail";
 import { SidebarTreePane } from "./SidebarTreePane";
@@ -474,7 +472,7 @@ export function Sidebar() {
   const list = (
     <>
       <SidebarHeader
-        mobile={mobile} writable={writable} inRemote={inRemote} activeSpace={activeSpace}
+        mobile={mobile} writable={writable}
         view={view} sort={sort} visibleViews={visibleViews} viewCounts={viewCounts}
         sectionCount={viewCounts[view]} pendingJoinCount={pendingJoinRequests.length}
         totalUnread={chatUnreadSummary.totalUnread} totalMentions={chatUnreadSummary.totalMentions}
@@ -485,11 +483,8 @@ export function Sidebar() {
         trashedCount={trashed.length} viewsRef={viewsRef}
         onOpenSearch={() => setQuickFindOpen(true)}
         onToggleUnreadChat={(anchor) => setMenuOverlay((cur) => (cur?.kind === "unreadChat" ? null : { kind: "unreadChat", anchor }))}
-        onToggleNewMenu={toggleNewMenu} onSelectView={selectSidebarView} onAfterNavigate={afterNavigate}
-        onCollapseToRail={() => setPreference("sidebar_collapsed", true)}
+        onToggleNewMenu={toggleNewMenu} onSelectView={selectSidebarView}
         onCreateDocument={() => createIn(null, "document")}
-        onRetryRemote={() => void retryRemoteMount(activeSpaceId).then(() => { void refreshSpaces(); switchSpace(activeSpaceId); })}
-        onLeaveRemote={() => { if (platform) void platform.spaces.leave(activeSpaceId).then(() => { switchSpace("personal"); return refreshSpaces(); }); }}
         onToggleMobileSelectMode={(clearWhenExiting) => setMobileSelectMode((cur) => { if (cur && clearWhenExiting) clearMultiSelection(); return !cur; })}
         onOpenEmptyTrash={() => setConfirmDialog({ kind: "emptyTrash" })}
         onOpenSortMenu={(anchor) => setMenuOverlay({ kind: "sort", anchor })}
@@ -547,12 +542,18 @@ export function Sidebar() {
         />
       ) : null}
 
-      {mobile ? (
-        <footer className="sidebar__foot">
-          <SpaceSwitcher compact={false} onSwitch={afterNavigate} />
-          <AccountSettingsButton onOpen={beforeAccountSettings} />
-        </footer>
-      ) : null}
+      <SidebarFooter
+        mobile={mobile}
+        isAdmin={isAdmin}
+        adminOpen={adminOpen}
+        inRemote={inRemote}
+        activeSpace={activeSpace}
+        onSwitchSpace={afterNavigate}
+        onToggleAdmin={() => { if (adminOpen) closeAdmin(); else openAdmin(); }}
+        onBeforeAccountSettings={beforeAccountSettings}
+        onRetryRemote={() => void retryRemoteMount(activeSpaceId).then(() => { void refreshSpaces(); switchSpace(activeSpaceId); })}
+        onLeaveRemote={() => { if (platform) void platform.spaces.leave(activeSpaceId).then(() => { switchSpace("personal"); return refreshSpaces(); }); }}
+      />
     </>
   );
 
@@ -569,6 +570,7 @@ export function Sidebar() {
           onOpenSearch={() => { if (adminOpen) closeAdmin(); setQuickFindOpen(true); }}
           onToggleUnreadChat={(anchor) => setMenuOverlay((cur) => (cur?.kind === "unreadChat" ? null : { kind: "unreadChat", anchor }))}
           onSelectView={selectSidebarView} onShowList={showList}
+          onCollapseToRail={() => setPreference("sidebar_collapsed", true)}
           onToggleAdmin={() => { if (adminOpen) closeAdmin(); else openAdmin(); }}
           onAfterNavigate={afterNavigate} onBeforeAccountSettings={beforeAccountSettings}
         />

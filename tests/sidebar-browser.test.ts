@@ -216,15 +216,25 @@ async function expectNavigationLayout(page: Page) {
     previousBottom = box!.y + box!.height;
   }
 
+  await expect(rail.getByRole("button", { name: "Collapse to rail", exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "设置", exact: true })).toHaveCount(0);
+
   const head = sidebar.locator(".sidebar__head--pane");
-  await expect(head.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
-  await expect(head.getByRole("button", { name: "Collapse to rail", exact: true })).toBeVisible();
+  await expect(head.getByRole("button", { name: "新建笔记", exact: true })).toBeVisible();
   expect(await head.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   const headBox = await head.boundingBox();
   const bar = await filesToolbar(page).boundingBox();
   expect(headBox).not.toBeNull();
   expect(bar).not.toBeNull();
   expect(bar!.y).toBeGreaterThanOrEqual(headBox!.y + headBox!.height - 1);
+
+  const foot = sidebar.locator(".sidebar__foot");
+  await expect(foot.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+  await expect(foot.getByRole("button", { name: "设置", exact: true })).toBeVisible();
+  expect(await foot.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const footBox = await foot.boundingBox();
+  expect(footBox).not.toBeNull();
+  expect(footBox!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height - 1);
   await expectToolbarLayout(filesToolbar(page));
 }
 
@@ -267,7 +277,7 @@ test("files toolbar opens one dark creation menu and dismisses without creating"
   await moreCreate.click();
   await expect(moreCreate).toHaveAttribute("aria-expanded", "true");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["画布", "数据库", "小应用", "导入本地文件"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["画布", "Typst 排版", "演示文稿", "数据库", "小应用", "导入本地文件"]);
   expect(await savedPages(page)).toEqual(baseline);
   await attachLayout(page, testInfo, "dark-creation-menu");
 
@@ -317,6 +327,8 @@ test("both creation choices save the correct page kind and title across reload",
   for (const choice of choices) {
     if (choice.kind === "database") {
       await moreCreateButton(page).click();
+      await newMenu(page).press("ArrowDown");
+      await newMenu(page).press("ArrowDown");
       await newMenu(page).press("ArrowDown");
       await newMenu(page).press("Enter");
       await expect(newMenu(page)).toBeHidden();
@@ -368,7 +380,7 @@ test("toolbar fits a 168px sidebar and a 390px light mobile drawer", async ({ pa
   await createButton(page).click();
   const menu = newMenu(page);
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用", "导入本地文件"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "Typst 排版", "演示文稿", "数据库", "小应用", "导入本地文件"]);
   const sheet = page.locator(".bottom-sheet.pop--sheet.is-shown");
   await expect(sheet).toBeVisible();
   await sheet.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {}))));
@@ -476,9 +488,34 @@ test("topbar creation works from every view and from the desktop rail", async ({
     await expect(page.getByRole("tree", { name: "Files", exact: true }).getByRole("button", { name: `View ${index + 1} document`, exact: true })).toHaveAttribute("aria-current", "page");
     expect(await savedPages(page)).toHaveLength(baseline.length + 1);
   }
-  await page.getByRole("button", { name: "Collapse to rail", exact: true }).click();
+  // Bottom space switcher popover opens cleanly upward above the footer without viewport clipping.
+  const switcherBtn = page.locator(".sidebar__foot").getByRole("button", { name: "切换空间", exact: true });
+  const switcherBox = await switcherBtn.boundingBox();
+  expect(switcherBox).not.toBeNull();
+  await switcherBtn.click();
+  const spacePop = page.locator(".space-switcher-popover.is-shown");
+  await expect(spacePop).toBeVisible();
+  const popBox = await spacePop.boundingBox();
+  expect(popBox).not.toBeNull();
+  expect(popBox!.y).toBeGreaterThanOrEqual(0);
+  expect(popBox!.y + popBox!.height).toBeLessThanOrEqual(switcherBox!.y + 2);
+  await page.keyboard.press("Escape");
+  await expect(spacePop).toBeHidden();
+
+  const collapseBtn = page.getByRole("button", { name: "Collapse to rail", exact: true });
+  const collapseBox = await collapseBtn.boundingBox();
+  expect(collapseBox).not.toBeNull();
+  await collapseBtn.click();
   const rail = page.getByRole("navigation", { name: "HeiNote navigation", exact: true });
   await expect(rail).toBeVisible();
+  const expandBtn = rail.getByRole("button", { name: "All pages", exact: true });
+  const expandBox = await expandBtn.boundingBox();
+  expect(expandBox).not.toBeNull();
+  // Stationary rail toggle: collapsing and expanding keep the exact same top-rail coordinates.
+  expect(Math.abs(expandBox!.x - collapseBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(expandBox!.y - collapseBox!.y)).toBeLessThanOrEqual(1);
+  await expect(rail.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "设置", exact: true })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Pages", exact: true })).toHaveCount(0);
   const baseline = await savedPages(page);
   const create = rail.getByRole("button", { name: "新建笔记", exact: true });
@@ -486,7 +523,7 @@ test("topbar creation works from every view and from the desktop rail", async ({
   // Right-click on railed create opens the full type menu and Escape restores focus without creating.
   await create.click({ button: "right" });
   await expect(newMenu(page)).toBeFocused();
-  await expect(newMenu(page).getByRole("menuitem")).toHaveText([/^页面/, "画布", "数据库", "小应用", "导入本地文件"]);
+  await expect(newMenu(page).getByRole("menuitem")).toHaveText([/^页面/, "画布", "Typst 排版", "演示文稿", "数据库", "小应用", "导入本地文件"]);
   await newMenu(page).press("Escape");
   await expect(create).toBeFocused();
   expect(await savedPages(page)).toEqual(baseline);

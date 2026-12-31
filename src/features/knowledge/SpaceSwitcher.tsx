@@ -1,4 +1,4 @@
-import { BookOpen, ChevronDown, Database, FolderKanban, Globe, LockKeyhole, Plus } from "lucide-react";
+import { BookOpen, ChevronsUpDown, Database, FolderKanban, Globe, LockKeyhole, Plus } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useWorkspace } from "../../app/workspace-context";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
@@ -22,12 +22,10 @@ function remoteSpaceIcon(space: SpaceSummary) {
 
 export function SpaceSwitcher({
   compact = false,
-  header = false,
   placement,
   onSwitch,
 }: {
   compact?: boolean;
-  header?: boolean;
   placement?: Placement;
   onSwitch?(): void;
 }) {
@@ -42,7 +40,7 @@ export function SpaceSwitcher({
   const teams = Object.values(spaces).filter((space) => space.knowledgeBase && !space.remote);
   const remotes = Object.values(spaces).filter((space) => Boolean(space.remote));
   const currentName = activeSpace?.name ?? "个人空间";
-  const resolvedPlacement: Placement = placement ?? (header ? "bottom-start" : compact ? "right-start" : "top-start");
+  const resolvedPlacement: Placement = placement ?? (compact ? "right-start" : "top-start");
 
   if (!user) return null;
   const focusTrigger = () => {
@@ -56,25 +54,16 @@ export function SpaceSwitcher({
   };
 
   return <>
-    <button ref={trigger} type="button" className={`space-switcher${compact ? " space-switcher--compact" : ""}${header ? " space-switcher--header" : ""}${anchor ? " is-active" : ""}`}
+    <button ref={trigger} type="button" className={`space-switcher${compact ? " space-switcher--compact" : ""}${anchor ? " is-active" : ""}`}
       aria-label="切换空间" aria-haspopup="menu" aria-expanded={Boolean(anchor)} aria-controls={anchor ? `${id}-menu` : undefined}
       title={`${personName(user)} · ${currentName}`} data-pop-group={group}
       onClick={(event) => { const rect = rectOf(event.currentTarget); setAnchor((current) => current ? null : rect); }}>
-      <ProfileAvatar src={user.avatarUrl} name={personName(user)} size={header ? 20 : 22} />
+      <ProfileAvatar src={user.avatarUrl} name={personName(user)} size={compact ? 20 : 22} />
       <span className="space-switcher__copy">
-        {header ? (
-          <>
-            <span className="space-switcher__current">{currentName}</span>
-            <span className="space-switcher__user">{personName(user)}</span>
-          </>
-        ) : (
-          <>
-            <span className="space-switcher__user">{personName(user)}</span>
-            <span className="space-switcher__current">{currentName}</span>
-          </>
-        )}
+        <span className="space-switcher__current">{currentName}</span>
+        <span className="space-switcher__user">{personName(user)}</span>
       </span>
-      <ChevronDown className="space-switcher__chevron" size={12} aria-hidden="true" />
+      <ChevronsUpDown className="space-switcher__chevron" size={13} aria-hidden="true" />
     </button>
     <Popover open={Boolean(anchor)} anchor={anchor} placement={resolvedPlacement} role="presentation" label="切换空间"
       className="space-switcher-popover" group={group} mobileSheet={{ title: "切换空间" }}
