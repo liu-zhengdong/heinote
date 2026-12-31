@@ -4,6 +4,12 @@ import { useLayer } from "./layer-stack";
 /** Why a popover went: Escape, a press outside it, or a scroll. */
 export type DismissReason = "escape" | "outside" | "scroll";
 
+function isEditableFocus(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.isContentEditable) return true;
+  return element.matches("input, textarea, select");
+}
+
 /** Closes a popover on Escape (via the unified top-most layer stack), on a
  *  pointer press outside it, and on any scroll that isn't inside the popover. */
 export function useDismiss(
@@ -35,6 +41,13 @@ export function useDismiss(
       const target = event.target as Node | null;
       if (target && ref.current?.contains(target)) return;
       if (group && target instanceof Element && target.closest(`[data-pop-group="${group}"]`)) return;
+      // Opening the mobile soft keyboard scrolls the outer page to reveal the focused field;
+      // keep the popover open while focus is actively inside an editable control it owns.
+      const focused = document.activeElement;
+      if (isEditableFocus(focused) && (
+        ref.current?.contains(focused)
+        || (group && focused?.closest(`[data-pop-group="${group}"]`))
+      )) return;
       dismissRef.current("scroll");
     };
     window.addEventListener("pointerdown", onPointerDown, true);

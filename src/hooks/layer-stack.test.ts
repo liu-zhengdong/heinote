@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearLayersForTest, isTopLayer, pushLayer } from "./layer-stack";
+import { clearLayersForTest, dismissTopLayer, isTopLayer, pushLayer } from "./layer-stack";
 
 class FakeEventTarget {
   private captureListeners = new Set<(event: KeyboardEvent) => void>();
@@ -74,5 +74,24 @@ describe("layer-stack", () => {
     fakeWindow.dispatchKeyDown({ key: "Escape" });
     expect(peek).toHaveBeenCalledTimes(1);
     remove();
+  });
+
+  it("filters dismissTopLayer by phase so Android back exits editing before bubble-phase sheets", () => {
+    const peek = vi.fn();
+    const menu = vi.fn();
+    const removePeek = pushLayer({ id: "peek", phase: "bubble", escape: true, dismiss: peek });
+
+    expect(dismissTopLayer("capture")).toBe(false);
+    expect(peek).not.toHaveBeenCalled();
+
+    const removeMenu = pushLayer({ id: "menu", phase: "capture", escape: true, dismiss: menu });
+    expect(dismissTopLayer("capture")).toBe(true);
+    expect(menu).toHaveBeenCalledTimes(1);
+    expect(peek).not.toHaveBeenCalled();
+
+    removeMenu();
+    expect(dismissTopLayer()).toBe(true);
+    expect(peek).toHaveBeenCalledTimes(1);
+    removePeek();
   });
 });

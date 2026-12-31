@@ -516,9 +516,26 @@ test("UC-55 AC-05: SidePeek 编辑时 visualViewport 随键盘平移不会误触
 
 test("移动端点击正文编辑与闪念内联编辑：Android 双压回弹、短暂视口抖动不会把输入法弹回", async ({ page }) => {
   await installMockViewport(page);
+  await page.addInitScript(() => {
+    (window as Window & { __heinoteAndroid?: Record<string, unknown> }).__heinoteAndroid = {
+      getInfo: () => JSON.stringify({ appVersion: "0.1.157", versionCode: 1, sdkInt: 35, deviceModel: "Test", serverUrl: location.origin }),
+      setSystemBars: () => {},
+      openServerSwitcher: () => {},
+      openQrScanner: () => {},
+      drainPendingEvents: () => "[]",
+      readSharedFileChunk: () => "",
+      releaseSharedFile: () => {},
+      beginFileSave: () => {},
+      writeFileChunk: () => {},
+      finishFileSave: () => {},
+    };
+  });
 
   await registerMobile(page, "uc55_ime_rebound");
-  const doc = await (await api(page, "/api/v1/pages", "POST", { title: "输入法稳定测试", text: "点击这里编辑正文" })).json();
+  const doc = await (await api(page, "/api/v1/pages", "POST", {
+    title: "输入法稳定测试",
+    markdown: "点击这里编辑正文\n\n```mermaid\ngraph LR\n  A --> B\n```",
+  })).json();
   await page.goto(`${server.url}?page=${doc.id}`);
   await waitCollab(page);
 
@@ -556,7 +573,33 @@ test("移动端点击正文编辑与闪念内联编辑：Android 双压回弹、
   await expect(editBar).toHaveCount(0);
   await expect(editable).not.toBeFocused();
 
-  // 5) Tapping an existing memo card on mobile enters inline editing with contenteditable=true on first tap.
+  // 5) Tapping trailing pad below non-empty block synchronously appends & focuses a new editable block,
+  //    and Android back exits edit mode before leaving the page.
+  await page.locator(".doc__pad").tap({ position: { x: 120, y: 20 } });
+  const appendedEditable = page.locator(".block--text .block__editable").last();
+  await expect(appendedEditable).toHaveAttribute("contenteditable", "true");
+  await expect(appendedEditable).toBeFocused();
+  await expect(editBar).toBeVisible();
+  const backHandled = await page.evaluate(() => (window as Window & { __heinoteAndroidBack?: () => boolean }).__heinoteAndroidBack?.() ?? false);
+  expect(backHandled).toBe(true);
+  await expect(editBar).toHaveCount(0);
+  await expect(appendedEditable).not.toBeFocused();
+
+  // 6) Editing Mermaid diagram source and opening a MobileEditBar BottomSheet does not collapse the source.
+  const diagramBlock = page.locator(".block--code--diagram, .block__code--diagram").first();
+  await diagramBlock.getByRole("button", { name: "源码", exact: true }).tap();
+  const diagramSource = diagramBlock.locator(".block__code-source .block__editable");
+  await expect(diagramSource).toBeVisible();
+  await diagramSource.tap();
+  await expect(diagramSource).toBeFocused();
+  await editBar.getByRole("button", { name: "段落操作", exact: true }).tap();
+  const blockSheet = await waitSheetReady(page, ".bottom-sheet.pop--sheet.is-shown");
+  await expect(diagramSource).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(blockSheet).toBeHidden();
+  await page.locator(".topbar__done").tap();
+
+  // 7) Tapping an existing memo card on mobile enters inline editing with contenteditable=true on first tap.
   const memoRes = await api(page, "/api/v1/memos", "POST", { text: "手机点击即编辑闪念" });
   expect(memoRes.status()).toBe(201);
   await page.locator(".mobile-dock__memo").tap();
@@ -565,6 +608,18 @@ test("移动端点击正文编辑与闪念内联编辑：Android 双压回弹、
   const memoInlineEditable = page.locator(".memo-inline-edit .block__editable").first();
   await expect(memoInlineEditable).toHaveAttribute("contenteditable", "true");
   await expect(memoInlineEditable).toBeFocused();
+
+  // 8) Popover with focused input (Todo PagePickerPopover) stays open when the outer page scrolls on keyboard open.
+  await page.locator(".topbar__done").tap();
+  await page.locator(".mobile-dock__todo").tap();
+  await page.getByRole("button", { name: "关联页面到新待办", exact: true }).tap();
+  const picker = page.getByRole("dialog", { name: "关联小黑笔记页面", exact: true });
+  await expect(picker).toBeVisible();
+  await expect(picker.locator("input")).toBeFocused();
+  await page.evaluate(() => {
+    document.querySelector(".page-surface")?.dispatchEvent(new Event("scroll", { bubbles: false }));
+  });
+  await expect(picker).toBeVisible();
 });
 
 test("UC-55 AC-06: 手机端宽表（含桌面自定义宽标题列）可正常触摸横向滚动，不被粘性首列遮挡或表头调宽劫持", async ({ page, browser }) => {

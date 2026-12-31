@@ -466,9 +466,13 @@ export function DocumentEditor({
     }
     const end = orderedBlocks(tree).at(-1) ?? last.block;
     const nextId = createId("block");
-    if (mobileBrowseEnabled && editingMode !== "block") {
-      setFocusedBlockId(nextId);
-      setEditingMode("block");
+    if (mobileBrowseEnabled) {
+      flushSync(() => {
+        setFocusedBlockId(nextId);
+        setEditingMode("block");
+        execute(insertBlockAfter(tree, end.id, nextId));
+      });
+      return;
     }
     execute(insertBlockAfter(tree, end.id, nextId));
   }, [editingMode, ensureAllRendered, execute, mobileBrowseEnabled, progressiveRef, readOnly, rows, setEditingMode, setFocusedBlockId, tree]);

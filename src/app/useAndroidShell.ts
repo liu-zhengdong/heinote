@@ -6,6 +6,7 @@ import {
   setAndroidBackHandler,
   subscribeAndroidEvents,
 } from "../platform/android-bridge";
+import { getActiveEditSurface } from "./edit-surface";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
 
@@ -69,6 +70,12 @@ export function useAndroidShell(): void {
   useEffect(() => {
     if (!isAndroidApp()) return;
     const unsubBack = setAndroidBackHandler(() => {
+      const surface = getActiveEditSurface();
+      if (surface && !surface.subOverlayOpen) {
+        if (dismissTopLayer("capture")) return true;
+        surface.done();
+        return true;
+      }
       if (dismissTopLayer()) return true;
       const s = stateRef.current;
       if (s.drawerOpen) { s.setDrawerOpen(false); return true; }

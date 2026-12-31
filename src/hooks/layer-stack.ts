@@ -79,10 +79,11 @@ export function isTopLayer(id: string): boolean {
   return stack.at(-1)?.id === id;
 }
 
-/** Dismisses the current top-most escape-capable layer (used by Android back gesture). */
-export function dismissTopLayer(): boolean {
+/** Dismisses the current top-most escape-capable layer (used by Android back gesture).
+ *  When `phase` is provided, only dismisses if the top layer belongs to that phase. */
+export function dismissTopLayer(phase?: LayerPhase): boolean {
   const top = topEscapeLayer();
-  if (!top) return false;
+  if (!top || (phase && top.phase !== phase)) return false;
   top.dismiss();
   return true;
 }

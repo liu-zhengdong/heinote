@@ -508,6 +508,7 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
         gap={4}
         role="presentation"
         label="People"
+        closeOnScroll={false}
         onDismiss={() => setSuggestDismissed(true)}
       >
         {suggestions.length ? (

@@ -379,9 +379,16 @@ function CodeBlock({
           }}
           onBlurCapture={(event) => {
             if (!isDiagram || !canEditSource) return;
-            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-            setSourceFocused(false);
-            setSourceOpen(false);
+            const related = event.relatedTarget as Node | null;
+            if (event.currentTarget.contains(related)) return;
+            if (related instanceof Element && related.closest(".mobile-edit-bar, .bottom-sheet, .topbar--mobile, .side-peek__head--mobile")) return;
+            requestAnimationFrame(() => {
+              const active = document.activeElement;
+              if (active && sourceWrapRef.current?.contains(active)) return;
+              if (active instanceof Element && active.closest(".mobile-edit-bar, .bottom-sheet, .topbar--mobile, .side-peek__head--mobile")) return;
+              setSourceFocused(false);
+              setSourceOpen(false);
+            });
           }}
         >
           {editable}
