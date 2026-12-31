@@ -7,7 +7,7 @@ const PIN_STORAGE_KEY = "heinote.outline.pinned";
 /** Minimum scroll container width to show the quiet tick rail. */
 const SHOW_MIN_WIDTH = 640;
 /** Minimum scroll container width to allow pinning the full outline open. */
-const PIN_MIN_WIDTH = 1020;
+const PIN_MIN_WIDTH = 760;
 const HOVER_CLOSE_DELAY_MS = 180;
 const CLICK_LOCK_MS = 650;
 const FLASH_DURATION_MS = 1400;
@@ -98,11 +98,21 @@ export function PageOutline({
   const leaveTimerRef = useRef<number | null>(null);
   const clickLockRef = useRef<{ id: string; until: number } | null>(null);
 
-  const scrollContainer = useMemo(() => {
-    if (scrollContainerProp) return scrollContainerProp;
-    if (!contentRoot) return null;
-    return contentRoot.closest<HTMLElement>(".page-surface, .public-reader__surface, .public-reader") ?? contentRoot.parentElement;
-  }, [contentRoot, scrollContainerProp]);
+  const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (scrollContainerProp) {
+      setScrollContainer(scrollContainerProp);
+      return;
+    }
+    if (!contentRoot) {
+      setScrollContainer(null);
+      return;
+    }
+    const resolve = () =>
+      contentRoot.closest<HTMLElement>(".page-surface, .public-reader__surface, .public-reader") ?? contentRoot.parentElement;
+    setScrollContainer(resolve());
+  }, [contentRoot, renderRevision, scrollContainerProp]);
 
   const itemIdsKey = useMemo(() => items.map((item) => item.id).join("\0"), [items]);
 
@@ -400,18 +410,17 @@ export function PageOutline({
         >
           <div className="page-outline__head">
             <span className="page-outline__title">大纲</span>
-            {canPin ? (
-              <button
-                type="button"
-                className={`page-outline__pin${isPinned ? " is-pinned" : ""}`}
-                aria-label={isPinned ? "取消固定大纲" : "固定大纲到右侧"}
-                aria-pressed={isPinned}
-                title={isPinned ? "取消固定" : "固定到右侧"}
-                onClick={togglePin}
-              >
-                {isPinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className={`page-outline__pin${isPinned ? " is-pinned" : ""}`}
+              disabled={!canPin}
+              aria-label={!canPin ? "当前页面较窄，加宽窗口后可固定大纲" : isPinned ? "取消固定大纲" : "固定大纲到右侧"}
+              aria-pressed={isPinned}
+              title={!canPin ? "当前页面较窄，加宽窗口后可固定到右侧" : isPinned ? "取消固定" : "固定到右侧"}
+              onClick={togglePin}
+            >
+              {isPinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+            </button>
           </div>
           <div ref={listRef} className="page-outline__list">
             {items.map((item) => {

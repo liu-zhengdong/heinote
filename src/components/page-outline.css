@@ -158,9 +158,14 @@
   transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
 }
 
-.page-outline__pin:hover {
+.page-outline__pin:hover:not(:disabled) {
   background: var(--fill-hover);
   color: var(--ink);
+}
+
+.page-outline__pin:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 
 .page-outline__pin.is-pinned {

@@ -136,10 +136,28 @@ test("document editor shows Notion-style outline rail, hover popover, scroll jum
     await expect(page.locator(".doc__title")).toContainText("架构设计总览");
     await expect(page.locator(".page-outline--pinned")).toBeVisible();
 
-    // Narrowing below wide threshold falls back to tick rail; mobile width hides it.
+    // Standard 1280px and 1100px desktop viewports keep the outline pinnable without text overlap.
+    for (const width of [1280, 1100]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.locator(".page-outline--pinned")).toBeVisible();
+      await expect(page.locator(".page-outline__pin")).toBeEnabled();
+      const midOverlap = await page.evaluate(() => {
+        const inner = document.querySelector(".doc__inner")?.getBoundingClientRect();
+        const outline = document.querySelector(".page-outline__card")?.getBoundingClientRect();
+        if (!inner || !outline) return { ok: false, inner, outline };
+        return { ok: inner.right <= outline.left + 1, innerRight: inner.right, outlineLeft: outline.left };
+      });
+      expect(midOverlap.ok).toBe(true);
+    }
+
+    // Narrowing below pin threshold falls back to tick rail while keeping a disabled pin button visible when opened.
     await page.setViewportSize({ width: 960, height: 900 });
     await expect(page.locator(".page-outline--pinned")).toHaveCount(0);
     await expect(page.locator(".page-outline__rail")).toBeVisible();
+    await page.locator(".page-outline__rail").click();
+    await expect(page.locator(".page-outline__pin")).toBeVisible();
+    await expect(page.locator(".page-outline__pin")).toBeDisabled();
+    await page.keyboard.press("Escape");
 
     await page.setViewportSize({ width: 500, height: 900 });
     await expect(page.locator(".page-outline")).toHaveCount(0);
