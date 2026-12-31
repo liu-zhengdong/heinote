@@ -16,6 +16,7 @@ import type { TypingResume } from "../../core/inline-markdown";
 import { newSimpleTable } from "../../core/simple-table";
 import type { Block, BlockKind, BlockMutation, BlockTree, ContentColor, InlineMarks } from "../../core/types";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
+import { selectionToMarkdown } from "./block-clipboard";
 import {
   applyEditorTransaction,
   colorBlocks,
@@ -66,6 +67,7 @@ interface MobileEditSurfaceParams {
   executeOnBlocks(transaction: EditorTransaction | null, options?: { cut?: readonly string[] }): void;
   applyMarkToBlocks(ranges: BlockTextRange[], mark: ToggleableMark | "link" | "color", value: boolean | string | undefined): void;
   pickMediaRef: RefObject<((landing: Landing, options: { accept: string; multiple: boolean }) => void) | null>;
+  titleOf(pageId: string): string;
   openChat(options: { pageId: string; quoteBlockId?: string; quotePreview?: string }): void;
   onQuoteInChat?: (quote: { blockId: string; preview: string }) => void;
   toast(message: string, tone?: ToastTone): void;
@@ -215,18 +217,16 @@ function setMobileSubOverlayOpen(ctx: MobileActionContext, open: boolean) {
     ctx.subOverlayOpenRef.current = true;
     return;
   }
-  ctx.subOverlayOpenRef.current = false;
   const savedRanges = ctx.savedFormatRef.current?.ranges;
   const savedBlock = ctx.savedBlockIdRef.current;
   requestAnimationFrame(() => {
     if (savedRanges?.length) {
       selectRanges(ctx.blocksRef.current, savedRanges);
-      return;
-    }
-    if (savedBlock) {
+    } else if (savedBlock) {
       const element = editableWithin(ctx.blocksRef.current, savedBlock);
       if (element && document.activeElement !== element) focusRange(element, caretOffset(element));
     }
+    ctx.subOverlayOpenRef.current = false;
   });
 }
 
@@ -257,18 +257,13 @@ function insertMobileMedia(ctx: MobileActionContext, kind: MediaInsertKind) {
 function copyMobileSelection(ctx: MobileActionContext) {
   const activeFormat = ctx.format ?? ctx.savedFormatRef.current;
   if (!activeFormat?.ranges.length) return;
-  const currentTree = ctx.latestTree.current;
-  const plain = activeFormat.ranges
-    .map((r) => {
-      const blk = currentTree.by_id[r.blockId];
-      return blk ? inlinePlainText(sliceInlineContent(blk.content, r.start, r.end)) : "";
-    })
-    .join("\n");
-  if (!plain) return;
-  void copyText(plain)
+  const markdown = selectionToMarkdown(ctx.latestTree.current, activeFormat.ranges, ctx.titleOf);
+  if (!markdown) return;
+  void copyText(markdown)
     .then(() => {
       ctx.toast("已复制选中内容", "success");
       window.getSelection()?.removeAllRanges();
+      ctx.savedFormatRef.current = null;
       ctx.setFormat(null);
     })
     .catch(() => ctx.toast("复制失败", "error"));

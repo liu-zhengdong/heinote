@@ -266,6 +266,11 @@ export function DocumentEditor({
     readOnly, tree, blocksRef, pointerDown, pendingTextSelection, format, setFormat, execute,
   });
 
+  const titleOf = useCallback((pageId: string) => {
+    const target = store.getState().pages[pageId];
+    return target ? pageName(target) : "";
+  }, [store]);
+
   const {
     setFocusedBlockId,
     editingMode,
@@ -281,7 +286,7 @@ export function DocumentEditor({
     embed, tree, latestTree, rows, format, setFormat, setBlockMenu, setSelectedToken, blocksRef,
     articleRef, mountDocRef, resume, standaloneRef, subtreeRef, equationEditRef,
     effectiveCanUndo, effectiveCanRedo, effectiveUndo, effectiveRedo, execute, executeOnBlocks,
-    applyMarkToBlocks, pickMediaRef, openChat, onQuoteInChat, toast,
+    applyMarkToBlocks, pickMediaRef, titleOf, openChat, onQuoteInChat, toast,
   });
   const blocksEditable = !readOnly && (!mobileBrowseEnabled || editingMode === "block");
 
@@ -305,11 +310,6 @@ export function DocumentEditor({
     embed, standalone, subtreeRootId, sharePageId, hasMoreItems, visibleCount,
     blocksRef, titleRef, pendingFocus, pendingTextSelection, resume, describeMention, showAll,
   });
-
-  const titleOf = useCallback((pageId: string) => {
-    const target = store.getState().pages[pageId];
-    return target ? pageName(target) : "";
-  }, [store]);
 
   const selectBlocks = useCallback((anchor: string, focus: string = anchor) => {
     if (progressiveRef.current.hasMore) showAll(progressiveRef.current.pageId);

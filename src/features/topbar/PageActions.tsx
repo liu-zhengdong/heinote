@@ -1,6 +1,7 @@
 import {
   Archive,
   ArchiveRestore,
+  ClipboardCopy,
   Clock3,
   Copy,
   CornerDownRight,
@@ -43,6 +44,7 @@ import { LAND_EVENT, PAGE_FIND_EVENT, requestLanding } from "../../core/landing"
 import { MoveToMenu } from "../editor/MoveToMenu";
 import { PAGE_FONTS, pageFont } from "../editor/page-decoration";
 import { useCopyPageLink } from "../../app/useCopyPageLink";
+import { useCopyPageMarkdown } from "../../app/useCopyPageMarkdown";
 import { sameItems, usePage, useWorkspaceState } from "../../app/workspace-store";
 import { supportsPageChat } from "../../core/page-chat";
 import { useChatUnread } from "../chat/usePageChat";
@@ -217,6 +219,7 @@ export function PageActions({
   }, [moveShortcut, toast]);
 
   const copyPageLink = useCopyPageLink();
+  const copyPageMarkdown = useCopyPageMarkdown();
   const copyLink = () => copyPageLink(page.id);
   /** Back to the page a block is shown in, landed on it there — by that
    *  page's editor in the page pane: the one open already, or the one that
@@ -387,6 +390,13 @@ export function PageActions({
             />
           ) : null}
           <MenuItem icon={<Link size={16} />} label="复制链接" onSelect={() => { setMoreAnchor(null); copyLink(); }} />
+          {page.kind !== "app" ? (
+            <MenuItem
+              icon={<ClipboardCopy size={16} />}
+              label="复制为 Markdown"
+              onSelect={() => { setMoreAnchor(null); void copyPageMarkdown(page.id); }}
+            />
+          ) : null}
           {shownIn ? (
             <MenuItem
               icon={<CornerUpLeft size={16} />}

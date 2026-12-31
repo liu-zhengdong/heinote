@@ -37,6 +37,17 @@ describe("singleLinePasteContent", () => {
   it("keeps multi-line plain fallback intact when no HTML is given", () => {
     expect(singleLinePasteContent("line one\nline two", "")).toEqual([{ text: "line one\nline two" }]);
   });
+
+  it("preserves color/underline HTML marks alongside Markdown plain text while still parsing raw Markdown from external editors", () => {
+    // Only DOMParser environments can inspect HTML; guard matches the unit test runtime.
+    if (typeof DOMParser === "undefined") return;
+    expect(singleLinePasteContent("**accent**", '<meta charset="utf-8"><strong style="font-weight:700"><span data-color="red">accent</span></strong>')).toEqual([
+      { text: "accent", marks: { bold: true, color: "red" } },
+    ]);
+    expect(singleLinePasteContent("**raw**", '<div style="color:#333">**raw**</div>')).toEqual([
+      { text: "raw", marks: { bold: true } },
+    ]);
+  });
 });
 
 describe("keptOffset", () => {

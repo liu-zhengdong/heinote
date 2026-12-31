@@ -58,6 +58,7 @@
 }
 
 .public-reader__search-btn,
+.public-reader__copy-md-btn,
 .public-reader__fullscreen-btn {
   display: inline-flex;
   flex: none;
@@ -76,9 +77,15 @@
 }
 
 .public-reader__search-btn:hover,
+.public-reader__copy-md-btn:hover,
 .public-reader__fullscreen-btn:hover {
   background: var(--fill-hover);
   color: var(--ink);
+}
+
+.public-reader__copy-md-btn.is-copied {
+  border-color: var(--blue);
+  color: var(--blue);
 }
 
 .public-reader__join-btn {
@@ -401,14 +408,16 @@
     font-size: 12px;
   }
 
-  .public-reader__search-btn {
+  .public-reader__search-btn,
+  .public-reader__copy-md-btn {
     width: 30px;
     padding: 0;
     justify-content: center;
   }
 
   .public-reader__search-btn span,
-  .public-reader__search-btn kbd {
+  .public-reader__search-btn kbd,
+  .public-reader__copy-md-btn span {
     display: none;
   }
 

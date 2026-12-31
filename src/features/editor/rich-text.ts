@@ -170,17 +170,14 @@ export function singleLinePasteContent(plain: string, html: string): InlineConte
     return normalizeInlineContent(inlineFromPastedHtml(html).filter((run) => !run.mention));
   }
   const line = decodeHtmlEntities(raw).replace(/\r\n?/g, "\n");
-  if (!/\n/.test(line)) {
-    const parsed = markdownInlineToContent(line);
-    const hasRich = !sameInlineContent(parsed, inlineFromText(line));
-    if (hasRich || line !== raw) return parsed;
-  }
+  const parsed = !/\n/.test(line) ? markdownInlineToContent(line) : null;
+  const hasRich = parsed ? !sameInlineContent(parsed, inlineFromText(line)) : false;
   if (html) {
     const fromHtml = inlineFromPastedHtml(html).filter((run) => !run.mention);
-    if (
-      fromHtml.some((run) => Boolean(run.marks))
-      && inlinePlainText(fromHtml).replace(/\u00a0/g, " ") === line.trim().replace(/\u00a0/g, " ")
-    ) {
+    const htmlPlain = inlinePlainText(fromHtml).replace(/\u00a0/g, " ");
+    const targetPlain = (hasRich && parsed ? inlinePlainText(parsed) : line.trim()).replace(/\u00a0/g, " ");
+    const preservesExtraMarks = !hasRich || fromHtml.some((run) => Boolean(run.marks?.color || run.marks?.underline));
+    if (fromHtml.some((run) => Boolean(run.marks)) && preservesExtraMarks && htmlPlain === targetPlain) {
       const leading = line.match(/^[ \t]+/)?.[0] ?? "";
       const trailing = line.match(/[ \t]+$/)?.[0] ?? "";
       return normalizeInlineContent([
@@ -190,5 +187,6 @@ export function singleLinePasteContent(plain: string, html: string): InlineConte
       ]);
     }
   }
+  if (parsed && (hasRich || line !== raw)) return parsed;
   return inlineFromText(line);
 }

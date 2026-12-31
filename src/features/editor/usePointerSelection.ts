@@ -12,9 +12,15 @@ import {
 } from "react";
 import { createBlock } from "../../core/block-tree";
 import { createId } from "../../core/ids";
-import { inlinePlainText, inlineToHtml, replaceRange, sliceInlineContent } from "../../core/inline-content";
+import { inlineToHtml, replaceRange, sliceInlineContent } from "../../core/inline-content";
 import type { Block, BlockTree, InlineContent } from "../../core/types";
-import { writeBlocks, type ClipboardSource, type CopiedBlocks } from "./block-clipboard";
+import {
+  isWholeStructuredBlockRange,
+  selectionToMarkdown,
+  writeBlocks,
+  type ClipboardSource,
+  type CopiedBlocks,
+} from "./block-clipboard";
 import { blockDefinition } from "./block-registry";
 import { deleteAcrossBlocks, selectionFragment, updateBlockContent, type EditorTransaction } from "./editor-commands";
 import type { PendingFocus } from "./editor-state";
@@ -250,13 +256,17 @@ function useSelectionClipboard(params: PointerSelectionParams) {
       const sourceBlock = currentTree.by_id[range.blockId];
       const words = sliceInlineContent(sourceBlock?.content ?? [], range.start, range.end);
       if (!words.length) return false;
+      if (isWholeStructuredBlockRange(currentTree, range)) {
+        writeBlocks(data, { tree: selectionFragment(currentTree, ranges), cut, source: pageId }, titleOf, clipboardSource);
+        return true;
+      }
       if (words.some((run) => run.mention)) {
         const lineId = createId("block");
         const payload: CopiedBlocks = { tree: { by_id: { [lineId]: createBlock(lineId, "text", { content: words }) } }, cut, source: pageId };
         writeBlocks(data, payload, titleOf, clipboardSource);
         return true;
       }
-      data.setData("text/plain", inlinePlainText(words));
+      data.setData("text/plain", selectionToMarkdown(currentTree, ranges, titleOf));
       if (sourceBlock?.kind !== "code" && words.some((run) => Boolean(run.marks))) {
         data.setData("text/html", `<meta charset="utf-8">${inlineToHtml(words)}`);
       }

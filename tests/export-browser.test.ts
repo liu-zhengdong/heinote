@@ -572,3 +572,67 @@ test("Issue #29: source/text pages default to raw file export and directory ZIP 
   expect(names).toContain("SQL脚本目录/普通笔记页.md");
   expect(names).not.toContain("SQL脚本目录/stevedb.sql.md");
 });
+
+test("copy as Markdown works from page ··· menu, sidebar right-click (lazy hydration), and database pages", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
+  await register(page, "copy_md_user");
+  const token = await createToken(page);
+
+  const docA = await agent(token, "POST", "/api/v1/pages", {
+    title: "已打开文档",
+    markdown: "## 概览\n\n正文含 **加粗** 与 `code`。\n\n- [x] 已完成任务\n\n```ts\nconst ok = true;\n```",
+  });
+  expect(docA.status).toBe(201);
+
+  const docLazy = await agent(token, "POST", "/api/v1/pages", {
+    title: "未点开文档",
+    markdown: "### 懒加载小节\n\n> 来自未打开页面的引用",
+  });
+  expect(docLazy.status).toBe(201);
+
+  const db = await agent(token, "POST", "/api/v1/databases", {
+    requestId: "copy-md-db-1",
+    title: "版本记录",
+    database: {
+      title_name: "版本号",
+      properties: [{ id: "status", name: "状态", type: "status" }],
+      views: [{ id: "table", name: "全部", kind: "table" }],
+    },
+  });
+  expect(db.status).toBe(201);
+  expect((await agent(token, "POST", `/api/v1/databases/${db.body.id}/rows`, {
+    requestId: "copy-md-db-row-1",
+    baseRevision: db.body.revision,
+    title: "v1.0",
+    properties: { status: "In progress" },
+  })).status).toBe(201);
+
+  await page.reload();
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+
+  // 1. Page ··· menu copy as Markdown
+  await tree.getByRole("button", { name: "已打开文档", exact: true }).click();
+  await expect(page.locator(".blocks")).toContainText("已完成任务");
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
+  await expect(page.getByText("已复制 Markdown")).toBeVisible();
+  const copiedDoc = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedDoc).toBe("# 已打开文档\n\n## 概览\n正文含 **加粗** 与 `code`。\n- [x] 已完成任务\n```ts\nconst ok = true;\n```");
+
+  // 2. Sidebar right-click on an unvisited page (UC-48 lazy body hydration)
+  await tree.getByRole("button", { name: "未点开文档", exact: true }).click({ button: "right" });
+  const rowMenu = page.locator('.menu[role="menu"][aria-label="页面操作"]');
+  await rowMenu.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "# 未点开文档\n\n### 懒加载小节\n> 来自未打开页面的引用",
+  );
+
+  // 3. Database page ··· menu copies GFM table
+  await tree.getByRole("button", { name: "版本记录", exact: true }).click();
+  await expect(page.locator(".db__table")).toContainText("v1.0");
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "# 版本记录\n\n| 版本号 | 状态 |\n| --- | --- |\n| v1.0 | In progress |",
+  );
+});

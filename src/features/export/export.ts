@@ -6,12 +6,13 @@ import { typstPageToMarkdown } from "../../core/typst";
 import { safeName } from "../../core/export-names";
 import { extractSourceFileContent, resolveSourceFileExport } from "../../core/source-file";
 import { ZipStream } from "../../core/zip";
-import type { DatabaseProperty, LoadedNotePage, NotePage, StoredFile } from "../../core/types";
+import type { LoadedNotePage, NotePage, StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
 import type { WorkspaceDocument } from "../../platform/workspace-document";
-import { databaseRows, multiValues, propertyValue, relationIds, titleName, visibleProperties, viewRows } from "../database/database-model";
+import { databaseRows, titleName, visibleProperties, viewRows } from "../database/database-model";
 import { buildOfflineHtml } from "./export-html";
 import { attachmentZipPath, exportPages, relative, type ExportFormat, type ExportPage, type ExportSource } from "./export-model";
+import { databaseCellText } from "./page-markdown";
 
 export type { ExportFormat, ExportPage, ExportSource } from "./export-model";
 export { exportPages } from "./export-model";
@@ -28,22 +29,6 @@ function csvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** What a property value reads as outside HeiNote: stored values as they
- *  are (dates stay ISO so they round-trip), multi-values joined, relations
- *  by name, pictures and files by name. */
-function cellText(row: NotePage, property: DatabaseProperty, allProperties: readonly DatabaseProperty[], pages: Map<string, NotePage>): string {
-  if (property.type === "formula") return propertyValue(row, property, allProperties);
-  const raw = row.properties?.[property.id] ?? "";
-  switch (property.type as string) {
-    case "checkbox": return raw === "true" ? "TRUE" : "FALSE";
-    case "multi_select": return multiValues(raw).join("; ");
-    case "relation": return relationIds(raw).map((id) => { const page = pages.get(id); return page && !inTrash(pages, id) ? pageName(page) : ""; }).filter(Boolean).join("; ");
-    case "image":
-    case "file": return (row.property_files?.[property.id] ?? []).map((file) => file.name).join("; ");
-    default: return raw;
-  }
-}
-
 /** The database's visible view as CSV: the title column, then the columns
  *  the view shows (hidden stay out), rows in the view's own order. BOM leads
  *  so Excel reads the UTF-8 right. */
@@ -58,7 +43,7 @@ export function databaseCsv(database: NotePage, pages: Map<string, NotePage>, vi
   const header = [titleName(config), ...properties.map((property) => property.name)].map(csvCell);
   const lines = [header.join(",")];
   for (const row of rows) {
-    const cells = [csvCell(pageName(row)), ...properties.map((property) => csvCell(cellText(row, property, config.properties, pages)))];
+    const cells = [csvCell(pageName(row)), ...properties.map((property) => csvCell(databaseCellText(row, property, config.properties, pages)))];
     lines.push(cells.join(","));
   }
   return `\uFEFF${lines.join("\r\n")}\r\n`;

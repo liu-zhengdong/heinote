@@ -1,4 +1,4 @@
-import { Globe, Maximize2, Menu, MessagesSquare, Search, UserPlus } from "lucide-react";
+import { Check, ClipboardCopy, Globe, Maximize2, Menu, MessagesSquare, Search, UserPlus } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -15,11 +15,13 @@ import {
 import { BottomSheet } from "../../components/BottomSheet";
 import { FullscreenExitPill } from "../../components/FullscreenExitPill";
 import { useUi } from "../../app/ui-context";
-import type { NotePage } from "../../core/types";
+import { copyText } from "../../core/clipboard";
+import type { NotePage, StoredFile } from "../../core/types";
 import type { ChatQuoteDraft } from "../chat/PageChatDrawer";
 import { PageProperties, SidePeek, usePeekLayout } from "../database/SidePeek";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { pageIcon } from "../editor/page-decoration";
+import { formatPageMarkdown, formatPageMarkdownSync } from "../export/page-markdown";
 import type { PageTree } from "../sidebar/tree";
 import {
   PUBLIC_NAV_KEY_LARGE_STEP,
@@ -184,6 +186,61 @@ function PublicPageSurface({
         onOpenChatFromQuote={onOpenChatFromQuote}
       />
     </div>
+  );
+}
+
+function PublicCopyMarkdownButton({
+  active,
+  pagesMap,
+  context,
+}: {
+  active: NotePage;
+  pagesMap: Map<string, NotePage>;
+  context: ReaderContext;
+}) {
+  const { toast } = useUi();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [active.id]);
+
+  const handleCopy = useCallback(async () => {
+    const publicFileHref = (file: StoredFile) => new URL(context.fileHref(file), window.location.origin).href;
+    try {
+      const markdown = active.kind !== "slides"
+        ? formatPageMarkdownSync(active, { pages: pagesMap, fileHref: publicFileHref })
+        : await formatPageMarkdown(active, { pages: pagesMap, fileHref: publicFileHref });
+      if (markdown === null) return;
+      await copyText(markdown);
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1800);
+      toast("已复制 Markdown", "success");
+    } catch {
+      toast("复制失败，请重试", "error");
+    }
+  }, [active, context, pagesMap, toast]);
+
+  return (
+    <button
+      type="button"
+      className={`public-reader__copy-md-btn${copied ? " is-copied" : ""}`}
+      aria-label="复制为 Markdown"
+      title="复制为 Markdown"
+      onClick={() => void handleCopy()}
+    >
+      {copied ? <Check size={14} aria-hidden="true" /> : <ClipboardCopy size={14} aria-hidden="true" />}
+      <span>{copied ? "已复制" : "复制 Markdown"}</span>
+    </button>
   );
 }
 
@@ -472,6 +529,7 @@ export function PublicShareShell({
             <kbd aria-hidden="true">{searchShortcutLabel()}</kbd>
           </button>
         ) : null}
+        {!isApp ? <PublicCopyMarkdownButton active={active} pagesMap={pagesMap} context={context} /> : null}
         <button type="button" className="public-reader__fullscreen-btn" aria-label="全屏视图" onClick={onEnterFullscreen}>
           <Maximize2 size={14} aria-hidden="true" />
           <span>全屏</span>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { COLOR_NAMES } from "../../../schema";
 import type { Block, BlockKind, InlineRun, Mention, NotePage, StoredFile } from "../../core/types";
 import { databaseCsv, pageMarkdown, buildExport } from "./export";
+import { formatPageMarkdown, formatPageMarkdownSync } from "./page-markdown";
 import type { ExportSource } from "./export-model";
 import { exportPages } from "./export-model";
 
@@ -87,6 +88,89 @@ describe("pageMarkdown", () => {
     const md = pageMarkdown(p, "", new Map([[p.id, p]]));
     expect(md.startsWith("# 导出页")).toBe(true);
     expect(md).toContain("attachments/files/p1/f1/a.png");
+  });
+});
+
+describe("formatPageMarkdown / formatPageMarkdownSync", () => {
+  it("formats documents (titled and untitled), databases as GFM tables, canvas/typst/slides, and rejects app pages", async () => {
+    const refPage = page({ id: "ref_live", title: "关联页面" });
+    const trashed = page({ id: "ref_trash", title: "回收站页", archived: true, archived_at: "2026-12-01T00:00:00Z" });
+    const img: StoredFile = { path: "files/doc/pic.png", owner: "u", name: "pic.png", size: 12, type: "image/png" };
+    const doc = page({
+      id: "doc_1",
+      title: "方案总结",
+      block_tree: blockTree(
+        { id: id(), kind: "heading2", parent_id: null, order: 1024, content: [{ text: "要点" }] } as Block,
+        {
+          id: id(),
+          kind: "bullet",
+          parent_id: null,
+          order: 2048,
+          content: [
+            { text: "支持 ", },
+            { text: "Markdown", marks: { bold: true } },
+            { text: " 与 " },
+            { text: "", mention: { kind: "page", page_id: "ref_live" } },
+            { text: " " },
+            { text: "", mention: { kind: "image", file: img } },
+          ],
+        } as Block,
+      ),
+    });
+    const untitled = page({ id: "doc_untitled", title: "", block_tree: blockTree(textBlock("无标题首行")) });
+    const db = page({
+      id: "db_md",
+      kind: "database",
+      title: "需求池",
+      database: {
+        title_name: "事项",
+        properties: [
+          { id: "status", name: "状态", type: "status" },
+          { id: "rel", name: "关联", type: "relation", relation_database: "other" },
+          { id: "secret", name: "隐藏列", type: "text" },
+        ],
+        views: [{ id: "v1", name: "默认", kind: "table", hidden: ["secret"] }],
+      },
+    });
+    const dbRow = page({
+      id: "row_1",
+      parent_id: "db_md",
+      title: "A | B",
+      properties: { status: "已完成", rel: JSON.stringify(["ref_live", "ref_trash"]), secret: "不应出现" },
+    });
+    const typst = page({
+      id: "typ_1",
+      kind: "typst",
+      title: "论文草稿",
+      block_tree: blockTree({ id: id(), kind: "code", language: "typst", parent_id: null, order: 1024, content: [{ text: "= 引言" }] } as Block),
+    });
+    const slides = page({
+      id: "sld_1",
+      kind: "slides",
+      title: "演示",
+      block_tree: blockTree({ id: id(), kind: "slide", parent_id: null, order: 1024, content: [{ text: "第一页" }], slide: { layout: "cover" } } as Block),
+    });
+    const app = page({ id: "app_1", kind: "app", title: "小应用" });
+    const pages = { ref_live: refPage, ref_trash: trashed, doc_1: doc, doc_untitled: untitled, db_md: db, row_1: dbRow, typ_1: typst, sld_1: slides, app_1: app };
+
+    const docMd = formatPageMarkdownSync(doc, {
+      pages,
+      fileHref: (file) => `https://notes.test/public/${file.path}`,
+    });
+    expect(docMd).toBe("# 方案总结\n\n## 要点\n- 支持 **Markdown** 与 关联页面 ![pic.png](https://notes.test/public/files/doc/pic.png)");
+
+    expect(formatPageMarkdownSync(untitled, { pages })).toBe("无标题首行");
+
+    const dbMd = formatPageMarkdownSync(db, { pages });
+    expect(dbMd).toBe("# 需求池\n\n| 事项 | 状态 | 关联 |\n| --- | --- | --- |\n| A \\| B | 已完成 | 关联页面 |");
+    expect(dbMd).not.toContain("隐藏列");
+    expect(dbMd).not.toContain("回收站页");
+
+    expect(formatPageMarkdownSync(typst, { pages })).toContain("```typst\n= 引言\n```");
+    expect(formatPageMarkdownSync(slides, { pages })).toBeNull();
+    expect(await formatPageMarkdown(slides, { pages })).toContain("# 演示");
+    expect(formatPageMarkdownSync(app, { pages })).toBeNull();
+    expect(await formatPageMarkdown(app, { pages })).toBeNull();
   });
 });
 

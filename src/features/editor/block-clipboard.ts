@@ -15,11 +15,14 @@ import { normalizeBlockTree, orderedBlocks } from "../../core/block-tree";
 import { isCanvasBlockKind } from "../../core/canvas";
 import { blobToDataUrl, canCopyImage, copyImageBlob } from "../../core/clipboard";
 import { normalizeEmbed } from "../../core/embeds";
-import { escapeHtml, inlinePlainText, inlineToHtml, soleImage } from "../../core/inline-content";
+import { escapeHtml, inlinePlainText, inlineToHtml, sliceInlineContent, soleImage } from "../../core/inline-content";
+import { isStructuredMarkdownBlock, readableDescriber } from "../../core/export-markdown";
 import { alignOf, colorOf, spanCovering, spansInRect, tableCells, tableGrid, tableToHtml, type CellRect } from "../../core/simple-table";
 import type { Block, BlockKind, BlockTree, Mention, StoredFile } from "../../core/types";
-import { blockTreeToMarkdown, markdownToBlockTree, readableTree } from "./adapters";
+import { blockTreeToMarkdown, inlineContentToMarkdown, markdownToBlockTree, readableTree } from "./adapters";
 import { BLOCK_DEFINITIONS } from "./block-registry";
+import { selectionFragment } from "./editor-commands";
+import type { BlockTextRange } from "./selection";
 
 export const BLOCKS_MIME = "application/x-notes-blocks";
 
@@ -179,6 +182,38 @@ export function readBlocks(data: DataTransfer): CopiedBlocks | null {
   if (!Object.keys(tree.by_id).length) return null;
   const sourceMount = typeof payload.sourceMount === "string" ? payload.sourceMount : undefined;
   return { tree, cut: payload.cut === true, source: typeof payload.source === "string" ? payload.source : "", sourceMount };
+}
+
+/** Whether a single-block text range covers the whole block of a structured
+ *  Markdown kind (`#`, `-`, `1.`, `>`, `- [x]`) so copying keeps its block prefix. */
+export function isWholeStructuredBlockRange(tree: BlockTree, range: BlockTextRange): boolean {
+  const block = tree.by_id[range.blockId];
+  if (!block || !isStructuredMarkdownBlock(block.kind)) return false;
+  const fullLength = inlinePlainText(block.content).length;
+  return fullLength > 0 && range.start === 0 && range.end >= fullLength;
+}
+
+/** Formats any editor text selection (single-block partial, whole structured
+ *  block, code slice, or multi-block range) into Markdown for clipboard copy. */
+export function selectionToMarkdown(
+  tree: BlockTree,
+  ranges: readonly BlockTextRange[],
+  titleOf: (pageId: string) => string,
+): string {
+  if (!ranges.length) return "";
+  if (ranges.length === 1) {
+    const [range] = ranges;
+    const block = tree.by_id[range.blockId];
+    if (!block) return "";
+    const words = sliceInlineContent(block.content, range.start, range.end);
+    if (!words.length) return "";
+    if (block.kind === "code") return inlinePlainText(words);
+    if (isWholeStructuredBlockRange(tree, range)) {
+      return blockTreeToMarkdown(selectionFragment(tree, [range]), titleOf);
+    }
+    return inlineContentToMarkdown(words, readableDescriber(titleOf));
+  }
+  return blockTreeToMarkdown(selectionFragment(tree, [...ranges]), titleOf);
 }
 
 /** Text of more than one line — or a standalone display equation (`$$...$$` /

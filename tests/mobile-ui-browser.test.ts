@@ -1280,14 +1280,18 @@ test("ITEM-90 AC-02: 手机端浏览态原生跨块选字、选区操作栏批�
   await expect(selBar.getByRole("button", { name: "引用到讨论", exact: true })).toBeVisible();
 
   // Bold across all 3 blocks directly from selection bar!
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
   await selBar.getByRole("button", { name: "Bold", exact: true }).tap();
   await expect(page.locator(".block__editable").nth(0).locator("strong")).toContainText("一段文字内容");
   await expect(page.locator(".block__editable").nth(1).locator("strong")).toContainText("第二段文字内容");
   await expect(page.locator(".block__editable").nth(2).locator("strong")).toContainText("第三段文");
 
-  // Dismiss selection -> MobileDock restores.
-  await selBar.getByRole("button", { name: "取消选择", exact: true }).tap();
+  // Copy button in mobile selection bar preserves Markdown formatting across blocks.
+  await selBar.getByRole("button", { name: "复制选中文字", exact: true }).tap();
   await expect(selBar).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "**一段文字内容**\n**第二段文字内容**\n**第三段文**",
+  );
   await expect(page.locator(".mobile-dock-wrap")).not.toHaveAttribute("aria-hidden", "true");
 
   // Clean tap on block 1 smoothly enters edit mode synchronously and exposes BlockMenu in MobileEditBar.

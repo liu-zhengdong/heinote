@@ -1090,7 +1090,7 @@ export function pasteCells(
 /* ── Outside HeiNote: Markdown, tab-separated text, HTML ────────────────── */
 
 /** A cell as Markdown's table cell holds it: one line, its pipes escaped. */
-function markdownCell(text: string): string {
+export function markdownCell(text: string): string {
   return text.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>").trim();
 }
 

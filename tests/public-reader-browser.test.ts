@@ -37,11 +37,27 @@ test("the public reader highlights a code block by its language", async ({ page,
     const token = String((await share.json()).url).replace("/s/", "");
 
     const guest = await browser.newContext();
+    await guest.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
     const reader = await guest.newPage();
     await reader.goto(`${server.url}/s/${token}`);
 
     const blocks = reader.locator(".doc .block--code pre.block__editable");
     await expect(blocks).toHaveCount(2);
+
+    // Public reader header offers one-click Copy as Markdown.
+    const copyMdBtn = reader.getByRole("button", { name: "复制为 Markdown", exact: true });
+    await expect(copyMdBtn).toBeVisible();
+    await copyMdBtn.click();
+    await expect(copyMdBtn).toContainText("已复制");
+    const publicMd = await reader.evaluate(() => navigator.clipboard.readText());
+    expect(publicMd).toContain("# 代码页");
+    expect(publicMd).toContain("```ts\nconst message: string = \"hi\";\n```");
+
+    // On 390x844 mobile viewport the header stays within bounds with zero horizontal overflow.
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await expect(copyMdBtn).toBeVisible();
+    expect(await reader.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await reader.setViewportSize({ width: 1280, height: 900 });
 
     // The TypeScript block carries hljs-coloured tokens.
     const typed = blocks.first();

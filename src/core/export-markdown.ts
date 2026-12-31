@@ -2,8 +2,27 @@ import { canvasNodeLabel, linearizeCanvasBlocks } from "./canvas";
 import { normalizeEmbed } from "./embeds";
 import { type DescribeMention, dateLabel, inlinePlainText, inlineReadable } from "./inline-content";
 import { tableGrid, tableToMarkdown } from "./simple-table";
-import type { Block, BlockTree, InlineContent, InlineMarks, StoredFile } from "./types";
+import type { Block, BlockKind, BlockTree, InlineContent, InlineMarks, StoredFile } from "./types";
 import { layout } from "./block-layout";
+
+/** Block kinds that carry a block-level Markdown prefix (`#`, `-`, `1.`, `>`,
+ *  `- [x]`) when an entire editable block is selected and copied. Code blocks
+ *  are intentionally excluded so single-block code selection copies raw code. */
+const STRUCTURED_MARKDOWN_KINDS: ReadonlySet<BlockKind> = new Set([
+  "heading1",
+  "heading2",
+  "heading3",
+  "heading4",
+  "heading5",
+  "todo",
+  "bullet",
+  "numbered",
+  "quote",
+]);
+
+export function isStructuredMarkdownBlock(kind: BlockKind): boolean {
+  return STRUCTURED_MARKDOWN_KINDS.has(kind);
+}
 
 /* A page as Markdown outside HeiNote — copied to the clipboard, or written
    into an export archive (server/export.ts). Outside HeiNote a mention is its

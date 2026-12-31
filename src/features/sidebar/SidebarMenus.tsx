@@ -2,6 +2,7 @@ import {
   AppWindow,
   Archive,
   ArchiveRestore,
+  ClipboardCopy,
   Columns2,
   Copy,
   CornerDownRight,
@@ -93,6 +94,7 @@ export interface SidebarMenusProps {
   onToggleFavorite(pageId: string): void;
   onSharePage(pageId: string): void;
   onCopyPageLink(pageId: string): void;
+  onCopyPageMarkdown(pageId: string): void;
   onDuplicatePage(pageId: string): void;
   onConvertDocumentToDatabase(pageId: string): void;
   onToggleShelvePage(targetId: string, currentlyShelved: boolean): void;
@@ -146,6 +148,7 @@ export function SidebarMenus({
   onToggleFavorite,
   onSharePage,
   onCopyPageLink,
+  onCopyPageMarkdown,
   onDuplicatePage,
   onConvertDocumentToDatabase,
   onToggleShelvePage,
@@ -314,6 +317,13 @@ export function SidebarMenus({
               onSelect={() => { onSharePage(menuPage.id); onDismissMenu(); }}
             />
             <MenuItem icon={<Link size={16} />} label="复制链接" onSelect={() => { onCopyPageLink(menuPage.id); onDismissMenu(); }} />
+            {menuPage.kind !== "app" ? (
+              <MenuItem
+                icon={<ClipboardCopy size={16} />}
+                label="复制为 Markdown"
+                onSelect={() => { onCopyPageMarkdown(menuPage.id); onDismissMenu(); }}
+              />
+            ) : null}
             <MenuDivider />
             {menuEditable ? (
               <MenuItem icon={<Copy size={16} />} label="创建副本" disabled={menuIsHome} onSelect={() => { if (!menuIsHome) { onDuplicatePage(menuPage.id); onDismissMenu(); } }} />

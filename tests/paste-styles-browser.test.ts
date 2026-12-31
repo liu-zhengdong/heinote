@@ -134,6 +134,7 @@ test("external webpage styled text pasted into Heading 1 keeps Heading 1 styling
   await expect(targetH1).toHaveText("Web body text");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(targetH1).toHaveText("");
+  await waitForBlockText(page, pageId, "");
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(targetH1).toHaveText("Web body text");
 
@@ -304,4 +305,68 @@ test("single-line newline trimming, identical paste, and DOM purity guard in Inl
   await expect(cell).toHaveText("cell");
   await expect(cell.locator("span")).toHaveCount(0);
   await expect(cell.locator("[style]")).toHaveCount(0);
+});
+
+test("editor Cmd/Ctrl+C copies Markdown for single-block inline marks, whole structured blocks, and preserves bold+color round-trip", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
+  await openPage(page, "copy_md_inline", "Editor Copy Markdown");
+
+  const first = page.locator('.block__editable[contenteditable="true"]').first();
+  await first.click();
+  await pasteClipboard(
+    first,
+    "prefix bold and code",
+    'prefix <strong><span data-color="red">bold</span></strong> and <code>code</code>',
+  );
+  await expect(first.locator("strong")).toHaveText("bold");
+  await expect(first.locator('[data-color="red"]')).toHaveText("bold");
+
+  // 1. Single-block partial inline selection copies Markdown in text/plain and keeps bold+color on round-trip paste.
+  await selectIn(first, "prefix ".length, "prefix bold and code".length);
+  const inlineCopied = await first.evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    return { plain: data.getData("text/plain"), html: data.getData("text/html") };
+  });
+  expect(inlineCopied.plain).toBe("**bold** and `code`");
+  expect(inlineCopied.html).toContain('data-color="red"');
+
+  await page.keyboard.press("ControlOrMeta+c");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  const roundTripLine = page.locator('.block--text .block__editable[contenteditable="true"]').last();
+  await roundTripLine.click();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(roundTripLine.locator("strong")).toHaveText("bold");
+  await expect(roundTripLine.locator('[data-color="red"]')).toHaveText("bold");
+  await expect(roundTripLine.locator("code")).toHaveText("code");
+
+  // 2. Selecting an entire Heading 1 copies "# Heading Title" in text/plain.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("# Heading Title");
+  const h1 = page.locator("h1.block__editable").last();
+  await selectIn(h1, 0, "Heading Title".length);
+  const wholeH1Copied = await h1.evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData("text/plain");
+  });
+  expect(wholeH1Copied).toBe("# Heading Title");
+
+  // 3. Selecting inside a code block copies raw code without fences.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("```js");
+  await page.keyboard.press("Enter");
+  const codeEditable = page.locator("pre.block__editable").last();
+  await codeEditable.click();
+  await page.keyboard.type("const a = 1;");
+  await selectIn(codeEditable, 0, "const a = 1;".length);
+  const codeCopied = await codeEditable.evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData("text/plain");
+  });
+  expect(codeCopied).toBe("const a = 1;");
 });

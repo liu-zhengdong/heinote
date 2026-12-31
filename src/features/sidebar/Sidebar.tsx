@@ -12,6 +12,7 @@ import { pinnedPageIdsInLayout } from "../../core/tab-layout";
 import type { NotePage, PageKind, SidebarView } from "../../core/types";
 import { rectOf, type Placement } from "../../hooks/useAnchoredPosition";
 import { useCopyPageLink } from "../../app/useCopyPageLink";
+import { useCopyPageMarkdown } from "../../app/useCopyPageMarkdown";
 import { useFold } from "../../hooks/useFold";
 import { retryRemoteMount } from "../../platform/remote-mounts";
 import { useSession } from "../account/AuthGate";
@@ -295,6 +296,7 @@ export function Sidebar() {
   const onResizeStart = useSidebarResize(asideRef, setResizing, commitSidebarWidth);
 
   const copyPageLink = useCopyPageLink();
+  const copyPageMarkdown = useCopyPageMarkdown();
   const createShared = () => {
     if (!writable) return;
     const id = createPage();
@@ -615,7 +617,9 @@ export function Sidebar() {
         onOpenInRightSplit={(pageId) => { selectImport(null); openInRightSplit(pageId); }}
         onStartRename={setRenaming} onToggleFavorite={toggleFavorite}
         onSharePage={(pageId) => { selectPage(pageId); requestShare(pageId); }}
-        onCopyPageLink={copyPageLink} onDuplicatePage={duplicatePage}
+        onCopyPageLink={copyPageLink}
+        onCopyPageMarkdown={(pageId) => { void copyPageMarkdown(pageId); }}
+        onDuplicatePage={duplicatePage}
         onConvertDocumentToDatabase={(targetId) => {
           void convertDocumentToDatabase(targetId).then((res) => {
             if ("refusal" in res) { toast(res.refusal, "error"); return; }
