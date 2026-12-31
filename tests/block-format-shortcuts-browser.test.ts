@@ -395,3 +395,60 @@ test("Backspace at start of non-text blocks keeps caret at start, merges on seco
   await page.keyboard.type("Z");
   await expect(editables.last()).toHaveText("cZtail");
 });
+
+test("Delete key at end of a line merges next line, clears empty lines/dividers, and selects tables", async ({ page }) => {
+  await openPage(page, "blkfmt-delete-end", "Delete At End");
+  const blocks = page.locator(".block");
+  const editables = page.locator('.block__editable[contenteditable="true"]');
+
+  // 1. Two paragraphs: pressing Delete at end of line 1 merges line 2 into line 1 and keeps caret at the join.
+  await editables.first().click();
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("World");
+  await expect(editables).toHaveCount(2);
+
+  await editables.first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Delete");
+  await expect(editables).toHaveCount(1);
+  await expect(editables.first()).toHaveText("HelloWorld");
+  await page.keyboard.type(" ");
+  await expect(editables.first()).toHaveText("Hello World");
+
+  // 2. Empty plain paragraph before a heading: Delete removes the empty paragraph and preserves heading style.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Keep Heading");
+  await expect(blocks).toHaveCount(3);
+  await expect(blocks.nth(2)).toHaveClass(/\bblock--heading2\b/);
+
+  await editables.nth(1).click();
+  await page.keyboard.press("Delete");
+  await expect(blocks).toHaveCount(2);
+  await expect(blocks.nth(1)).toHaveClass(/\bblock--heading2\b/);
+  await expect(blocks.nth(1)).toContainText("Keep Heading");
+
+  // 3. Divider after a paragraph: Delete at end of paragraph removes the divider and stays on the paragraph.
+  await page.locator(".doc__pad").click();
+  await page.keyboard.type("--- ");
+  await expect(blocks.nth(2)).toHaveClass(/\bblock--divider\b/);
+  await editables.nth(1).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".block--divider")).toHaveCount(0);
+
+  // 4. Table after a paragraph: Delete at end selects the table instead of silently doing nothing or destroying it.
+  await editables.last().click();
+  await page.keyboard.type("/table");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".block--table")).toHaveCount(1);
+  await expect(page.locator(".block--table .stbl__text").first()).toBeFocused();
+  const beforeTable = editables.nth(1);
+  await beforeTable.click();
+  await expect(beforeTable).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".block--table")).toHaveClass(/\bis-selected\b/);
+});

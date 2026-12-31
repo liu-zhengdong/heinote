@@ -432,6 +432,7 @@ export function useEditorPersistence(params: EditorPersistenceParams) {
     if (!options.extra?.length) {
       const semantic = extractSinglePageOps(current, transaction, options.cut);
       if (semantic && commitPageOps(semantic.pageId, semantic.ops, { record: options.record ?? true, fold: options.fold })) {
+        latestTree.current = applyEditorTransaction(current.tree, transaction);
         return transaction;
       }
     }
@@ -441,6 +442,7 @@ export function useEditorPersistence(params: EditorPersistenceParams) {
       newId: () => createId("block"),
       cut: options.cut,
     })], options.record ?? true);
+    latestTree.current = applyEditorTransaction(current.tree, transaction);
     return transaction;
   }, [commitPageOps, commitWrites, history.standaloneRedoRef, history.standaloneUndoRef, latestTree, page, pages, pendingFocus, platform, showInPlace, standaloneRef, subtreeRootId, workspace]);
 

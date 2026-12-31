@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createBlock } from "../../core/block-tree";
+import { createBlock, orderedBlocks } from "../../core/block-tree";
+import { inlinePlainText } from "../../core/inline-content";
+import type { BlockTree } from "../../core/types";
+import { applyEditorTransaction, insertBlockAfter, mergeBlockForward } from "./editor-commands";
 import { slashCommands } from "./SlashMenu";
 import { mediaLanding } from "./useMedia";
 
@@ -63,5 +66,38 @@ describe("mediaLanding", () => {
     expect(mediaLanding(filledFile, "image")).toEqual({ kind: "line", blockId: "f1", edge: "after" });
     expect(mediaLanding(filledFile, "file")).toEqual({ kind: "line", blockId: "f1", edge: "after" });
     expect(mediaLanding(divider, "image")).toEqual({ kind: "line", blockId: "d1", edge: "after" });
+  });
+});
+
+describe("mergeBlockForward and insertBlockAfter initial content", () => {
+  it("merges the next block in reading order and emits a semantic merge_block op", () => {
+    const tree: BlockTree = {
+      by_id: {
+        b1: createBlock("b1", "text", { order: 1, content: [{ text: "first" }] }),
+        b2: createBlock("b2", "text", { order: 2, content: [{ text: "second" }] }),
+        b2c: createBlock("b2c", "text", { parent_id: "b2", order: 1, content: [{ text: "child" }] }),
+      },
+    };
+    const tx = mergeBlockForward(tree, "b1");
+    expect(tx).not.toBeNull();
+    expect(tx?.focus).toEqual({ id: "b1", offset: 5 });
+    expect(tx?.semantic).toEqual([{ type: "merge_block", intoBlockId: "b1", fromBlockId: "b2" }]);
+    const next = applyEditorTransaction(tree, tx!);
+    expect(inlinePlainText(next.by_id.b1.content)).toBe("firstsecond");
+    expect(next.by_id.b2).toBeUndefined();
+    expect(orderedBlocks(next, "b1").map((item) => item.id)).toEqual(["b2c"]);
+    expect(mergeBlockForward(next, "b2c")).toBeNull();
+  });
+
+  it("includes initial content in both mutations and semantic create_block", () => {
+    const tree: BlockTree = {
+      by_id: { b1: createBlock("b1", "text", { order: 1, content: [{ text: "line" }] }) },
+    };
+    const tx = insertBlockAfter(tree, "b1", "b2", "text", [{ text: "/" }]);
+    expect(tx?.focus).toEqual({ id: "b2", offset: 1 });
+    expect(tx?.semantic?.[0]).toMatchObject({
+      type: "create_block",
+      block: { id: "b2", content: [{ text: "/" }] },
+    });
   });
 });

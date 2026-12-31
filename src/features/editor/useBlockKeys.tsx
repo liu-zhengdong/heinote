@@ -20,6 +20,7 @@ import {
   checkLines,
   convertBlock,
   deleteBlock,
+  documentOrder,
   duplicateBlocks,
   indentBlocks,
   insertBlockAfter,
@@ -27,6 +28,7 @@ import {
   isMergeableBlock,
   leavePage,
   mergeBlockBackward,
+  mergeBlockForward,
   outdentBlocks,
   previousVisualBlock,
   shiftBlocks,
@@ -35,6 +37,7 @@ import {
   updateBlockContent,
 } from "./editor-commands";
 import { CARET_KEYS, type Editor } from "./editor-state";
+import { slashCommands } from "./SlashMenu";
 import { markForKey, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 import {
   caretOffset,
@@ -162,21 +165,24 @@ function handleCrossBlockKey(editor: KeyEditor, tree: BlockTree, event: KeyEvent
 
 function handleSlashAndMentionKeys(editor: KeyEditor, block: Block, event: KeyboardEvent<HTMLElement>, phase: "slash" | "mention"): boolean {
   if (phase === "slash") {
-    if (!editor.slash) return false;
+    const activeSlash = editor.slashRef.current ?? editor.slash;
+    if (!activeSlash) return false;
+    const liveCommands = activeSlash === editor.slash ? editor.commands : slashCommands(activeSlash.query);
+    const liveIndex = activeSlash === editor.slash ? editor.slashIndex : 0;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const delta = event.key === "ArrowDown" ? 1 : -1;
-      editor.setSlashIndex((index) => (index + delta + editor.commands.length) % Math.max(1, editor.commands.length));
+      editor.setSlashIndex((index) => (index + delta + liveCommands.length) % Math.max(1, liveCommands.length));
       return true;
     }
-    if (event.key === "Enter" && editor.commands.length) {
+    if (event.key === "Enter" && liveCommands.length) {
       event.preventDefault();
-      editor.runCommand(block, editor.commands[Math.min(editor.slashIndex, editor.commands.length - 1)]);
+      editor.runCommand(block, liveCommands[Math.min(liveIndex, liveCommands.length - 1)]);
       return true;
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      editor.slashDismissed.current = { blockId: editor.slash.blockId, from: editor.slash.from };
+      editor.slashDismissed.current = { blockId: activeSlash.blockId, from: activeSlash.from };
       editor.setSlash(null);
       return true;
     }
@@ -436,6 +442,44 @@ function handleBackspaceAtStart(
   return true;
 }
 
+function handleDeleteAtEnd(
+  editor: KeyEditor,
+  tree: BlockTree,
+  block: Block,
+  element: HTMLElement,
+  event: KeyboardEvent<HTMLElement>,
+  meta: boolean,
+): boolean {
+  if (event.key !== "Delete" || meta || event.altKey) return false;
+  const textLength = inlinePlainText(block.content).length;
+  if (caretOffset(element) !== textLength) return false;
+  const range = selectionOffsets(element);
+  if (range && range.start !== range.end) return false;
+  if (block.kind === "code" || block.kind === "file") return false;
+  const order = documentOrder(tree);
+  const index = order.findIndex((item) => item.id === block.id);
+  const next = index >= 0 ? order[index + 1] : undefined;
+  if (!next) return false;
+  event.preventDefault();
+  if (next.kind === "divider") {
+    const removed = deleteBlock(tree, next.id);
+    if (removed) editor.execute(removed, { id: block.id, start: textLength });
+    return true;
+  }
+  const emptyPlain = block.kind === "text" && textLength === 0 && orderedBlocks(tree, block.id).length === 0;
+  if (emptyPlain && (isMergeableBlock(next) || next.kind === "code")) {
+    const removed = deleteBlock(tree, block.id);
+    if (removed) editor.execute(removed, { id: next.id, start: 0 });
+    return true;
+  }
+  if (!isMergeableBlock(next)) {
+    editor.selectBlocks(next.id);
+    return true;
+  }
+  editor.execute(mergeBlockForward(tree, block.id));
+  return true;
+}
+
 function handleCaretAndNavKeys(
   editor: KeyEditor,
   block: Block,
@@ -555,6 +599,7 @@ export function blockKeys(editor: KeyEditor) {
     }
     if (handleEnterKey(editor, tree, block, element, event, meta)) return;
     if (handleBackspaceAtStart(editor, tree, block, element, event)) return;
+    if (handleDeleteAtEnd(editor, tree, block, element, event, meta)) return;
     handleCaretAndNavKeys(editor, block, element, event, meta);
   };
 

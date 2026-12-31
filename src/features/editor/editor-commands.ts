@@ -154,7 +154,14 @@ export function embedToLink(tree: BlockTree, blockId: string): EditorTransaction
 
 /** A new block right after another — or, `before`, right before it (the
  *  margin's "+" Alt-clicked). */
-function insertBlockBeside(tree: BlockTree, blockId: string, newId: string, kind: BlockKind, before: boolean): EditorTransaction | null {
+function insertBlockBeside(
+  tree: BlockTree,
+  blockId: string,
+  newId: string,
+  kind: BlockKind,
+  before: boolean,
+  content?: InlineContent,
+): EditorTransaction | null {
   const block = tree.by_id[blockId];
   if (!block) return null;
   const siblings = orderedBlocks(tree, block.parent_id);
@@ -163,10 +170,11 @@ function insertBlockBeside(tree: BlockTree, blockId: string, newId: string, kind
   const inserted = createBlock(newId, kind, {
     parent_id: block.parent_id,
     order: blockOrderBetween(tree, block.parent_id, previous?.id, next?.id),
+    ...(content ? { content } : {}),
   });
   return {
     mutations: [{ action: "put", block: inserted }],
-    focus: { id: inserted.id, offset: 0 },
+    focus: { id: inserted.id, offset: content ? inlinePlainText(content).length : 0 },
     semantic: [{
       type: "create_block",
       block: inserted,
@@ -196,11 +204,11 @@ export function insertFirstChild(tree: BlockTree, blockId: string, newId: string
   };
 }
 
-export const insertBlockAfter = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text") =>
-  insertBlockBeside(tree, blockId, newId, kind, false);
+export const insertBlockAfter = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text", content?: InlineContent) =>
+  insertBlockBeside(tree, blockId, newId, kind, false, content);
 
-export const insertBlockBefore = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text") =>
-  insertBlockBeside(tree, blockId, newId, kind, true);
+export const insertBlockBefore = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text", content?: InlineContent) =>
+  insertBlockBeside(tree, blockId, newId, kind, true, content);
 
 export function splitBlock(
   tree: BlockTree,
@@ -294,27 +302,41 @@ export function previousVisualBlock(tree: BlockTree, blockId: string): Block | u
   return previous?.kind === "page" ? undefined : previous;
 }
 
+function mergeIntoBlock(tree: BlockTree, into: Block, from: Block): EditorTransaction {
+  const offset = inlinePlainText(into.content).length;
+  const existingChildren = orderedBlocks(tree, into.id);
+  const movedChildren = orderedBlocks(tree, from.id).map((child, childIndex) => ({
+    ...child,
+    parent_id: into.id,
+    order: (existingChildren.at(-1)?.order ?? 0) + (childIndex + 1) * BLOCK_ORDER_STEP,
+  }));
+  return {
+    mutations: [
+      { action: "put", block: { ...into, content: concatInlineContent(into.content, from.content) } },
+      ...movedChildren.map((child) => ({ action: "put" as const, block: child })),
+      { action: "delete", blockId: from.id },
+    ],
+    focus: { id: into.id, offset },
+    semantic: [{ type: "merge_block", intoBlockId: into.id, fromBlockId: from.id }],
+  };
+}
+
 export function mergeBlockBackward(tree: BlockTree, blockId: string): EditorTransaction | null {
   const block = tree.by_id[blockId];
   if (!block || !isMergeableBlock(block)) return null;
   const previous = previousVisualBlock(tree, blockId);
   if (!previous || !isMergeableBlock(previous)) return null;
-  const offset = inlinePlainText(previous.content).length;
-  const existingChildren = orderedBlocks(tree, previous.id);
-  const movedChildren = orderedBlocks(tree, block.id).map((child, childIndex) => ({
-    ...child,
-    parent_id: previous.id,
-    order: (existingChildren.at(-1)?.order ?? 0) + (childIndex + 1) * BLOCK_ORDER_STEP,
-  }));
-  return {
-    mutations: [
-      { action: "put", block: { ...previous, content: concatInlineContent(previous.content, block.content) } },
-      ...movedChildren.map((child) => ({ action: "put" as const, block: child })),
-      { action: "delete", blockId },
-    ],
-    focus: { id: previous.id, offset },
-    semantic: [{ type: "merge_block", intoBlockId: previous.id, fromBlockId: blockId }],
-  };
+  return mergeIntoBlock(tree, previous, block);
+}
+
+export function mergeBlockForward(tree: BlockTree, blockId: string): EditorTransaction | null {
+  const block = tree.by_id[blockId];
+  if (!block || !isMergeableBlock(block)) return null;
+  const order = documentOrder(tree);
+  const index = order.findIndex((item) => item.id === blockId);
+  const next = index >= 0 ? order[index + 1] : undefined;
+  if (!next || !isMergeableBlock(next)) return null;
+  return mergeIntoBlock(tree, block, next);
 }
 
 /** Leaves a new page's row where a slash command was typed — folded (a
