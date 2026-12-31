@@ -441,6 +441,7 @@ export function useMedia(editor: Editor, resolveFile: (file: StoredFile) => Stor
     const input = fileInput.current;
     if (!input || readOnly) return;
     pickLanding.current = landing;
+    input.value = "";
     input.accept = options?.accept ?? "";
     input.multiple = options?.multiple ?? true;
     input.click();

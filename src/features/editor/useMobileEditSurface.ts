@@ -17,6 +17,7 @@ import { newSimpleTable } from "../../core/simple-table";
 import type { Block, BlockKind, BlockMutation, BlockTree, ContentColor, InlineMarks } from "../../core/types";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { selectionToMarkdown } from "./block-clipboard";
+import { blockDefinition } from "./block-registry";
 import {
   applyEditorTransaction,
   colorBlocks,
@@ -82,6 +83,18 @@ interface MobileActionContext extends MobileEditSurfaceParams {
   savedBlockIdRef: RefObject<string | null>;
   savedCaretRef: RefObject<{ blockId: string; start: number; end: number } | null>;
   savedFormatRef: RefObject<FormatState | null>;
+}
+
+function savedFocusFor(ctx: MobileActionContext, targetId: string, force = false): PendingFocus | undefined {
+  const block = ctx.latestTree.current.by_id[targetId];
+  if (!block) return undefined;
+  const len = inlinePlainText(block.content).length;
+  const element = editableWithin(ctx.blocksRef.current, targetId);
+  const live = element && element.contains(document.activeElement) ? selectionOffsets(element) : null;
+  const saved = ctx.savedCaretRef.current?.blockId === targetId ? ctx.savedCaretRef.current : null;
+  const start = Math.min(live?.start ?? saved?.start ?? (element ? caretOffset(element) : len), len);
+  const end = Math.min(live?.end ?? saved?.end ?? start, len);
+  return { id: targetId, start, end, ...(force ? { force: true } : {}) };
 }
 
 function insertMobileBlock(ctx: MobileActionContext, kind: BlockKind) {
@@ -296,7 +309,8 @@ function buildMobileActions(ctx: MobileActionContext) {
       }
       const targetId = activeFormat?.ranges[0]?.blockId ?? ctx.savedBlockIdRef.current ?? ctx.focusedBlockId;
       if (!targetId) return;
-      ctx.execute(convertBlock(currentTree, targetId, kind));
+      const focus = blockDefinition(kind).editable ? savedFocusFor(ctx, targetId, true) : undefined;
+      ctx.execute(convertBlock(currentTree, targetId, kind), focus);
       ctx.setFocusedBlockId(targetId);
       ctx.setEditingMode("block");
     },
@@ -304,11 +318,11 @@ function buildMobileActions(ctx: MobileActionContext) {
     insertMedia: (kind: MediaInsertKind) => insertMobileMedia(ctx, kind),
     indent: () => {
       const targetId = ctx.savedBlockIdRef.current ?? ctx.focusedBlockId;
-      if (targetId) { const tx = indentBlocks(ctx.latestTree.current, [targetId]); if (tx) ctx.execute(tx); }
+      if (targetId) { const tx = indentBlocks(ctx.latestTree.current, [targetId]); if (tx) ctx.execute(tx, savedFocusFor(ctx, targetId)); }
     },
     outdent: () => {
       const targetId = ctx.savedBlockIdRef.current ?? ctx.focusedBlockId;
-      if (targetId) { const tx = outdentBlocks(ctx.latestTree.current, [targetId]); if (tx) ctx.execute(tx); }
+      if (targetId) { const tx = outdentBlocks(ctx.latestTree.current, [targetId]); if (tx) ctx.execute(tx, savedFocusFor(ctx, targetId)); }
     },
     openBlockMenu: (anchor: AnchorRect) => {
       const targetId = ctx.savedBlockIdRef.current ?? ctx.focusedBlockId;

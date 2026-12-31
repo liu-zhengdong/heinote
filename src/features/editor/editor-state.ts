@@ -91,6 +91,7 @@ export interface Editor {
   blocksRef: RefObject<HTMLDivElement | null>;
   caretX: RefObject<number>;
   slash: SlashState | null;
+  slashRef: RefObject<SlashState | null>;
   setSlash: Dispatch<SetStateAction<SlashState | null>>;
   slashIndex: number;
   setSlashIndex: Dispatch<SetStateAction<number>>;

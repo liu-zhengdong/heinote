@@ -352,13 +352,21 @@ function handleBlockPaste(
   pasteSingleLineOrBlocks(editor, block, event, element, pastedText, pastedHtml, words);
 }
 
-function runSlashAction(editor: TypingEditor, block: Block, command: Command, stripped: InlineContent, slashFrom: number, slashAnchor: NonNullable<Editor["slash"]>["anchor"]): boolean {
+function runSlashAction(
+  editor: TypingEditor,
+  tree: Editor["tree"],
+  block: Block,
+  command: Command,
+  stripped: InlineContent,
+  slashFrom: number,
+  slashAnchor: NonNullable<Editor["slash"]>["anchor"],
+): boolean {
   if (!command.action) return false;
   if (command.action === "inline-equation") {
     const offset = Math.min(slashFrom, inlinePlainText(stripped).length);
     const [head, tail] = splitInlineContent(stripped, offset);
     const nextContent = normalizeInlineContent([...head, { text: MENTION_CHAR, mention: { kind: "equation", expression: "" } }, ...tail]);
-    editor.execute(updateBlockContent(editor.tree, block.id, nextContent), { id: block.id, start: offset + 1, force: true });
+    editor.execute(updateBlockContent(tree, block.id, nextContent), { id: block.id, start: offset + 1, force: true });
     requestAnimationFrame(() => {
       const rowEl = editor.blocksRef.current?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(block.id)}"]`);
       const token = [...(rowEl?.querySelectorAll<HTMLElement>('.mention[data-mention="equation"]') ?? [])].at(-1);
@@ -369,11 +377,11 @@ function runSlashAction(editor: TypingEditor, block: Block, command: Command, st
   if (command.action === "date") {
     const offset = Math.min(slashFrom, inlinePlainText(stripped).length);
     const inserted = insertMention(stripped, offset, offset, { kind: "date", date: isoDate(new Date()) });
-    editor.execute(updateBlockContent(editor.tree, block.id, inserted.content), { id: block.id, start: inserted.caret, force: true });
+    editor.execute(updateBlockContent(tree, block.id, inserted.content), { id: block.id, start: inserted.caret, force: true });
     return true;
   }
   if (command.action === "image" || command.action === "file") {
-    editor.execute(updateBlockContent(editor.tree, block.id, stripped), { id: block.id, start: slashFrom, force: true });
+    editor.execute(updateBlockContent(tree, block.id, stripped), { id: block.id, start: slashFrom, force: true });
     editor.pickMedia(
       mediaLanding(block, command.action, stripped, { start: slashFrom, end: slashFrom }),
       { accept: command.action === "image" ? "image/*" : "", multiple: true },
@@ -382,7 +390,7 @@ function runSlashAction(editor: TypingEditor, block: Block, command: Command, st
   }
   if (command.action === "database-linked") {
     editor.pickLinkedView(block.id, stripped, (databaseId, viewId) => {
-      editor.execute(embedPage(editor.tree, block.id, databaseId, stripped, { embed: createId("block"), trailing: createId("block") }, {
+      editor.execute(embedPage(editor.latestTree?.current ?? editor.tree, block.id, databaseId, stripped, { embed: createId("block"), trailing: createId("block") }, {
         shown: true, database: true, locked: true, view: viewId,
       }));
     });
@@ -396,21 +404,29 @@ function runSlashAction(editor: TypingEditor, block: Block, command: Command, st
     });
     if (!created) return true;
     markFresh(created);
-    editor.execute(embedPage(editor.tree, block.id, created, stripped, ids, { shown: true, database: true }));
+    editor.execute(embedPage(tree, block.id, created, stripped, ids, { shown: true, database: true }));
     return true;
   }
   const created = editor.createPage(editor.ownerOf(block.id), command.action === "page" ? "document" : "database");
   if (!created) return true;
-  editor.execute(embedPage(editor.tree, block.id, created, stripped, ids, { database: command.action !== "page" }));
+  editor.execute(embedPage(tree, block.id, created, stripped, ids, { database: command.action !== "page" }));
   return true;
 }
 
-function runSlashKind(editor: TypingEditor, block: Block, command: Command, stripped: InlineContent, slashFrom: number, slashAnchor: NonNullable<Editor["slash"]>["anchor"]) {
+function runSlashKind(
+  editor: TypingEditor,
+  tree: Editor["tree"],
+  block: Block,
+  command: Command,
+  stripped: InlineContent,
+  slashFrom: number,
+  slashAnchor: NonNullable<Editor["slash"]>["anchor"],
+) {
   if (!command.kind) return;
   const target = command.kind;
   if (target === "equation") {
     const initialExpression = inlinePlainText(stripped);
-    editor.execute(updateBlockFields(editor.tree, block.id, { kind: "equation", content: stripped }));
+    editor.execute(updateBlockFields(tree, block.id, { kind: "equation", content: stripped }));
     requestAnimationFrame(() => {
       const btn = editor.blocksRef.current?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(block.id)}"] .block__equation`);
       editor.openEquation({ mode: "block", blockId: block.id, expression: initialExpression, anchor: btn ? rectOf(btn) : slashAnchor });
@@ -424,12 +440,12 @@ function runSlashKind(editor: TypingEditor, block: Block, command: Command, stri
     if (tableId === block.id) {
       mutations.push({ action: "put", block: createBlock(block.id, "table", { parent_id: block.parent_id, order: block.order, table }) });
     } else {
-      const inserted = insertBlockAfter(editor.tree, block.id, tableId, "table");
+      const inserted = insertBlockAfter(tree, block.id, tableId, "table");
       if (!inserted) return;
       const made = (inserted.mutations[0] as Extract<BlockMutation, { action: "put" }>).block;
       mutations.push({ action: "put", block: { ...block, content: stripped } }, { action: "put", block: { ...made, table } });
     }
-    const placed = applyEditorTransaction(editor.tree, { mutations });
+    const placed = applyEditorTransaction(tree, { mutations });
     const parentId = placed.by_id[tableId]?.parent_id ?? null;
     if (orderedBlocks(placed, parentId).at(-1)?.id === tableId) {
       const trailing = insertBlockAfter(placed, tableId, createId("block"));
@@ -441,15 +457,15 @@ function runSlashKind(editor: TypingEditor, block: Block, command: Command, stri
   }
   if (target === "page") {
     const stripping: EditorTransaction = { mutations: [{ action: "put", block: { ...block, content: stripped } }] };
-    const wrapped = pageFromBlocks(applyEditorTransaction(editor.tree, stripping), [block.id], createId("page"));
+    const wrapped = pageFromBlocks(applyEditorTransaction(tree, stripping), [block.id], createId("page"));
     editor.execute({ mutations: [...stripping.mutations, ...(wrapped?.transaction?.mutations ?? [])] }, { id: block.id, start: slashFrom, force: true });
     return;
   }
   if (target === "divider") {
     if (!inlinePlainText(stripped)) {
-      const converted = updateBlockFields(editor.tree, block.id, { kind: "divider", content: [], checked: undefined });
+      const converted = updateBlockFields(tree, block.id, { kind: "divider", content: [], checked: undefined });
       if (!converted) return;
-      const trailing = insertBlockAfter(applyEditorTransaction(editor.tree, converted), block.id, createId("block"));
+      const trailing = insertBlockAfter(applyEditorTransaction(tree, converted), block.id, createId("block"));
       editor.execute({
         mutations: [...converted.mutations, ...(trailing?.mutations ?? [])],
         focus: trailing?.focus,
@@ -458,9 +474,9 @@ function runSlashKind(editor: TypingEditor, block: Block, command: Command, stri
       return;
     }
     const dividerId = createId("block");
-    const updated = updateBlockContent(editor.tree, block.id, stripped);
+    const updated = updateBlockContent(tree, block.id, stripped);
     if (!updated) return;
-    const afterUpdated = applyEditorTransaction(editor.tree, updated);
+    const afterUpdated = applyEditorTransaction(tree, updated);
     const inserted = insertBlockAfter(afterUpdated, block.id, dividerId, "divider");
     if (!inserted) return;
     const trailing = insertBlockAfter(applyEditorTransaction(afterUpdated, inserted), dividerId, createId("block"));
@@ -477,10 +493,10 @@ function runSlashKind(editor: TypingEditor, block: Block, command: Command, stri
   if (target === "code") {
     const language = command.language ?? lastCodeLanguage();
     if (command.language) rememberCodeLanguage(command.language);
-    editor.execute(updateBlockFields(editor.tree, block.id, { kind: "code", content: stripped, checked: undefined, language }), { id: block.id, start: slashFrom, force: true });
+    editor.execute(updateBlockFields(tree, block.id, { kind: "code", content: stripped, checked: undefined, language }), { id: block.id, start: slashFrom, force: true });
     return;
   }
-  editor.execute(updateBlockFields(editor.tree, block.id, { kind: target, content: stripped, checked: target === "todo" ? false : undefined }), { id: block.id, start: slashFrom, force: true });
+  editor.execute(updateBlockFields(tree, block.id, { kind: target, content: stripped, checked: target === "todo" ? false : undefined }), { id: block.id, start: slashFrom, force: true });
 }
 
 /** Typing in a block: what is typed, and what it turns into — Markdown
@@ -515,12 +531,15 @@ export function blockTyping(editor: TypingEditor) {
   };
 
   const runCommand = (block: Block, command: Command) => {
-    if (!editor.slash) return;
-    const { from, query, anchor } = editor.slash;
-    const stripped = replaceRange(block.content, from, from + 1 + query.length, "");
+    const activeSlash = editor.slashRef.current ?? editor.slash;
+    if (!activeSlash) return;
+    const liveTree = editor.latestTree?.current ?? editor.tree;
+    const liveBlock = liveTree.by_id[block.id] ?? block;
+    const { from, query, anchor } = activeSlash;
+    const stripped = replaceRange(liveBlock.content, from, from + 1 + query.length, "");
     editor.setSlash(null);
-    if (runSlashAction(editor, block, command, stripped, from, anchor)) return;
-    runSlashKind(editor, block, command, stripped, from, anchor);
+    if (runSlashAction(editor, liveTree, liveBlock, command, stripped, from, anchor)) return;
+    runSlashKind(editor, liveTree, liveBlock, command, stripped, from, anchor);
   };
 
   const onCrossBlockPaste = (event: ClipboardEvent<HTMLDivElement>) => {

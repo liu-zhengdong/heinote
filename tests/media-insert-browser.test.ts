@@ -143,14 +143,63 @@ test("desktop slash commands insert images and files with upload persistence", a
   await expect(page.locator('.mention[data-mention="file"][data-upload]')).toHaveCount(0);
   await expect(page.locator(".doc")).not.toContainText("/file");
 
+  // Insert a file after opening the slash menu via the left "+" button and typing "file".
+  const lastBlock = page.locator(".block").last();
+  await lastBlock.hover();
+  await lastBlock.locator(".block__add").click();
+  await expect(slashMenu).toBeVisible();
+  await page.keyboard.type("file");
+  await expect(slashMenu.getByRole("option", { name: "File", exact: true })).toBeVisible();
+  const [plusFileChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.keyboard.press("Enter"),
+  ]);
+  await plusFileChooser.setFiles({
+    name: "plus-menu.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("HeiNote plus button slash file"),
+  });
+  await expect(page.locator('.mention[data-mention="file"][data-label="plus-menu.txt"]')).toBeVisible();
+
+  // Insert a file via Chinese IME "、" + compositionend("file") immediately followed by Enter.
+  await page.locator(".doc__pad").click();
+  const imeEditable = page.locator(".block__editable").last();
+  await expect(imeEditable).toBeFocused();
+  await page.keyboard.insertText("、");
+  await expect(slashMenu).toBeVisible();
+  await imeEditable.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    el.textContent = "、file";
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: "file", inputType: "insertCompositionText" }));
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "file" }));
+  });
+  const [imeFileChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.keyboard.press("Enter"),
+  ]);
+  await imeFileChooser.setFiles({
+    name: "ime-file.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("HeiNote IME slash file"),
+  });
+  await expect(page.locator('.mention[data-mention="file"][data-label="ime-file.txt"]')).toBeVisible();
+
   // Wait for uploads to settle, reload, and verify persistence.
   await expect.poll(async () => {
     const res = await page.request.get(`${server.url}/api/records/personal/blocks`);
     return JSON.stringify(await res.json());
-  }).toContain("release-notes.txt");
+  }).toContain("ime-file.txt");
   await page.reload();
   await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(2);
   await expect(page.locator('.mention[data-mention="file"][data-label="release-notes.txt"]')).toBeVisible();
+  await expect(page.locator('.mention[data-mention="file"][data-label="plus-menu.txt"]')).toBeVisible();
+  await expect(page.locator('.mention[data-mention="file"][data-label="ime-file.txt"]')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

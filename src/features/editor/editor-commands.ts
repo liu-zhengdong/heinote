@@ -8,7 +8,7 @@ import {
   orderedBlocks,
   pageLine,
 } from "../../core/block-tree";
-import { concatInlineContent, inlinePlainText, sliceInlineContent, soleImage, splitInlineContent } from "../../core/inline-content";
+import { concatInlineContent, inlinePlainText, mountedLink, sliceInlineContent, soleImage, splitInlineContent } from "../../core/inline-content";
 import type { Block, BlockKind, BlockMutation, BlockTree, Embed, InlineContent } from "../../core/types";
 
 export type EditorSemanticOp =
@@ -79,7 +79,6 @@ export function convertBlock(tree: BlockTree, blockId: string, kind: BlockKind):
   };
   return {
     mutations: [{ action: "put", block: converted }],
-    focus: kind === "divider" ? undefined : { id: blockId, offset: inlinePlainText(block.content).length },
     semantic: [{
       type: "set_block_fields",
       blockId,
@@ -155,7 +154,14 @@ export function embedToLink(tree: BlockTree, blockId: string): EditorTransaction
 
 /** A new block right after another — or, `before`, right before it (the
  *  margin's "+" Alt-clicked). */
-function insertBlockBeside(tree: BlockTree, blockId: string, newId: string, kind: BlockKind, before: boolean): EditorTransaction | null {
+function insertBlockBeside(
+  tree: BlockTree,
+  blockId: string,
+  newId: string,
+  kind: BlockKind,
+  before: boolean,
+  content?: InlineContent,
+): EditorTransaction | null {
   const block = tree.by_id[blockId];
   if (!block) return null;
   const siblings = orderedBlocks(tree, block.parent_id);
@@ -164,10 +170,11 @@ function insertBlockBeside(tree: BlockTree, blockId: string, newId: string, kind
   const inserted = createBlock(newId, kind, {
     parent_id: block.parent_id,
     order: blockOrderBetween(tree, block.parent_id, previous?.id, next?.id),
+    ...(content ? { content } : {}),
   });
   return {
     mutations: [{ action: "put", block: inserted }],
-    focus: { id: inserted.id, offset: 0 },
+    focus: { id: inserted.id, offset: content ? inlinePlainText(content).length : 0 },
     semantic: [{
       type: "create_block",
       block: inserted,
@@ -197,11 +204,11 @@ export function insertFirstChild(tree: BlockTree, blockId: string, newId: string
   };
 }
 
-export const insertBlockAfter = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text") =>
-  insertBlockBeside(tree, blockId, newId, kind, false);
+export const insertBlockAfter = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text", content?: InlineContent) =>
+  insertBlockBeside(tree, blockId, newId, kind, false, content);
 
-export const insertBlockBefore = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text") =>
-  insertBlockBeside(tree, blockId, newId, kind, true);
+export const insertBlockBefore = (tree: BlockTree, blockId: string, newId: string, kind: BlockKind = "text", content?: InlineContent) =>
+  insertBlockBeside(tree, blockId, newId, kind, true, content);
 
 export function splitBlock(
   tree: BlockTree,
@@ -251,10 +258,10 @@ export function deleteBlock(tree: BlockTree, blockId: string): EditorTransaction
   const index = siblings.findIndex((item) => item.id === blockId);
   const removed = [block, ...descendantsOf(tree, blockId)];
   const gone = new Set(removed.map((item) => item.id));
-  // The caret goes to a neighbour — never into a block (a `page` node holds
-  // no words), but to the line read just before, or else just after.
-  let focus: Block | undefined = siblings[index - 1] ?? siblings[index + 1] ?? tree.by_id[block.parent_id ?? ""];
-  if (!focus || focus.kind === "page" || focus.kind === "table") focus = nearestParagraph(tree, blockId, -1, gone) ?? nearestParagraph(tree, blockId, 1, gone);
+  // The caret goes to a neighbour — never into an unwritable block, but to
+  // the visual line just before, or else the nearest writable paragraph.
+  let focus: Block | undefined = previousVisualBlock(tree, blockId) ?? siblings[index + 1] ?? tree.by_id[block.parent_id ?? ""];
+  if (!focus || UNWRITABLE.has(focus.kind)) focus = nearestParagraph(tree, blockId, -1, gone) ?? nearestParagraph(tree, blockId, 1, gone);
   return {
     mutations: removed.map((item) => ({ action: "delete" as const, blockId: item.id })),
     focus: focus ? { id: focus.id, offset: inlinePlainText(focus.content).length } : undefined,
@@ -275,36 +282,61 @@ export function nearestParagraph(tree: BlockTree, blockId: string, direction: -1
   return undefined;
 }
 
-export function mergeBlockBackward(tree: BlockTree, blockId: string): EditorTransaction | null {
+export function isMergeableBlock(block: Block | undefined): boolean {
+  return Boolean(block && !UNWRITABLE.has(block.kind) && !mountedLink(block.content)
+    && !(block.kind === "code" && inlinePlainText(block.content).length > 0));
+}
+
+export function previousVisualBlock(tree: BlockTree, blockId: string): Block | undefined {
   const block = tree.by_id[blockId];
-  if (!block) return null;
+  if (!block) return undefined;
   const siblings = orderedBlocks(tree, block.parent_id);
-  const index = siblings.findIndex((item) => item.id === blockId);
-  let previous: Block | undefined = siblings[index - 1];
-  // Right after a block (a `page` node), the words join its last paragraph —
-  // the line they are read after.
+  let previous: Block | undefined = siblings[siblings.findIndex((item) => item.id === blockId) - 1];
   const seen = new Set<string>();
-  while (previous?.kind === "page" && !seen.has(previous.id)) {
+  while (previous && !seen.has(previous.id)) {
     seen.add(previous.id);
-    previous = orderedBlocks(tree, previous.id).at(-1);
+    const lastChild = orderedBlocks(tree, previous.id).at(-1);
+    if (!lastChild) break;
+    previous = lastChild;
   }
-  if (!previous || previous.kind === "divider" || block.kind === "divider") return deleteBlock(tree, blockId);
-  const offset = inlinePlainText(previous.content).length;
-  const existingChildren = orderedBlocks(tree, previous.id);
-  const movedChildren = orderedBlocks(tree, block.id).map((child, childIndex) => ({
+  return previous?.kind === "page" ? undefined : previous;
+}
+
+function mergeIntoBlock(tree: BlockTree, into: Block, from: Block): EditorTransaction {
+  const offset = inlinePlainText(into.content).length;
+  const existingChildren = orderedBlocks(tree, into.id);
+  const movedChildren = orderedBlocks(tree, from.id).map((child, childIndex) => ({
     ...child,
-    parent_id: previous.id,
+    parent_id: into.id,
     order: (existingChildren.at(-1)?.order ?? 0) + (childIndex + 1) * BLOCK_ORDER_STEP,
   }));
   return {
     mutations: [
-      { action: "put", block: { ...previous, content: concatInlineContent(previous.content, block.content) } },
+      { action: "put", block: { ...into, content: concatInlineContent(into.content, from.content) } },
       ...movedChildren.map((child) => ({ action: "put" as const, block: child })),
-      { action: "delete", blockId },
+      { action: "delete", blockId: from.id },
     ],
-    focus: { id: previous.id, offset },
-    semantic: [{ type: "merge_block", intoBlockId: previous.id, fromBlockId: blockId }],
+    focus: { id: into.id, offset },
+    semantic: [{ type: "merge_block", intoBlockId: into.id, fromBlockId: from.id }],
   };
+}
+
+export function mergeBlockBackward(tree: BlockTree, blockId: string): EditorTransaction | null {
+  const block = tree.by_id[blockId];
+  if (!block || !isMergeableBlock(block)) return null;
+  const previous = previousVisualBlock(tree, blockId);
+  if (!previous || !isMergeableBlock(previous)) return null;
+  return mergeIntoBlock(tree, previous, block);
+}
+
+export function mergeBlockForward(tree: BlockTree, blockId: string): EditorTransaction | null {
+  const block = tree.by_id[blockId];
+  if (!block || !isMergeableBlock(block)) return null;
+  const order = documentOrder(tree);
+  const index = order.findIndex((item) => item.id === blockId);
+  const next = index >= 0 ? order[index + 1] : undefined;
+  if (!next || !isMergeableBlock(next)) return null;
+  return mergeIntoBlock(tree, block, next);
 }
 
 /** Leaves a new page's row where a slash command was typed — folded (a

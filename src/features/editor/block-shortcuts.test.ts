@@ -4,7 +4,15 @@ import { MENTION_CHAR } from "../../core/inline-content";
 import type { BlockKind, BlockTree } from "../../core/types";
 import { isEnterBlockShortcut, markdownShortcut } from "./adapters";
 import { blockKeyHint, blockKindForKey } from "./block-registry";
-import { isConvertibleParagraph, toggleBlockKind } from "./editor-commands";
+import {
+  convertBlock,
+  deleteBlock,
+  isConvertibleParagraph,
+  isMergeableBlock,
+  mergeBlockBackward,
+  previousVisualBlock,
+  toggleBlockKind,
+} from "./editor-commands";
 import { mentionItems } from "./mentions";
 import { slashCommands } from "./SlashMenu";
 
@@ -308,5 +316,95 @@ describe("Chinese IME block shortcuts, slash aliases, and date mentions", () => 
     expect(slashCommands("/今天")[0]).toMatchObject({ id: "date", action: "date" });
     expect(slashCommands("/to")[0]?.id).toBe("todo");
     expect(slashCommands("/table")[0]?.id).toBe("table");
+  });
+});
+
+describe("convertBlock focus decoupling and unified merge boundaries", () => {
+  it("does not hardcode end-of-line focus in convertBlock", () => {
+    const tree: BlockTree = {
+      by_id: {
+        h1: createBlock("h1", "heading1", { content: [{ text: "hello world" }] }),
+      },
+    };
+    const tx = convertBlock(tree, "h1", "text");
+    expect(tx).not.toBeNull();
+    expect(tx!.focus).toBeUndefined();
+    expect((tx!.mutations[0] as { action: "put"; block: ReturnType<typeof createBlock> }).block.kind).toBe("text");
+  });
+
+  it("classifies mergeable blocks consistently across unwritable kinds, mounted links, and code blocks", () => {
+    expect(isMergeableBlock(createBlock("t", "text", { content: [{ text: "abc" }] }))).toBe(true);
+    expect(isMergeableBlock(createBlock("h", "heading2", { content: [{ text: "h" }] }))).toBe(true);
+    expect(isMergeableBlock(createBlock("c0", "code", { content: [] }))).toBe(true);
+    expect(isMergeableBlock(createBlock("c1", "code", { content: [{ text: "x = 1" }] }))).toBe(false);
+    expect(isMergeableBlock(createBlock("d", "divider"))).toBe(false);
+    expect(isMergeableBlock(createBlock("tb", "table"))).toBe(false);
+    expect(isMergeableBlock(createBlock("em", "embed"))).toBe(false);
+    expect(isMergeableBlock(createBlock("eq", "equation"))).toBe(false);
+    expect(isMergeableBlock(createBlock("f", "file"))).toBe(false);
+    expect(isMergeableBlock(createBlock("p", "page"))).toBe(false);
+    expect(isMergeableBlock(pageLine("ml", "sub", { expanded: true }))).toBe(false);
+  });
+
+  it("resolves previousVisualBlock to deepest trailing descendant without escaping inline page groups", () => {
+    const tree: BlockTree = {
+      by_id: {
+        p1: createBlock("p1", "bullet", { order: 1, content: [{ text: "parent" }] }),
+        c1: createBlock("c1", "bullet", { parent_id: "p1", order: 1, content: [{ text: "child" }] }),
+        g1: createBlock("g1", "bullet", { parent_id: "c1", order: 1, content: [{ text: "grandchild" }] }),
+        after: createBlock("after", "text", { order: 2, content: [{ text: "after" }] }),
+        grp: createBlock("grp", "page", { order: 3 }),
+        in1: createBlock("in1", "text", { parent_id: "grp", order: 1, content: [{ text: "in1" }] }),
+        in2: createBlock("in2", "text", { parent_id: "grp", order: 2, content: [{ text: "in2" }] }),
+        tail: createBlock("tail", "text", { order: 4, content: [{ text: "tail" }] }),
+      },
+    };
+    expect(previousVisualBlock(tree, "after")?.id).toBe("g1");
+    expect(previousVisualBlock(tree, "in1")).toBeUndefined();
+    expect(previousVisualBlock(tree, "in2")?.id).toBe("in1");
+    expect(previousVisualBlock(tree, "tail")?.id).toBe("in2");
+  });
+
+  it("merges backward into the visual previous line and refuses non-mergeable blocks without deleting content", () => {
+    const nestedTree: BlockTree = {
+      by_id: {
+        p1: createBlock("p1", "bullet", { order: 1, content: [{ text: "parent" }] }),
+        c1: createBlock("c1", "bullet", { parent_id: "p1", order: 1, content: [{ text: "child" }] }),
+        after: createBlock("after", "text", { order: 2, content: [{ text: "tail" }] }),
+      },
+    };
+    const merged = mergeBlockBackward(nestedTree, "after");
+    expect(merged?.focus).toEqual({ id: "c1", offset: 5 });
+    expect(merged?.semantic).toEqual([{ type: "merge_block", intoBlockId: "c1", fromBlockId: "after" }]);
+
+    for (const blockerKind of ["divider", "embed", "equation", "file", "table"] as const) {
+      const guarded: BlockTree = {
+        by_id: {
+          b1: createBlock("b1", blockerKind, { order: 1 }),
+          b2: createBlock("b2", "text", { order: 2, content: [{ text: "keep me" }] }),
+        },
+      };
+      expect(mergeBlockBackward(guarded, "b2")).toBeNull();
+    }
+  });
+
+  it("focuses the nearest writable visual paragraph when deleteBlock removes a line after unwritable or nested blocks", () => {
+    const afterDivider: BlockTree = {
+      by_id: {
+        t1: createBlock("t1", "text", { order: 1, content: [{ text: "above" }] }),
+        d1: createBlock("d1", "divider", { order: 2 }),
+        e1: createBlock("e1", "text", { order: 3, content: [] }),
+      },
+    };
+    expect(deleteBlock(afterDivider, "e1")?.focus).toEqual({ id: "t1", offset: 5 });
+
+    const afterNested: BlockTree = {
+      by_id: {
+        p1: createBlock("p1", "bullet", { order: 1, content: [{ text: "parent" }] }),
+        c1: createBlock("c1", "bullet", { parent_id: "p1", order: 1, content: [{ text: "child" }] }),
+        e1: createBlock("e1", "text", { order: 2, content: [] }),
+      },
+    };
+    expect(deleteBlock(afterNested, "e1")?.focus).toEqual({ id: "c1", offset: 5 });
   });
 });

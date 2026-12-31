@@ -291,6 +291,7 @@ export const InlineEditor = memo(function InlineEditor({
         }
       } else {
         if (collaboration) consumePendingCaretOps(collaboration.pageId, collaboration.key);
+        drawn.current = html;
         drawnMeta.current = { element, content, kind: block.kind, language: block.language, coloured, describe };
       }
       bound.current = nextBound;
@@ -356,6 +357,7 @@ export const InlineEditor = memo(function InlineEditor({
       data-collaboration-field={collaboration?.key}
       onInput={(event: FormEvent<HTMLElement>) => {
         invalidateEditableHtml(event.currentTarget);
+        drawn.current = "";
         event.currentTarget.toggleAttribute("data-blank", !event.currentTarget.textContent);
         if (composing.current) {
           compositionDraft.current = { bound: bound.current, content: readDom(event.currentTarget), address: collaboration };

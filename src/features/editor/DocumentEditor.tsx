@@ -161,7 +161,13 @@ export function DocumentEditor({
   const ownerOf = useCallback((blockId: string): string => composite.owner.get(blockId) ?? page.id, [composite, page.id]);
 
   const [blockSelection, setBlockSelection] = useState<{ anchor: string; focus: string } | null>(null);
-  const [slash, setSlash] = useState<SlashState | null>(null);
+  const [slash, setSlashState] = useState<SlashState | null>(null);
+  const slashRef = useRef<SlashState | null>(null);
+  const setSlash = useCallback<Dispatch<SetStateAction<SlashState | null>>>((next) => {
+    const resolved = typeof next === "function" ? next(slashRef.current) : next;
+    slashRef.current = resolved;
+    setSlashState(resolved);
+  }, []);
   const [slashIndex, setSlashIndex] = useState(0);
   const [mention, setMentionState] = useState<MentionState | null>(null);
   const mentionRef = useRef<MentionState | null>(null);
@@ -244,7 +250,7 @@ export function DocumentEditor({
     setMention(null);
     setBlockMenu(null);
     setFormat(null);
-  }, [setMention]);
+  }, [setMention, setSlash]);
 
   const {
     standaloneUndoRef,
@@ -298,7 +304,7 @@ export function DocumentEditor({
     setFormat(null);
     setSelectedToken(null);
     resetMobileEditSurface();
-  }, [page.id, resetMobileEditSurface, setMention]);
+  }, [page.id, resetMobileEditSurface, setMention, setSlash]);
 
   useStandaloneFocusEffects({
     pageId: page.id, readOnly, mobileBrowseEnabled, blocksEditable, standalone, subtree, subtreeRootId,
@@ -320,7 +326,7 @@ export function DocumentEditor({
     setSlash(null);
     setFormat(null);
     setBlockSelection({ anchor, focus });
-  }, [progressiveRef, showAll]);
+  }, [progressiveRef, setSlash, showAll]);
 
   const cardOfferOps = useCardOffer({ readOnly, tree, blocksRef, execute, openLink, toast });
   const blockOps = useBlockSelectionOps({
@@ -341,7 +347,7 @@ export function DocumentEditor({
   });
   const editor: Editor = {
     page, pages, pagesRef, tree, rows, embed, subtreeRootId, readOnly, platform, workspace, blocksRef, caretX,
-    slash, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
+    slash, slashRef, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
     mention, mentionRef, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions,
     setFormat, resume, pendingTextSelection, latestTree,
     undo: effectiveUndo, redo: effectiveRedo, canUndo: effectiveCanUndo, canRedo: effectiveCanRedo,

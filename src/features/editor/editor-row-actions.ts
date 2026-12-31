@@ -75,14 +75,9 @@ function addBlockWithSlash(ctx: RowHandlersContext, block: Block, anchor: Anchor
     ctx.execute(updateBlockContent(ctx.tree, block.id, opened), { id, start: 1, force: true });
   } else {
     id = createId("block");
-    const inserted = (above ? insertBlockBefore : insertBlockAfter)(ctx.tree, block.id, id);
+    const inserted = (above ? insertBlockBefore : insertBlockAfter)(ctx.tree, block.id, id, "text", opened);
     if (!inserted) return;
-    ctx.execute({
-      ...inserted,
-      mutations: inserted.mutations.map((mutation) => (
-        mutation.action === "put" && mutation.block.id === id ? { ...mutation, block: { ...mutation.block, content: opened } } : mutation
-      )),
-    }, { id, start: 1, force: true });
+    ctx.execute(inserted, { id, start: 1, force: true });
   }
   ctx.setSlash({ blockId: id, from: 0, query: "", anchor });
   ctx.setSlashIndex(0);
