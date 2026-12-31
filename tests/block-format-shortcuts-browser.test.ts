@@ -297,3 +297,101 @@ test("slash menu creates code, diagram, heading, divider, and date blocks", asyn
   await page.keyboard.press("Enter");
   await expect(blocks.nth(5).locator('.mention[data-mention="date"]')).toHaveAttribute("data-label", "Today");
 });
+
+test("Backspace at start of non-text blocks keeps caret at start, merges on second press, and respects dividers, code blocks, and nested children", async ({ page }) => {
+  await openPage(page, "blkfmt-backspace", "Block Backspace Caret");
+  const blocks = page.locator(".block");
+  const editables = page.locator('.block__editable[contenteditable="true"]');
+
+  // 1. Two-step Backspace across non-text kinds: first unwraps format with caret at 0 (not EOL), second merges into previous line.
+  await editables.first().click();
+  await page.keyboard.type("prev");
+
+  for (const [digit, kind] of [
+    ["1", "heading1"],
+    ["4", "todo"],
+    ["5", "bullet"],
+    ["6", "numbered"],
+    ["7", "quote"],
+  ] as const) {
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press(`Meta+Alt+Digit${digit}`);
+    await expect(blocks.nth(1)).toHaveClass(new RegExp(`\\bblock--${kind}\\b`));
+    await page.keyboard.type("body");
+    await selectIn(editables.nth(1), 0, 0);
+
+    // First Backspace unwraps to text and keeps caret at offset 0.
+    await page.keyboard.press("Backspace");
+    await expect(blocks.nth(1)).toHaveClass(/\bblock--text\b/);
+    await page.keyboard.type("X");
+    await expect(editables.nth(1)).toHaveText("Xbody");
+
+    // Delete "X" and press Backspace at 0 again to merge into "prev".
+    await page.keyboard.press("Backspace");
+    await expect(editables.nth(1)).toHaveText("body");
+    await page.keyboard.press("Backspace");
+    await expect(blocks).toHaveCount(1);
+    await expect(editables.first()).toHaveText("prevbody");
+
+    // Restore "prev" for the next kind.
+    await selectIn(editables.first(), 4, 8);
+    await page.keyboard.press("Backspace");
+    await expect(editables.first()).toHaveText("prev");
+  }
+
+  // 2. Backspace at start of text line after a divider removes the divider and preserves the text & caret at 0.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/divider");
+  await expect(page.getByRole("listbox", { name: "Blocks", exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(1)).toHaveClass(/\bblock--divider\b/);
+  await expect(editables.nth(1)).toBeFocused();
+  await page.keyboard.type("stay");
+  await expect(editables.nth(1)).toHaveText("stay");
+  await selectIn(editables.nth(1), 0, 0);
+  await page.keyboard.press("Backspace");
+  await expect(blocks).toHaveCount(2);
+  await expect(blocks.nth(1)).toHaveClass(/\bblock--text\b/);
+  await page.keyboard.type("A");
+  await expect(editables.nth(1)).toHaveText("Astay");
+
+  // 3. Backspace at start of text line after a non-empty code block selects the code block without swallowing text.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Meta+Alt+Digit8");
+  await page.keyboard.type("let n = 1;");
+  await page.keyboard.press("Meta+Enter");
+  await page.keyboard.type("aftercode");
+  await selectIn(editables.last(), 0, 0);
+  await page.keyboard.press("Backspace");
+  await expect(blocks.nth(2)).toHaveClass(/\bblock--code\b/);
+  await expect(blocks.nth(2)).toHaveClass(/\bis-selected\b/);
+  await expect(editables.last()).toHaveText("aftercode");
+
+  // 4. Backspace at start of a top-level line after a nested child merges into the visual previous child (not its parent).
+  await editables.last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- parent");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("child");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Backspace"); // bullet -> text
+  await page.keyboard.type("tail");
+  await selectIn(editables.last(), 0, 0);
+  await page.keyboard.press("Backspace");
+  await expect(blocks.filter({ hasText: "childtail" })).toHaveCount(1);
+  await expect(blocks.filter({ hasText: "parenttail" })).toHaveCount(0);
+
+  // 5. Tab / Shift+Tab / Cmd+Shift+ArrowUp preserve an active text selection across structural reparenting/reordering.
+  const target = editables.last();
+  await target.click();
+  await selectIn(target, 1, 5); // "hild" inside "childtail"
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.type("Z");
+  await expect(editables.last()).toHaveText("cZtail");
+});

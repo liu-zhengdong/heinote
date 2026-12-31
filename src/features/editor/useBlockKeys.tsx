@@ -5,7 +5,6 @@ import { createId } from "../../core/ids";
 import {
   inlineFromText,
   inlinePlainText,
-  mountedLink,
   rangeHasMark,
   replaceRange,
   splitInlineContent,
@@ -25,9 +24,11 @@ import {
   indentBlocks,
   insertBlockAfter,
   isLastInPage,
+  isMergeableBlock,
   leavePage,
   mergeBlockBackward,
   outdentBlocks,
+  previousVisualBlock,
   shiftBlocks,
   splitBlock,
   toggleBlockKind,
@@ -272,11 +273,8 @@ function handleMetaKey(
     editor.closeMenus();
     if (several) {
       editor.pendingTextSelection.current = { ranges: reached, forceIds: reached.map((range) => range.blockId) };
-      editor.execute(converted);
-    } else {
-      const range = selectionOffsets(element) ?? { start: caretOffset(element), end: caretOffset(element) };
-      editor.execute(converted, { id: block.id, start: range.start, end: range.end, force: true });
     }
+    editor.execute(converted);
     return true;
   }
   const shortcut = event.key.toLowerCase();
@@ -322,10 +320,7 @@ function handleMetaKey(
   }
   if (event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
     event.preventDefault();
-    editor.execute(shiftBlocks(tree, [block.id], event.key === "ArrowUp" ? -1 : 1), {
-      id: block.id,
-      start: caretOffset(element),
-    });
+    editor.execute(shiftBlocks(tree, [block.id], event.key === "ArrowUp" ? -1 : 1));
     return true;
   }
   return false;
@@ -348,11 +343,8 @@ function handleEnterKey(
       event.preventDefault();
       if (several) {
         editor.pendingTextSelection.current = { ranges: reached, forceIds: reached.map((range) => range.blockId) };
-        editor.execute(checked);
-      } else {
-        const range = selectionOffsets(element) ?? { start: caretOffset(element), end: caretOffset(element) };
-        editor.execute(checked, { id: block.id, start: range.start, end: range.end, force: true });
       }
+      editor.execute(checked);
       return true;
     }
   }
@@ -423,17 +415,20 @@ function handleBackspaceAtStart(
     return true;
   }
   if (block.parent_id && tree.by_id[block.parent_id]?.kind !== "page") {
-    editor.execute(outdentBlocks(tree, [block.id]), { id: block.id, start: 0 });
+    editor.execute(outdentBlocks(tree, [block.id]));
     return true;
   }
-  const siblings = orderedBlocks(tree, block.parent_id);
   if (!inlinePlainText(block.content)) {
     editor.execute(deleteBlock(tree, block.id));
     return true;
   }
-  if (siblings[0]?.id === block.id) return true;
-  const previous = siblings[siblings.findIndex((item) => item.id === block.id) - 1];
-  if (previous && (mountedLink(previous.content) || previous.kind === "table")) {
+  const previous = previousVisualBlock(tree, block.id);
+  if (!previous) return true;
+  if (previous.kind === "divider") {
+    editor.execute(deleteBlock(tree, previous.id), { id: block.id, start: 0 });
+    return true;
+  }
+  if (!isMergeableBlock(previous)) {
     editor.selectBlocks(previous.id);
     return true;
   }
@@ -555,9 +550,7 @@ export function blockKeys(editor: KeyEditor) {
     }
     if (event.key === "Tab") {
       event.preventDefault();
-      editor.execute(event.shiftKey ? outdentBlocks(tree, [block.id]) : indentBlocks(tree, [block.id]), {
-        id: block.id, start: caretOffset(element),
-      });
+      editor.execute(event.shiftKey ? outdentBlocks(tree, [block.id]) : indentBlocks(tree, [block.id]));
       return;
     }
     if (handleEnterKey(editor, tree, block, element, event, meta)) return;

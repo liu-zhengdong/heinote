@@ -8,7 +8,7 @@ import {
   orderedBlocks,
   pageLine,
 } from "../../core/block-tree";
-import { concatInlineContent, inlinePlainText, sliceInlineContent, soleImage, splitInlineContent } from "../../core/inline-content";
+import { concatInlineContent, inlinePlainText, mountedLink, sliceInlineContent, soleImage, splitInlineContent } from "../../core/inline-content";
 import type { Block, BlockKind, BlockMutation, BlockTree, Embed, InlineContent } from "../../core/types";
 
 export type EditorSemanticOp =
@@ -79,7 +79,6 @@ export function convertBlock(tree: BlockTree, blockId: string, kind: BlockKind):
   };
   return {
     mutations: [{ action: "put", block: converted }],
-    focus: kind === "divider" ? undefined : { id: blockId, offset: inlinePlainText(block.content).length },
     semantic: [{
       type: "set_block_fields",
       blockId,
@@ -251,10 +250,10 @@ export function deleteBlock(tree: BlockTree, blockId: string): EditorTransaction
   const index = siblings.findIndex((item) => item.id === blockId);
   const removed = [block, ...descendantsOf(tree, blockId)];
   const gone = new Set(removed.map((item) => item.id));
-  // The caret goes to a neighbour — never into a block (a `page` node holds
-  // no words), but to the line read just before, or else just after.
-  let focus: Block | undefined = siblings[index - 1] ?? siblings[index + 1] ?? tree.by_id[block.parent_id ?? ""];
-  if (!focus || focus.kind === "page" || focus.kind === "table") focus = nearestParagraph(tree, blockId, -1, gone) ?? nearestParagraph(tree, blockId, 1, gone);
+  // The caret goes to a neighbour — never into an unwritable block, but to
+  // the visual line just before, or else the nearest writable paragraph.
+  let focus: Block | undefined = previousVisualBlock(tree, blockId) ?? siblings[index + 1] ?? tree.by_id[block.parent_id ?? ""];
+  if (!focus || UNWRITABLE.has(focus.kind)) focus = nearestParagraph(tree, blockId, -1, gone) ?? nearestParagraph(tree, blockId, 1, gone);
   return {
     mutations: removed.map((item) => ({ action: "delete" as const, blockId: item.id })),
     focus: focus ? { id: focus.id, offset: inlinePlainText(focus.content).length } : undefined,
@@ -275,20 +274,31 @@ export function nearestParagraph(tree: BlockTree, blockId: string, direction: -1
   return undefined;
 }
 
+export function isMergeableBlock(block: Block | undefined): boolean {
+  return Boolean(block && !UNWRITABLE.has(block.kind) && !mountedLink(block.content)
+    && !(block.kind === "code" && inlinePlainText(block.content).length > 0));
+}
+
+export function previousVisualBlock(tree: BlockTree, blockId: string): Block | undefined {
+  const block = tree.by_id[blockId];
+  if (!block) return undefined;
+  const siblings = orderedBlocks(tree, block.parent_id);
+  let previous: Block | undefined = siblings[siblings.findIndex((item) => item.id === blockId) - 1];
+  const seen = new Set<string>();
+  while (previous && !seen.has(previous.id)) {
+    seen.add(previous.id);
+    const lastChild = orderedBlocks(tree, previous.id).at(-1);
+    if (!lastChild) break;
+    previous = lastChild;
+  }
+  return previous?.kind === "page" ? undefined : previous;
+}
+
 export function mergeBlockBackward(tree: BlockTree, blockId: string): EditorTransaction | null {
   const block = tree.by_id[blockId];
-  if (!block) return null;
-  const siblings = orderedBlocks(tree, block.parent_id);
-  const index = siblings.findIndex((item) => item.id === blockId);
-  let previous: Block | undefined = siblings[index - 1];
-  // Right after a block (a `page` node), the words join its last paragraph —
-  // the line they are read after.
-  const seen = new Set<string>();
-  while (previous?.kind === "page" && !seen.has(previous.id)) {
-    seen.add(previous.id);
-    previous = orderedBlocks(tree, previous.id).at(-1);
-  }
-  if (!previous || previous.kind === "divider" || block.kind === "divider") return deleteBlock(tree, blockId);
+  if (!block || !isMergeableBlock(block)) return null;
+  const previous = previousVisualBlock(tree, blockId);
+  if (!previous || !isMergeableBlock(previous)) return null;
   const offset = inlinePlainText(previous.content).length;
   const existingChildren = orderedBlocks(tree, previous.id);
   const movedChildren = orderedBlocks(tree, block.id).map((child, childIndex) => ({

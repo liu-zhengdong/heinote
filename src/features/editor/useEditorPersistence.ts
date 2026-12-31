@@ -10,9 +10,10 @@ import { consumeFresh } from "../database/fresh";
 import { editableHtml } from "./block-html";
 import { writeEditableHtml } from "./editable-dom";
 import { repaintMentions } from "./mentions";
-import type { BlockTree, NotePage } from "../../core/types";
+import type { BlockMutation, BlockTree, NotePage } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
 import type { WorkspaceDocument, WorkspaceMutation } from "../../platform/workspace-document";
+import { blockDefinition } from "./block-registry";
 import { composeTree, extractSinglePageOps, routeTransaction, type Composite, type ShowInPlace } from "./composite";
 import { applyEditorTransaction, withoutEmptyPages, type EditorTransaction } from "./editor-commands";
 import type { EmbedOptions, PendingFocus } from "./editor-state";
@@ -25,7 +26,7 @@ import {
   scrollToLandingTarget,
   takeLanding,
 } from "../../core/landing";
-import { editableWithin, focusAtEnd, focusRange, rowsWithin, scrollCaretIntoView, selectRanges, selectionPoints, type PendingTextSelection } from "./selection";
+import { editableWithin, focusAtEnd, focusRange, rowsWithin, scrollCaretIntoView, selectionOffsets, selectRanges, selectionPoints, type PendingTextSelection } from "./selection";
 import type { SelectedToken, StandaloneEditorOptions, SubtreeEditorOptions } from "./document-types";
 
 interface EditorPersistenceParams {
@@ -307,6 +308,7 @@ export function useDocumentFocusSync(params: {
         return;
       }
       pendingTextSelection.current = null;
+      pendingFocus.current = null;
       for (const blockId of textSelection.forceIds) {
         const element = editableWithin(blocksRef.current, blockId);
         const block = tree.by_id[blockId];
@@ -364,6 +366,33 @@ export function useDocumentFocusSync(params: {
   return { claimCaret };
 }
 
+function preservedStructuralFocus(
+  blocksRoot: HTMLElement | null,
+  currentTree: BlockTree,
+  change: EditorTransaction,
+): PendingFocus | null {
+  if (!blocksRoot) return null;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !blocksRoot.contains(active) || !active.classList.contains("block__editable")) {
+    return null;
+  }
+  const blockId = active.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
+  if (!blockId) return null;
+  const prev = currentTree.by_id[blockId];
+  if (!prev) return null;
+  const put = change.mutations.find(
+    (mutation): mutation is Extract<BlockMutation, { action: "put" }> =>
+      mutation.action === "put" && mutation.block.id === blockId,
+  );
+  if (!put) return null;
+  const next = put.block;
+  if (next.kind === prev.kind && next.parent_id === prev.parent_id && next.order === prev.order) return null;
+  if (!blockDefinition(next.kind).editable) return null;
+  const range = selectionOffsets(active);
+  if (!range) return null;
+  return { id: blockId, start: range.start, end: range.end, ...(next.kind !== prev.kind ? { force: true } : {}) };
+}
+
 export function useEditorPersistence(params: EditorPersistenceParams) {
   const {
     page, pages, composite, tree, latestTree, embed, readOnly, subtreeRootId, standaloneRef,
@@ -415,16 +444,20 @@ export function useEditorPersistence(params: EditorPersistenceParams) {
     return transaction;
   }, [commitPageOps, commitWrites, history.standaloneRedoRef, history.standaloneUndoRef, latestTree, page, pages, pendingFocus, platform, showInPlace, standaloneRef, subtreeRootId, workspace]);
 
-  const execute = useCallback((change: EditorTransaction | null, focus?: PendingFocus, options: { cut?: readonly string[]; fold?: boolean } = {}) => {
+  const execute = useCallback((change: EditorTransaction | null, focus?: PendingFocus, options: { cut?: readonly string[]; fold?: boolean; preserveFocus?: boolean } = {}) => {
     if (!change) return;
     if (!options.fold) stopTextHistory();
     if (focus) pendingFocus.current = focus;
     else if (change.focus) pendingFocus.current = { id: change.focus.id, start: change.focus.offset };
+    else if (options.preserveFocus !== false) {
+      const preserved = preservedStructuralFocus(blocksRef.current, latestTree.current, change);
+      if (preserved) pendingFocus.current = preserved;
+    }
     write(change, options);
-  }, [pendingFocus, write]);
+  }, [blocksRef, latestTree, pendingFocus, write]);
 
   const executeOnBlocks = useCallback((transaction: EditorTransaction | null, options: { cut?: readonly string[] } = {}) => {
-    execute(transaction ? { ...transaction, focus: undefined } : null, undefined, options);
+    execute(transaction ? { ...transaction, focus: undefined } : null, undefined, { ...options, preserveFocus: false });
   }, [execute]);
 
   useEditorWindowEvents(blocksRef, pendingFocus, readOnly, closeMenus, setBlockSelection);
