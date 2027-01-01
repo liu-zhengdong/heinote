@@ -165,11 +165,38 @@ export interface ChatComposerHandle {
   dismissTopPopup(): boolean;
 }
 
+export interface ChatComposerDraftState {
+  draft: string;
+  setDraft: Dispatch<SetStateAction<string>>;
+  mentionTokens: Record<string, DraftMentionToken>;
+  setMentionTokens: Dispatch<SetStateAction<Record<string, DraftMentionToken>>>;
+  attachments: StoredFile[];
+  setAttachments: Dispatch<SetStateAction<StoredFile[]>>;
+  clearDraft(): void;
+}
+
+/** Holds unsent composer text, mention tokens, and uploaded attachments above
+ *  ChatComposer so closing and reopening the drawer on the same page preserves them. */
+export function useChatComposerDraft(): ChatComposerDraftState {
+  const [draft, setDraft] = useState("");
+  const [mentionTokens, setMentionTokens] = useState<Record<string, DraftMentionToken>>({});
+  const [attachments, setAttachments] = useState<StoredFile[]>([]);
+  const clearDraft = useCallback(() => {
+    setDraft("");
+    setMentionTokens({});
+    setAttachments([]);
+  }, []);
+  return useMemo(() => ({
+    draft, setDraft, mentionTokens, setMentionTokens, attachments, setAttachments, clearDraft,
+  }), [attachments, clearDraft, draft, mentionTokens]);
+}
+
 export interface ChatComposerProps {
   ref?: Ref<ChatComposerHandle>;
   open: boolean;
   mode: "workspace" | "public";
   controller: PageChatController;
+  draftState: ChatComposerDraftState;
   pages: ChatPageCandidate[];
   members: ChatMemberCandidate[];
   pageBlocks: ChatBlockCandidate[];
@@ -282,6 +309,7 @@ function useChatComposerState({
   open,
   mode,
   controller,
+  draftState,
   pages,
   members,
   pageBlocks,
@@ -293,9 +321,7 @@ function useChatComposerState({
   onError,
   onPopupOpenChange,
 }: ChatComposerProps) {
-  const [draft, setDraft] = useState("");
-  const [mentionTokens, setMentionTokens] = useState<Record<string, DraftMentionToken>>({});
-  const [attachments, setAttachments] = useState<StoredFile[]>([]);
+  const { draft, setDraft, mentionTokens, setMentionTokens, attachments, setAttachments, clearDraft } = draftState;
   const [uploading, setUploading] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [quotePickerOpen, setQuotePickerOpen] = useState(false);
@@ -367,17 +393,15 @@ function useChatComposerState({
       ta?.focus();
       ta?.setSelectionRange(nextCaret, nextCaret);
     });
-  }, [mentionPicker]);
+  }, [mentionPicker, setDraft, setMentionTokens]);
 
   const resetAfterSend = useCallback(() => {
-    setDraft("");
-    setAttachments([]);
+    clearDraft();
     onClearReply();
     onClearQuote();
-    setMentionTokens({});
     setMentionPicker(null);
     setEmojiPickerOpen(false);
-  }, [onClearQuote, onClearReply]);
+  }, [clearDraft, onClearQuote, onClearReply]);
 
   const submission = useComposerSubmission({
     controller, draft, mentionTokens, attachments, replyTo, quote, uploading,

@@ -1004,3 +1004,58 @@ test("SidePeek Direction B: docks inside pane-island sharing .island-dock with C
 
   expect(errors).toEqual([]);
 });
+
+test("ITEM-80 regression: closing and reopening chat drawer preserves unsent draft and attachment across desktop and mobile viewports", async ({ page, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "draft_keeper", "草稿守护者");
+  const docRes = await page.request.post(`${app.url}/api/v1/pages`, {
+    headers: { Origin: app.url },
+    data: { title: "草稿留存测试页", markdown: "正文内容" },
+  });
+  expect(docRes.status()).toBe(201);
+  const doc = await docRes.json();
+
+  for (const [label, viewport] of [
+    ["desktop", { width: 1360, height: 900 }],
+    ["mobile", { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${app.url}/?page=${encodeURIComponent(doc.id)}`);
+
+    const openBtn = page.getByRole("button", { name: "页面讨论", exact: true });
+    await expect(openBtn).toBeVisible();
+    await openBtn.click();
+
+    const drawer = page.getByRole("complementary", { name: /页面讨论：草稿留存测试页/ });
+    await expect(drawer).toBeVisible();
+
+    const draftText = `未发送草稿-${label}`;
+    const fileName = `note-${label}.txt`;
+    await drawer.getByLabel("输入讨论消息", { exact: true }).fill(draftText);
+    await drawer.locator('input[type="file"]').setInputFiles({
+      name: fileName,
+      mimeType: "text/plain",
+      buffer: Buffer.from(`hello ${label}`),
+    });
+    await expect(drawer.locator(".chat-composer__file-title", { hasText: fileName })).toBeVisible();
+
+    // Close drawer (unmounts ChatComposer in both docked and slide-over modes), then reopen on the same page.
+    await drawer.getByRole("button", { name: "关闭讨论", exact: true }).click();
+    await expect(drawer).toHaveCount(0);
+
+    await openBtn.click();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByLabel("输入讨论消息", { exact: true })).toHaveValue(draftText);
+    await expect(drawer.locator(".chat-composer__file-title", { hasText: fileName })).toBeVisible();
+
+    // Sending clears both the draft text and pending attachments.
+    await drawer.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(drawer.locator(".chat-msg__body", { hasText: draftText })).toBeVisible();
+    await expect(drawer.getByLabel("输入讨论消息", { exact: true })).toHaveValue("");
+    await expect(drawer.locator(".chat-composer__files")).toHaveCount(0);
+  }
+
+  expect(errors).toEqual([]);
+});

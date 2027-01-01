@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { TodoNavTarget } from "../core/todos";
 import type { SharedPayload } from "../platform/pwa";
 import type { MemoJumpTarget, MemoQuickFilter, TodoJumpTarget } from "../workspace/ui-context";
@@ -46,7 +46,7 @@ export function useMemoTodoUi(onNavigateSurface: () => void) {
     setTodoFocusNonce((value) => value + 1);
   }, []);
 
-  return {
+  return useMemo(() => ({
     memoQuickFilter,
     setMemoQuickFilter,
     memoTagFilter,
@@ -67,5 +67,22 @@ export function useMemoTodoUi(onNavigateSurface: () => void) {
     focusTodoComposer,
     pendingMemoShare,
     setPendingMemoShare,
-  };
+  }), [
+    bumpMemoRefresh,
+    bumpTodoRefresh,
+    focusMemoComposer,
+    focusTodoComposer,
+    memoFocusNonce,
+    memoQuickFilter,
+    memoRefreshNonce,
+    memoTagFilter,
+    memoTarget,
+    openMemo,
+    openTodo,
+    pendingMemoShare,
+    todoFocusNonce,
+    todoNav,
+    todoRefreshNonce,
+    todoTarget,
+  ]);
 }

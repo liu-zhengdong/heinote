@@ -30,7 +30,7 @@ import { useLayer } from "../../hooks/layer-stack";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { errorMessage } from "../account/api";
-import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
+import { ChatComposer, useChatComposerDraft, type ChatComposerHandle } from "./ChatComposer";
 import { ChatAgentRuns, ChatMessageItem } from "./ChatMessageItem";
 import type { ChatMemberCandidate, ChatPageCandidate, ChatQuoteDraft } from "./chat-format";
 import type { PageChatController } from "./usePageChat";
@@ -112,6 +112,7 @@ export function PageChatDrawer({
   const [historyCheckedPageId, setHistoryCheckedPageId] = useState<string | null>(null);
   const [composerPopupOpen, setComposerPopupOpen] = useState(false);
   const [showQuoteAnchors, setShowQuoteAnchors] = useShowQuoteAnchors();
+  const composerDraft = useChatComposerDraft();
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const composerApiRef = useRef<ChatComposerHandle | null>(null);
@@ -440,6 +441,7 @@ export function PageChatDrawer({
               open={open}
               mode={mode}
               controller={controller}
+              draftState={composerDraft}
               pages={pages}
               members={members}
               pageBlocks={pageBlocks}

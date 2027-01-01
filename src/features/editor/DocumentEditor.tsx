@@ -154,45 +154,8 @@ export function DocumentEditor({
   const ownerOf = useCallback((blockId: string): string => composite.owner.get(blockId) ?? page.id, [composite, page.id]);
 
   const [blockSelection, setBlockSelection] = useState<{ anchor: string; focus: string } | null>(null);
-  const {
-    slash,
-    slashRef,
-    setSlash,
-    slashIndex,
-    setSlashIndex,
-    slashDismissed,
-    commands,
-    mention,
-    mentionRef,
-    setMention,
-    mentionIndex,
-    setMentionIndex,
-    mentionDismissed,
-    mentionOptions,
-    blockMenu,
-    setBlockMenu,
-    pageMenu,
-    setPageMenu,
-    naming,
-    setNaming,
-    backlinksFor,
-    setBacklinksFor,
-    moveTo,
-    setMoveTo,
-    linkedPick,
-    setLinkedPick,
-    format,
-    setFormat,
-    equationEdit,
-    equationEditRef,
-    setEquationEdit,
-    selectedToken,
-    setSelectedToken,
-    picker,
-    setPicker,
-    closeMenus,
-    resetForPage,
-  } = useDocumentOverlays(page.id, pages);
+  const ov = useDocumentOverlays(page.id, pages);
+  const { resetForPage, setFormat, setSlash } = ov;
 
   const mobileBrowseEnabled = mobile && !readOnly && !subtreeRootId;
   const canQuoteChat = Boolean(!standalone && !subtreeRootId && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
@@ -255,11 +218,11 @@ export function DocumentEditor({
   } = useEditorPersistence({
     page, pages, composite, tree, latestTree, embed, readOnly, subtreeRootId, standaloneRef,
     showInPlace, platform, workspace, blocksRef, pendingFocus, progressiveRef, ensureAllRendered,
-    commitPageOps, commitWrites, undo, redo, canUndo, canRedo, closeMenus, setBlockSelection,
+    commitPageOps, commitWrites, undo, redo, canUndo, canRedo, closeMenus: ov.closeMenus, setBlockSelection,
   });
 
   const { updateFormat, applyMark, applyMarkToBlocks, openLink, formatJson } = useFormatToolbar({
-    readOnly, tree, blocksRef, pointerDown, pendingTextSelection, format, setFormat, execute,
+    readOnly, tree, blocksRef, pointerDown, pendingTextSelection, format: ov.format, setFormat: ov.setFormat, execute,
   });
 
   const titleOf = useCallback((pageId: string) => {
@@ -279,8 +242,8 @@ export function DocumentEditor({
     resetMobileEditSurface,
   } = useMobileEditSurface({
     pageId: page.id, surfaceId, surfaceContainer, mobile, mobileBrowseEnabled, readOnly, canQuoteChat,
-    embed, tree, latestTree, rows, format, setFormat, setBlockMenu, setSelectedToken, blocksRef,
-    articleRef, mountDocRef, resume, standaloneRef, subtreeRef, equationEditRef,
+    embed, tree, latestTree, rows, format: ov.format, setFormat: ov.setFormat, setBlockMenu: ov.setBlockMenu, setSelectedToken: ov.setSelectedToken, blocksRef,
+    articleRef, mountDocRef, resume, standaloneRef, subtreeRef, equationEditRef: ov.equationEditRef,
     effectiveCanUndo, effectiveCanRedo, effectiveUndo, effectiveRedo, execute, executeOnBlocks,
     applyMarkToBlocks, pickMediaRef, titleOf, openChat, onQuoteInChat, toast,
   });
@@ -295,7 +258,7 @@ export function DocumentEditor({
 
   useStandaloneFocusEffects({
     pageId: page.id, readOnly, mobileBrowseEnabled, blocksEditable, standalone, subtree, subtreeRootId,
-    latestTree, blocksRef, pendingFocus, setSelectedToken, setFocusedBlockId, setEditingMode,
+    latestTree, blocksRef, pendingFocus, setSelectedToken: ov.setSelectedToken, setFocusedBlockId, setEditingMode,
   });
 
   const { claimCaret } = useDocumentFocusSync({
@@ -319,8 +282,8 @@ export function DocumentEditor({
   const blockOps = useBlockSelectionOps({
     page, tree, rows, composite, readOnly, platform, workspace, store, spaces, blocksRef,
     pendingTextSelection, describeMention, ownerOf, canEdit, canMovePage, duplicatePage,
-    movePage, applyBlockMutations, write, execute, setBlockSelection, setBlockMenu, setFormat,
-    setMoveTo, toast,
+    movePage, applyBlockMutations, write, execute, setBlockSelection, setBlockMenu: ov.setBlockMenu, setFormat: ov.setFormat,
+    setMoveTo: ov.setMoveTo, toast,
   });
 
   const { resolveFile, sourceMount } = blockOps;
@@ -330,26 +293,26 @@ export function DocumentEditor({
   }), [platform, resolveFile, sourceMount]);
   const pointerSel = usePointerSelection({
     pageId: page.id, readOnly, clipboardSource, latestTree, blocksRef, pointerDown, blockSelection,
-    selectedSet, updateFormat, setFormat, titleOf, selectBlocks, execute,
+    selectedSet, updateFormat, setFormat: ov.setFormat, titleOf, selectBlocks, execute,
   });
   const editor: Editor = {
     page, pages, pagesRef, tree, rows, embed, subtreeRootId, readOnly, platform, workspace, blocksRef, caretX,
-    slash, slashRef, setSlash, slashIndex, setSlashIndex, slashDismissed, commands,
-    mention, mentionRef, setMention, mentionIndex, setMentionIndex, mentionDismissed, mentionOptions,
-    setFormat, resume, pendingTextSelection, latestTree,
+    slash: ov.slash, slashRef: ov.slashRef, setSlash: ov.setSlash, slashIndex: ov.slashIndex, setSlashIndex: ov.setSlashIndex, slashDismissed: ov.slashDismissed, commands: ov.commands,
+    mention: ov.mention, mentionRef: ov.mentionRef, setMention: ov.setMention, mentionIndex: ov.mentionIndex, setMentionIndex: ov.setMentionIndex, mentionDismissed: ov.mentionDismissed, mentionOptions: ov.mentionOptions,
+    setFormat: ov.setFormat, resume, pendingTextSelection, latestTree,
     undo: effectiveUndo, redo: effectiveRedo, canUndo: effectiveCanUndo, canRedo: effectiveCanRedo,
-    blockSelection, setBlockSelection, selectedIds, setBlockMenu,
+    blockSelection, setBlockSelection, selectedIds, setBlockMenu: ov.setBlockMenu,
     showInPlace, ownerOf, titleOf, anchorFor: blockOps.anchorFor, createPage, checkpointHistory, annotateHistory,
     write, execute, executeOnBlocks,
     runReplace: pointerSel.runReplace, replaceSelection: pointerSel.replaceSelection,
     selectBlocks, deleteSelected: blockOps.deleteSelected, duplicateSelected: blockOps.duplicateSelected,
-    openMoveTo: blockOps.openMoveTo, closeMenus, applyMarkToBlocks, openLink,
+    openMoveTo: blockOps.openMoveTo, closeMenus: ov.closeMenus, applyMarkToBlocks, openLink,
     pastedBlocks: blockOps.pastedBlocks, adoptPastedBlocks: blockOps.adoptPastedBlocks,
     offerCard: cardOfferOps.offerCard, toast,
-    openEquation: (request) => { if (!readOnly) setEquationEdit(request); },
+    openEquation: (request) => { if (!readOnly) ov.setEquationEdit(request); },
     pickLinkedView: (blockId, stripped, pick) => {
       const anchor = blockOps.anchorFor(blockId);
-      if (anchor) setLinkedPick({ blockId, stripped, pick, anchor });
+      if (anchor) ov.setLinkedPick({ blockId, stripped, pick, anchor });
     },
   };
 
@@ -389,7 +352,7 @@ export function DocumentEditor({
   const inlineMedia = useInlineMediaTools({
     tree, rows, pagesRef, blocksRef, lastPointerTypeRef, readOnly, historical, mobile, platform, resolveFile,
     pictureUploads: media.pictureUploads, uploadProgress: media.uploadProgress, retries: media.retries,
-    selectedToken, setSelectedToken, setEquationEdit,
+    selectedToken: ov.selectedToken, setSelectedToken: ov.setSelectedToken, setEquationEdit: ov.setEquationEdit,
     followLink: mountOps.followLink, setShown: mountOps.setShown, execute, toast,
   });
 
@@ -424,8 +387,8 @@ export function DocumentEditor({
       writeTable: mountOps.writeTable, nextEditable: typing.nextEditable,
       openFilePreview: inlineMedia.openFilePreview, followLink: mountOps.followLink,
       setShown: mountOps.setShown, selectBlocks, openChatFromQuote: quotes.openChatFromQuote,
-      write, execute, setSlash, setSlashIndex, setBacklinksFor, setPageMenu, setBlockMenu,
-      setQuotePopover: quotes.setQuotePopover, setEquationEdit, setPicker, toast,
+      write, execute, setSlash: ov.setSlash, setSlashIndex: ov.setSlashIndex, setBacklinksFor: ov.setBacklinksFor, setPageMenu: ov.setPageMenu, setBlockMenu: ov.setBlockMenu,
+      setQuotePopover: quotes.setQuotePopover, setEquationEdit: ov.setEquationEdit, setPicker: ov.setPicker, toast,
     });
   });
   const actions = useMemo<BlockActions>(() => ({
@@ -489,8 +452,8 @@ export function DocumentEditor({
       uploads={media.uploads} uploadProgress={media.uploadProgress}
       showQuotesFeature={quotes.showQuotesFeature} showQuoteAnchors={quotes.showQuoteAnchors}
       quotesByBlock={quotes.quotesByBlock} quotePopover={quotes.quotePopover}
-      pageMenu={pageMenu} slash={slash} slashIndex={slashIndex} commands={commands}
-      mention={mention} mentionIndex={mentionIndex} mentionOptions={mentionOptions} actions={actions}
+      pageMenu={ov.pageMenu} slash={ov.slash} slashIndex={ov.slashIndex} commands={ov.commands}
+      mention={ov.mention} mentionIndex={ov.mentionIndex} mentionOptions={ov.mentionOptions} actions={actions}
       ownerOf={ownerOf} canEdit={canEdit} selectPage={selectPage} linksOf={mountOps.linksOf}
       nameOf={mountOps.nameOf} followLink={mountOps.followLink} setShown={mountOps.setShown}
       setLocked={mountOps.setLocked} removeMount={mountOps.removeMount} nextEditable={typing.nextEditable}
@@ -505,7 +468,7 @@ export function DocumentEditor({
         const blockId = row?.dataset.blockId;
         if (!row || !blockId || row.closest(".blocks") !== event.currentTarget || !selectedSet.has(blockId)) return;
         event.preventDefault();
-        setBlockMenu({ ids: [...selectedIds], anchor: pointRect(event.clientX, event.clientY) });
+        ov.setBlockMenu({ ids: [...selectedIds], anchor: pointRect(event.clientX, event.clientY) });
       }} onCopySelection={pointerSel.onCopySelection}
       onCutSelection={pointerSel.onCutSelection}
       onPasteSelection={typing.onCrossBlockPaste} openMentionedPage={inlineMedia.openMentionedPage}
@@ -513,9 +476,9 @@ export function DocumentEditor({
       handleReadOnlyQuoteClick={quotes.handleReadOnlyQuoteClick}
       linkHoverOver={cardOfferOps.linkHover.onPointerOver} linkHoverOut={cardOfferOps.linkHover.onPointerOut}
       leaveFiles={drag.leaveFiles} blockTextDrags={pointerSel.blockTextDrags} marksAtBlockCaret={marksAtBlockCaret}
-      setBlockSelection={setBlockSelection} setDragIds={drag.setDragIds} setPageMenu={setPageMenu}
-      setBacklinksFor={setBacklinksFor} setSlash={setSlash} setMention={setMention}
-      setSelectedToken={setSelectedToken} setFocusedBlockId={setFocusedBlockId}
+      setBlockSelection={setBlockSelection} setDragIds={drag.setDragIds} setPageMenu={ov.setPageMenu}
+      setBacklinksFor={ov.setBacklinksFor} setSlash={ov.setSlash} setMention={ov.setMention}
+      setSelectedToken={ov.setSelectedToken} setFocusedBlockId={setFocusedBlockId}
       setEditingMode={setEditingMode} setCaretMarks={setCaretMarks}
       renderNestedEditor={(nestedProps) => <DocumentEditor {...nestedProps} />}
     />
@@ -534,13 +497,13 @@ export function DocumentEditor({
         editHoveredLink={cardOfferOps.editHoveredLink} embedHoveredLink={cardOfferOps.embedHoveredLink}
         cardOffer={cardOfferOps.cardOffer} offerStands={cardOfferOps.offerStands}
         setCardOffer={cardOfferOps.setCardOffer} takeCardOffer={cardOfferOps.takeCardOffer}
-        blockMenu={blockMenu} setBlockMenu={setBlockMenu} pageMenu={pageMenu} setPageMenu={setPageMenu}
-        backlinksFor={backlinksFor} setBacklinksFor={setBacklinksFor} naming={naming} setNaming={setNaming}
-        moveTo={moveTo} setMoveTo={setMoveTo} linkedPick={linkedPick} setLinkedPick={setLinkedPick}
-        format={format} setFormat={setFormat} quotePopover={quotes.quotePopover}
+        blockMenu={ov.blockMenu} setBlockMenu={ov.setBlockMenu} pageMenu={ov.pageMenu} setPageMenu={ov.setPageMenu}
+        backlinksFor={ov.backlinksFor} setBacklinksFor={ov.setBacklinksFor} naming={ov.naming} setNaming={ov.setNaming}
+        moveTo={ov.moveTo} setMoveTo={ov.setMoveTo} linkedPick={ov.linkedPick} setLinkedPick={ov.setLinkedPick}
+        format={ov.format} setFormat={ov.setFormat} quotePopover={quotes.quotePopover}
         setQuotePopover={quotes.setQuotePopover} readOnlyQuote={quotes.readOnlyQuote}
-        setReadOnlyQuote={quotes.setReadOnlyQuote} equationEdit={equationEdit} setEquationEdit={setEquationEdit}
-        picker={picker} setPicker={setPicker} setBlockSelection={setBlockSelection}
+        setReadOnlyQuote={quotes.setReadOnlyQuote} equationEdit={ov.equationEdit} setEquationEdit={ov.setEquationEdit}
+        picker={ov.picker} setPicker={ov.setPicker} setBlockSelection={setBlockSelection}
         setSubOverlayOpen={(open) => mobileSurfaceActions.current.setSubOverlayOpen(open)}
         ownerOf={ownerOf} canEdit={canEdit} canTrashPage={canTrashPage} requestShare={requestShare}
         archivePage={archivePage} updatePage={updatePage} createPage={createPage}
@@ -561,7 +524,7 @@ export function DocumentEditor({
         tree={tree} pagesRef={pagesRef} blocksRef={blocksRef} fileInput={media.fileInput}
         onFileInputChange={media.onFileInputChange} readOnly={readOnly} historical={historical}
         mobileBrowseEnabled={mobileBrowseEnabled} editingMode={editingMode} platform={platform}
-        actions={actions} selectedToken={selectedToken} setSelectedToken={setSelectedToken}
+        actions={actions} selectedToken={ov.selectedToken} setSelectedToken={ov.setSelectedToken}
         pictureHover={inlineMedia.pictureHover} setPictureHover={inlineMedia.setPictureHover}
         holdPicture={inlineMedia.holdPicture} fileHover={inlineMedia.fileHover}
         setFileHover={inlineMedia.setFileHover} holdFile={inlineMedia.holdFile}
@@ -570,7 +533,7 @@ export function DocumentEditor({
         previewingFile={inlineMedia.previewingFile} setPreviewingFile={inlineMedia.setPreviewingFile}
         pageImages={inlineMedia.pageImages} viewingIndex={inlineMedia.viewingIndex}
         viewingEntry={inlineMedia.viewingEntry} setViewingTarget={inlineMedia.setViewingTarget}
-        setPageMenu={setPageMenu} setFocusedBlockId={setFocusedBlockId} setEditingMode={setEditingMode}
+        setPageMenu={ov.setPageMenu} setFocusedBlockId={setFocusedBlockId} setEditingMode={setEditingMode}
         linkAt={inlineMedia.linkAt} copyPicture={inlineMedia.copyPicture}
         downloadPicture={inlineMedia.downloadPicture} openFilePreview={inlineMedia.openFilePreview}
         toggleInlineFileDisplay={inlineMedia.toggleInlineFileDisplay}
@@ -582,7 +545,7 @@ export function DocumentEditor({
     </>
   );
 
-  const hasActiveOverlay = Boolean(slash || mention || cardOfferOps.cardOffer || blockMenu || pageMenu || linkedPick || equationEdit);
+  const hasActiveOverlay = Boolean(ov.slash || ov.mention || cardOfferOps.cardOffer || ov.blockMenu || ov.pageMenu || ov.linkedPick || ov.equationEdit);
 
   if (standalone) {
     return (
@@ -598,7 +561,7 @@ export function DocumentEditor({
     return (
       <SubtreeDocumentShell
         pageId={page.id} subtree={subtree} subtreeRef={subtreeRef} mountDocRef={mountDocRef}
-        hasBlockingState={Boolean(hasActiveOverlay || format || blockSelection)}
+        hasBlockingState={Boolean(hasActiveOverlay || ov.format || blockSelection)}
         handleContainerBlur={handleContainerBlur} blocksContainer={blocksContainer} overlays={overlays}
       />
     );
@@ -608,9 +571,9 @@ export function DocumentEditor({
     return (
       <EmbedDocumentShell
         page={page} pages={pages} items={items} embed={embed} shownPages={shownPages}
-        shareToken={shareToken} pageMenu={pageMenu} mountDocRef={mountDocRef}
-        linksOf={mountOps.linksOf} followLink={mountOps.followLink} setPageMenu={setPageMenu}
-        setBacklinksFor={setBacklinksFor} handleContainerBlur={handleContainerBlur}
+        shareToken={shareToken} pageMenu={ov.pageMenu} mountDocRef={mountDocRef}
+        linksOf={mountOps.linksOf} followLink={mountOps.followLink} setPageMenu={ov.setPageMenu}
+        setBacklinksFor={ov.setBacklinksFor} handleContainerBlur={handleContainerBlur}
         blocksContainer={blocksContainer} overlays={overlays}
       />
     );
@@ -629,7 +592,7 @@ export function DocumentEditor({
       onMouseDown={(event) => { if (marqueeStart.current) event.preventDefault(); }}
     >
       {historical || shareToken ? null : <RemoteCarets root={articleRef} />}
-      <DocumentCover page={page} cover={cover} readOnly={readOnly} updatePage={updatePage} setPicker={setPicker} />
+      <DocumentCover page={page} cover={cover} readOnly={readOnly} updatePage={updatePage} setPicker={ov.setPicker} />
       <div className="doc__inner">
         <DocumentHeader
           page={page} pages={pages} pagesRef={pagesRef} rows={rows} readOnly={readOnly}
@@ -639,7 +602,7 @@ export function DocumentEditor({
           titleRef={titleRef} blocksRef={blocksRef} describeMention={describeMention}
           nextEditable={typing.nextEditable} updatePage={updatePage} checkpointPage={checkpointPage}
           followLink={mountOps.followLink} switchSpace={switchSpace} setPreference={setPreference}
-          closePeek={closePeek} openTodo={openTodo} setPicker={setPicker}
+          closePeek={closePeek} openTodo={openTodo} setPicker={ov.setPicker}
           setFocusedBlockId={setFocusedBlockId} setEditingMode={setEditingMode}
           fullWidth={fullWidth}
           showReadingHandles={!mobile && surfaceContainer === "main" && linkSurface.kind !== "peek"}
@@ -654,7 +617,7 @@ export function DocumentEditor({
           onDrop={(event) => { if (!drag.dragIds) drag.onDrop(event); }}
           onClick={() => {
             if (marqueeDragged.current) { marqueeDragged.current = false; return; }
-            if (selectedToken) { setSelectedToken(null); return; }
+            if (ov.selectedToken) { ov.setSelectedToken(null); return; }
             if (hadSelectionOnPointerDownRef.current) { hadSelectionOnPointerDownRef.current = false; return; }
             appendBlock();
           }}

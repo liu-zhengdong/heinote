@@ -125,6 +125,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     core: tabCore, setEmptySpaceId,
   });
 
+  const { selectPage, restoreSpaceLayout } = tabs;
+
   const loadPages = useCallback((pageIds: readonly string[]) => {
     void document?.loadPages(pageIds).catch(() => undefined);
   }, [document]);
@@ -148,7 +150,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!document || !platform) return false;
     const candidate = wanted.startsWith("#") ? wanted.slice(1) : wanted;
     if (!candidate) return false;
-    if (document.state.pages[candidate]) { tabs.selectPage(candidate); return true; }
+    if (document.state.pages[candidate]) { selectPage(candidate); return true; }
     const located = await request<{ scope: string; spaceId: string; pageId?: string }>(
       `/api/records/locate?page=${encodeURIComponent(candidate)}`,
     ).catch(() => null);
@@ -162,9 +164,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       await Promise.resolve();
     }
     if (!document.state.pages[resolvedId]) return false;
-    tabs.selectPage(resolvedId);
+    selectPage(resolvedId);
     return true;
-  }, [document, platform, tabs]);
+  }, [document, platform, selectPage]);
 
   const commit = useCallback((mutations: WorkspaceMutation[], record = true) => {
     if (!document || !mutations.length) return;
@@ -204,18 +206,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const pageOps = useWorkspacePageOps({
     document, platform, activeSpaceId, selectedPageId, selectedRef, spaces, spacesRef,
-    commit, selectPage: tabs.selectPage, setSelectedPageId, setEmptySpaceId,
+    commit, selectPage, setSelectedPageId, setEmptySpaceId,
   });
 
   const { rosters, ...spaceOps } = useWorkspaceSpaces({
     document, platform, spaces, spacesRef, initialSpacesRef, activeSpaceId, presenceSpaceId,
-    selectedRef, setSpaceCatalog, setEmptySpaceId, selectPage: tabs.selectPage,
-    restoreSpaceLayout: tabs.restoreSpaceLayout, setPreference,
+    selectedRef, setSpaceCatalog, setEmptySpaceId, selectPage,
+    restoreSpaceLayout, setPreference,
   });
 
+  const { createPage } = pageOps;
   const createPageInPane = useCallback((pane: PaneId, kind: NotePage["kind"] = "document") => (
-    pageOps.createPage(null, kind, { pane, openMode: "new-tab" })
-  ), [pageOps]);
+    createPage(null, kind, { pane, openMode: "new-tab" })
+  ), [createPage]);
 
   const historyOps = useWorkspaceHistory({ document, platform, history, selectedRef, setSelectedPageId });
 
