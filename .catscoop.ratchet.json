@@ -48,7 +48,6 @@
     "cli/ws_client.go::dialWebSocket": 153,
     "desktop/window.go::desktopBridgeJS": 314,
     "scripts/agent-parity-lib.ts::evaluateAgentParity": 201,
-    "scripts/bench/server_bench.ts::main": 192,
     "scripts/bench/web_perf.mjs::runBenchmark": 161,
     "scripts/release-local.mjs::main": 184,
     "src/app/App.tsx::App": 305,
