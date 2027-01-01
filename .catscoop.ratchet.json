@@ -13,12 +13,9 @@
     "maxLayerViolations": 0
   },
   "files": {
-    "src/core/onenote.ts": 1230,
-    "src/core/simple-table.ts": 1209,
     "src/features/database/database-model.ts": 1857,
     "src/features/editor/editor-commands.ts": 1074,
     "src/features/export/export-html.tsx": 1032,
-    "src/platform/live.ts": 1448,
     "tools/onenote-wasm/src/lib.rs": 1724
   },
   "funcs": {
@@ -169,8 +166,6 @@
     "src/features/topbar/PageActions.tsx::PageActions": 511,
     "src/features/topbar/TopBar.tsx::TopBar": 263,
     "src/platform/client.ts::createPlatformClient": 452,
-    "src/platform/live.ts::Promise.all(prior).then()": 167,
-    "src/platform/live.ts::runBatch": 176,
     "src/platform/records.ts::project": 191,
     "tools/onenote-wasm/src/lib.rs::convert_rich_text": 166
   },
