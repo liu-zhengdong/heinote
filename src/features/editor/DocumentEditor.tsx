@@ -8,9 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
 import { useLinkSurface } from "../../workspace/link-surface";
@@ -28,7 +26,7 @@ import { extractOutline } from "../../core/outline";
 import { supportsPageChat } from "../../core/page-chat";
 import type { NotePage, StoredFile } from "../../core/types";
 import { isPageFullWidth } from "../../core/workspace-state";
-import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { pointRect } from "../../hooks/useAnchoredPosition";
 import { useCopyPageLink } from "../../workspace/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { KnowledgeBaseHome } from "../knowledge/KnowledgeBaseHome";
@@ -42,27 +40,22 @@ import { EmbedDocumentShell, StandaloneDocumentShell, SubtreeDocumentShell } fro
 import {
   forwarded,
   ROW_ACTIONS,
-  type LinkedPickState,
-  type PageMenuOpen,
-  type PickerOpen,
-  type SelectedToken,
   type StandaloneEditorOptions,
   type SubtreeEditorOptions,
 } from "./document-types";
 import { insertBlockAfter } from "./editor-commands";
 import { buildRowHandlers } from "./editor-row-actions";
-import type { Editor, EmbedOptions, EquationEditState, MentionState, PendingFocus, SlashState } from "./editor-state";
+import type { Editor, EmbedOptions, PendingFocus } from "./editor-state";
 import { fileStreamHref, notShown, readFileBlob, showFile } from "./file-store";
-import type { FormatState } from "./FormatToolbar";
-import { mentionDescriber, mentionItems, referenceIndex } from "./mentions";
+import { mentionDescriber, referenceIndex } from "./mentions";
 import { RemoteCarets } from "./RemoteCarets";
 import { editableWithin, focusAtEnd, restoreEditingHosts, type PendingTextSelection } from "./selection";
-import { slashCommands } from "./SlashMenu";
 import { useBlockDrag } from "./useBlockDrag";
 import { blockKeys } from "./useBlockKeys";
 import { useBlockSelectionOps } from "./useBlockSelectionOps";
 import { blockTyping } from "./useBlockTyping";
 import { useCardOffer } from "./useCardOffer";
+import { useDocumentOverlays } from "./useDocumentOverlays";
 import { useDocumentQuotes } from "./useDocumentQuotes";
 import { useDocumentFocusSync, useEditorPersistence, useStandaloneFocusEffects } from "./useEditorPersistence";
 import { useFormatToolbar } from "./useFormatToolbar";
@@ -161,34 +154,45 @@ export function DocumentEditor({
   const ownerOf = useCallback((blockId: string): string => composite.owner.get(blockId) ?? page.id, [composite, page.id]);
 
   const [blockSelection, setBlockSelection] = useState<{ anchor: string; focus: string } | null>(null);
-  const [slash, setSlashState] = useState<SlashState | null>(null);
-  const slashRef = useRef<SlashState | null>(null);
-  const setSlash = useCallback<Dispatch<SetStateAction<SlashState | null>>>((next) => {
-    const resolved = typeof next === "function" ? next(slashRef.current) : next;
-    slashRef.current = resolved;
-    setSlashState(resolved);
-  }, []);
-  const [slashIndex, setSlashIndex] = useState(0);
-  const [mention, setMentionState] = useState<MentionState | null>(null);
-  const mentionRef = useRef<MentionState | null>(null);
-  const setMention = useCallback<Dispatch<SetStateAction<MentionState | null>>>((next) => {
-    const resolved = typeof next === "function" ? next(mentionRef.current) : next;
-    mentionRef.current = resolved;
-    setMentionState(resolved);
-  }, []);
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const [blockMenu, setBlockMenu] = useState<{ ids: string[]; anchor: AnchorRect } | null>(null);
-  const [pageMenu, setPageMenu] = useState<PageMenuOpen | null>(null);
-  const [naming, setNaming] = useState<{ id: string; anchor: AnchorRect } | null>(null);
-  const [backlinksFor, setBacklinksFor] = useState<{ id: string; anchor: AnchorRect } | null>(null);
-  const [moveTo, setMoveTo] = useState<{ ids: string[]; anchor: AnchorRect } | null>(null);
-  const [linkedPick, setLinkedPick] = useState<LinkedPickState | null>(null);
-  const [format, setFormat] = useState<FormatState | null>(null);
-  const [equationEdit, setEquationEdit] = useState<EquationEditState | null>(null);
-  const equationEditRef = useRef<EquationEditState | null>(null);
-  equationEditRef.current = equationEdit;
-  const [selectedToken, setSelectedToken] = useState<SelectedToken | null>(null);
-  const [picker, setPicker] = useState<PickerOpen | null>(null);
+  const {
+    slash,
+    slashRef,
+    setSlash,
+    slashIndex,
+    setSlashIndex,
+    slashDismissed,
+    commands,
+    mention,
+    mentionRef,
+    setMention,
+    mentionIndex,
+    setMentionIndex,
+    mentionDismissed,
+    mentionOptions,
+    blockMenu,
+    setBlockMenu,
+    pageMenu,
+    setPageMenu,
+    naming,
+    setNaming,
+    backlinksFor,
+    setBacklinksFor,
+    moveTo,
+    setMoveTo,
+    linkedPick,
+    setLinkedPick,
+    format,
+    setFormat,
+    equationEdit,
+    equationEditRef,
+    setEquationEdit,
+    selectedToken,
+    setSelectedToken,
+    picker,
+    setPicker,
+    closeMenus,
+    resetForPage,
+  } = useDocumentOverlays(page.id, pages);
 
   const mobileBrowseEnabled = mobile && !readOnly && !subtreeRootId;
   const canQuoteChat = Boolean(!standalone && !subtreeRootId && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
@@ -198,8 +202,6 @@ export function DocumentEditor({
   const standaloneRef = useRef(standalone);
   standaloneRef.current = standalone;
   const pendingFocus = useRef<PendingFocus | null>(null);
-  const slashDismissed = useRef<{ blockId: string; from: number } | null>(null);
-  const mentionDismissed = useRef<{ blockId: string; from: number } | null>(null);
   const resume = useRef<(TypingResume & { blockId: string }) | null>(null);
   const pendingTextSelection = useRef<PendingTextSelection | null>(null);
   const blocksRef = useRef<HTMLDivElement | null>(null);
@@ -228,7 +230,6 @@ export function DocumentEditor({
     return rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((row) => row.block.id);
   }, [blockSelection, rows]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const commands = useMemo(() => (slash ? slashCommands(slash.query) : []), [slash]);
 
   const pagesRef = useRef(pages);
   const here = embed?.topPageId ?? page.id;
@@ -238,19 +239,8 @@ export function DocumentEditor({
     () => mentionDescriber(() => pagesRef.current, undefined, shownPages, shareToken ? "未公开页面" : "No access"),
     [shareToken, shownPages],
   );
-  const mentionOptions = useMemo(
-    () => (mention ? mentionItems(mention.query, mention.trigger, pages, page.id) : []),
-    [mention, page.id, pages],
-  );
   const references = useMemo(() => referenceIndex(pages), [pages]);
   const lonely = rows.length === 1 && rows[0].block.kind === "text";
-
-  const closeMenus = useCallback(() => {
-    setSlash(null);
-    setMention(null);
-    setBlockMenu(null);
-    setFormat(null);
-  }, [setMention, setSlash]);
 
   const {
     standaloneUndoRef,
@@ -299,12 +289,9 @@ export function DocumentEditor({
   useEffect(() => {
     setLocalExpanded(new Map());
     setBlockSelection(null);
-    setSlash(null);
-    setMention(null);
-    setFormat(null);
-    setSelectedToken(null);
+    resetForPage();
     resetMobileEditSurface();
-  }, [page.id, resetMobileEditSurface, setMention, setSlash]);
+  }, [page.id, resetForPage, resetMobileEditSurface]);
 
   useStandaloneFocusEffects({
     pageId: page.id, readOnly, mobileBrowseEnabled, blocksEditable, standalone, subtree, subtreeRootId,
@@ -326,7 +313,7 @@ export function DocumentEditor({
     setSlash(null);
     setFormat(null);
     setBlockSelection({ anchor, focus });
-  }, [progressiveRef, setSlash, showAll]);
+  }, [progressiveRef, setFormat, setSlash, showAll]);
 
   const cardOfferOps = useCardOffer({ readOnly, tree, blocksRef, execute, openLink, toast });
   const blockOps = useBlockSelectionOps({
