@@ -200,7 +200,7 @@ func (r *updateRunner) run(preBackup bool) error {
 	if err != nil {
 		return r.fail("download", err)
 	}
-	defer func() {
+	cleanupTemp := func() {
 		_ = os.RemoveAll(staging)
 		if r.localArchive != "" {
 			parent := filepath.Dir(r.localArchive)
@@ -208,7 +208,8 @@ func (r *updateRunner) run(preBackup bool) error {
 				_ = os.RemoveAll(parent)
 			}
 		}
-	}()
+	}
+	defer cleanupTemp()
 
 	if preBackup {
 		if err := backupStandaloneDB(r.dataDir); err != nil {
@@ -252,6 +253,7 @@ func (r *updateRunner) run(preBackup bool) error {
 	if err := os.Rename(unpacked, versionDir); err != nil {
 		return r.fail("switch", err)
 	}
+	cleanupTemp()
 	prevLink, err := SwitchCurrent(r.dataDir, r.tag)
 	if err != nil {
 		return r.fail("switch", err)
