@@ -1057,5 +1057,50 @@ test("ITEM-80 regression: closing and reopening chat drawer preserves unsent dra
     await expect(drawer.locator(".chat-composer__files")).toHaveCount(0);
   }
 
+  // Slow in-flight upload: closing and reopening mid-upload must keep send disabled until upload finishes.
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(`${app.url}/?page=${encodeURIComponent(doc.id)}`);
+  const openBtn = page.getByRole("button", { name: "页面讨论", exact: true });
+  await openBtn.click();
+  const drawer = page.getByRole("complementary", { name: /页面讨论：草稿留存测试页/ });
+  await expect(drawer).toBeVisible();
+
+  let releaseUpload: (() => void) | null = null;
+  let uploadStarted: (() => void) | null = null;
+  const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+  const uploadHit = new Promise<void>((resolve) => { uploadStarted = resolve; });
+  await page.route("**/api/files/**", async (route) => {
+    if (route.request().method() === "PUT") {
+      uploadStarted?.();
+      await uploadGate;
+    }
+    await route.continue();
+  });
+
+  await drawer.getByLabel("输入讨论消息", { exact: true }).fill("慢网附件见本条");
+  await drawer.locator('input[type="file"]').setInputFiles({
+    name: "slow-report.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("slow upload payload"),
+  });
+  await uploadHit;
+  await expect(drawer.getByText("上传中…", { exact: true })).toBeVisible();
+
+  await drawer.getByRole("button", { name: "关闭讨论", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await openBtn.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("上传中…", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
+
+  releaseUpload!();
+  await expect(drawer.locator(".chat-composer__file-title", { hasText: "slow-report.txt" })).toBeVisible();
+  await page.unroute("**/api/files/**");
+  await expect(drawer.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
+  await drawer.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(drawer.locator(".chat-msg__body", { hasText: "慢网附件见本条" })).toBeVisible();
+  await expect(drawer.locator(".chat-msg__file", { hasText: "slow-report.txt" })).toBeVisible();
+  await expect(drawer.locator(".chat-composer__files")).toHaveCount(0);
+
   expect(errors).toEqual([]);
 });

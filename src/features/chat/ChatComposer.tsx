@@ -172,23 +172,35 @@ export interface ChatComposerDraftState {
   setMentionTokens: Dispatch<SetStateAction<Record<string, DraftMentionToken>>>;
   attachments: StoredFile[];
   setAttachments: Dispatch<SetStateAction<StoredFile[]>>;
+  uploading: boolean;
+  beginUpload(): void;
+  endUpload(): void;
+  sending: boolean;
+  setSending: Dispatch<SetStateAction<boolean>>;
   clearDraft(): void;
 }
 
-/** Holds unsent composer text, mention tokens, and uploaded attachments above
- *  ChatComposer so closing and reopening the drawer on the same page preserves them. */
+/** Holds unsent composer text, mention tokens, attachments, and in-flight upload/send
+ *  flags above ChatComposer so closing and reopening the drawer on the same page
+ *  preserves pending drafts and keeps send gated until uploads finish. */
 export function useChatComposerDraft(): ChatComposerDraftState {
   const [draft, setDraft] = useState("");
   const [mentionTokens, setMentionTokens] = useState<Record<string, DraftMentionToken>>({});
   const [attachments, setAttachments] = useState<StoredFile[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [sending, setSending] = useState(false);
+  const beginUpload = useCallback(() => { setUploadingCount((n) => n + 1); }, []);
+  const endUpload = useCallback(() => { setUploadingCount((n) => Math.max(0, n - 1)); }, []);
   const clearDraft = useCallback(() => {
     setDraft("");
     setMentionTokens({});
     setAttachments([]);
   }, []);
+  const uploading = uploadingCount > 0;
   return useMemo(() => ({
-    draft, setDraft, mentionTokens, setMentionTokens, attachments, setAttachments, clearDraft,
-  }), [attachments, clearDraft, draft, mentionTokens]);
+    draft, setDraft, mentionTokens, setMentionTokens, attachments, setAttachments,
+    uploading, beginUpload, endUpload, sending, setSending, clearDraft,
+  }), [attachments, beginUpload, clearDraft, draft, endUpload, mentionTokens, sending, uploading]);
 }
 
 export interface ChatComposerProps {
@@ -214,32 +226,22 @@ export interface ChatComposerProps {
 
 function useComposerSubmission({
   controller,
-  draft,
-  mentionTokens,
-  attachments,
+  draftState,
   replyTo,
   quote,
-  uploading,
   onUploadFile,
   onError,
   onSent,
-  setAttachments,
-  setUploading,
 }: {
   controller: PageChatController;
-  draft: string;
-  mentionTokens: Record<string, DraftMentionToken>;
-  attachments: StoredFile[];
+  draftState: ChatComposerDraftState;
   replyTo: ChatMessageDto | null;
   quote: ChatQuoteDraft | null;
-  uploading: boolean;
   onUploadFile?(file: File): Promise<StoredFile>;
   onError(message: string): void;
   onSent(): void;
-  setAttachments: Dispatch<SetStateAction<StoredFile[]>>;
-  setUploading: Dispatch<SetStateAction<boolean>>;
 }) {
-  const [sending, setSending] = useState(false);
+  const { draft, mentionTokens, attachments, setAttachments, uploading, beginUpload, endUpload, sending, setSending } = draftState;
 
   const handleFiles = useCallback(async (files: FileList | File[]) => {
     if (!controller.canUpload || !onUploadFile) return;
@@ -249,7 +251,7 @@ function useComposerSubmission({
       onError("单条消息最多附带 8 个附件。");
       return;
     }
-    setUploading(true);
+    beginUpload();
     onError("");
     try {
       const uploaded: StoredFile[] = [];
@@ -258,9 +260,9 @@ function useComposerSubmission({
     } catch (reason) {
       onError(errorMessage(reason));
     } finally {
-      setUploading(false);
+      endUpload();
     }
-  }, [attachments.length, controller.canUpload, onError, onUploadFile, setAttachments, setUploading]);
+  }, [attachments.length, beginUpload, controller.canUpload, endUpload, onError, onUploadFile, setAttachments]);
 
   const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (!controller.canUpload || !onUploadFile) return;
@@ -299,7 +301,7 @@ function useComposerSubmission({
     } finally {
       setSending(false);
     }
-  }, [attachments, controller, draft, mentionTokens, onError, onSent, quote, replyTo, sending, uploading]);
+  }, [attachments, controller, draft, mentionTokens, onError, onSent, quote, replyTo, sending, setSending, uploading]);
 
   return { sending, handlePaste, handleFileInputChange, submitMessage };
 }
@@ -321,8 +323,7 @@ function useChatComposerState({
   onError,
   onPopupOpenChange,
 }: ChatComposerProps) {
-  const { draft, setDraft, mentionTokens, setMentionTokens, attachments, setAttachments, clearDraft } = draftState;
-  const [uploading, setUploading] = useState(false);
+  const { draft, setDraft, setMentionTokens, attachments, setAttachments, uploading, clearDraft } = draftState;
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [quotePickerOpen, setQuotePickerOpen] = useState(false);
   const [quoteFilter, setQuoteFilter] = useState("");
@@ -404,8 +405,8 @@ function useChatComposerState({
   }, [clearDraft, onClearQuote, onClearReply]);
 
   const submission = useComposerSubmission({
-    controller, draft, mentionTokens, attachments, replyTo, quote, uploading,
-    onUploadFile, onError, onSent: resetAfterSend, setAttachments, setUploading,
+    controller, draftState, replyTo, quote,
+    onUploadFile, onError, onSent: resetAfterSend,
   });
 
   const handleComposerKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
