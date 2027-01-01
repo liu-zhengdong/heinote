@@ -335,7 +335,7 @@ test("TabBar inline '+' sits right after the last tab and supports right-click p
   await addBtn.click({ button: "right" });
   const typeMenu = page.locator('.menu[role="menu"][aria-label="新建标签页类型"]');
   await expect(typeMenu).toBeVisible();
-  await expect(typeMenu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用"]);
+  await expect(typeMenu.getByRole("menuitem")).toHaveText(["页面", "画布", "Typst 排版", "演示文稿", "数据库", "小应用"]);
   await typeMenu.getByRole("menuitem", { name: "数据库", exact: true }).click();
   await expect(leftPane.locator(".pane-tab")).toHaveCount(3);
   await expect(page.getByLabel("Database title", { exact: true })).toBeVisible();
