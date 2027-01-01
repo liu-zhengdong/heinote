@@ -65,6 +65,7 @@ import type { Block, ContentColor, InlineContent } from "../../core/types";
 import { cellField } from "../../collaboration/protocol";
 import { blockRecordId } from "../../platform/record-ids";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { measureSymmetricBreakout } from "../../shared/symmetric-breakout";
 import { tableEdges } from "../database/table-edges";
 import { CELL_GRAMMAR, RichField } from "./RichField";
 import { focusRange, caretOnFirstLine, caretOnLastLine, caretOffset, placeCaretNear, selectionOffsets } from "./selection";
@@ -999,36 +1000,15 @@ export const SimpleTable = memo(function SimpleTable({
       const nextScrollW = Math.round(stblEl.clientWidth);
       if (nextScrollW > 0) setScrollClientWidth((prev) => (prev === nextScrollW ? prev : nextScrollW));
 
-      const docEl = stblEl.closest<HTMLElement>(".doc");
-      const innerEl = stblEl.closest<HTMLElement>(".doc__inner");
-      const blockEl = stblEl.closest<HTMLElement>(".block");
-      const nestedIndent = blockEl ? parseFloat(getComputedStyle(blockEl).marginLeft) > 1 : false;
-      const canBreakout = !mobile
-        && surfaceContainer === "main"
-        && Boolean(docEl && innerEl)
-        && !nestedIndent
-        && !stblEl.closest(".block--quote, .block--callout, .side-peek");
+      const metrics = measureSymmetricBreakout(stblEl, {
+        disabled: mobile || surfaceContainer !== "main",
+        desiredWidth: total + 36,
+      });
 
-      if (!canBreakout || !docEl || !innerEl) {
-        setBreakout((prev) => (prev === null ? prev : null));
-        blockContentEl?.style.removeProperty("--table-outset");
-        return;
-      }
-
-      const docRect = docEl.getBoundingClientRect();
-      const innerRect = innerEl.getBoundingClientRect();
-      const docStyle = getComputedStyle(docEl);
-      const padLeft = Math.max(52, parseFloat(docStyle.paddingLeft) || 0);
-      const padRight = Math.max(24, parseFloat(docStyle.paddingRight) || 0);
-      const roomLeft = Math.max(0, innerRect.left - (docRect.left + padLeft));
-      const roomRight = Math.max(0, (docRect.right - padRight) - innerRect.right);
-      const extraNeeded = Math.max(0, total + 36 - innerRect.width);
-      const outset = Math.floor(Math.min(roomLeft, roomRight, extraNeeded / 2));
-
-      if (outset >= 12) {
-        const next = { width: Math.round(innerRect.width + outset * 2), outset };
+      if (metrics.outset > 0) {
+        const next = { width: metrics.width, outset: metrics.outset };
         setBreakout((prev) => (prev && prev.width === next.width && prev.outset === next.outset ? prev : next));
-        blockContentEl?.style.setProperty("--table-outset", `${outset}px`);
+        blockContentEl?.style.setProperty("--table-outset", `${metrics.outset}px`);
       } else {
         setBreakout((prev) => (prev === null ? prev : null));
         blockContentEl?.style.removeProperty("--table-outset");

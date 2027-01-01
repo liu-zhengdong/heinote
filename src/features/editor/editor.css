@@ -1136,7 +1136,7 @@
   position: absolute;
   z-index: 2;
   top: calc(var(--head-center) - 12px);
-  left: calc(-19px - (var(--depth-base, 0) + var(--frame-level, 0)) * var(--indent));
+  left: calc(-19px - (var(--depth-base, 0) + var(--frame-level, 0)) * var(--indent) - var(--table-outset, 0px));
   display: grid;
   width: 12px;
   height: 24px;
@@ -1198,6 +1198,10 @@
 .page-frame__refs {
   top: var(--head-center);
   left: 25px;
+}
+
+.page-frame[data-head-kind="database"] > .page-frame__refs {
+  left: calc(25px - var(--table-outset, 0px));
 }
 
 .page-frame__refs:hover,

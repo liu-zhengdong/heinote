@@ -6,12 +6,14 @@ import {
   ChevronDown,
   Eye,
   Filter,
+  FoldHorizontal,
   Layers,
   List,
   MoreHorizontal,
   Plus,
   Search,
   Table2,
+  UnfoldHorizontal,
 } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { isActiveFindHost, type PageFindOpenDetail } from "../../components/PageFindBar";
@@ -54,6 +56,9 @@ export interface DatabaseToolbarProps {
   groupedBy: DatabaseProperty | undefined;
   propertyCount: number;
   hiddenColumns: number;
+  canToggleWide?: boolean;
+  inlineWide?: boolean;
+  onToggleInlineWide?(): void;
 }
 
 /** Header toolbar for a database view: view switcher/tabs strip, Filter/Sort/
@@ -89,6 +94,9 @@ export function DatabaseToolbar({
   groupedBy,
   propertyCount,
   hiddenColumns,
+  canToggleWide = false,
+  inlineWide = false,
+  onToggleInlineWide,
 }: DatabaseToolbarProps) {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
@@ -205,7 +213,7 @@ export function DatabaseToolbar({
 
   // The tools stay in sight while one of them is in use — a filter hiding
   // rows, groups or columns taken away included.
-  const toolsHeld = filters > 0 || sorts.length > 0 || Boolean(groupedBy) || hiddenColumns > 0 || searchOpen || Boolean(query) || menu !== null;
+  const toolsHeld = filters > 0 || sorts.length > 0 || Boolean(groupedBy) || hiddenColumns > 0 || searchOpen || Boolean(query) || menu !== null || inlineWide;
 
   return (
     <>
@@ -323,6 +331,21 @@ export function DatabaseToolbar({
               <Search size={16} />
             </button>
           </Tooltip>
+          {variant === "inline" && canToggleWide && onToggleInlineWide ? (
+            <Tooltip label={inlineWide ? "收齐正文" : "展宽显示"}>
+              <button
+                type="button"
+                className={`db__tool ${inlineWide ? "is-on" : ""}`}
+                data-inline-wide-toggle=""
+                aria-label={inlineWide ? "收齐正文" : "展宽"}
+                aria-pressed={inlineWide}
+                onClick={onToggleInlineWide}
+              >
+                {inlineWide ? <FoldHorizontal size={15} /> : <UnfoldHorizontal size={15} />}
+                <span className="db__tool-label">{inlineWide ? "收齐正文" : "展宽"}</span>
+              </button>
+            </Tooltip>
+          ) : null}
           {readOnly ? (
             variant === "inline" ? (
               <Tooltip label="Open as full page">

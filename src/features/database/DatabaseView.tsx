@@ -57,6 +57,7 @@ import {
 import { DatabaseMenus } from "./DatabaseMenus";
 import { DatabaseToolbar } from "./DatabaseToolbar";
 import { useHomedImages } from "./ImageProperty";
+import { useInlineDatabaseWidth } from "./inline-wide";
 import { PropertyIcon, TitleIcon } from "./properties";
 import { provideIcons } from "./property-icon-store";
 import * as columnIcons from "./property-icons";
@@ -207,6 +208,19 @@ export function DatabaseView({
     if (columnGone) setMenu(null);
   }, [columnGone]);
 
+  const inlineWide = useInlineDatabaseWidth({
+    enabled: variant === "inline",
+    databaseId,
+    rootRef,
+    view,
+    shownProperties: shown,
+    minimal: view?.kind === "table" && Boolean(view.minimal),
+    readOnly,
+    mobile,
+    boardLaneCount: view?.kind === "board" ? (boardProperty(view, properties)?.options?.length ?? 0) : 0,
+    rowCount: rows.length,
+  });
+
   /* A linked view's view gone (deleted since the link named it) keeps its
      place as a named absence, where the view was drawn — the database's own
      "no view" stays silent, as before. */
@@ -242,7 +256,7 @@ export function DatabaseView({
      until the table is approached, so at rest the page reads as words and a
      table. It stays up while anything in it is in use — a menu, a search — or
      while a filter hides rows, which nothing else on screen would say. */
-  const quiet = minimal && variant === "inline" && !menu && !searchOpen && !query && !filters;
+  const quiet = minimal && variant === "inline" && !menu && !searchOpen && !query && !filters && !inlineWide.active;
 
   const author = platform?.bootstrap.user.displayName ?? "";
   const currentPages = () => document?.state.pages ?? {};
@@ -456,6 +470,9 @@ export function DatabaseView({
         groupedBy={groupedBy}
         propertyCount={properties.length}
         hiddenColumns={hiddenColumns}
+        canToggleWide={inlineWide.canToggle}
+        inlineWide={inlineWide.active}
+        onToggleInlineWide={inlineWide.toggle}
       />
 
       {layout}

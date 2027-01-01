@@ -1521,14 +1521,17 @@ button.db__th:hover,
   position: relative;
 }
 
-/* A table wider than the words' column scrolls on into the page's right
-   margin, as Notion's does, instead of stopping at an edge nothing on the
-   page draws. Its tools and its first column stay in the column. The margin
-   is measured (InlineDatabase): a container query's width counts the page's
-   scrollbar, and the table would push the page sideways by half of it. */
-.dbv--inline .db__table-wrap {
-  padding-right: var(--bleed-end, 0px);
-  margin-right: calc(-1 * var(--bleed-end, 0px));
+/* When expanded symmetrically beyond the reading column, hold the computed
+   width instead of letting the column flex container clamp it back. */
+.dbv-inline[data-wide="true"] {
+  flex: none;
+}
+
+/* Keep an unusually wide sticky name column from swallowing the entire inline
+   viewport when flush with the reading column; narrower @container / mobile
+   rules below override this at equal specificity. */
+:where(.dbv--inline) .db__table-wrap {
+  --db-name-max: 68cqi;
 }
 
 /* Full-page, the margin is the page's gutter. */

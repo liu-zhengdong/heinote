@@ -1,5 +1,5 @@
 import { Table2 } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { useWorkspace } from "../../app/workspace-context";
 import { ImeInput } from "../../components/ImeInput";
 import { PageIconMark } from "../editor/PageIcon";
@@ -47,23 +47,7 @@ export function InlineDatabase({
     if (element && consumeFresh(databaseId)) element.focus();
   }, [databaseId]);
 
-  // The page's right margin beside it, where its table may scroll on. Nesting
-  // only moves a block in from the left, so it is the page's edge less ours.
   const shown = Boolean(database?.database) && !database?.archived;
-  useLayoutEffect(() => {
-    const inline = inlineRef.current;
-    const page = inline?.closest<HTMLElement>(".doc");
-    if (!inline || !page) return;
-    const measure = () => {
-      const margin = page.getBoundingClientRect().right - inline.getBoundingClientRect().right;
-      inline.style.setProperty("--bleed-end", `${Math.max(0, margin)}px`);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(page);
-    observer.observe(inline);
-    return () => observer.disconnect();
-  }, [shown]);
 
   if (!shown || !database) {
     return (
