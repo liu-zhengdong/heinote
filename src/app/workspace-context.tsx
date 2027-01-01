@@ -1,45 +1,30 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from "react";
-import type {
-  CollaboratorPresence,
-  NotePage,
-  SpaceSummary,
-  WorkspacePreferences,
-} from "../core/types";
-import { canDeletePage as canDeletePageIn, canMovePage as canMovePageIn, canOrderPage as canOrderPageIn, canRestorePage as canRestorePageIn, canShelvePage as canShelvePageIn, canTrashPage as canTrashPageIn, inTrash, isPurging, spaceOfPage } from "../core/page-tree";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  createPaneNavHistory,
-  emptyNavStack,
-  recordNav,
-  stepNav,
-  type PaneNavHistory,
-} from "../core/nav-history";
+  discardTextRedo,
+  recordTextManaged,
+  setTextHistoryView,
+  type SemanticLocalOpInput,
+} from "../collaboration/client";
+import { hasMetadataChange, isStructureChange } from "../collaboration/protocol";
 import {
-  activePageOfLayout,
-  activateTabInLayout,
-  closeOtherTabsInLayout,
-  closeRightTabsInLayout,
-  closeTabInLayout,
-  emptySpaceTabLayout,
-  focusPaneInLayout,
-  moveTabInLayout,
-  normalizeSpaceTabLayout,
-  openPageInLayout,
-  pruneSpaceTabLayout,
-  readTabLayouts,
-  setSplitRatioInLayout,
-  togglePinTabInLayout,
-  toggleSplitInLayout,
-  writeTabLayouts,
-  type OpenPageMode,
-  type PaneId,
-  type SpaceTabLayout,
-  type StoredTabLayouts,
-} from "../core/tab-layout";
+  canDeletePage as canDeletePageIn,
+  canMovePage as canMovePageIn,
+  canOrderPage as canOrderPageIn,
+  canRestorePage as canRestorePageIn,
+  canShelvePage as canShelvePageIn,
+  canTrashPage as canTrashPageIn,
+  spaceOfPage,
+} from "../core/page-tree";
+import { firstPageInSpace, isNavigableSpace, navigationSpaceOf } from "../core/space-navigation";
+import type { PaneId } from "../core/tab-layout";
+import type { NotePage, SpaceSummary, WorkspacePreferences } from "../core/types";
 import { WorkspaceHistory } from "../core/workspace-history";
-import { selectionPoints } from "../features/editor/selection";
-import { createPlatformClient, type PlatformClient } from "../platform/client";
-import { WorkspaceDocument, type SyncStatus, type WorkspaceMutation } from "../platform/workspace-document";
-import { WorkspaceStateStore, WorkspaceStoreContext } from "../workspace/workspace-store";
+import { useSession } from "../features/account/AuthGate";
+import type { PlatformClient } from "../platform/client";
+import { request } from "../platform/http";
+import { writeCachedSpaces } from "../platform/pwa";
+import { pageOfRef, recordValue, recordsOfPath, refKey } from "../platform/records";
+import type { SyncStatus, WorkspaceMutation } from "../platform/workspace-document";
 import {
   ActivityContext,
   WorkspaceActionsContext,
@@ -56,28 +41,15 @@ import {
   type WorkspaceActionsValue,
   type WorkspaceContextValue,
 } from "../workspace/workspace-context";
+import { WorkspaceStateStore, WorkspaceStoreContext } from "../workspace/workspace-store";
+import { readSpaceNavigation } from "./space-navigation-state";
 import { useWindowCommands } from "./window-commands";
-import {
-  discardTextRedo,
-  openWhenDocument,
-  pagePresenceAnchor,
-  recordTextManaged,
-  setTextHistoryView,
-  subscribeCollaboration,
-  type SemanticLocalOpInput,
-} from "../collaboration/client";
-import { hasMetadataChange, isStructureChange } from "../collaboration/protocol";
-import { pageOfRef, recordValue, recordsOfPath, refKey } from "../platform/records";
-import { consumePrefetchedSpaces, request } from "../platform/http";
-import { loadAndBootstrapRemoteMounts } from "../platform/remote-mounts";
-import { isNetworkError, readCachedSpaces, writeCachedSpaces } from "../platform/pwa";
-import { useSession } from "../features/account/AuthGate";
-import { firstPageInSpace, isNavigableSpace, navigationSpaceOf } from "../core/space-navigation";
-import { resolveIncomingAppRoute } from "../core/deep-link";
-import { readSpaceNavigation, rememberSpacePage } from "./space-navigation-state";
+import { useWorkspaceBootstrap } from "./workspace-bootstrap-hook";
 import { useWorkspaceHistory } from "./workspace-history-hook";
 import { useWorkspacePageOps } from "./workspace-page-ops";
+import { useWorkspacePresence } from "./workspace-presence-hook";
 import { useWorkspaceSpaces } from "./workspace-spaces-hook";
+import { useWorkspaceTabCore, useWorkspaceTabs } from "./workspace-tabs-hook";
 
 export {
   ActivityContext,
@@ -96,58 +68,38 @@ export {
   type WorkspaceContextValue,
 };
 
-/** How often a window says where its caret is, at most: ten times a second,
- *  so a caret drawn elsewhere follows typing without a message a key. */
-const SELECTION_MS = 100;
-
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   /* The views read the workspace from here, each the part it draws; this
      provider subscribes only to low-frequency slices (preferences and the
      selected page's space/existence) so typing never re-renders it. */
   const [store] = useState(() => new WorkspaceStateStore());
-  const [document, setDocument] = useState<WorkspaceDocument | null>(null);
-  const [platformClient, setPlatform] = useState<PlatformClient | null>(null);
-  const sessionUser = useSession().user;
-  const platform = useMemo(() => platformClient && sessionUser?.id === platformClient.bootstrap.user.id
-    ? { ...platformClient, bootstrap: { ...platformClient.bootstrap, user: { ...platformClient.bootstrap.user, displayName: sessionUser.displayName, avatarUrl: sessionUser.avatarUrl } } }
-    : platformClient, [platformClient, sessionUser]);
   const [history] = useState(() => new WorkspaceHistory());
-  const [loading, setLoading] = useState(true);
-  const [directoryLoading, setDirectoryLoading] = useState(false);
-  const [directorySynced, setDirectorySynced] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saveStatus, setSaveStatus] = useState<SyncStatus>("saved");
-  const [presence, setPresence] = useState<CollaboratorPresence[]>([]);
-  const [selectedPageId, setSelectedPageIdRaw] = useState("");
-  const selectedRef = useRef(selectedPageId);
-  const [tabLayouts, setTabLayouts] = useState<StoredTabLayouts>({ v: 1, spaces: {} });
-  const tabLayoutsRef = useRef<StoredTabLayouts>(tabLayouts);
+  const sessionUser = useSession().user;
   const platformRef = useRef<PlatformClient | null>(null);
-  platformRef.current = platform;
   const [spaces, setSpaces] = useState<Record<string, SpaceSummary>>({});
   const spacesRef = useRef(spaces);
   const initialSpacesRef = useRef<SpaceSummary[] | undefined>(undefined);
-  const initialResolvedRoute = typeof window !== "undefined"
-    ? resolveIncomingAppRoute(window.location.href, window.location.origin)
-    : null;
-  const initialUrlPage = useRef(
-    initialResolvedRoute
-      ? (new URL(initialResolvedRoute, "http://heinote.local").searchParams.get("page") ?? undefined)
-      : undefined,
-  ).current;
+  const [emptySpaceId, setEmptySpaceId] = useState("personal");
+  const activeSpaceRef = useRef("personal");
+
   const setSpaceCatalog = useCallback((list: readonly SpaceSummary[]) => {
     const next = Object.fromEntries(list.map((space) => [space.spaceId, space]));
     spacesRef.current = next;
     setSpaces(next);
-    if (platformRef.current) {
-      writeCachedSpaces(platformRef.current.bootstrap.user.id, list);
-    }
+    if (platformRef.current) writeCachedSpaces(platformRef.current.bootstrap.user.id, list);
   }, []);
-  const [emptySpaceId, setEmptySpaceId] = useState("personal");
-  const fallbackSpaceId = isNavigableSpace(spaces[emptySpaceId]) ? emptySpaceId : "personal";
 
-  /* Subscribe only to the slices WorkspaceProvider itself needs — never the
-     full WorkspaceState — so keystrokes do not re-render this provider. */
+  const tabCore = useWorkspaceTabCore({
+    store, platformRef, spacesRef, activeSpaceRef, setEmptySpaceId,
+  });
+
+  const { document, platform, loading, directoryLoading, directorySynced, error, saveStatus } = useWorkspaceBootstrap({
+    sessionUser, store, platformRef, spacesRef, initialSpacesRef, activeSpaceRef,
+    tabCore, setSpaceCatalog, setEmptySpaceId,
+  });
+
+  const { selectedPageId, selectedRef, setSelectedPageId } = tabCore;
+  const fallbackSpaceId = isNavigableSpace(spaces[emptySpaceId]) ? emptySpaceId : "personal";
   const preferences = useSyncExternalStore(store.subscribe, () => store.getState().preferences);
   const selectedSummary = useSyncExternalStore(store.subscribe, () => {
     const current = store.getState();
@@ -164,476 +116,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const presenceSpaceId = presenceSpaceRaw || undefined;
   const activeSpace = spaces[activeSpaceId] ?? null;
   const sidebarSort = activeSpace?.knowledgeBase?.sort ?? preferences.sidebar_sort;
-  const activeSpaceRef = useRef(activeSpaceId);
   activeSpaceRef.current = activeSpaceId;
 
-  const tabLayout = useMemo(
-    () => tabLayouts.spaces[activeSpaceId] ?? emptySpaceTabLayout(selectedPageId),
-    [activeSpaceId, selectedPageId, tabLayouts],
-  );
-  const [navHistory, setNavHistory] = useState<PaneNavHistory>(() => createPaneNavHistory());
-  const navHistoryRef = useRef<PaneNavHistory>(navHistory);
-  navHistoryRef.current = navHistory;
-  const pendingHistoryStepRef = useRef<Partial<Record<PaneId, string>>>({});
-
-  const leftActivePageId = tabLayout.left.activePageId;
-  const rightActivePageId = tabLayout.split ? tabLayout.right.activePageId : "";
-  useEffect(() => {
-    const skipLeft = Boolean(leftActivePageId && pendingHistoryStepRef.current.left === leftActivePageId);
-    if (skipLeft) delete pendingHistoryStepRef.current.left;
-    const skipRight = Boolean(rightActivePageId && pendingHistoryStepRef.current.right === rightActivePageId);
-    if (skipRight) delete pendingHistoryStepRef.current.right;
-    if (!rightActivePageId) delete pendingHistoryStepRef.current.right;
-
-    setNavHistory((prev) => {
-      const nextLeft = leftActivePageId && !skipLeft ? recordNav(prev.left, leftActivePageId) : prev.left;
-      const nextRight = !rightActivePageId
-        ? (prev.right.entries.length > 0 ? emptyNavStack() : prev.right)
-        : (!skipRight ? recordNav(prev.right, rightActivePageId) : prev.right);
-      if (nextLeft === prev.left && nextRight === prev.right) return prev;
-      const next = { left: nextLeft, right: nextRight };
-      navHistoryRef.current = next;
-      return next;
-    });
-  }, [leftActivePageId, rightActivePageId]);
-
-  const applySpaceLayout = useCallback((
-    spaceId: string,
-    updater: (prev: SpaceTabLayout) => SpaceTabLayout,
-    syncSelected = true,
-  ): SpaceTabLayout => {
-    const prev = tabLayoutsRef.current.spaces[spaceId]
-      ?? emptySpaceTabLayout(spaceId === activeSpaceRef.current ? selectedRef.current : "");
-    const nextSpace = normalizeSpaceTabLayout(updater(prev));
-    const nextAll: StoredTabLayouts = {
-      v: 1,
-      spaces: { ...tabLayoutsRef.current.spaces, [spaceId]: nextSpace },
-    };
-    tabLayoutsRef.current = nextAll;
-    setTabLayouts(nextAll);
-    if (platformRef.current) writeTabLayouts(platformRef.current.bootstrap.user.id, nextAll);
-    if (syncSelected && spaceId === activeSpaceRef.current) {
-      const nextActive = activePageOfLayout(nextSpace);
-      selectedRef.current = nextActive;
-      setSelectedPageIdRaw(nextActive);
-    }
-    return nextSpace;
-  }, []);
-
-  const setSelectedPageId = useCallback((value: SetStateAction<string>) => {
-    const nextPageId = typeof value === "function" ? value(selectedRef.current) : value;
-    const pages = store.getState().pages;
-    const targetSpaceId = nextPageId && pages[nextPageId]
-      ? navigationSpaceOf(pages, spacesRef.current, nextPageId)
-      : activeSpaceRef.current;
-    activeSpaceRef.current = targetSpaceId;
-    setEmptySpaceId(targetSpaceId);
-    if (!nextPageId) {
-      const active = selectedRef.current;
-      applySpaceLayout(targetSpaceId, (prev) => pruneSpaceTabLayout(prev, (id) => id !== active));
-      return;
-    }
-    applySpaceLayout(targetSpaceId, (prev) => openPageInLayout(prev, nextPageId, { mode: "replace" }).layout);
-  }, [applySpaceLayout, store]);
-
-  useEffect(() => {
-    let active = true;
-    let opened: WorkspaceDocument | null = null;
-    let unsubscribe = () => {};
-    void createPlatformClient(sessionUser)
-      .then(async (client) => {
-        const remembered = readSpaceNavigation(client.bootstrap.user.id);
-        const prefetched = consumePrefetchedSpaces<SpaceSummary[]>(client.bootstrap.user.id);
-        const spacesPromise = (
-          prefetched
-            ? Promise.all([
-                prefetched,
-                loadAndBootstrapRemoteMounts().catch(() => [] as SpaceSummary[]),
-              ]).then(([local, remote]) => [...local, ...remote])
-            : client.spaces.installations()
-        )
-          .then((list) => {
-            writeCachedSpaces(client.bootstrap.user.id, list);
-            return list;
-          })
-          .catch((reason: unknown) => {
-            if (isNetworkError(reason)) {
-              return readCachedSpaces(client.bootstrap.user.id) ?? ([] as SpaceSummary[]);
-            }
-            throw reason;
-          });
-        const locatePromise = initialUrlPage && remembered.pages[remembered.spaceId] !== initialUrlPage
-          ? request<{ scope: string; spaceId: string; pageId?: string }>(`/api/records/locate?page=${encodeURIComponent(initialUrlPage)}`).catch(() => null)
-          : Promise.resolve(null);
-        const [initialSpaces, located] = await Promise.all([spacesPromise, locatePromise])
-          .catch(async (reason: unknown) => { await client.close(); throw reason; });
-        const catalog = Object.fromEntries(initialSpaces.map((space) => [space.spaceId, space]));
-        const pendingMountSpace = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("heinote:pending_mount_space") : null;
-        let initialSpaceId = pendingMountSpace && isNavigableSpace(catalog[pendingMountSpace])
-          ? pendingMountSpace
-          : (isNavigableSpace(catalog[remembered.spaceId]) ? remembered.spaceId : "personal");
-        if (located && (located.spaceId === "personal" || isNavigableSpace(catalog[located.spaceId]))) {
-          initialSpaceId = located.spaceId;
-        }
-        const storedLayouts = readTabLayouts(client.bootstrap.user.id);
-        const savedInitialLayout = storedLayouts.spaces[initialSpaceId];
-        const savedInitialActive = savedInitialLayout ? activePageOfLayout(savedInitialLayout) : "";
-        const seedPageId = (located?.pageId || initialUrlPage) ?? (
-          savedInitialActive
-          || remembered.pages[initialSpaceId]
-          || catalog[initialSpaceId]?.knowledgeBase?.homePageId
-          || catalog[initialSpaceId]?.remote?.rootPageId
-          || undefined
-        );
-        initialSpacesRef.current = initialSpaces;
-        const next = await WorkspaceDocument.open(client, initialSpaces, { activeSpaceId: initialSpaceId, seedPageId })
-          .catch(async (reason: unknown) => { await client.close(); throw reason; });
-        if (!active) {
-          await next.close();
-          await client.close();
-          return;
-        }
-        if (pendingMountSpace && typeof sessionStorage !== "undefined") {
-          try { sessionStorage.removeItem("heinote:pending_mount_space"); } catch { /* ignore */ }
-        }
-        opened = next;
-        platformRef.current = client;
-        setPlatform(client);
-        setDocument(next);
-        setDirectoryLoading(next.directoryLoading);
-        setDirectorySynced(next.directorySynced);
-        const stopSync = next.onSyncStatus(setSaveStatus);
-        // Hidden or closing, the window saves at once rather than after the
-        // usual pause; a tab closed with writes still unsaved asks first.
-        const saveNow = () => {
-          if (next.unsaved) void next.flush().catch(() => undefined);
-        };
-        const onVisibility = () => {
-          if (globalThis.document.visibilityState === "hidden") saveNow();
-        };
-        const onBeforeUnload = (event: BeforeUnloadEvent) => {
-          if (!next.unsaved) return;
-          saveNow();
-          event.preventDefault();
-        };
-        window.addEventListener("pagehide", saveNow);
-        window.addEventListener("beforeunload", onBeforeUnload);
-        globalThis.document.addEventListener("visibilitychange", onVisibility);
-        setSpaceCatalog(initialSpaces);
-        setEmptySpaceId(initialSpaceId);
-        activeSpaceRef.current = initialSpaceId;
-
-        let baseLayout = savedInitialLayout ?? emptySpaceTabLayout();
-        if (!next.directoryLoading && next.directorySynced) {
-          baseLayout = pruneSpaceTabLayout(
-            baseLayout,
-            (id) => Boolean(next.state.pages[id] && !isPurging(next.state.pages, id)),
-            (id) => inTrash(next.state.pages, id),
-          );
-        }
-        const landedId = firstPageInSpace(
-          next.state,
-          catalog,
-          initialSpaceId,
-          initialUrlPage ?? (activePageOfLayout(baseLayout) || remembered.pages[initialSpaceId]),
-        );
-        const initialLayout = initialUrlPage && next.state.pages[initialUrlPage]
-          ? openPageInLayout(baseLayout, initialUrlPage, { mode: "default" }).layout
-          : (baseLayout.left.tabs.length > 0 ? baseLayout : emptySpaceTabLayout(landedId));
-        const nextStoredLayouts: StoredTabLayouts = {
-          v: 1,
-          spaces: { ...storedLayouts.spaces, [initialSpaceId]: initialLayout },
-        };
-        tabLayoutsRef.current = nextStoredLayouts;
-        setTabLayouts(nextStoredLayouts);
-        writeTabLayouts(client.bootstrap.user.id, nextStoredLayouts);
-        const initialActiveId = activePageOfLayout(initialLayout);
-        selectedRef.current = initialActiveId;
-        setSelectedPageIdRaw(initialActiveId);
-        if (initialLayout.split) {
-          const toLoad = [initialLayout.left.activePageId, initialLayout.right.activePageId].filter(Boolean);
-          if (toLoad.length) void next.loadPages(toLoad).catch(() => undefined);
-        }
-        store.set(next.state);
-        const stopChanges = next.onChange((nextState) => {
-          // Deliberately NOT a transition. An editor keystroke that inserts or
-          // splits a block has to be on screen before the next keystroke
-          // arrives, or the character lands in the block that is about to be
-          // replaced.
-          store.set(nextState);
-          setDirectoryLoading(next.directoryLoading);
-          setDirectorySynced(next.directorySynced);
-          if (selectedRef.current && isPurging(nextState.pages, selectedRef.current)) {
-            const purgingId = selectedRef.current;
-            const spaceKey = navigationSpaceOf(nextState.pages, spacesRef.current, purgingId);
-            activeSpaceRef.current = spaceKey;
-            setEmptySpaceId(spaceKey);
-            applySpaceLayout(spaceKey, (prev) => pruneSpaceTabLayout(prev, (id) => id !== purgingId && !isPurging(nextState.pages, id)));
-          }
-        });
-        unsubscribe = () => {
-          stopChanges();
-          stopSync();
-          window.removeEventListener("pagehide", saveNow);
-          window.removeEventListener("beforeunload", onBeforeUnload);
-          globalThis.document.removeEventListener("visibilitychange", onVisibility);
-        };
-      })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "HeiNote could not open"))
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-      if (opened) {
-        unsubscribe();
-        void opened.close().finally(() => opened?.platform.close());
-      }
-    };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- sessionUser and initialUrlPage are bootstrap-once inputs for mounting the workspace provider
-  }, [applySpaceLayout, store, setSpaceCatalog]);
-
-  useEffect(() => {
-    if (!platform || !selectedPageId || !document?.state.pages[selectedPageId] || inTrash(document.state.pages, selectedPageId)) return;
-    rememberSpacePage(platform.bootstrap.user.id, activeSpaceId, selectedPageId);
-  }, [document, platform, activeSpaceId, selectedPageId]);
-
-  useEffect(() => {
-    if (!document) return;
-    const ids = new Set<string>();
-    if (tabLayout.left.activePageId) ids.add(tabLayout.left.activePageId);
-    if (tabLayout.split && tabLayout.right.activePageId) ids.add(tabLayout.right.activePageId);
-    if (selectedPageId && selectedPageExists) ids.add(selectedPageId);
-    const loadable: string[] = [];
-    for (const id of ids) {
-      if (!document.state.pages[id]) continue;
-      loadable.push(id);
-      const scope = spaceOfPage(document.state.pages, id) ?? "personal";
-      void openWhenDocument(scope, id).catch(() => undefined);
-    }
-    if (loadable.length) void document.loadPages(loadable).catch(() => undefined);
-  }, [document, selectedPageExists, selectedPageId, tabLayout.left.activePageId, tabLayout.right.activePageId, tabLayout.split]);
-
-  useEffect(() => {
-    if (!platform || !selectedPageId) {
-      setPresence([]);
-      return;
-    }
-    const spaceId = presenceSpaceId;
-    let active = true;
-    let unsubscribe: (() => void) | undefined;
-    let selection = spaceId ? selectionPoints() : null;
-    let said = "";
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let lastSaid = 0;
-    const say = () => {
-      timer = null;
-      lastSaid = Date.now();
-      const anchored = spaceId && selection ? pagePresenceAnchor(spaceId, selectedPageId, selection) : null;
-      const nextPresence = anchored?.selection
-        ? {
-          pageId: selectedPageId,
-          status: "editing" as const,
-          ...(anchored.epoch !== undefined ? { epoch: anchored.epoch } : {}),
-          ...(anchored.seq !== undefined ? { seq: anchored.seq } : {}),
-          selection: anchored.selection,
-        }
-        : { pageId: selectedPageId, status: "viewing" as const };
-      const text = JSON.stringify(nextPresence);
-      if (text === said) return;
-      said = text;
-      void platform.presence.set(nextPresence, spaceId).catch(() => undefined);
-    };
-    const moved = () => {
-      selection = selectionPoints();
-      if (!timer) timer = setTimeout(say, Math.max(0, lastSaid + SELECTION_MS - Date.now()));
-    };
-    say();
-    const stopCollab = spaceId ? subscribeCollaboration(moved, selectedPageId) : undefined;
-    if (spaceId) window.document.addEventListener("selectionchange", moved);
-    void platform.presence.watch((next) => {
-      if (active) setPresence(next);
-    }, spaceId).then((stop) => {
-      if (active) unsubscribe = stop;
-      else stop();
-    }).catch(() => {
-      if (active) setPresence([]);
-    });
-    return () => {
-      active = false;
-      stopCollab?.();
-      window.document.removeEventListener("selectionchange", moved);
-      if (timer) clearTimeout(timer);
-      unsubscribe?.();
-      void platform.presence.set(null, spaceId).catch(() => undefined);
-    };
-  }, [platform, presenceSpaceId, selectedPageId]);
-
-  /* The graph in the page pane is open FOR the page that was selected when
-     it opened: selecting any page (the same one too) closes it, and so does
-     anything else that moves the selection, like a page just made. */
-  const [graphFor, setGraphFor] = useState<string | null>(null);
-  const graphOpen = graphFor !== null && graphFor === selectedPageId;
-
-  const selectPage = useCallback((pageId: string, options?: { pane?: PaneId; mode?: OpenPageMode }) => {
-    const pages = store.getState().pages;
-    const currentLayout = tabLayoutsRef.current.spaces[activeSpaceRef.current];
-    const inSplit = Boolean(currentLayout?.split);
-    const keepCurrentSpace = Boolean((options?.pane && inSplit) || options?.mode === "split-right" || options?.mode === "new-tab");
-    const targetSpaceId = !keepCurrentSpace && pages[pageId]
-      ? navigationSpaceOf(pages, spacesRef.current, pageId)
-      : activeSpaceRef.current;
-    activeSpaceRef.current = targetSpaceId;
-    setEmptySpaceId(targetSpaceId);
-    if (pages[pageId]) {
-      const scope = spaceOfPage(pages, pageId) ?? "personal";
-      void openWhenDocument(scope, pageId).catch(() => undefined);
-    }
-    if (pageId) void document?.loadPages([pageId]).catch(() => undefined);
-    let pinProtected = false;
-    if (!pageId) {
-      applySpaceLayout(targetSpaceId, () => emptySpaceTabLayout());
-    } else {
-      applySpaceLayout(targetSpaceId, (prev) => {
-        const result = openPageInLayout(prev, pageId, options);
-        pinProtected = Boolean(result.pinProtected);
-        return result.layout;
-      });
-    }
-    if (pinProtected && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("notes:tab-pin-protected"));
-    }
-    setGraphFor(null);
-    return pinProtected ? { pinProtected: true } : undefined;
-  }, [applySpaceLayout, store, document]);
-
-  const openInNewTab = useCallback((pageId: string, pane?: PaneId) => {
-    selectPage(pageId, { pane, mode: "new-tab" });
-  }, [selectPage]);
-
-  const openInRightSplit = useCallback((pageId: string) => {
-    selectPage(pageId, { mode: "split-right" });
-  }, [selectPage]);
-
-  const stepHistory = useCallback((delta: -1 | 1, pane?: PaneId): boolean => {
-    const currentLayout = tabLayoutsRef.current.spaces[activeSpaceRef.current]
-      ?? emptySpaceTabLayout(selectedRef.current);
-    const targetPane: PaneId = pane ?? (currentLayout.split ? currentLayout.activePane : "left");
-    if (targetPane === "right" && !currentLayout.split) return false;
-    const currentPageId = currentLayout[targetPane].activePageId;
-    const pages = store.getState().pages;
-    const isValid = (id: string) => Boolean(pages[id] && !inTrash(pages, id) && !isPurging(pages, id));
-    const stepped = stepNav(navHistoryRef.current[targetPane], delta, currentPageId, isValid);
-    if (!stepped) return false;
-    const nextHistory: PaneNavHistory = {
-      ...navHistoryRef.current,
-      [targetPane]: stepped.stack,
-    };
-    navHistoryRef.current = nextHistory;
-    pendingHistoryStepRef.current[targetPane] = stepped.pageId;
-    setNavHistory(nextHistory);
-    selectPage(stepped.pageId, { pane: targetPane });
-    return true;
-  }, [selectPage, store]);
-
-  const goBack = useCallback((pane?: PaneId) => stepHistory(-1, pane), [stepHistory]);
-  const goForward = useCallback((pane?: PaneId) => stepHistory(1, pane), [stepHistory]);
-
-  const activateTab = useCallback((pane: PaneId, pageId: string) => {
-    if (!pageId) return;
-    const pages = store.getState().pages;
-    if (pages[pageId]) {
-      const scope = spaceOfPage(pages, pageId) ?? "personal";
-      void openWhenDocument(scope, pageId).catch(() => undefined);
-    }
-    void document?.loadPages([pageId]).catch(() => undefined);
-    applySpaceLayout(activeSpaceRef.current, (prev) => activateTabInLayout(prev, pane, pageId));
-    setGraphFor(null);
-  }, [applySpaceLayout, document, store]);
-
-  const togglePinTab = useCallback((pane: PaneId, pageId: string): boolean | null => {
-    let pinned: boolean | null = null;
-    applySpaceLayout(activeSpaceRef.current, (prev) => {
-      const result = togglePinTabInLayout(prev, pane, pageId);
-      pinned = result.pinned;
-      return result.layout;
-    });
-    return pinned;
-  }, [applySpaceLayout]);
-
-  const closeTab = useCallback((
-    pane: PaneId,
-    pageId: string,
-    options?: { viaShortcut?: boolean },
-  ): { blockedByPin?: boolean; collapsedSplit?: boolean } => {
-    let outcome: { blockedByPin?: boolean; collapsedSplit?: boolean } = {};
-    const next = applySpaceLayout(activeSpaceRef.current, (prev) => {
-      const result = closeTabInLayout(prev, pane, pageId, options);
-      outcome = {
-        ...(result.blockedByPin ? { blockedByPin: true } : {}),
-        ...(result.collapsedSplit ? { collapsedSplit: true } : {}),
-      };
-      return result.layout;
-    });
-    const activeAfter = activePageOfLayout(next);
-    if (activeAfter) void document?.loadPages([activeAfter]).catch(() => undefined);
-    return outcome;
-  }, [applySpaceLayout, document]);
-
-  const closeOtherTabs = useCallback((pane: PaneId, keepPageId: string) => {
-    applySpaceLayout(activeSpaceRef.current, (prev) => closeOtherTabsInLayout(prev, pane, keepPageId));
-  }, [applySpaceLayout]);
-
-  const closeRightTabs = useCallback((pane: PaneId, fromPageId: string) => {
-    applySpaceLayout(activeSpaceRef.current, (prev) => closeRightTabsInLayout(prev, pane, fromPageId));
-  }, [applySpaceLayout]);
-
-  const moveTab = useCallback((fromPane: PaneId, pageId: string, toPane: PaneId, insertIndex?: number) => {
-    applySpaceLayout(activeSpaceRef.current, (prev) => moveTabInLayout(prev, fromPane, pageId, toPane, insertIndex));
-  }, [applySpaceLayout]);
-
-  const toggleSplit = useCallback((): { split: boolean; merged?: boolean } => {
-    let merged = false;
-    const next = applySpaceLayout(activeSpaceRef.current, (prev) => {
-      const result = toggleSplitInLayout(prev);
-      merged = Boolean(result.merged);
-      return result.layout;
-    });
-    if (next.split && next.right.activePageId) {
-      void document?.loadPages([next.right.activePageId]).catch(() => undefined);
-    }
-    return { split: next.split, ...(merged ? { merged: true } : {}) };
-  }, [applySpaceLayout, document]);
-
-  const focusPane = useCallback((pane: PaneId) => {
-    applySpaceLayout(activeSpaceRef.current, (prev) => focusPaneInLayout(prev, pane));
-  }, [applySpaceLayout]);
-
-  const setSplitRatio = useCallback((ratio: number) => {
-    applySpaceLayout(activeSpaceRef.current, (prev) => setSplitRatioInLayout(prev, ratio), false);
-  }, [applySpaceLayout]);
-
-  const restoreSpaceLayout = useCallback((spaceId: string, fallbackPageId: string): string => {
-    const saved = tabLayoutsRef.current.spaces[spaceId];
-    const pages = store.getState().pages;
-    const spaceLoaded = spaceId === "personal"
-      || Object.values(pages).some((page) => navigationSpaceOf(pages, spacesRef.current, page.id) === spaceId);
-    let nextLayout = saved && saved.left.tabs.length > 0
-      ? (spaceLoaded
-        ? pruneSpaceTabLayout(saved, (id) => Boolean(pages[id] && !isPurging(pages, id)), (id) => inTrash(pages, id))
-        : saved)
-      : emptySpaceTabLayout(fallbackPageId);
-    if (nextLayout.left.tabs.length === 0 && fallbackPageId) {
-      nextLayout = emptySpaceTabLayout(fallbackPageId);
-    }
-    activeSpaceRef.current = spaceId;
-    setEmptySpaceId(spaceId);
-    const applied = applySpaceLayout(spaceId, () => nextLayout);
-    const toLoad = [applied.left.activePageId, applied.split ? applied.right.activePageId : ""].filter(Boolean);
-    if (toLoad.length) void document?.loadPages(toLoad).catch(() => undefined);
-    setGraphFor(null);
-    return activePageOfLayout(applied);
-  }, [applySpaceLayout, document, store]);
+  const presence = useWorkspacePresence(platform, selectedPageId, presenceSpaceId);
+  const tabs = useWorkspaceTabs({
+    store, document, platform, spaces, spacesRef, activeSpaceId, activeSpaceRef,
+    autoLandPageId, selectedPageExists, loading, directoryLoading, directorySynced,
+    core: tabCore, setEmptySpaceId,
+  });
 
   const loadPages = useCallback((pageIds: readonly string[]) => {
     void document?.loadPages(pageIds).catch(() => undefined);
@@ -658,7 +148,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!document || !platform) return false;
     const candidate = wanted.startsWith("#") ? wanted.slice(1) : wanted;
     if (!candidate) return false;
-    if (document.state.pages[candidate]) { selectPage(candidate); return true; }
+    if (document.state.pages[candidate]) { tabs.selectPage(candidate); return true; }
     const located = await request<{ scope: string; spaceId: string; pageId?: string }>(
       `/api/records/locate?page=${encodeURIComponent(candidate)}`,
     ).catch(() => null);
@@ -672,97 +162,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       await Promise.resolve();
     }
     if (!document.state.pages[resolvedId]) return false;
-    selectPage(resolvedId);
+    tabs.selectPage(resolvedId);
     return true;
-  }, [document, platform, selectPage]);
+  }, [document, platform, tabs]);
 
-  const openGraph = useCallback(() => setGraphFor(selectedRef.current), []);
-  const closeGraph = useCallback(() => setGraphFor(null), []);
-
-  const tabHealthKey = useSyncExternalStore(store.subscribe, () => {
-    const pages = store.getState().pages;
-    const ids = new Set<string>([
-      ...tabLayout.left.tabs.map((tab) => tab.pageId),
-      ...tabLayout.right.tabs.map((tab) => tab.pageId),
-    ]);
-    return [...ids]
-      .map((id) => `${id}:${pages[id] && !isPurging(pages, id) ? (inTrash(pages, id) ? "t" : "1") : "0"}`)
-      .join(",");
-  });
-
-  /* The open page or tabs leaving the workspace — deleted, moved to trash,
-     their space left, the member removed — prune dead tabs and fall back to
-     the space's landing page before an empty pane is drawn. */
-  useLayoutEffect(() => {
-    if (loading || directoryLoading || !directorySynced || !platform) return;
-    const pages = store.getState().pages;
-    const spaceAuthorized = activeSpaceId === "personal" || isNavigableSpace(spaces[activeSpaceId]);
-    if (!spaceAuthorized) {
-      activeSpaceRef.current = "personal";
-      setEmptySpaceId("personal");
-      const remembered = readSpaceNavigation(platform.bootstrap.user.id);
-      const savedPersonal = tabLayoutsRef.current.spaces.personal;
-      const prunedPersonal = savedPersonal
-        ? pruneSpaceTabLayout(savedPersonal, (id) => Boolean(pages[id] && !isPurging(pages, id)), (id) => inTrash(pages, id))
-        : emptySpaceTabLayout();
-      const landed = prunedPersonal.left.tabs.length > 0
-        ? prunedPersonal
-        : emptySpaceTabLayout(firstPageInSpace(store.getState(), spacesRef.current, "personal", remembered.pages.personal));
-      applySpaceLayout("personal", () => landed);
-      return;
-    }
-
-    const pruned = pruneSpaceTabLayout(
-      tabLayout,
-      (id) => Boolean(pages[id] && !isPurging(pages, id)),
-      (id) => inTrash(pages, id),
-    );
-    const sameTabs = (left: typeof pruned.left, right: typeof tabLayout.left) =>
-      left.activePageId === right.activePageId
-      && left.tabs.length === right.tabs.length
-      && left.tabs.every((tab, index) => tab.pageId === right.tabs[index]?.pageId && tab.pinned === right.tabs[index]?.pinned);
-
-    if (pruned.left.tabs.length === 0) {
-      const remembered = readSpaceNavigation(platform.bootstrap.user.id);
-      const fallback = firstPageInSpace(store.getState(), spacesRef.current, activeSpaceId, remembered.pages[activeSpaceId]);
-      if (fallback) {
-        applySpaceLayout(activeSpaceId, () => emptySpaceTabLayout(fallback));
-        return;
-      }
-    }
-
-    if (
-      pruned.split !== tabLayout.split
-      || pruned.activePane !== tabLayout.activePane
-      || !sameTabs(pruned.left, tabLayout.left)
-      || !sameTabs(pruned.right, tabLayout.right)
-    ) {
-      applySpaceLayout(activeSpaceId, () => pruned);
-    }
-  }, [activeSpaceId, applySpaceLayout, directoryLoading, directorySynced, loading, platform, spaces, store, tabHealthKey, tabLayout]);
-
-  useLayoutEffect(() => {
-    if (loading) return;
-    const layoutActive = activePageOfLayout(tabLayout);
-    if (layoutActive !== selectedPageId && (!layoutActive || store.getState().pages[layoutActive])) {
-      selectedRef.current = layoutActive;
-      setSelectedPageIdRaw(layoutActive);
-    }
-  }, [loading, selectedPageId, store, tabLayout]);
-
-  useLayoutEffect(() => {
-    if (!selectedPageId && autoLandPageId) {
-      applySpaceLayout(activeSpaceId, () => emptySpaceTabLayout(autoLandPageId));
-    }
-  }, [activeSpaceId, applySpaceLayout, autoLandPageId, selectedPageId]);
-
-  useLayoutEffect(() => {
-    selectedRef.current = selectedPageId;
-  }, [selectedPageId]);
-
-  /* Every write goes through here and into the history — except page-history
-     checkpoints, the person's preferences and a permanent delete, which are
-     not steps. */
   const commit = useCallback((mutations: WorkspaceMutation[], record = true) => {
     if (!document || !mutations.length) return;
     const before = document.state;
@@ -780,7 +183,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const atomic = [...affected.values()].some((ref) => isStructureChange(ref.collection, recordValue(before, ref) as Record<string, unknown> | undefined, recordValue(document.state, ref) as Record<string, unknown> | undefined));
       history.record(before, document.state, mixed ? mutations : mutations.filter((mutation) => mutation.path[0] !== "pages"), atomic);
     }
-  }, [document, history]);
+  }, [document, history, selectedRef]);
 
   const commitPageOps = useCallback((
     pageId: string,
@@ -790,11 +193,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!document || !ops.length) return false;
     setTextHistoryView(selectedRef.current);
     const applied = document.commitPageOps(pageId, ops, options);
-    if (applied && options.record !== false) {
-      history.discardRedo();
-    }
+    if (applied && options.record !== false) history.discardRedo();
     return applied;
-  }, [document, history]);
+  }, [document, history, selectedRef]);
 
   const setPreference = useCallback(<K extends keyof WorkspacePreferences>(key: K, value: WorkspacePreferences[K]) => {
     if (!document) return;
@@ -802,110 +203,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [commit, document]);
 
   const pageOps = useWorkspacePageOps({
-    document,
-    platform,
-    activeSpaceId,
-    selectedPageId,
-    selectedRef,
-    spaces,
-    spacesRef,
-    commit,
-    selectPage,
-    setSelectedPageId,
-    setEmptySpaceId,
+    document, platform, activeSpaceId, selectedPageId, selectedRef, spaces, spacesRef,
+    commit, selectPage: tabs.selectPage, setSelectedPageId, setEmptySpaceId,
   });
 
   const { rosters, ...spaceOps } = useWorkspaceSpaces({
-    document,
-    platform,
-    spaces,
-    spacesRef,
-    initialSpacesRef,
-    activeSpaceId,
-    presenceSpaceId,
-    selectedRef,
-    setSpaceCatalog,
-    setEmptySpaceId,
-    selectPage,
-    restoreSpaceLayout,
-    setPreference,
+    document, platform, spaces, spacesRef, initialSpacesRef, activeSpaceId, presenceSpaceId,
+    selectedRef, setSpaceCatalog, setEmptySpaceId, selectPage: tabs.selectPage,
+    restoreSpaceLayout: tabs.restoreSpaceLayout, setPreference,
   });
 
-  const createPageInPane = useCallback((pane: PaneId, kind: NotePage["kind"] = "document") => {
-    return pageOps.createPage(null, kind, { pane, openMode: "new-tab" });
-  }, [pageOps]);
+  const createPageInPane = useCallback((pane: PaneId, kind: NotePage["kind"] = "document") => (
+    pageOps.createPage(null, kind, { pane, openMode: "new-tab" })
+  ), [pageOps]);
 
-  const historyOps = useWorkspaceHistory({
-    document,
-    platform,
-    history,
-    selectedRef,
-    setSelectedPageId,
-  });
+  const historyOps = useWorkspaceHistory({ document, platform, history, selectedRef, setSelectedPageId });
 
   const spaceOf = useCallback((pageId: string) => spaceOfPage(store.getState().pages, pageId), [store]);
-
   const canEdit = useCallback((pageId: string) => {
     const spaceId = spaceOfPage(store.getState().pages, pageId);
     return !spaceId || (!spaces[spaceId]?.knowledgeBase?.archived && spaces[spaceId]?.remote?.status !== "revoked" && ["owner", "admin", "editor"].includes(spaces[spaceId]?.role ?? ""));
   }, [spaces, store]);
-
-  const canMovePage = useCallback(
-    (pageId: string, targetId?: string | null) => canMovePageIn(store.getState().pages, spaces, pageId, targetId),
-    [spaces, store],
-  );
-
-  const canOrderPage = useCallback(
-    (pageId: string) => canOrderPageIn(store.getState().pages, spaces, pageId),
-    [spaces, store],
-  );
-
-  const canShelvePage = useCallback(
-    (pageId: string) => canShelvePageIn(store.getState().pages, spaces, pageId),
-    [spaces, store],
-  );
-
-  const canTrashPage = useCallback(
-    (pageId: string) => canTrashPageIn(store.getState().pages, spaces, pageId),
-    [spaces, store],
-  );
-
-  const canRestorePage = useCallback(
-    (pageId: string) => canRestorePageIn(store.getState().pages, spaces, pageId),
-    [spaces, store],
-  );
-
+  const canMovePage = useCallback((pageId: string, targetId?: string | null) => canMovePageIn(store.getState().pages, spaces, pageId, targetId), [spaces, store]);
+  const canOrderPage = useCallback((pageId: string) => canOrderPageIn(store.getState().pages, spaces, pageId), [spaces, store]);
+  const canShelvePage = useCallback((pageId: string) => canShelvePageIn(store.getState().pages, spaces, pageId), [spaces, store]);
+  const canTrashPage = useCallback((pageId: string) => canTrashPageIn(store.getState().pages, spaces, pageId), [spaces, store]);
+  const canRestorePage = useCallback((pageId: string) => canRestorePageIn(store.getState().pages, spaces, pageId), [spaces, store]);
   const canDeletePage = useCallback((pageId: string) => canDeletePageIn(store.getState().pages, spaces, pageId), [spaces, store]);
-
   const isFavorite = useCallback((pageId: string) => preferences.favorites.includes(pageId), [preferences.favorites]);
-
   const toggleFavorite = useCallback((pageId: string) => {
     const current = document?.state.preferences.favorites ?? [];
     setPreference("favorites", current.includes(pageId) ? current.filter((id) => id !== pageId) : [...current, pageId]);
   }, [document, setPreference]);
-
   const setFavorites = useCallback((pageIds: readonly string[], favorite: boolean) => {
     if (!pageIds.length) return;
     const current = document?.state.preferences.favorites ?? [];
     if (favorite) {
       const seen = new Set(current);
       const added = pageIds.filter((id) => !seen.has(id) && seen.add(id));
-      if (!added.length) return;
-      setPreference("favorites", [...current, ...added]);
+      if (added.length) setPreference("favorites", [...current, ...added]);
       return;
     }
     const removing = new Set(pageIds);
     const next = current.filter((id) => !removing.has(id));
-    if (next.length === current.length) return;
-    setPreference("favorites", next);
+    if (next.length !== current.length) setPreference("favorites", next);
   }, [document, setPreference]);
 
   const saveNow = useCallback(async (): Promise<SyncStatus> => {
     if (!document) return "saved";
-    try {
-      await document.flush();
-      document.clearHandledRefusal();
-    } catch { /* The status itself says what remains: in flight or refused. */ }
+    try { await document.flush(); document.clearHandledRefusal(); } catch { /* status reports remaining state */ }
     return document.status;
   }, [document]);
 
@@ -917,26 +263,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setSidebarSort: spaceOps.setSidebarSort,
     refreshSpaces: spaceOps.refreshSpaces,
     knowledgeBases: spaceOps.knowledgeBases,
-    selectPage,
-    openInNewTab,
-    openInRightSplit,
-    goBack,
-    goForward,
-    activateTab,
-    togglePinTab,
-    closeTab,
-    closeOtherTabs,
-    closeRightTabs,
-    moveTab,
-    toggleSplit,
-    focusPane,
-    setSplitRatio,
+    selectPage: tabs.selectPage,
+    openInNewTab: tabs.openInNewTab,
+    openInRightSplit: tabs.openInRightSplit,
+    goBack: tabs.goBack,
+    goForward: tabs.goForward,
+    activateTab: tabs.activateTab,
+    togglePinTab: tabs.togglePinTab,
+    closeTab: tabs.closeTab,
+    closeOtherTabs: tabs.closeOtherTabs,
+    closeRightTabs: tabs.closeRightTabs,
+    moveTab: tabs.moveTab,
+    toggleSplit: tabs.toggleSplit,
+    focusPane: tabs.focusPane,
+    setSplitRatio: tabs.setSplitRatio,
     createPageInPane,
     loadPages,
     loadHistory,
     saveNow,
-    openGraph,
-    closeGraph,
+    openGraph: tabs.openGraph,
+    closeGraph: tabs.closeGraph,
     createPage: pageOps.createPage,
     updatePage: pageOps.updatePage,
     duplicatePage: pageOps.duplicatePage,
@@ -984,79 +330,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     checkpointHistory: historyOps.checkpointHistory,
     annotateHistory: historyOps.annotateHistory,
   }), [
-    spaceOps.switchSpace,
-    activateSpace,
-    ensureAllSpaces,
-    openLocatedPage,
-    spaceOps.setSidebarSort,
-    spaceOps.refreshSpaces,
-    spaceOps.knowledgeBases,
-    selectPage,
-    openInNewTab,
-    openInRightSplit,
-    goBack,
-    goForward,
-    activateTab,
-    togglePinTab,
-    closeTab,
-    closeOtherTabs,
-    closeRightTabs,
-    moveTab,
-    toggleSplit,
-    focusPane,
-    setSplitRatio,
-    createPageInPane,
-    loadPages,
-    loadHistory,
-    saveNow,
-    openGraph,
-    closeGraph,
-    pageOps.createPage,
-    pageOps.updatePage,
-    pageOps.duplicatePage,
-    pageOps.copyPageTo,
-    pageOps.movePage,
-    pageOps.movePages,
-    pageOps.groupPagesIntoDatabase,
-    pageOps.convertDocumentToDatabase,
-    pageOps.convertDatabaseToDocument,
-    pageOps.applyBlockMutations,
-    commit,
-    commitPageOps,
-    pageOps.checkpointPage,
-    pageOps.setPageShelved,
-    pageOps.setPagesShelved,
-    pageOps.archivePage,
-    pageOps.archivePages,
-    pageOps.restorePage,
-    pageOps.restorePages,
-    pageOps.deletePage,
-    pageOps.deletePages,
-    pageOps.restoreVersion,
-    pageOps.savePinnedVersion,
-    pageOps.deleteVersion,
-    pageOps.canDeleteVersion,
-    spaceOps.ensureShareSpace,
-    spaceOps.stopSharing,
-    spaceOps.leaveShare,
-    spaceOf,
-    canEdit,
-    canMovePage,
-    canOrderPage,
-    canShelvePage,
-    canTrashPage,
-    canRestorePage,
-    canDeletePage,
-    isFavorite,
-    toggleFavorite,
-    setFavorites,
-    setPreference,
-    historyOps.undo,
-    historyOps.redo,
-    historyOps.canUndo,
-    historyOps.canRedo,
-    historyOps.checkpointHistory,
-    historyOps.annotateHistory,
+    spaceOps.switchSpace, activateSpace, ensureAllSpaces, openLocatedPage,
+    spaceOps.setSidebarSort, spaceOps.refreshSpaces, spaceOps.knowledgeBases,
+    tabs.selectPage, tabs.openInNewTab, tabs.openInRightSplit, tabs.goBack, tabs.goForward,
+    tabs.activateTab, tabs.togglePinTab, tabs.closeTab, tabs.closeOtherTabs, tabs.closeRightTabs,
+    tabs.moveTab, tabs.toggleSplit, tabs.focusPane, tabs.setSplitRatio, createPageInPane,
+    loadPages, loadHistory, saveNow, tabs.openGraph, tabs.closeGraph,
+    pageOps.createPage, pageOps.updatePage, pageOps.duplicatePage, pageOps.copyPageTo,
+    pageOps.movePage, pageOps.movePages, pageOps.groupPagesIntoDatabase,
+    pageOps.convertDocumentToDatabase, pageOps.convertDatabaseToDocument,
+    pageOps.applyBlockMutations, commit, commitPageOps, pageOps.checkpointPage,
+    pageOps.setPageShelved, pageOps.setPagesShelved, pageOps.archivePage, pageOps.archivePages,
+    pageOps.restorePage, pageOps.restorePages, pageOps.deletePage, pageOps.deletePages,
+    pageOps.restoreVersion, pageOps.savePinnedVersion, pageOps.deleteVersion, pageOps.canDeleteVersion,
+    spaceOps.ensureShareSpace, spaceOps.stopSharing, spaceOps.leaveShare,
+    spaceOf, canEdit, canMovePage, canOrderPage, canShelvePage, canTrashPage,
+    canRestorePage, canDeletePage, isFavorite, toggleFavorite, setFavorites, setPreference,
+    historyOps.undo, historyOps.redo, historyOps.canUndo, historyOps.canRedo,
+    historyOps.checkpointHistory, historyOps.annotateHistory,
   ]);
 
   const value = useMemo<WorkspaceContextValue>(() => ({
@@ -1064,8 +355,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     document,
     platform,
     selectedPageId,
-    tabLayout,
-    navHistory,
+    tabLayout: tabs.tabLayout,
+    navHistory: tabs.navHistory,
     loading,
     directoryLoading,
     error,
@@ -1073,26 +364,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     activeSpaceId,
     activeSpace,
     sidebarSort,
-    graphOpen,
+    graphOpen: tabs.graphOpen,
     spaces,
     rosters,
   }), [
-    actions,
-    document,
-    platform,
-    selectedPageId,
-    tabLayout,
-    navHistory,
-    loading,
-    directoryLoading,
-    error,
-    preferences,
-    activeSpaceId,
-    activeSpace,
-    sidebarSort,
-    graphOpen,
-    spaces,
-    rosters,
+    actions, document, platform, selectedPageId, tabs.tabLayout, tabs.navHistory,
+    loading, directoryLoading, error, preferences, activeSpaceId, activeSpace,
+    sidebarSort, tabs.graphOpen, spaces, rosters,
   ]);
 
   const activity = useMemo<ActivityValue>(() => ({ saveStatus, presence }), [presence, saveStatus]);

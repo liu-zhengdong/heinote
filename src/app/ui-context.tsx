@@ -8,13 +8,11 @@ import {
 import { createId } from "../core/ids";
 import { CornerStack, ToastStack, type ToastMessage, type ToastTone } from "../components/Toast";
 import type { GithubResult } from "../core/github-auth";
-import type { TodoNavTarget } from "../core/todos";
 import { SaveRecovery } from "../features/account/SaveRecovery";
 import { SyncIndicator } from "../features/account/SyncIndicator";
 import { PwaStatusBar } from "../features/account/PwaStatusBar";
 import { useSession } from "../features/account/AuthGate";
 import { useImportJobs } from "../features/account/useImports";
-import type { SharedPayload } from "../platform/pwa";
 import { useFold } from "../hooks/useFold";
 import { useIsMobileEditing } from "../workspace/edit-surface";
 import { useWorkspace } from "../workspace/workspace-context";
@@ -31,6 +29,7 @@ import {
   type TodoJumpTarget,
   type UiContextValue,
 } from "../workspace/ui-context";
+import { useMemoTodoUi } from "./useMemoTodoUi";
 
 export {
   UiContext,
@@ -61,6 +60,22 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [historyTarget, setHistoryTarget] = useState<HistoryOpenTarget | null>(null);
   const [chatOpen, setChatOpenRaw] = useState(false);
   const [chatTarget, setChatTarget] = useState<ChatOpenTarget | null>(null);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
+  const [accountSettingsNotice, setAccountSettingsNotice] = useState<GithubResult | null>(null);
+  const [accountSettingsSection, setAccountSettingsSection] = useState<AccountSettingsSection | null>(null);
+  // `/admin` is a real URL: deep links and reloads land back on the console.
+  const [adminOpen, setAdminOpen] = useState(() => window.location.pathname === "/admin");
+  const mobile = useFold();
+  const mobileEditing = useIsMobileEditing();
+
+  const closeNavigationOverlays = useCallback(() => {
+    setAdminOpen(false);
+    setDrawerOpen(false);
+    setQuickFindOpen(false);
+  }, []);
+
+  const memoTodo = useMemoTodoUi(closeNavigationOverlays);
+
   const setHistoryOpen = useCallback((open: boolean) => {
     setHistoryOpenRaw(open);
     if (open) {
@@ -93,23 +108,6 @@ export function UiProvider({ children }: { children: ReactNode }) {
     }
   }, []);
   const clearChatTarget = useCallback(() => setChatTarget(null), []);
-  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
-  const [accountSettingsNotice, setAccountSettingsNotice] = useState<GithubResult | null>(null);
-  const [accountSettingsSection, setAccountSettingsSection] = useState<AccountSettingsSection | null>(null);
-  const [memoQuickFilter, setMemoQuickFilter] = useState<MemoQuickFilter>("all");
-  const [memoTagFilter, setMemoTagFilter] = useState<string | null>(null);
-  const [memoTarget, setMemoTarget] = useState<MemoJumpTarget | null>(null);
-  const [memoRefreshNonce, setMemoRefreshNonce] = useState(0);
-  const [memoFocusNonce, setMemoFocusNonce] = useState(0);
-  const [todoNav, setTodoNav] = useState<TodoNavTarget>({ kind: "active" });
-  const [todoTarget, setTodoTarget] = useState<TodoJumpTarget | null>(null);
-  const [todoRefreshNonce, setTodoRefreshNonce] = useState(0);
-  const [todoFocusNonce, setTodoFocusNonce] = useState(0);
-  const [pendingMemoShare, setPendingMemoShare] = useState<SharedPayload | null>(null);
-  // `/admin` is a real URL: deep links and reloads land back on the console.
-  const [adminOpen, setAdminOpen] = useState(() => window.location.pathname === "/admin");
-  const mobile = useFold();
-  const mobileEditing = useIsMobileEditing();
 
   useThemeAttribute(preferences.theme);
 
@@ -175,39 +173,9 @@ export function UiProvider({ children }: { children: ReactNode }) {
     setAdminOpen(true);
   }, []);
   const closeAdmin = useCallback(() => {
-    // The console opened by pushing /admin, so back returns to the
-    // workspace; landing straight on the URL has nothing to go back to.
     if (window.location.pathname === "/admin" && window.history.length > 1) window.history.back();
     else if (window.location.pathname === "/admin") window.history.replaceState(null, "", "/");
     setAdminOpen(false);
-  }, []);
-  const openMemo = useCallback((memoId?: string, commentId?: string) => {
-    setAdminOpen(false);
-    setDrawerOpen(false);
-    setQuickFindOpen(false);
-    if (memoId) {
-      setMemoQuickFilter("all");
-      setMemoTagFilter(null);
-      setMemoTarget((prev) => ({ memoId, ...(commentId ? { commentId } : {}), nonce: (prev?.nonce ?? 0) + 1 }));
-    }
-  }, []);
-  const bumpMemoRefresh = useCallback(() => {
-    setMemoRefreshNonce((value) => value + 1);
-  }, []);
-  const focusMemoComposer = useCallback(() => {
-    setMemoFocusNonce((value) => value + 1);
-  }, []);
-  const openTodo = useCallback((id: string, completed?: boolean) => {
-    setAdminOpen(false);
-    setDrawerOpen(false);
-    setQuickFindOpen(false);
-    setTodoTarget({ id, ...(completed !== undefined ? { completed } : {}), nonce: Date.now() + Math.random() });
-  }, []);
-  const bumpTodoRefresh = useCallback(() => {
-    setTodoRefreshNonce((value) => value + 1);
-  }, []);
-  const focusTodoComposer = useCallback(() => {
-    setTodoFocusNonce((value) => value + 1);
   }, []);
   const selectImport = useCallback((id: string | null) => {
     setSelectedImportId(id);
@@ -231,26 +199,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       setQuickFindOpen,
       drawerOpen,
       setDrawerOpen,
-      memoQuickFilter,
-      setMemoQuickFilter,
-      memoTagFilter,
-      setMemoTagFilter,
-      memoTarget,
-      openMemo,
-      memoRefreshNonce,
-      bumpMemoRefresh,
-      memoFocusNonce,
-      focusMemoComposer,
-      todoNav,
-      setTodoNav,
-      todoTarget,
-      openTodo,
-      todoRefreshNonce,
-      bumpTodoRefresh,
-      todoFocusNonce,
-      focusTodoComposer,
-      pendingMemoShare,
-      setPendingMemoShare,
+      ...memoTodo,
       sharePageId,
       requestShare,
       closeShare,
@@ -286,7 +235,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       cancelImportJob,
       dismissImportJob,
     }),
-    [accountSettingsNotice, accountSettingsOpen, accountSettingsSection, adminOpen, bumpMemoRefresh, bumpTodoRefresh, cancelImportJob, chatOpen, chatTarget, clearChatTarget, clearHistoryTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, focusMemoComposer, focusTodoComposer, historyOpen, historyTarget, importJobs, memoFocusNonce, memoQuickFilter, memoRefreshNonce, memoTagFilter, memoTarget, openAccountSettings, openAdmin, openChat, openHistoryVersion, openMemo, openPeek, openShareImage, openTodo, peekPageId, pendingMemoShare, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast, todoFocusNonce, todoNav, todoRefreshNonce, todoTarget],
+    [accountSettingsNotice, accountSettingsOpen, accountSettingsSection, adminOpen, cancelImportJob, chatOpen, chatTarget, clearChatTarget, clearHistoryTarget, closeAccountSettings, closeAdmin, closePeek, closeShare, closeShareImage, dismissImportJob, drawerOpen, historyOpen, historyTarget, importJobs, memoTodo, openAccountSettings, openAdmin, openChat, openHistoryVersion, openPeek, openShareImage, peekPageId, quickFindOpen, refreshImports, requestShare, selectImport, selectedImportId, setChatOpen, setHistoryOpen, shareImagePageId, sharePageId, toast],
   );
 
   return (
