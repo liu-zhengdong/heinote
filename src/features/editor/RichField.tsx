@@ -1,4 +1,3 @@
-import { Link2 } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -12,41 +11,44 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { Popover } from "../../components/Popover";
-import { linkifyContent } from "../../core/autolink";
-import { decodeHtmlEntities } from "../../core/html-entities";
 import {
   applyMarkToRange,
   inlinePlainText,
-  inlineToHtml,
-  isMailtoLink,
-  isWebAddress,
-  isWebLink,
   rangeHasMark,
-  rangeLink,
   replaceRange,
   sameInlineContent,
-  splitInlineContent,
   type ToggleableMark,
 } from "../../core/inline-content";
 import { collapseInlineMarkdown, resumeTyping, type TypingResume } from "../../core/inline-markdown";
 import { imeComposing } from "../../core/keyboard";
-import { normalizeCell } from "../../core/simple-table";
-import { replaceInTitle, titleRuns } from "../../core/title";
 import type { InlineContent } from "../../core/types";
 import { contentOfRuns, storedRuns } from "../../core/stored-runs";
 import { collaborationFieldTick, consumePendingCaretOps, hasPendingRawPageWrites, subscribeCollaboration } from "../../collaboration/client";
 import { preserveUnsavedEditorText, refreshTextBinding, renderedText, withTextBasis, type BoundText } from "../../collaboration/binding";
 import { transformTextOffset } from "../../collaboration/ot/text";
-import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DismissReason } from "../../hooks/useDismiss";
 import { useFold } from "../../hooks/useFold";
-import { LinkForm, linkHref, selectedAddress } from "./FormatToolbar";
+import { selectedAddress } from "./FormatToolbar";
 import { invalidateEditableHtml, writeEditableHtml } from "./editable-dom";
-import { hasCleanEditableDom, inlineFromNodes, keptOffset, singleLinePasteContent } from "./rich-text";
-import { focusRange, selectionOffsets, selectionRect } from "./selection";
-import { markForKey, MARKS, selectionDelimiterMark } from "./marks";
+import { hasCleanEditableDom, keptOffset } from "./rich-text";
+import { focusRange, selectionOffsets } from "./selection";
+import { markForKey, selectionDelimiterMark } from "./marks";
 import { CARET_KEYS } from "./editor-state";
+import {
+  CELL_GRAMMAR,
+  computeFieldPaste,
+  FIELD_POP_GROUP,
+  followHref,
+  matchCompositionDelimiter,
+  measureFieldSelection,
+  NAME_GRAMMAR,
+  RichFieldPopovers,
+  shownWords,
+  type FieldGrammar,
+  type FieldSelection,
+} from "./rich-field-toolbar";
+
+export { CELL_GRAMMAR, followHref, NAME_GRAMMAR, type FieldGrammar };
 
 /* Words typed outside a page's paragraphs — a page's name (TitleField), a
    simple table's cell (SimpleTable) — in one line of `contenteditable` of
@@ -67,70 +69,6 @@ import { CARET_KEYS } from "./editor-state";
    - The field is drawn from its words only while it does not hold the caret,
      or when they changed from elsewhere (another member, undo) — never under
      a live caret for nothing, and never mid-composition. */
-
-export interface FieldGrammar {
-  /** Words made fit for the field. */
-  normalize(content: InlineContent): InlineContent;
-  /** The field's markup for its words. */
-  html(content: InlineContent): string;
-  /** Elements that may stand in the field; a browser's stray others (a rich
-   *  drop, an emptied field's <br>) are drawn away at once. */
-  tags: ReadonlySet<string>;
-  /** Shift+Enter makes a new line in the field. */
-  lines: boolean;
-  /** ⌘B, ⌘I, ⌘U, ⌘⇧S and ⌘E mark words, and the bar offers them. */
-  marks: boolean;
-}
-
-/** A page's name: words and links, one line (core/title.ts). */
-export const NAME_GRAMMAR: FieldGrammar = {
-  normalize: titleRuns,
-  html: (content) => inlineToHtml(content),
-  tags: new Set(["A"]),
-  lines: false,
-  marks: false,
-};
-
-/** A simple table's cell: words, marks and links, over lines of its own. As
- *  a paragraph's editable, a final line break gets a `<br>` after it, which
- *  no offset sees and reading drops, so the empty line it starts shows. */
-export const CELL_GRAMMAR: FieldGrammar = {
-  normalize: normalizeCell,
-  html: (content) => {
-    const html = inlineToHtml(content, undefined, true);
-    return inlinePlainText(content).endsWith("\n") ? `${html}<br>` : html;
-  },
-  tags: new Set(["A", "STRONG", "B", "EM", "I", "U", "S", "CODE", "BR", "SPAN"]),
-  lines: true,
-  marks: true,
-};
-
-const POP_GROUP = "field-bar";
-/** The words the field shows now, read back. */
-function shownWords(element: HTMLElement, grammar: FieldGrammar): InlineContent {
-  return grammar.normalize(inlineFromNodes(element));
-}
-
-/** Words selected in the field: where, and what they are now. */
-interface FieldSelection {
-  anchor: AnchorRect;
-  start: number;
-  end: number;
-  link?: string;
-  marks: Record<ToggleableMark, boolean>;
-  words: string;
-}
-
-/** Opens a link from a field: a web address in a new tab, a page of this
- *  workspace (`#page`) by the place's own `onOpenPage`. */
-export function followHref(href: string, full: boolean, onOpenPage?: (href: string, full: boolean) => void): void {
-  if (isWebLink(href)) window.open(href, "_blank", "noopener,noreferrer");
-  else if (isMailtoLink(href)) {
-    const a = document.createElement("a");
-    a.href = href;
-    a.click();
-  } else if (href.startsWith("#")) onOpenPage?.(href, full);
-}
 
 export interface RichFieldProps {
   grammar: FieldGrammar;
@@ -222,6 +160,15 @@ export function RichField({
     if (live && lastInput.current && sameInlineContent(grammar.normalize(contentOfRuns(live.shown)), lastInput.current)) bound.current = live;
     return bound.current;
   };
+  const guardStaleCollab = (candidate: InlineContent): boolean => {
+    if (adoptBound() || !collaboration) return false;
+    const live = renderedText(collaboration.pageId, collaboration.key);
+    if (!live || sameInlineContent(candidate, grammar.normalize(contentOfRuns(live.shown)))) return false;
+    saveDraft({ bound: live, content: candidate, address: collaboration });
+    lastInput.current = candidate;
+    sync.current();
+    return true;
+  };
   const run = (action: () => void): boolean => {
     let previous = bound.current;
     if (previous) {
@@ -243,7 +190,8 @@ export function RichField({
           previous = null;
         }
       } else {
-        previous = current; bound.current = current;
+        previous = current;
+        bound.current = current;
       }
     }
     const updated = withTextBasis(previous, action);
@@ -367,25 +315,7 @@ export function RichField({
     };
   });
 
-  /** The words selected in the field now, when there are some. */
-  const measure = (): FieldSelection | null => {
-    const element = ref.current;
-    if (!element || document.activeElement !== element) return null;
-    const offsets = selectionOffsets(element);
-    const rect = selectionRect();
-    if (!offsets || !rect || offsets.start === offsets.end) return null;
-    const start = Math.min(offsets.start, offsets.end);
-    const end = Math.max(offsets.start, offsets.end);
-    const words = shownWords(element, grammar);
-    return {
-      anchor: { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right, width: rect.width, height: rect.height },
-      start,
-      end,
-      link: rangeLink(words, start, end),
-      marks: Object.fromEntries(MARKS.map(({ mark }) => [mark, rangeHasMark(words, start, end, mark)])) as Record<ToggleableMark, boolean>,
-      words: inlinePlainText(words).slice(start, end),
-    };
-  };
+  const measure = () => measureFieldSelection(ref.current, grammar);
 
   const offerBar = () => {
     if (readOnly) return;
@@ -399,7 +329,7 @@ export function RichField({
     if (!bar) return;
     const onSelectionChange = () => {
       // Typing the link takes the caret into the box.
-      if (document.activeElement?.closest(`[data-pop-group="${POP_GROUP}"]`)) return;
+      if (document.activeElement?.closest(`[data-pop-group="${FIELD_POP_GROUP}"]`)) return;
       const next = measure();
       if (!next) {
         setBar(null);
@@ -485,29 +415,13 @@ export function RichField({
         const collapsed = collapseInlineMarkdown(next, caret, { equation: false });
         if (collapsed) {
           const normalized = grammar.normalize(collapsed.content);
-          if (!adoptBound() && collaboration) {
-            const live = renderedText(collaboration.pageId, collaboration.key);
-            if (live && !sameInlineContent(normalized, grammar.normalize(contentOfRuns(live.shown)))) {
-              saveDraft({ bound: live, content: normalized, address: collaboration });
-              lastInput.current = normalized;
-              sync.current();
-              return;
-            }
-          }
+          if (guardStaleCollab(normalized)) return;
           resume.current = { ...collapsed.resume, content: normalized };
           draw(normalized, collapsed.caret);
           return;
         }
         if (redrawAt !== null) {
-          if (!adoptBound() && collaboration) {
-            const live = renderedText(collaboration.pageId, collaboration.key);
-            if (live && !sameInlineContent(next, grammar.normalize(contentOfRuns(live.shown)))) {
-              saveDraft({ bound: live, content: next, address: collaboration });
-              lastInput.current = next;
-              sync.current();
-              return;
-            }
-          }
+          if (guardStaleCollab(next)) return;
           draw(next, redrawAt);
           return;
         }
@@ -519,15 +433,7 @@ export function RichField({
       }
       element.toggleAttribute("data-blank", !element.textContent);
       if (lastInput.current && sameInlineContent(lastInput.current, next)) return;
-      if (!adoptBound() && collaboration) {
-        const live = renderedText(collaboration.pageId, collaboration.key);
-        if (live && !sameInlineContent(next, grammar.normalize(contentOfRuns(live.shown)))) {
-          saveDraft({ bound: live, content: next, address: collaboration });
-          lastInput.current = next;
-          sync.current();
-          return;
-        }
-      }
+      if (guardStaleCollab(next)) return;
       lastInput.current = next;
       run(() => onChange(next));
     };
@@ -621,32 +527,10 @@ export function RichField({
     const offsets = selectionOffsets(element) ?? { start: length, end: length };
     const start = Math.min(offsets.start, offsets.end);
     const end = Math.max(offsets.start, offsets.end);
-    const address = text.trim();
     setBar(null);
     setLinkOpen(false);
-    // A web address pasted over selected words links THOSE words.
-    if (start !== end && isWebAddress(address)) {
-      draw(grammar.normalize(applyMarkToRange(words, start, end, "link", address)), start, end);
-      return;
-    }
-    // Preserve pasted links (HTML <a> or Markdown [text](url)) and marks allowed by the grammar.
-    const preparedText = grammar.lines
-      ? text.replace(/\r\n?/g, "\n").replace(/\n$/, "")
-      : text.replace(/\r?\n$/, "").replace(/\s*[\r\n]+\s*/g, " ");
-    const rich = grammar.normalize(singleLinePasteContent(preparedText, html));
-    if (rich.some((run) => Boolean(run.marks?.link) || (grammar.marks && Boolean(run.marks)))) {
-      const [head] = splitInlineContent(words, start);
-      const [, tail] = splitInlineContent(words, end);
-      const insertedLen = inlinePlainText(rich).length;
-      const merged = grammar.normalize([...head, ...rich, ...tail]);
-      draw(grammar.normalize(linkifyContent(merged, start, start + insertedLen)), start + insertedLen);
-      return;
-    }
-    // Anything else is words — one line in a name — an address among them
-    // linked, and an entity such as `&emsp;` read as the space it means.
-    const line = decodeHtmlEntities(preparedText);
-    const inserted = grammar.lines ? replaceRange(words, start, end, line) : replaceInTitle(words, start, end, line);
-    draw(grammar.normalize(linkifyContent(inserted, start, start + line.length)), start + line.length);
+    const result = computeFieldPaste(words, start, end, text, html, grammar);
+    draw(result.next, result.caretStart, result.caretEnd);
   };
 
   const onDrop = (event: DragEvent<HTMLElement>) => {
@@ -665,7 +549,7 @@ export function RichField({
 
   const onFieldBlur = (event: FocusEvent<HTMLElement>) => {
     // The field's own bar or Link box taking the caret is not a letting go.
-    if ((event.relatedTarget as Element | null)?.closest?.(`[data-pop-group="${POP_GROUP}"]`)) return;
+    if ((event.relatedTarget as Element | null)?.closest?.(`[data-pop-group="${FIELD_POP_GROUP}"]`)) return;
     if (compositionTimer.current !== null) finishComposition(false);
     resume.current = null;
     setBar(null);
@@ -685,19 +569,11 @@ export function RichField({
     const sel = compositionSelection.current;
     compositionSelection.current = null;
     if (sel && grammar.marks && !readOnly) {
-      const prevText = inlinePlainText(sel.content);
-      const nextText = element.textContent ?? "";
-      const prefix = prevText.slice(0, sel.start);
-      const suffix = prevText.slice(sel.end);
-      if (nextText.startsWith(prefix) && nextText.endsWith(suffix) && nextText.length >= prefix.length + suffix.length) {
-        const inserted = nextText.slice(prefix.length, nextText.length - suffix.length);
-        const selected = prevText.slice(sel.start, sel.end);
-        const mark = selectionDelimiterMark(inserted, selected);
-        if (mark && selected.trim().length > 0) {
-          compositionDraft.current = null;
-          toggleMark(mark, { start: sel.start, end: sel.end }, sel.content);
-          return;
-        }
+      const mark = matchCompositionDelimiter(sel, element.textContent ?? "");
+      if (mark) {
+        compositionDraft.current = null;
+        toggleMark(mark, { start: sel.start, end: sel.end }, sel.content);
+        return;
       }
     }
     commit.current();
@@ -786,67 +662,20 @@ export function RichField({
           }, 0);
         }}
       />
-      {bar && !readOnly && !linkOpen && !(mobile && grammar.marks) ? (
-        <Popover
-          open
-          anchor={bar.anchor}
-          placement="top-start"
-          gap={8}
-          role="toolbar"
-          label={grammar.marks ? "Cell formatting" : "Name"}
-          group={POP_GROUP}
-          onDismiss={() => setBar(null)}
-        >
-          <div className="format-bar">
-            {grammar.marks ? (
-              <div className="format-bar__group">
-                {MARKS.map(({ mark, label: markLabel, icon: Icon }) => (
-                  <button
-                    type="button"
-                    key={mark}
-                    className={`icon-btn ${bar.marks[mark] ? "is-on" : ""}`}
-                    aria-label={markLabel}
-                    aria-pressed={bar.marks[mark]}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => toggleMark(mark, bar)}
-                  >
-                    <Icon size={15} />
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <div className="format-bar__group">
-              <button
-                type="button"
-                className={`format-bar__turn ${bar.link ? "is-on" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => openBox(bar)}
-              >
-                <Link2 size={15} />{bar.link ? "Edit link" : "Link"}
-              </button>
-            </div>
-          </div>
-        </Popover>
-      ) : null}
-      <Popover
-        open={linkOpen && Boolean(bar)}
-        anchor={bar?.anchor ?? null}
-        gap={8}
-        placement="bottom-start"
-        role="dialog"
-        label="Link"
-        group={POP_GROUP}
-        closeOnScroll={false}
-        onDismiss={closeBox}
-      >
-        <LinkForm
-          value={href}
-          linked={Boolean(bar?.link)}
-          onValue={setHref}
-          onSubmit={() => setLink(linkHref(href))}
-          onRemove={() => setLink(undefined)}
-        />
-      </Popover>
+      <RichFieldPopovers
+        grammar={grammar}
+        bar={bar}
+        readOnly={readOnly}
+        linkOpen={linkOpen}
+        mobile={mobile}
+        href={href}
+        onHrefChange={setHref}
+        onDismissBar={() => setBar(null)}
+        onToggleMark={(mark, at) => toggleMark(mark, at)}
+        onOpenLinkBox={openBox}
+        onCloseLinkBox={closeBox}
+        onSetLink={setLink}
+      />
     </>
   );
 }

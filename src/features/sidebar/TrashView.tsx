@@ -1,7 +1,5 @@
-import { ListTodo, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { ListTodo, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Modal } from "../../components/Modal";
-import { Tooltip } from "../../components/Tooltip";
 import { imeComposing } from "../../core/keyboard";
 import { pageName } from "../../core/block-tree";
 import { descendantCount, inTrash, isPurging, pageAncestry } from "../../core/page-tree";
@@ -18,6 +16,15 @@ import {
   stepTreeSelection,
   toggleItemSelection,
 } from "./selection";
+import {
+  BatchDeleteConfirm,
+  DeletePageConfirm,
+  EmptyTrashConfirm,
+  TrashListRow,
+  TrashSelectionBar,
+} from "./TrashDialogs";
+
+export { BatchDeleteConfirm, DeletePageConfirm, EmptyTrashConfirm };
 
 function when(value: string | undefined): string {
   if (!value) return "";
@@ -193,108 +200,85 @@ export function TrashView({
     if (exitSelect) onExitSelectMode?.();
   }, [onExitSelectMode]);
 
-  useEffect(() => {
-    if (!selectMode) setMultiSelectedKeys((current) => (current.size ? current : current));
-  }, [selectMode]);
-
   const batchDeleteRootCount = deletableBatchPages.eligible.length;
   const batchDeleteTotalPages = deletableBatchPages.eligibleAffected;
   const batchDeleteDescendantCount = Math.max(0, batchDeleteTotalPages - batchDeleteRootCount);
   const canDeleteAny = batchDeleteRootCount > 0 || selectedMemoIds.length > 0 || selectedTodoIds.length > 0;
 
-  const removePermanently = async (pageId: string) => {
-    setConfirming(null);
-    if (deleting.current.has(pageId) || !canDeletePage(pageId)) return;
-    deleting.current.add(pageId);
+  const runPendingItem = async (id: string, action: () => Promise<void>, successMessage: string, errorFallback: string) => {
+    if (deleting.current.has(id)) return;
+    deleting.current.add(id);
     setPendingIds(new Set(deleting.current));
     try {
-      await deletePage(pageId);
-      toast("Deleted permanently", "success");
+      await action();
+      toast(successMessage, "success");
     } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "无法永久删除页面，请重试。", "error");
+      toast(reason instanceof Error ? reason.message : errorFallback, "error");
     } finally {
-      deleting.current.delete(pageId);
+      deleting.current.delete(id);
       setPendingIds(new Set(deleting.current));
     }
   };
 
-  const restoreTrashedMemo = async (memo: MemoDto) => {
-    if (deleting.current.has(memo.id)) return;
-    deleting.current.add(memo.id);
-    setPendingIds(new Set(deleting.current));
-    try {
+  const removePermanently = async (pageId: string) => {
+    setConfirming(null);
+    if (!canDeletePage(pageId)) return;
+    await runPendingItem(pageId, () => deletePage(pageId), "Deleted permanently", "无法永久删除页面，请重试。");
+  };
+
+  const restoreTrashedMemo = (memo: MemoDto) => runPendingItem(
+    memo.id,
+    async () => {
       await restoreMemo(memo.id);
       setTrashedMemos((current) => current.filter((item) => item.id !== memo.id));
       bumpMemoRefresh();
-      toast("已恢复闪念", "success");
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "无法恢复闪念，请重试。", "error");
-    } finally {
-      deleting.current.delete(memo.id);
-      setPendingIds(new Set(deleting.current));
-    }
-  };
+    },
+    "已恢复闪念",
+    "无法恢复闪念，请重试。",
+  );
 
-  const removeMemoPermanently = async (memoId: string) => {
+  const removeMemoPermanently = (memoId: string) => {
     setConfirmingMemo(null);
-    if (deleting.current.has(memoId)) return;
-    deleting.current.add(memoId);
-    setPendingIds(new Set(deleting.current));
-    try {
-      await purgeMemo(memoId);
-      setTrashedMemos((current) => current.filter((item) => item.id !== memoId));
-      bumpMemoRefresh();
-      toast("Deleted permanently", "success");
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "无法永久删除闪念，请重试。", "error");
-    } finally {
-      deleting.current.delete(memoId);
-      setPendingIds(new Set(deleting.current));
-    }
+    return runPendingItem(
+      memoId,
+      async () => {
+        await purgeMemo(memoId);
+        setTrashedMemos((current) => current.filter((item) => item.id !== memoId));
+        bumpMemoRefresh();
+      },
+      "Deleted permanently",
+      "无法永久删除闪念，请重试。",
+    );
   };
 
-  const restoreTrashedTodo = async (todo: TodoDto) => {
-    if (deleting.current.has(todo.id)) return;
-    deleting.current.add(todo.id);
-    setPendingIds(new Set(deleting.current));
-    try {
+  const restoreTrashedTodo = (todo: TodoDto) => runPendingItem(
+    todo.id,
+    async () => {
       await restoreTodo(todo.id);
       setTrashedTodos((current) => current.filter((item) => item.id !== todo.id));
       bumpTodoRefresh();
-      toast("已恢复待办", "success");
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "无法恢复待办，请重试。", "error");
-    } finally {
-      deleting.current.delete(todo.id);
-      setPendingIds(new Set(deleting.current));
-    }
-  };
+    },
+    "已恢复待办",
+    "无法恢复待办，请重试。",
+  );
 
-  const removeTodoPermanently = async (todoId: string) => {
+  const removeTodoPermanently = (todoId: string) => {
     setConfirmingTodo(null);
-    if (deleting.current.has(todoId)) return;
-    deleting.current.add(todoId);
-    setPendingIds(new Set(deleting.current));
-    try {
-      await purgeTodo(todoId);
-      setTrashedTodos((current) => current.filter((item) => item.id !== todoId));
-      bumpTodoRefresh();
-      toast("Deleted permanently", "success");
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "无法永久删除待办，请重试。", "error");
-    } finally {
-      deleting.current.delete(todoId);
-      setPendingIds(new Set(deleting.current));
-    }
+    return runPendingItem(
+      todoId,
+      async () => {
+        await purgeTodo(todoId);
+        setTrashedTodos((current) => current.filter((item) => item.id !== todoId));
+        bumpTodoRefresh();
+      },
+      "Deleted permanently",
+      "无法永久删除待办，请重试。",
+    );
   };
 
   const executeBatchRestore = useCallback(async () => {
     if (!activeSelected.size) return;
-    const orderedPageIds = pageOrder.filter((id) => selectedPageIds.has(id));
-    for (const id of selectedPageIds) {
-      if (!orderedPageIds.includes(id)) orderedPageIds.push(id);
-    }
-    const pageResult = restorePages(orderedPageIds, { select: false });
+    const pageResult = restorePages(orderedSelectedPageIds, { select: false });
     let restoredMemos = 0;
     let failedMemos = 0;
     for (const memoId of selectedMemoIds) {
@@ -330,7 +314,7 @@ export function TrashView({
       skippedTotal > 0 ? `已恢复 ${restoredTotal} 项，跳过 ${skippedTotal} 项` : `已恢复 ${restoredTotal} 项`,
       "success",
     );
-  }, [activeSelected.size, bumpMemoRefresh, bumpTodoRefresh, clearSelection, pageOrder, restorePages, selectedMemoIds, selectedPageIds, selectedTodoIds, toast]);
+  }, [activeSelected.size, bumpMemoRefresh, bumpTodoRefresh, clearSelection, orderedSelectedPageIds, restorePages, selectedMemoIds, selectedTodoIds, toast]);
 
   const executeBatchPermanentDelete = useCallback(async () => {
     setBatchDeleteOpen(false);
@@ -513,123 +497,62 @@ export function TrashView({
           }
         }}
       >
-        {hits.length ? hits.map(({ page, crumb, childCount }, index) => {
+        {hits.map(({ page, crumb, childCount }, index) => {
           const key = pageKey(page.id);
           const parentTrashed = Boolean(page.parent_id && inTrash(pages, page.parent_id));
           const pending = pendingIds.has(page.id);
-          const multiSelected = activeSelected.has(key);
-          return <div
-            key={page.id}
-            role="option"
-            tabIndex={index === active ? 0 : -1}
-            data-trash-key={key}
-            data-page-id={page.id}
-            data-multi-selected={multiSelected ? "true" : undefined}
-            aria-selected={multiSelected || index === active}
-            className={`move-to__item trash__item ${index === active ? "is-active" : ""} ${multiSelected ? "is-multi-selected" : ""}`}
-            onPointerMove={() => setActive(index)}
-            onMouseDown={(event) => {
-              if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault();
-            }}
-            onClick={(event) => handleRowSelect(key, index, event, () => onOpenPage(page.id))}
-            onKeyDown={(event) => handleItemKeyDown(key, event, () => onOpenPage(page.id))}
-          >
-            {selectMode ? (
-              <span className={`tree-row__check trash__check ${multiSelected ? "is-checked" : ""}`} aria-hidden="true" />
-            ) : null}
-            <span className="move-to__icon" aria-hidden="true">{pageGlyph(page, 15)}</span>
-            <span className="move-to__copy">
-              <span className="move-to__title">{pageName(page) || "Untitled"}</span>
-              <span className="move-to__crumb">
-                {[crumb, childCount > 0 ? `含 ${childCount} 个子页面` : "", when(page.archived_at)].filter(Boolean).join(" · ")}
-              </span>
-              {parentTrashed ? <span className="move-to__crumb">先恢复父页面</span> : null}
-            </span>
-            {!selectMode ? (
-              <span className="trash__actions">
-                <button
-                  type="button"
-                  className="icon-btn icon-btn--sm"
-                  aria-label={`Restore ${pageName(page)}`}
-                  disabled={pending || !canRestorePage(page.id)}
-                  title={parentTrashed ? "先恢复父页面" : !canEdit(page.id) ? "当前空间只读" : !canRestorePage(page.id) ? "只有所有者可以恢复共享根页面" : "Restore"}
-                  onClick={(event) => { event.stopPropagation(); if (canRestorePage(page.id) && !pending) restorePage(page.id); }}
-                >
-                  <RotateCcw size={14} />
-                </button>
-                {canDeletePage(page.id) ? (
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm"
-                    aria-label={`Delete ${pageName(page)} permanently`}
-                    disabled={pending}
-                    aria-busy={pending}
-                    onClick={(event) => { event.stopPropagation(); setConfirming(page.id); }}
-                  >
-                    <X size={14} />
-                  </button>
-                ) : null}
-              </span>
-            ) : null}
-          </div>;
-        }) : null}
+          return (
+            <TrashListRow
+              key={page.id}
+              trashKey={key}
+              pageId={page.id}
+              active={index === active}
+              multiSelected={activeSelected.has(key)}
+              selectMode={selectMode}
+              pending={pending}
+              icon={pageGlyph(page, 15)}
+              title={pageName(page) || "Untitled"}
+              crumb={[crumb, childCount > 0 ? `含 ${childCount} 个子页面` : "", when(page.archived_at)].filter(Boolean).join(" · ")}
+              extraCrumb={parentTrashed ? "先恢复父页面" : undefined}
+              restoreLabel={`Restore ${pageName(page)}`}
+              restoreTitle={parentTrashed ? "先恢复父页面" : !canEdit(page.id) ? "当前空间只读" : !canRestorePage(page.id) ? "只有所有者可以恢复共享根页面" : "Restore"}
+              restoreDisabled={pending || !canRestorePage(page.id)}
+              deleteLabel={`Delete ${pageName(page)} permanently`}
+              showDelete={canDeletePage(page.id)}
+              onActivate={() => setActive(index)}
+              onSelect={(event) => handleRowSelect(key, index, event, () => onOpenPage(page.id))}
+              onKeyDown={(event) => handleItemKeyDown(key, event, () => onOpenPage(page.id))}
+              onRestore={() => restorePage(page.id)}
+              onDelete={() => setConfirming(page.id)}
+            />
+          );
+        })}
         {memoHits.map((memo, memoIdx) => {
           const index = hits.length + memoIdx;
           const key = memoKey(memo.id);
           const pending = pendingIds.has(memo.id);
           const title = memo.summary || "无标题闪念";
-          const multiSelected = activeSelected.has(key);
           return (
-            <div
+            <TrashListRow
               key={memo.id}
-              role="option"
-              tabIndex={index === active ? 0 : -1}
-              data-trash-key={key}
-              data-multi-selected={multiSelected ? "true" : undefined}
-              aria-selected={multiSelected || index === active}
-              className={`move-to__item trash__item ${index === active ? "is-active" : ""} ${multiSelected ? "is-multi-selected" : ""}`}
-              onPointerMove={() => setActive(index)}
-              onMouseDown={(event) => {
-                if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault();
-              }}
-              onClick={(event) => handleRowSelect(key, index, event)}
+              trashKey={key}
+              active={index === active}
+              multiSelected={activeSelected.has(key)}
+              selectMode={selectMode}
+              pending={pending}
+              icon={<Zap size={15} />}
+              title={title}
+              crumb={["闪念", memo.commentCount > 0 ? `含 ${memo.commentCount} 条批注` : "", when(memo.archivedAt ?? undefined)].filter(Boolean).join(" · ")}
+              restoreLabel={`恢复闪念 ${title}`}
+              restoreTitle="恢复闪念"
+              restoreDisabled={pending}
+              deleteLabel={`永久删除闪念 ${title}`}
+              onActivate={() => setActive(index)}
+              onSelect={(event) => handleRowSelect(key, index, event)}
               onKeyDown={(event) => handleItemKeyDown(key, event)}
-            >
-              {selectMode ? (
-                <span className={`tree-row__check trash__check ${multiSelected ? "is-checked" : ""}`} aria-hidden="true" />
-              ) : null}
-              <span className="move-to__icon" aria-hidden="true"><Zap size={15} /></span>
-              <span className="move-to__copy">
-                <span className="move-to__title">{title}</span>
-                <span className="move-to__crumb">
-                  {["闪念", memo.commentCount > 0 ? `含 ${memo.commentCount} 条批注` : "", when(memo.archivedAt ?? undefined)].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-              {!selectMode ? (
-                <span className="trash__actions">
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm"
-                    aria-label={`恢复闪念 ${title}`}
-                    disabled={pending}
-                    title="恢复闪念"
-                    onClick={(event) => { event.stopPropagation(); void restoreTrashedMemo(memo); }}
-                  >
-                    <RotateCcw size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm"
-                    aria-label={`永久删除闪念 ${title}`}
-                    disabled={pending}
-                    aria-busy={pending}
-                    onClick={(event) => { event.stopPropagation(); setConfirmingMemo(memo); }}
-                  >
-                    <X size={14} />
-                  </button>
-                </span>
-              ) : null}
-            </div>
+              onRestore={() => void restoreTrashedMemo(memo)}
+              onDelete={() => setConfirmingMemo(memo)}
+            />
           );
         })}
         {todoHits.map((todo, todoIdx) => {
@@ -637,114 +560,50 @@ export function TrashView({
           const key = todoKey(todo.id);
           const pending = pendingIds.has(todo.id);
           const title = todo.title || "无标题待办";
-          const multiSelected = activeSelected.has(key);
           return (
-            <div
+            <TrashListRow
               key={todo.id}
-              role="option"
-              tabIndex={index === active ? 0 : -1}
-              data-trash-key={key}
-              data-multi-selected={multiSelected ? "true" : undefined}
-              aria-selected={multiSelected || index === active}
-              className={`move-to__item trash__item ${index === active ? "is-active" : ""} ${multiSelected ? "is-multi-selected" : ""}`}
-              onPointerMove={() => setActive(index)}
-              onMouseDown={(event) => {
-                if (event.shiftKey || event.metaKey || event.ctrlKey) event.preventDefault();
-              }}
-              onClick={(event) => handleRowSelect(key, index, event)}
+              trashKey={key}
+              active={index === active}
+              multiSelected={activeSelected.has(key)}
+              selectMode={selectMode}
+              pending={pending}
+              icon={<ListTodo size={15} />}
+              title={title}
+              crumb={["待办", todo.completed ? "已完成" : "", when(todo.archivedAt ?? undefined)].filter(Boolean).join(" · ")}
+              restoreLabel={`恢复待办 ${title}`}
+              restoreTitle="恢复待办"
+              restoreDisabled={pending}
+              deleteLabel={`永久删除待办 ${title}`}
+              onActivate={() => setActive(index)}
+              onSelect={(event) => handleRowSelect(key, index, event)}
               onKeyDown={(event) => handleItemKeyDown(key, event)}
-            >
-              {selectMode ? (
-                <span className={`tree-row__check trash__check ${multiSelected ? "is-checked" : ""}`} aria-hidden="true" />
-              ) : null}
-              <span className="move-to__icon" aria-hidden="true"><ListTodo size={15} /></span>
-              <span className="move-to__copy">
-                <span className="move-to__title">{title}</span>
-                <span className="move-to__crumb">
-                  {["待办", todo.completed ? "已完成" : "", when(todo.archivedAt ?? undefined)].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-              {!selectMode ? (
-                <span className="trash__actions">
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm"
-                    aria-label={`恢复待办 ${title}`}
-                    disabled={pending}
-                    title="恢复待办"
-                    onClick={(event) => { event.stopPropagation(); void restoreTrashedTodo(todo); }}
-                  >
-                    <RotateCcw size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm"
-                    aria-label={`永久删除待办 ${title}`}
-                    disabled={pending}
-                    aria-busy={pending}
-                    onClick={(event) => { event.stopPropagation(); setConfirmingTodo(todo); }}
-                  >
-                    <X size={14} />
-                  </button>
-                </span>
-              ) : null}
-            </div>
+              onRestore={() => void restoreTrashedTodo(todo)}
+              onDelete={() => setConfirmingTodo(todo)}
+            />
           );
         })}
         {!hits.length && !memoHits.length && !todoHits.length ? <p className="move-to__empty">{needle ? "No pages match" : "Trash is empty"}</p> : null}
       </div>
 
       {showSelectionBar ? (
-        <div className="sidebar__selection-bar sidebar__selection-bar--trash" role="region" aria-label="回收站批量操作">
-          <span className="sidebar__selection-count">已选 {activeSelected.size} 项</span>
-          {selectMode ? (
-            <button
-              type="button"
-              className="sidebar__selection-action"
-              onClick={() => {
-                if (allVisibleSelected) setMultiSelectedKeys(new Set());
-                else {
-                  setMultiSelectedKeys(new Set(visibleKeys));
-                  anchorKeyRef.current = visibleKeys[0] ?? null;
-                }
-              }}
-            >
-              <span>{allVisibleSelected ? "全不选" : "全选"}</span>
-            </button>
-          ) : null}
-          <Tooltip label={canRestoreAny ? "恢复所选条目" : "所选条目不可恢复（请先恢复父页面或确认权限）"}>
-            <button
-              type="button"
-              className="sidebar__selection-action"
-              aria-label="恢复所选"
-              disabled={!activeSelected.size || !canRestoreAny}
-              onClick={() => void executeBatchRestore()}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span className="sidebar__selection-label">恢复</span>
-            </button>
-          </Tooltip>
-          <Tooltip label={canDeleteAny ? "永久删除所选条目" : "当前角色不能永久删除所选条目"}>
-            <button
-              type="button"
-              className="sidebar__selection-action sidebar__selection-action--danger"
-              aria-label="永久删除所选"
-              disabled={!activeSelected.size || !canDeleteAny}
-              onClick={() => setBatchDeleteOpen(true)}
-            >
-              <Trash2 size={12} aria-hidden="true" />
-              <span className="sidebar__selection-label">永久删除</span>
-            </button>
-          </Tooltip>
-          <button
-            type="button"
-            className="icon-btn sidebar__selection-clear"
-            aria-label="取消多选"
-            onClick={() => clearSelection(true)}
-          >
-            <X size={12} />
-          </button>
-        </div>
+        <TrashSelectionBar
+          selectedCount={activeSelected.size}
+          selectMode={selectMode}
+          allVisibleSelected={allVisibleSelected}
+          canRestoreAny={canRestoreAny}
+          canDeleteAny={canDeleteAny}
+          onToggleSelectAll={() => {
+            if (allVisibleSelected) setMultiSelectedKeys(new Set());
+            else {
+              setMultiSelectedKeys(new Set(visibleKeys));
+              anchorKeyRef.current = visibleKeys[0] ?? null;
+            }
+          }}
+          onBatchRestore={() => void executeBatchRestore()}
+          onBatchDelete={() => setBatchDeleteOpen(true)}
+          onClear={() => clearSelection(true)}
+        />
       ) : null}
 
       <DeletePageConfirm
@@ -775,96 +634,5 @@ export function TrashView({
         onConfirm={() => void executeBatchPermanentDelete()}
       />
     </div>
-  );
-}
-
-/** The "gone for good" ask, shared by the trash row, the banner and every
- *  other permanent delete: the page name, then Cancel and the danger verb. */
-export function DeletePageConfirm({ open, title, childCount = 0, onCancel, onConfirm }: {
-  open: boolean;
-  title: string;
-  childCount?: number;
-  onCancel(): void;
-  onConfirm(): void;
-}) {
-  return (
-    <Modal open={open} label="Delete permanently" onClose={onCancel} className="confirm">
-      <h2>Delete permanently?</h2>
-      <p>
-        {childCount > 0
-          ? `「${title}」及底下 ${childCount} 个子页面（共 ${childCount + 1} 个页面）将被永久删除，连同其中所有内容和历史。此操作不可撤销。`
-          : `「${title}」将被永久删除，连同其中所有内容和历史。此操作不可撤销。`}
-      </p>
-      <div className="confirm__actions">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-        <button type="button" className="btn btn--danger" onClick={onConfirm}>Delete permanently</button>
-      </div>
-    </Modal>
-  );
-}
-
-/** Confirmation modal for permanently deleting multiple selected trashed pages/memos/todos. */
-export function BatchDeleteConfirm({
-  open,
-  pageRootCount,
-  pageDescendantCount,
-  memoCount,
-  todoCount = 0,
-  onCancel,
-  onConfirm,
-}: {
-  open: boolean;
-  pageRootCount: number;
-  pageDescendantCount: number;
-  memoCount: number;
-  todoCount?: number;
-  onCancel(): void;
-  onConfirm(): void;
-}) {
-  const totalPages = pageRootCount + pageDescendantCount;
-  const parts: string[] = [];
-  if (pageRootCount > 0) {
-    parts.push(pageDescendantCount > 0
-      ? `${pageRootCount} 个主页面及底下 ${pageDescendantCount} 个子页面（共 ${totalPages} 个页面）`
-      : `${pageRootCount} 个页面`);
-  }
-  if (memoCount > 0) parts.push(`${memoCount} 条闪念`);
-  if (todoCount > 0) parts.push(`${todoCount} 条待办`);
-  const copy = `选中的 ${parts.join("和")}将被永久删除，连同其中所有内容和历史。此操作不可撤销。`;
-  return (
-    <Modal open={open} label="批量永久删除" onClose={onCancel} className="confirm">
-      <h2>永久删除所选条目？</h2>
-      <p>{copy}</p>
-      <div className="confirm__actions">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-        <button type="button" className="btn btn--danger" onClick={onConfirm}>Delete permanently</button>
-      </div>
-    </Modal>
-  );
-}
-
-/** The confirm shared by the row X and Empty trash: same copy, one more
- *  sweep on top when the button stands for the whole list. */
-export function EmptyTrashConfirm({ open, count, totalCount, onCancel, onConfirm }: {
-  open: boolean;
-  count: number;
-  totalCount?: number;
-  onCancel(): void;
-  onConfirm(): void;
-}) {
-  const effectiveTotal = totalCount ?? count;
-  return (
-    <Modal open={open} label="Empty the trash" onClose={onCancel} className="confirm">
-      <h2>Empty the trash?</h2>
-      <p>
-        {effectiveTotal > count
-          ? `回收站中的 ${count} 个页面及底下 ${effectiveTotal - count} 个子页面（共 ${effectiveTotal} 个页面）将被永久删除，连同其中所有内容和历史。此操作不可撤销。`
-          : `回收站中的 ${count} 个页面将被永久删除，连同其中所有内容和历史。此操作不可撤销。`}
-      </p>
-      <div className="confirm__actions">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-        <button type="button" className="btn btn--danger" onClick={onConfirm}>Empty trash</button>
-      </div>
-    </Modal>
   );
 }
