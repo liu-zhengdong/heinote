@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Check, Copy, Globe, Plus, RefreshCw, ShieldX, Trash2 } from "lucide-react";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { copyText } from "../../core/clipboard";
+import { buildShareUrl, getShareOriginInfo, subscribeShareOriginInfo } from "../../core/share-origin";
 import { api, errorMessage } from "../account/api";
 import { remoteMountHostLabel } from "../../platform/remote-mounts";
 
@@ -159,18 +160,22 @@ export function RemoteMountShareSection({
     }
   };
 
+  const shareInfo = useSyncExternalStore(subscribeShareOriginInfo, getShareOriginInfo, () => null);
+  const link = data?.link;
+  const displayMountUrl = link
+    ? (shareInfo?.shareOrigin ? buildShareUrl(link.mountPath || link.mountUrl) : link.mountUrl)
+    : "";
+
   const copyLink = async () => {
-    if (!data?.link?.mountUrl) return;
+    if (!displayMountUrl) return;
     try {
-      await copyText(data.link.mountUrl);
+      await copyText(displayMountUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       setError("复制失败，请手动选中链接复制。");
     }
   };
-
-  const link = data?.link;
 
   return (
     <section className="share-section" aria-label="跨实例挂载协作">
@@ -201,7 +206,7 @@ export function RemoteMountShareSection({
             <input
               type="text"
               readOnly
-              value={link.mountUrl}
+              value={displayMountUrl}
               aria-label="跨实例挂载链接"
               onFocus={(event) => event.currentTarget.select()}
               style={{ flex: 1, minWidth: 0, fontSize: 12 }}

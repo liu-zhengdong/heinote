@@ -31,6 +31,7 @@ type Deps struct {
 	IsEmbed            func(*http.Request) bool
 	PublicURL          string
 	Secure, TrustProxy bool
+	ShareOrigin        func(*http.Request) httpx.ShareOriginResolution
 	GitHub             *GitHubConfig
 	QRTTL              time.Duration
 	Now                func() time.Time
@@ -106,6 +107,15 @@ func (s *Service) origin(r *http.Request) string {
 		return origin
 	}
 	return httpx.RequestProto(r, s.Secure, s.TrustProxy) + "://" + httpx.RequestHost(r, s.TrustProxy)
+}
+
+func (s *Service) shareableOrigin(r *http.Request) string {
+	if s.ShareOrigin != nil {
+		if res := s.ShareOrigin(r); res.ShareOrigin != nil && *res.ShareOrigin != "" {
+			return *res.ShareOrigin
+		}
+	}
+	return s.origin(r)
 }
 
 func handle(mux *http.ServeMux, pattern string, fn func(http.ResponseWriter, *http.Request) error) {

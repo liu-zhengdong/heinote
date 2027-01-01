@@ -265,7 +265,7 @@ func (a *DesktopApp) refreshMenu() {
 	for i := 0; i < maxNICMenuSlots; i++ {
 		if i < len(addrs) {
 			entry := addrs[i]
-			label := fmt.Sprintf("%s (%s)", entry.Address, entry.Interface)
+			label := fmt.Sprintf("%s (%s)", entry.Address, entry.Iface)
 			if entry.Preferred {
 				label += " · 推荐"
 			} else if entry.Virtual {

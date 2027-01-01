@@ -104,6 +104,11 @@ func (h *CollabHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	var shareInfo *httpx.ShareOriginResolution
+	if creds.grantID == "" && h.cfg.ShareOrigin != nil {
+		res := h.cfg.ShareOrigin(r)
+		shareInfo = &res
+	}
 	conn.SetReadLimit(maxMessageSize)
 	c := &client{id: httpx.NewUUID(), conn: conn, creds: creds, local: local,
 		pages: map[documentKey]subscription{}, spaces: map[string]bool{}, out: make(chan []byte, 32), done: make(chan struct{})}
@@ -114,8 +119,14 @@ func (h *CollabHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.clients[c] = true
-	if creds.grantID == "" && (h.cfg.Version != "" || h.cfg.BuildID != "") {
-		h.send(c, frame{"type": "server_version", "version": h.cfg.Version, "buildId": h.cfg.BuildID})
+	if creds.grantID == "" && (h.cfg.Version != "" || h.cfg.BuildID != "" || shareInfo != nil) {
+		msg := frame{"type": "server_version", "version": h.cfg.Version, "buildId": h.cfg.BuildID}
+		if shareInfo != nil {
+			msg["shareOrigin"] = shareInfo.ShareOrigin
+			msg["shareOriginSource"] = shareInfo.ShareOriginSource
+			msg["lanOrigins"] = shareInfo.LanOrigins
+		}
+		h.send(c, msg)
 	}
 	h.mu.Unlock()
 	go h.writeLoop(c)

@@ -1,8 +1,14 @@
 import { Check, CheckCircle2, Copy, RefreshCw, Smartphone } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { copyText } from "../../core/clipboard";
 import { encodeQr, qrMatrixToSvgPath } from "../../core/qr";
-import { getShareOriginInfo, isLoopbackOnlyShareOrigin, resolveShareOrigin } from "../../core/share-origin";
+import {
+  getShareOriginInfo,
+  isLoopbackOnlyShareOrigin,
+  resolveShareOrigin,
+  subscribeShareOriginInfo,
+  type ShareOriginInfo,
+} from "../../core/share-origin";
 import { api, errorMessage } from "./api";
 
 type QrMode = "url" | "login";
@@ -14,9 +20,8 @@ interface LoginTicket {
   status: "pending" | "redeemed" | "expired";
 }
 
-function collectReachableOrigins(): string[] {
+function collectReachableOrigins(info: ShareOriginInfo | null): string[] {
   if (isLoopbackOnlyShareOrigin()) return [];
-  const info = getShareOriginInfo();
   const primary = resolveShareOrigin();
   const list: string[] = [];
   const push = (origin: string | null | undefined) => {
@@ -191,7 +196,8 @@ function QrCodeStage({
 }
 
 export function MobileConnectCard() {
-  const origins = useMemo(() => collectReachableOrigins(), []);
+  const shareInfo = useSyncExternalStore(subscribeShareOriginInfo, getShareOriginInfo, () => null);
+  const origins = useMemo(() => collectReachableOrigins(shareInfo), [shareInfo]);
   const [selectedOrigin, setSelectedOrigin] = useState(() => origins[0] ?? "");
   const [mode, setMode] = useState<QrMode>("url");
   const [copied, setCopied] = useState(false);

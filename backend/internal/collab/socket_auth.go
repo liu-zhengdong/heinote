@@ -13,6 +13,8 @@ import (
 type HubConfig struct {
 	Version, BuildID, PublicURL string
 	Secure, TrustProxy          bool
+	DesktopMode                 bool
+	ShareOrigin                 func(*http.Request) httpx.ShareOriginResolution
 	// The mount service owns the single-use, expiring WS ticket table. Never
 	// accept a grant ID, bearer credential or HTTP media ticket in its place.
 	ConsumeMountTicket func(ticket string) (grantID, peerOrigin string, ok bool)
@@ -50,14 +52,7 @@ func (h *CollabHub) authenticate(r *http.Request) (credentials, bool) {
 	if r.Header.Get("Authorization") != "" {
 		return c, false
 	}
-	expected := httpx.NormalizeOrigin(h.cfg.PublicURL)
-	if h.cfg.PublicURL != "" && expected == "" {
-		return c, false
-	}
-	if expected == "" {
-		expected = httpx.RequestProto(r, h.cfg.Secure, h.cfg.TrustProxy) + "://" + httpx.RequestHost(r, h.cfg.TrustProxy)
-	}
-	if origin != "" && origin != expected {
+	if !httpx.IsAllowedRequestOrigin(r, h.cfg.PublicURL, h.cfg.Secure, h.cfg.TrustProxy, h.cfg.DesktopMode) {
 		return c, false
 	}
 	for _, name := range []string{"notes_embed", "notes_session"} {

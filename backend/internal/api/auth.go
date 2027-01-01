@@ -337,7 +337,7 @@ func (rt *Router) handleRegister(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if becameFirstAdmin && desktopEnabled && rt.Site != nil && rt.Site.DesktopAuth != nil {
-		rt.Site.DesktopAuth.ClearSetupCookie(w)
+		rt.Site.DesktopAuth.ClearSetupCookie(w, r)
 	}
 	if err := rt.establishSession(w, r, userID, "register"); err != nil {
 		return err
@@ -428,7 +428,7 @@ func (rt *Router) handleLogout(w http.ResponseWriter, r *http.Request) error {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   rt.cfg.Secure,
+		Secure:   httpx.IsSecureRequest(r, rt.cfg.Secure, rt.cfg.TrustProxy, rt.cfg.DesktopMode),
 		MaxAge:   -1,
 	})
 	if embedded != nil {

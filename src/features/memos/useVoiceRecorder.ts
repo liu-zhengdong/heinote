@@ -63,7 +63,7 @@ export interface RecorderEnvCheck {
 export function voiceRecorderSupportError(env?: RecorderEnvCheck): string | null {
   const secure = env?.isSecureContext ?? (typeof window === "undefined" ? true : window.isSecureContext);
   if (!secure) {
-    return "当前为非安全连接（HTTP），浏览器限制调用麦克风；请改用 HTTPS 或 localhost，或直接上传本地音频。";
+    return "当前为非安全连接（HTTP），浏览器限制调用麦克风；请改用 HTTPS 或 http://127.0.0.1 / localhost 访问，或直接上传本地音频。";
   }
   const hasGUM = env?.hasGetUserMedia ?? Boolean(typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia);
   const hasMR = env?.hasMediaRecorder ?? (typeof MediaRecorder !== "undefined");

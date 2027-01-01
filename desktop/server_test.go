@@ -46,14 +46,22 @@ func writeTestWebBundle(t *testing.T, dir, name, version, minVersion string) {
 }
 
 func newDesktopFixture(t *testing.T, ip string) *desktopFixture {
+	return newDesktopFixtureWithConfig(t, func(cfg *Config) {
+		if ip != "" {
+			cfg.Host = DefaultHost
+			cfg.PreferredIP = ip
+		}
+	})
+}
+
+func newDesktopFixtureWithConfig(t *testing.T, mutate func(*Config)) *desktopFixture {
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.Host = "127.0.0.1"
-	if ip != "" {
-		cfg.Host = DefaultHost
-		cfg.PreferredIP = ip
-	}
 	cfg.Port = 49360
+	if mutate != nil {
+		mutate(&cfg)
+	}
 	base := t.TempDir()
 	if err := SaveConfig(base, cfg); err != nil {
 		t.Fatal(err)
@@ -72,11 +80,13 @@ func newDesktopFixture(t *testing.T, ip string) *desktopFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	origin := ResolveActiveURLs(cfg, port, DetectLANAddresses()).OpenURL
-	if ip == "" {
-		origin = FormatHTTPOrigin("127.0.0.1", port)
-	} else if origin != FormatHTTPOrigin(ip, port) {
-		t.Fatalf("LAN origin: %s", origin)
+	urls := ResolveActiveURLs(cfg, port, DetectLANAddresses())
+	wantLocal := FormatHTTPOrigin("127.0.0.1", port)
+	if urls.OpenURL != wantLocal {
+		t.Fatalf("desktop OpenURL = %s, want %s", urls.OpenURL, wantLocal)
+	}
+	if cfg.PreferredIP != "" && cfg.PublicURL == "" && urls.ShareURL != FormatHTTPOrigin(cfg.PreferredIP, port) {
+		t.Fatalf("pinned ShareURL = %s", urls.ShareURL)
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -84,7 +94,7 @@ func newDesktopFixture(t *testing.T, ip string) *desktopFixture {
 	}
 	client := &http.Client{Transport: &http.Transport{}, Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	t.Cleanup(client.CloseIdleConnections)
-	f := &desktopFixture{t, app, origin, client}
+	f := &desktopFixture{t, app, urls.OpenURL, client}
 	if got := f.call("GET", "/api/health", nil, 200); got["status"] != "ok" {
 		t.Fatal(got)
 	}
@@ -168,8 +178,12 @@ func TestDesktopEmbedded(t *testing.T) {
 	f.call("GET", "/api/desktop/local-files/missing", nil, 403)
 	f.enter("/?page=launch")
 	f.checkUser()
-	if f.app.cfg.PreferredIP != "" && f.call("GET", "/api/session", nil, 200)["shareOrigin"] != f.base {
-		t.Fatal("pinned LAN origin lost")
+	if f.app.cfg.PreferredIP != "" {
+		_, port, _ := f.app.server.Status()
+		wantShare := FormatHTTPOrigin(f.app.cfg.PreferredIP, port)
+		if got := f.call("GET", "/api/session", nil, 200)["shareOrigin"]; got != wantShare {
+			t.Fatalf("pinned shareOrigin = %v, want %s", got, wantShare)
+		}
 	}
 	status := f.call("GET", "/api/admin/desktop-storage/status", nil, 200)
 	if status["currentDir"] != dataDirPath(f.app.baseDir) || status["managed"] != true || status["state"] != "idle" {
@@ -215,6 +229,78 @@ func TestDesktopEmbedded(t *testing.T) {
 	}
 }
 
+func TestDesktopLoopbackOriginWithPinnedShareAndHTTPSPublicURL(t *testing.T) {
+	cases := []struct {
+		name      string
+		mutate    func(*Config)
+		wantShare func(port int) string
+	}{
+		{
+			name: "pinned preferred IP",
+			mutate: func(cfg *Config) {
+				cfg.PreferredIP = "192.168.50.12"
+			},
+			wantShare: func(port int) string { return FormatHTTPOrigin("192.168.50.12", port) },
+		},
+		{
+			name: "explicit https publicUrl",
+			mutate: func(cfg *Config) {
+				cfg.PublicURL = "https://notes.team.internal"
+			},
+			wantShare: func(int) string { return "https://notes.team.internal" },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDesktopFixtureWithConfig(t, tc.mutate)
+			_, port, _ := f.app.server.Status()
+			session := f.call("GET", "/api/session", nil, 200)
+			if session["shareOrigin"] != tc.wantShare(port) {
+				t.Fatalf("shareOrigin = %v, want %s", session["shareOrigin"], tc.wantShare(port))
+			}
+
+			// Direct loopback entry must keep non-Secure cookies and omit HSTS even with HTTPS PublicURL.
+			ticket, err := f.app.server.MintLaunchTicketFor("")
+			if err != nil || ticket == "" {
+				t.Fatalf("mint: %v", err)
+			}
+			enterResp, err := f.client.Get(BuildDesktopEnterURL(f.base, ticket))
+			if err != nil {
+				t.Fatal(err)
+			}
+			enterResp.Body.Close()
+			if enterResp.Header.Get("Strict-Transport-Security") != "" {
+				t.Fatalf("unexpected HSTS on loopback HTTP: %q", enterResp.Header.Get("Strict-Transport-Security"))
+			}
+			for _, c := range enterResp.Cookies() {
+				if c.Name == "notes_session" && c.Secure {
+					t.Fatalf("notes_session cookie must not be Secure on desktop loopback HTTP")
+				}
+			}
+
+			// Same-origin loopback mutation & WS succeed; foreign cross-site Origin is still 403.
+			f.call("PATCH", "/api/account/profile", map[string]string{"displayName": "本机更新"}, 200)
+			f.navigate()
+
+			evilReq, err := http.NewRequest("PATCH", f.base+"/api/account/profile", strings.NewReader(`{"displayName":"evil"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			evilReq.Header.Set("Content-Type", "application/json")
+			evilReq.Header.Set("Origin", "https://evil.example")
+			evilResp, err := f.client.Do(evilReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evilResp.Body.Close()
+			if evilResp.StatusCode != 403 {
+				t.Fatalf("cross-site origin got %d, want 403", evilResp.StatusCode)
+			}
+		})
+	}
+}
+
 func (f *desktopFixture) navigate() {
 	t := f.t
 	t.Helper()
@@ -227,9 +313,21 @@ func (f *desktopFixture) navigate() {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	var frame struct{ Type, Path string }
+	var frame struct {
+		Type, Path  string
+		ShareOrigin *string `json:"shareOrigin"`
+	}
 	if err := wsjson.Read(ctx, conn, &frame); err != nil || frame.Type != "server_version" {
 		t.Fatalf("initial frame: %v %v", frame, err)
+	}
+	if f.app.cfg.PublicURL != "" && (frame.ShareOrigin == nil || *frame.ShareOrigin != strings.TrimRight(f.app.cfg.PublicURL, "/")) {
+		t.Fatalf("ws server_version shareOrigin = %v, want %s", frame.ShareOrigin, f.app.cfg.PublicURL)
+	} else if f.app.cfg.PublicURL == "" && f.app.cfg.PreferredIP != "" {
+		_, port, _ := f.app.server.Status()
+		want := FormatHTTPOrigin(f.app.cfg.PreferredIP, port)
+		if frame.ShareOrigin == nil || *frame.ShareOrigin != want {
+			t.Fatalf("ws server_version shareOrigin = %v, want %s", frame.ShareOrigin, want)
+		}
 	}
 	const path = "/?page=second"
 	if n, err := f.app.server.NavigateExistingWindow(path); err != nil || n != 1 {

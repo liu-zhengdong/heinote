@@ -58,6 +58,10 @@ func DesktopError(status int, message, code string) error { return httpx.Fail(st
 // LoadChangelogFromFile reads and sanitizes a changelog.json file for staged desktop updates.
 func LoadChangelogFromFile(path string) []ChangelogRelease { return site.LoadChangelogFromFile(path) }
 
+// DetectLanAddresses returns active non-loopback IPv4 LAN interfaces ranked by
+// outbound route and interface priority so desktop tray and /api/session agree.
+func DetectLanAddresses() []LanAddress { return httpx.DetectLanAddresses() }
+
 // Config configures an in-process or standalone HeiNote Go backend server.
 // Designed to be imported directly by both cmd/heinote-server and desktop/.
 type Config struct {

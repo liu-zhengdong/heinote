@@ -15,6 +15,7 @@ type LanAddress struct {
 	Address   string `json:"address"`
 	Iface     string `json:"iface"`
 	Virtual   bool   `json:"virtual"`
+	Outbound  bool   `json:"outbound,omitempty"`
 	Preferred bool   `json:"preferred"`
 }
 
@@ -144,10 +145,91 @@ func IsLoopbackHost(hostHeader string) bool {
 	return loopbackIPv4Pattern.MatchString(h)
 }
 
-func ipv4Rank(addr, iface string, virtual bool) int {
+// IsDirectLoopbackHost reports whether hostHeader explicitly names a local
+// loopback endpoint (127.x.x.x, localhost, or ::1), excluding empty, wildcard
+// (0.0.0.0 / ::), and subdomain (*.localhost) hosts.
+func IsDirectLoopbackHost(hostHeader string) bool {
+	h := ExtractHostname(hostHeader)
+	if h == "" {
+		return false
+	}
+	return h == "localhost" || h == "::1" || h == "0:0:0:0:0:0:0:1" || loopbackIPv4Pattern.MatchString(h)
+}
+
+// IsSecureRequest reports whether cookies and HSTS for this request should be
+// treated as HTTPS. In desktop mode, direct plain-HTTP loopback traffic stays
+// non-secure even when PublicURL is HTTPS so WKWebView accepts session cookies.
+func IsSecureRequest(r *http.Request, secure, trustProxy, desktopMode bool) bool {
+	if !secure {
+		return false
+	}
+	if desktopMode && r != nil && r.TLS == nil &&
+		IsDirectLoopbackHost(RequestHost(r, trustProxy)) &&
+		RequestProto(r, false, trustProxy) != "https" {
+		return false
+	}
+	return true
+}
+
+// IsAllowedRequestOrigin checks the browser Origin header for CSRF and collab
+// WebSocket handshakes. In desktop mode, same-origin loopback requests remain
+// allowed even when PublicURL is pinned to a LAN IP or external HTTPS URL.
+func IsAllowedRequestOrigin(r *http.Request, publicURL string, secure, trustProxy, desktopMode bool) bool {
+	reqOrigin := r.Header.Get("Origin")
+	if reqOrigin == "" {
+		return true
+	}
+	if publicURL != "" {
+		expectedPublic := NormalizeOrigin(publicURL)
+		if expectedPublic == "" {
+			return false
+		}
+		if reqOrigin == expectedPublic {
+			return true
+		}
+		if desktopMode && r.TLS == nil && RequestProto(r, false, trustProxy) != "https" {
+			reqHost := RequestHost(r, trustProxy)
+			if IsDirectLoopbackHost(reqHost) {
+				localOrigin := NormalizeOrigin("http://" + reqHost)
+				return localOrigin != "" && reqOrigin == localOrigin
+			}
+		}
+		return false
+	}
+	expected := RequestProto(r, secure, trustProxy) + "://" + RequestHost(r, trustProxy)
+	return reqOrigin == expected
+}
+
+// DetectOutboundIP asks the OS routing table which local IPv4 address would be
+// used for default outbound traffic without transmitting any packets.
+func DetectOutboundIP() string {
+	targets := []string{"10.255.255.255:80", "192.168.0.1:80", "114.114.114.114:80", "8.8.8.8:80"}
+	for _, target := range targets {
+		conn, err := net.Dial("udp4", target)
+		if err != nil {
+			continue
+		}
+		localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
+		_ = conn.Close()
+		if !ok || localAddr.IP == nil {
+			continue
+		}
+		ip := localAddr.IP.To4()
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			continue
+		}
+		return ip.String()
+	}
+	return ""
+}
+
+func ipv4Rank(addr, iface string, virtual, outbound bool) int {
 	score := 0
 	if !virtual {
 		score += 100
+	}
+	if outbound {
+		score += 60
 	}
 	switch {
 	case strings.HasPrefix(addr, "192.168."):
@@ -169,17 +251,34 @@ func ipv4Rank(addr, iface string, virtual bool) int {
 	return score
 }
 
+func RankLanAddresses(input []LanAddress) []LanAddress {
+	out := make([]LanAddress, len(input))
+	copy(out, input)
+	sort.Slice(out, func(i, j int) bool {
+		si := ipv4Rank(out[i].Address, out[i].Iface, out[i].Virtual, out[i].Outbound)
+		sj := ipv4Rank(out[j].Address, out[j].Iface, out[j].Virtual, out[j].Outbound)
+		if si != sj {
+			return si > sj
+		}
+		if out[i].Iface != out[j].Iface {
+			return out[i].Iface < out[j].Iface
+		}
+		return out[i].Address < out[j].Address
+	})
+	for i := range out {
+		out[i].Preferred = i == 0
+	}
+	return out
+}
+
 func DetectLanAddresses() []LanAddress {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	type scored struct {
-		LanAddress
-		score int
-	}
+	outboundIP := DetectOutboundIP()
 	seen := make(map[string]struct{})
-	var candidates []scored
+	var raw []LanAddress
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -190,43 +289,31 @@ func DetectLanAddresses() []LanAddress {
 			continue
 		}
 		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok {
-				continue
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
 			}
-			v4 := ipNet.IP.To4()
-			if v4 == nil {
+			v4 := ip.To4()
+			if v4 == nil || v4.IsLoopback() || v4.IsLinkLocalUnicast() || v4.IsUnspecified() {
 				continue
 			}
 			addr := v4.String()
-			if strings.HasPrefix(addr, "127.") || strings.HasPrefix(addr, "169.254.") || addr == "0.0.0.0" {
-				continue
-			}
 			if _, dup := seen[addr]; dup {
 				continue
 			}
 			seen[addr] = struct{}{}
-			candidates = append(candidates, scored{
-				LanAddress: LanAddress{Address: addr, Iface: iface.Name, Virtual: virtual},
-				score:      ipv4Rank(addr, iface.Name, virtual),
+			raw = append(raw, LanAddress{
+				Address:  addr,
+				Iface:    iface.Name,
+				Virtual:  virtual,
+				Outbound: addr == outboundIP,
 			})
 		}
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score > candidates[j].score
-		}
-		if candidates[i].Iface != candidates[j].Iface {
-			return candidates[i].Iface < candidates[j].Iface
-		}
-		return candidates[i].Address < candidates[j].Address
-	})
-	out := make([]LanAddress, len(candidates))
-	for i, c := range candidates {
-		c.Preferred = i == 0
-		out[i] = c.LanAddress
-	}
-	return out
+	return RankLanAddresses(raw)
 }
 
 func NormalizeOrigin(raw string) string {

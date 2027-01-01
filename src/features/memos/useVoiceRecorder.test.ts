@@ -40,8 +40,9 @@ describe("useVoiceRecorder helpers", () => {
   });
 
   it("detects insecure HTTP contexts and missing MediaRecorder APIs", () => {
-    expect(voiceRecorderSupportError({ isSecureContext: false, hasGetUserMedia: true, hasMediaRecorder: true }))
-      .toContain("HTTPS");
+    const insecureMsg = voiceRecorderSupportError({ isSecureContext: false, hasGetUserMedia: true, hasMediaRecorder: true });
+    expect(insecureMsg).toContain("HTTPS");
+    expect(insecureMsg).toContain("http://127.0.0.1 / localhost");
     expect(voiceRecorderSupportError({ isSecureContext: true, hasGetUserMedia: false, hasMediaRecorder: true }))
       .toContain("暂不支持");
     expect(voiceRecorderSupportError({ isSecureContext: true, hasGetUserMedia: true, hasMediaRecorder: false }))

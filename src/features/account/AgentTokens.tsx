@@ -1,9 +1,9 @@
 import { Bot, ChevronDown, Copy, Laptop, Plus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { TokenAvatar } from "../../components/AgentMark";
 import { subscribeChatEvents } from "../../collaboration/client";
 import { copyText } from "../../core/clipboard";
-import { getShareOriginInfo } from "../../core/share-origin";
+import { getShareOriginInfo, subscribeShareOriginInfo } from "../../core/share-origin";
 import type { AccountPanelProps, TokenSecret } from "./account-panel";
 import { AgentConnectPanel } from "./AgentConnectPanel";
 import { AgentDeviceDetail } from "./AgentDeviceDetail";
@@ -131,7 +131,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     return () => { controller.abort(); stop(); };
   }, [active, fetchRunners]);
 
-  const shareInfo = getShareOriginInfo();
+  const shareInfo = useSyncExternalStore(subscribeShareOriginInfo, getShareOriginInfo, () => null);
   const browserOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const { agentOrigin, primaryLocalOrigin, canToggleOrigin } = resolveAgentOrigin({
     shareOrigin: shareInfo?.shareOrigin,

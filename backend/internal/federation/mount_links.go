@@ -153,9 +153,9 @@ func (s *Service) listLinks(w http.ResponseWriter, r *http.Request) error {
 		if _, err = s.Store.ManageQ(tx, who, scope); err != nil {
 			return err
 		}
-		out, err = s.linkDetails(tx, scope, who.User.ID, s.origin(r))
+		out, err = s.linkDetails(tx, scope, who.User.ID, s.shareableOrigin(r))
 	} else {
-		out, err = s.managedLinks(tx, who, s.origin(r))
+		out, err = s.managedLinks(tx, who, s.shareableOrigin(r))
 	}
 	if err != nil {
 		return err
@@ -302,7 +302,7 @@ func (s *Service) saveLink(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		out, err = s.linkDetails(b.Tx, scope, who.User.ID, s.origin(r))
+		out, err = s.linkDetails(b.Tx, scope, who.User.ID, s.shareableOrigin(r))
 		if err == nil {
 			out["promoted"] = promoted
 		}

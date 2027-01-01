@@ -229,6 +229,9 @@ test("startServer version overrides reflect on /api/version and WebSocket server
     type: "server_version",
     version: "9.8.7",
     buildId: "build-custom-987",
+    shareOrigin: null,
+    shareOriginSource: "loopback_only",
+    lanOrigins: [],
   });
 });
 

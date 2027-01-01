@@ -64,43 +64,43 @@ func TestFindAvailablePortStepsPastOccupied(t *testing.T) {
 	}
 }
 
-func TestRankLANAddressesAndResolveActiveURLs(t *testing.T) {
-	ranked := RankLANAddresses([]LANAddress{
-		{Address: "172.17.0.1", Interface: "docker0", Virtual: true},
-		{Address: "100.64.0.8", Interface: "utun4", Virtual: true},
-		{Address: "192.168.50.12", Interface: "en1", Virtual: false},
-		{Address: "10.10.20.30", Interface: "en0", Virtual: false, Outbound: true},
-	})
-	if ranked[0].Address != "10.10.20.30" || !ranked[0].Preferred {
-		t.Fatalf("expected outbound physical NIC first, got %+v", ranked)
-	}
-	if ranked[1].Address != "192.168.50.12" || ranked[1].Preferred {
-		t.Fatalf("expected second physical NIC next, got %+v", ranked[1])
+func TestResolveActiveURLs(t *testing.T) {
+	ranked := []LANAddress{
+		{Address: "10.10.20.30", Iface: "en0", Virtual: false, Outbound: true, Preferred: true},
+		{Address: "192.168.50.12", Iface: "en1", Virtual: false},
 	}
 
-	// Default auto mode uses preferred LAN IP for both ShareURL and OpenURL.
+	// Default auto mode exposes preferred LAN IP for ShareURL while OpenURL stays on loopback.
 	auto := ResolveActiveURLs(DefaultConfig(), 3000, ranked)
-	if auto.ShareURL != "http://10.10.20.30:3000" || auto.OpenURL != "http://10.10.20.30:3000" {
+	if auto.ShareURL != "http://10.10.20.30:3000" || auto.OpenURL != "http://127.0.0.1:3000" {
 		t.Fatalf("unexpected auto urls: %+v", auto)
 	}
 
-	// Pinned NIC overrides auto detection.
+	// Pinned NIC overrides ShareURL while OpenURL stays on loopback.
 	pinnedCfg := DefaultConfig()
 	pinnedCfg.PreferredIP = "192.168.50.12"
 	pinned := ResolveActiveURLs(pinnedCfg, 3456, ranked)
-	if pinned.ShareURL != "http://192.168.50.12:3456" || pinned.OpenURL != "http://192.168.50.12:3456" {
+	if pinned.ShareURL != "http://192.168.50.12:3456" || pinned.OpenURL != "http://127.0.0.1:3456" {
 		t.Fatalf("unexpected pinned urls: %+v", pinned)
 	}
 
-	// Explicit PublicURL wins over PreferredIP.
+	// Explicit PublicURL wins for ShareURL while OpenURL still stays on loopback.
 	pubCfg := pinnedCfg
 	pubCfg.PublicURL = "https://notes.team.internal/"
 	pub := ResolveActiveURLs(pubCfg, 3000, ranked)
-	if pub.ShareURL != "https://notes.team.internal" || pub.OpenURL != "https://notes.team.internal" {
+	if pub.ShareURL != "https://notes.team.internal" || pub.OpenURL != "http://127.0.0.1:3000" {
 		t.Fatalf("unexpected public urls: %+v", pub)
 	}
 
-	// Offline fallback: ShareURL is empty, OpenURL falls back to loopback.
+	// Explicit non-loopback bind host keeps OpenURL/LocalURL reachable on that host.
+	boundCfg := DefaultConfig()
+	boundCfg.Host = "192.168.50.12"
+	bound := ResolveActiveURLs(boundCfg, 3000, ranked)
+	if bound.OpenURL != "http://192.168.50.12:3000" || bound.LocalURL != "http://192.168.50.12:3000" {
+		t.Fatalf("unexpected bound host urls: %+v", bound)
+	}
+
+	// Offline fallback: ShareURL is empty, OpenURL stays on loopback.
 	offline := ResolveActiveURLs(DefaultConfig(), 3000, nil)
 	if offline.ShareURL != "" || offline.OpenURL != "http://127.0.0.1:3000" {
 		t.Fatalf("unexpected offline urls: %+v", offline)

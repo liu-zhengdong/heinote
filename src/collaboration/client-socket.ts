@@ -1,5 +1,6 @@
 import type { CollaboratorPresence, PresenceState } from "../core/types";
 import type { ChatRealtimeEvent } from "../core/page-chat";
+import { setShareOriginInfo, type ShareOriginSource } from "../core/share-origin";
 import {
   ensureFreshMountTickets,
   getRemoteMount,
@@ -50,6 +51,9 @@ interface LocalSocketMessage extends RemoteSocketMessage {
   detail?: JoinResolvedDetail;
   version?: string;
   buildId?: string;
+  shareOrigin?: string | null;
+  shareOriginSource?: ShareOriginSource;
+  lanOrigins?: string[];
   path?: string;
 }
 
@@ -154,6 +158,7 @@ function handleLocalSocketMessage(rawData: unknown): void {
   }
 
   if (message.type === "server_version") {
+    setShareOriginInfo(message);
     reportServerVersion({ version: message.version, buildId: message.buildId });
     return;
   }

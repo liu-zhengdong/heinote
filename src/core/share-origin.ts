@@ -7,6 +7,20 @@ export interface ShareOriginInfo {
 }
 
 let currentShareOriginInfo: ShareOriginInfo | null = null;
+const shareOriginListeners = new Set<() => void>();
+
+function sameShareOriginInfo(a: ShareOriginInfo | null, b: ShareOriginInfo | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.shareOrigin !== b.shareOrigin || a.shareOriginSource !== b.shareOriginSource) return false;
+  const la = a.lanOrigins ?? [];
+  const lb = b.lanOrigins ?? [];
+  return la.length === lb.length && la.every((v, i) => v === lb[i]);
+}
+
+function notifyShareOriginListeners(): void {
+  for (const listener of [...shareOriginListeners]) listener();
+}
 
 function trimOrigin(raw: string | null | undefined): string | null {
   const value = (raw ?? "").trim();
@@ -36,25 +50,38 @@ export function isLoopbackOrigin(origin: string | null | undefined): boolean {
   }
 }
 
-/** Records the shareable origin resolved by the server (`/api/session`). */
+/** Records the shareable origin resolved by the server (`/api/session` or collab handshake). */
 export function setShareOriginInfo(info?: Partial<ShareOriginInfo> | null): void {
   if (!info) {
-    currentShareOriginInfo = null;
+    if (currentShareOriginInfo !== null) {
+      currentShareOriginInfo = null;
+      notifyShareOriginListeners();
+    }
     return;
   }
   const hasOriginField = "shareOrigin" in info || "shareOriginSource" in info || "lanOrigins" in info;
   if (!hasOriginField) return;
-  currentShareOriginInfo = {
+  const next: ShareOriginInfo = {
     shareOrigin: trimOrigin(info.shareOrigin),
     shareOriginSource: info.shareOriginSource,
     lanOrigins: Array.isArray(info.lanOrigins)
       ? info.lanOrigins.map((item) => trimOrigin(item)).filter((item): item is string => Boolean(item))
       : [],
   };
+  if (sameShareOriginInfo(currentShareOriginInfo, next)) return;
+  currentShareOriginInfo = next;
+  notifyShareOriginListeners();
 }
 
 export function getShareOriginInfo(): ShareOriginInfo | null {
   return currentShareOriginInfo;
+}
+
+export function subscribeShareOriginInfo(listener: () => void): () => void {
+  shareOriginListeners.add(listener);
+  return () => {
+    shareOriginListeners.delete(listener);
+  };
 }
 
 /**

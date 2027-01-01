@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   buildShareUrl,
   getShareOriginInfo,
@@ -6,6 +6,7 @@ import {
   isLoopbackOrigin,
   resolveShareOrigin,
   setShareOriginInfo,
+  subscribeShareOriginInfo,
 } from "./share-origin";
 
 describe("share-origin", () => {
@@ -50,5 +51,16 @@ describe("share-origin", () => {
     setShareOriginInfo({ shareOrigin: "http://192.168.1.20:3000", shareOriginSource: "lan" });
     setShareOriginInfo({});
     expect(getShareOriginInfo()?.shareOrigin).toBe("http://192.168.1.20:3000");
+  });
+
+  it("notifies subscribers only when shareOrigin info changes", () => {
+    const onChange = vi.fn();
+    const stop = subscribeShareOriginInfo(onChange);
+    setShareOriginInfo({ shareOrigin: "http://192.168.3.53:3000", shareOriginSource: "public_url", lanOrigins: [] });
+    setShareOriginInfo({ shareOrigin: "http://192.168.3.53:3000", shareOriginSource: "public_url", lanOrigins: [] });
+    setShareOriginInfo({ shareOrigin: "http://100.93.97.106:3000", shareOriginSource: "public_url", lanOrigins: [] });
+    stop();
+    setShareOriginInfo({ shareOrigin: "http://10.0.0.1:3000", shareOriginSource: "lan", lanOrigins: [] });
+    expect(onChange).toHaveBeenCalledTimes(2);
   });
 });

@@ -198,11 +198,13 @@ func newRouter(cfg Config) *Router {
 		searchLimiter:         httpx.NewBoundedRateLimiter(1*time.Minute, 120),
 	}
 	r.Hub = collab.NewHub(cfg.Store.Collab, collab.HubConfig{
-		Version:    cfg.AppVersion,
-		BuildID:    r.resolveBuildID(),
-		PublicURL:  cfg.PublicURL,
-		Secure:     cfg.Secure,
-		TrustProxy: cfg.TrustProxy,
+		Version:     cfg.AppVersion,
+		BuildID:     r.resolveBuildID(),
+		PublicURL:   cfg.PublicURL,
+		Secure:      cfg.Secure,
+		TrustProxy:  cfg.TrustProxy,
+		DesktopMode: cfg.DesktopMode,
+		ShareOrigin: r.shareOriginForRequest,
 		ConsumeMountTicket: func(ticket string) (string, string, bool) {
 			if r.Federation == nil {
 				return "", "", false
@@ -275,6 +277,7 @@ func (r *Router) registerSiteService(ws *workspace.Service, ioSvc *ioops.Service
 		PublicURL:               cfg.PublicURL,
 		TrustProxy:              cfg.TrustProxy,
 		Secure:                  cfg.Secure,
+		DesktopMode:             cfg.DesktopMode,
 		RepoRoot:                cfg.RepoRoot,
 		DistDir:                 cfg.DistDir,
 		PublicDir:               cfg.PublicDir,
@@ -376,6 +379,7 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 		PublicURL:          cfg.PublicURL,
 		Secure:             cfg.Secure,
 		TrustProxy:         cfg.TrustProxy,
+		ShareOrigin:        r.shareOriginForRequest,
 		GitHub:             cfg.GitHub,
 		QRTTL:              cfg.QRTTL,
 		AppConfig:          federation.AppConfig{IsPrivateNetAllowed: r.isWebhookPrivateNet},
@@ -426,6 +430,7 @@ func NewHandler(cfg Config) (http.Handler, *Services) {
 		PublicURL:        cfg.PublicURL,
 		AppVersion:       cfg.AppVersion,
 		TrustProxy:       cfg.TrustProxy,
+		DesktopMode:      cfg.DesktopMode,
 		MountCORS:        func(w http.ResponseWriter, req *http.Request) (bool, bool) { return fed.MountCORS(w, req) },
 		EmbedFrameOrigin: func(req *http.Request) string { return chat.FrameOrigin(req) },
 		EmbedDenied:      func(req *http.Request) bool { return chat.Resolve(req) != nil && chat.Denied(req.URL.Path, req.Method) },
@@ -590,7 +595,7 @@ func (rt *Router) establishSession(w http.ResponseWriter, r *http.Request, userI
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   rt.cfg.Secure,
+		Secure:   httpx.IsSecureRequest(r, rt.cfg.Secure, rt.cfg.TrustProxy, rt.cfg.DesktopMode),
 		MaxAge:   30 * 86400,
 	})
 	return nil

@@ -319,10 +319,11 @@ func ImportDesktopMarkdownToPersonal(st *store.Store, owner store.User, input De
 	}, nil
 }
 
-func (c *DesktopAuthController) ClearSetupCookie(w http.ResponseWriter) {
+func (c *DesktopAuthController) ClearSetupCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: desktopSetupCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.svc.deps.Secure,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: httpx.IsSecureRequest(r, c.svc.deps.Secure, c.svc.deps.TrustProxy, c.svc.deps.DesktopMode),
 	})
 }
 
@@ -525,7 +526,7 @@ func (c *DesktopAuthController) handleEnter(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if owner := c.resolveDesktopOwner(); owner != nil {
-		c.ClearSetupCookie(w)
+		c.ClearSetupCookie(w, r)
 		if c.svc.deps.EstablishSession != nil {
 			c.svc.deps.EstablishSession(w, r, owner.ID, "desktop")
 		}
@@ -541,7 +542,8 @@ func (c *DesktopAuthController) handleEnter(w http.ResponseWriter, r *http.Reque
 		http.SetCookie(w, &http.Cookie{
 			Name: desktopSetupCookie, Value: grant, Path: "/",
 			MaxAge: int(desktopSetupGrantTTL / time.Second), HttpOnly: true,
-			SameSite: http.SameSiteLaxMode, Secure: c.svc.deps.Secure,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   httpx.IsSecureRequest(r, c.svc.deps.Secure, c.svc.deps.TrustProxy, c.svc.deps.DesktopMode),
 		})
 	}
 	http.Redirect(w, r, "/", http.StatusFound)
@@ -550,7 +552,7 @@ func (c *DesktopAuthController) handleEnter(w http.ResponseWriter, r *http.Reque
 func (c *DesktopAuthController) handleSetup(w http.ResponseWriter, r *http.Request) error {
 	grantKey := c.readValidSetupGrantKey(r)
 	if grantKey == "" {
-		c.ClearSetupCookie(w)
+		c.ClearSetupCookie(w, r)
 		return httpx.Fail(403, "本机首次初始化凭证已过期，请从桌面端重新打开小黑笔记。", "desktop_setup_required")
 	}
 	var body struct {
@@ -585,7 +587,7 @@ func (c *DesktopAuthController) handleSetup(w http.ResponseWriter, r *http.Reque
 	c.mu.Lock()
 	delete(c.setupGrants, grantKey)
 	c.mu.Unlock()
-	c.ClearSetupCookie(w)
+	c.ClearSetupCookie(w, r)
 	if c.svc.deps.EstablishSession != nil {
 		c.svc.deps.EstablishSession(w, r, userID, "desktop")
 	}

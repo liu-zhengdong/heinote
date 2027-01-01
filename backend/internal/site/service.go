@@ -35,9 +35,10 @@ type Deps struct {
 	AppVersion string
 	Repository string
 	DataDir    string
-	PublicURL  string
-	TrustProxy bool
-	Secure     bool
+	PublicURL   string
+	TrustProxy  bool
+	Secure      bool
+	DesktopMode bool
 
 	RepoRoot     string
 	DistDir      string

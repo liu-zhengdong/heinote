@@ -13,6 +13,7 @@ type SecurityConfig struct {
 	PublicURL        string
 	AppVersion       string
 	TrustProxy       bool
+	DesktopMode      bool
 	MountCORS        func(w http.ResponseWriter, r *http.Request) (handled, allowCrossSite bool)
 	EmbedFrameOrigin func(r *http.Request) string
 	EmbedDenied      func(r *http.Request) bool
@@ -111,13 +112,12 @@ func RequestHost(r *http.Request, trustProxy bool) string {
 
 // WithSecurity wraps a handler with HeiNote's security headers, CSRF check, gzip, and /api/v1 headers.
 func WithSecurity(cfg SecurityConfig, next http.Handler) http.Handler {
-	expectedPublic := NormalizeOrigin(cfg.PublicURL)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), geolocation=()")
-		if cfg.Secure {
+		if IsSecureRequest(r, cfg.Secure, cfg.TrustProxy, cfg.DesktopMode) {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 
@@ -161,13 +161,7 @@ func WithSecurity(cfg SecurityConfig, next http.Handler) http.Handler {
 				path == "/oauth/revoke" ||
 				path == "/share-target"
 			if !crossSiteAllowed {
-				reqOrigin := r.Header.Get("Origin")
-				expected := expectedPublic
-				if expected == "" {
-					proto := RequestProto(r, cfg.Secure, cfg.TrustProxy)
-					expected = proto + "://" + RequestHost(r, cfg.TrustProxy)
-				}
-				if (reqOrigin != "" && reqOrigin != expected) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				if !IsAllowedRequestOrigin(r, cfg.PublicURL, cfg.Secure, cfg.TrustProxy, cfg.DesktopMode) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 					WriteError(w, Fail(403, "请求来源无效。"))
 					return
 				}

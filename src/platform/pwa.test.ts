@@ -11,6 +11,7 @@ import {
   isNetworkError,
   readCachedSpaces,
   readOfflineSession,
+  registerPwaServiceWorker,
   syncThemeColor,
   THEME_COLORS,
   triggerPwaInstall,
@@ -177,5 +178,51 @@ describe("platform/pwa", () => {
 
     // Single-use prompt cannot fire twice without a fresh event.
     expect(await triggerPwaInstall()).toEqual({ outcome: "unavailable" });
+  });
+
+  it("skips SW registration and clears stale shell caches in desktop WebView while preserving browser PWA", async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+    const register = vi.fn().mockResolvedValue({
+      update: vi.fn(),
+      addEventListener: vi.fn(),
+    });
+    const deleteCache = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("document", { documentElement: { dataset: {} } });
+    vi.stubGlobal("caches", {
+      keys: vi.fn().mockResolvedValue(["heinote-shell-v1", "typst-runtime-v1"]),
+      delete: deleteCache,
+    });
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      userAgent: "Mozilla/5.0",
+      serviceWorker: {
+        register,
+        getRegistrations: vi.fn().mockResolvedValue([{ unregister }]),
+      },
+    });
+
+    // Desktop WebView: never register /sw.js, unregister stale SWs, delete only heinote-shell-* caches.
+    (window as unknown as Record<string, unknown>).__HEINOTE_DESKTOP_SHELL__ = "wails";
+    expect(await registerPwaServiceWorker({ dev: false })).toBeNull();
+    expect(register).not.toHaveBeenCalled();
+    expect(unregister).toHaveBeenCalledTimes(1);
+    expect(deleteCache).toHaveBeenCalledTimes(1);
+    expect(deleteCache).toHaveBeenCalledWith("heinote-shell-v1");
+
+    // Normal browser in secure context: registers /sw.js as usual.
+    delete (window as unknown as Record<string, unknown>).__HEINOTE_DESKTOP_SHELL__;
+    __resetPwaForTests();
+    const reg = await registerPwaServiceWorker({ dev: false });
+    expect(reg).not.toBeNull();
+    expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/" });
+
+    // Late desktop-bridge-ready event still cleans up any racing SW registration.
+    (window as unknown as Record<string, unknown>).__HEINOTE_DESKTOP_SHELL__ = "wails";
+    for (const handler of windowListeners.get("heinote:desktop-bridge-ready") ?? []) {
+      handler(new Event("heinote:desktop-bridge-ready"));
+    }
+    await vi.waitFor(() => {
+      expect(unregister).toHaveBeenCalledTimes(2);
+    });
   });
 });

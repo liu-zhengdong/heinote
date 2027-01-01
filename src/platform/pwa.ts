@@ -2,6 +2,7 @@ import type { Person, SpaceSummary } from "../core/types";
 import { ApiError } from "./http";
 import { registerServiceWorkerUpdater, reportServiceWorkerUpdate } from "./app-update";
 import { isDesktopWcoActive, onWcoVisibilityChange, syncDesktopWindowTheme } from "./desktop-shell";
+import { isDesktopWebView } from "./download";
 import { syncAndroidSystemBars } from "./android-bridge";
 
 export type OfflineSessionUser = Person & { siteRole: "admin" | "user" };
@@ -47,6 +48,7 @@ let lastSyncedTheme: "light" | "dark" | null = null;
 
 const OFFLINE_SESSION_KEY = "heinote:offline-session";
 const SPACES_CACHE_PREFIX = "heinote:spaces:";
+const SHELL_CACHE_PREFIX = "heinote-shell-";
 const SHARE_DB_NAME = "heinote-share-target";
 const SHARE_STORE_NAME = "pending";
 const SHARE_KEY = "latest";
@@ -55,6 +57,7 @@ let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let listenersInitialized = false;
 let externalLinksInitialized = false;
 let swRegistrationStarted = false;
+let desktopSwCleanupBound = false;
 const stateListeners = new Set<() => void>();
 
 function detectStandalone(): boolean {
@@ -221,18 +224,63 @@ export async function triggerPwaInstall(): Promise<{ outcome: "accepted" | "dism
   }
 }
 
+async function cleanupDesktopServiceWorkers(): Promise<void> {
+  registerServiceWorkerUpdater(null);
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    try {
+      const getRegs = navigator.serviceWorker?.getRegistrations;
+      if (typeof getRegs === "function") {
+        const regs = await getRegs.call(navigator.serviceWorker);
+        await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+      }
+    } catch {
+      // Ignore cleanup errors on restricted WebViews.
+    }
+  }
+  if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith(SHELL_CACHE_PREFIX))
+          .map((key) => caches.delete(key).catch(() => false)),
+      );
+    } catch {
+      // Ignore cache cleanup errors.
+    }
+  }
+}
+
 /** Register /sw.js in secure production contexts and surface waiting updates gently. */
-export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+export async function registerPwaServiceWorker(options?: { dev?: boolean }): Promise<ServiceWorkerRegistration | null> {
   if (
     typeof window === "undefined"
     || typeof navigator === "undefined"
     || window.self !== window.top
     || !window.isSecureContext
     || !("serviceWorker" in navigator)
-    || (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV
-    || swRegistrationStarted
   ) {
     return null;
+  }
+  // Desktop WebView uses its own hot-update bundle switcher; keep /sw.js unregistered
+  // and clear any stale shell registrations/caches so they never fight over dist/.
+  if (isDesktopWebView()) {
+    swRegistrationStarted = true;
+    await cleanupDesktopServiceWorkers();
+    return null;
+  }
+  const isDev = options?.dev ?? Boolean((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV);
+  if (isDev || swRegistrationStarted) {
+    return null;
+  }
+  if (!desktopSwCleanupBound && typeof window.addEventListener === "function") {
+    desktopSwCleanupBound = true;
+    window.addEventListener("heinote:desktop-bridge-ready", () => {
+      if (isDesktopWebView()) {
+        swRegistrationStarted = true;
+        void cleanupDesktopServiceWorkers();
+      }
+    }, { once: true });
   }
   swRegistrationStarted = true;
 
@@ -242,6 +290,10 @@ export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistrat
 
   try {
     const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    if (isDesktopWebView()) {
+      await cleanupDesktopServiceWorkers();
+      return null;
+    }
     registerServiceWorkerUpdater(() => registration.update());
     if (registration.waiting && navigator.serviceWorker.controller) {
       markWaiting(registration);
@@ -529,6 +581,7 @@ export function __resetPwaForTests(): void {
   listenersInitialized = false;
   externalLinksInitialized = false;
   swRegistrationStarted = false;
+  desktopSwCleanupBound = false;
   stateListeners.clear();
   currentState = {
     standalone: false,

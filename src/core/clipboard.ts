@@ -42,7 +42,7 @@ export async function copyRichText(plain: string, html?: string): Promise<void> 
   await copyText(plain);
 }
 
-export const IMAGE_CLIPBOARD_UNSUPPORTED = "当前连接不支持复制图片（需 HTTPS 或本地访问），请使用下载";
+export const IMAGE_CLIPBOARD_UNSUPPORTED = "当前连接不支持复制图片（需 HTTPS 或 http://127.0.0.1 / localhost 访问），请使用下载";
 
 /** Whether the browser exposes the Async Clipboard API for writing binary images. */
 export function canCopyImage(): boolean {
