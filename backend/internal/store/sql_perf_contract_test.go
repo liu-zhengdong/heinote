@@ -17,6 +17,7 @@ import (
 
 	"github.com/liu-zhengdong/heinote/backend/internal/collab"
 	"github.com/liu-zhengdong/heinote/backend/internal/db"
+	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 	"github.com/liu-zhengdong/heinote/backend/internal/search"
 	"modernc.org/sqlite"
 )
@@ -398,6 +399,17 @@ func TestSQLPerfO1QueryCountAndIndexedPlans(t *testing.T) {
 			},
 		},
 		{
+			name:            "RecordsColdPagesRawJSON cold load (zero JSON churn + index)",
+			maxQueries:      2,
+			expectRowGrowth: true,
+			mustContainPlan: []string{"records_page"},
+			forbidPlan:      []string{"SCAN records"},
+			run: func(f *scaleFixture) (int, error) {
+				raw, err := f.store.RecordsColdPagesRawJSON(f.scope, "blocks", []string{f.hotPageID})
+				return len(raw), err
+			},
+		},
+		{
 			name:            "RecordsByIDs (batched IN lookup via PK)",
 			maxQueries:      1,
 			expectRowGrowth: false,
@@ -641,5 +653,84 @@ func TestSQLPerfBlockMatchesBitmaskAndRawJSONParity(t *testing.T) {
 	}
 	if !reflect.DeepEqual(parsedFromRaw, typedPages) {
 		t.Fatalf("RecordsRawJSON mismatch with RecordsQ:\nraw=%d rows, typed=%d rows", len(parsedFromRaw), len(typedPages))
+	}
+
+	rawBlocks, err := st.RecordsColdPagesRawJSON(scope, "blocks", []string{"p-both"})
+	if err != nil {
+		t.Fatalf("RecordsColdPagesRawJSON: %v", err)
+	}
+	typedDelta, err := st.RecordsSincePages(scope, "blocks", []string{"p-both"}, 0)
+	if err != nil {
+		t.Fatalf("RecordsSincePages: %v", err)
+	}
+	var parsedDelta RecordsDelta
+	if err := json.Unmarshal([]byte(rawBlocks), &parsedDelta); err != nil {
+		t.Fatalf("unmarshal RecordsColdPagesRawJSON: %v", err)
+	}
+	sort.Slice(parsedDelta.Rows, func(i, j int) bool { return parsedDelta.Rows[i].ID < parsedDelta.Rows[j].ID })
+	sort.Slice(typedDelta.Rows, func(i, j int) bool { return typedDelta.Rows[i].ID < typedDelta.Rows[j].ID })
+	if !reflect.DeepEqual(parsedDelta, typedDelta) {
+		t.Fatalf("RecordsColdPagesRawJSON mismatch with RecordsSincePages:\ngot=%+v\nwant=%+v", parsedDelta, typedDelta)
+	}
+}
+
+func TestResolveSessionThrottlesActivityWrites(t *testing.T) {
+	t.Parallel()
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	const userID = "u-throttle"
+	const rawToken = "sess-raw-token-123"
+	tokenHash := httpx.SHA256Hex(rawToken)
+	now := httpx.NowISO()
+	expires := time.Now().Add(24 * time.Hour).UnixMilli()
+
+	if _, err := st.DB.Exec(
+		"INSERT INTO users(id,handle,display_name,password,site_role,created_at) VALUES(?,?,?,?,?,?)",
+		userID, "throttle", "Throttle User", "pw", "user", now,
+	); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	if _, err := st.DB.Exec(
+		"INSERT INTO sessions(hash,user_id,expires,created_at) VALUES(?,?,?,?)",
+		tokenHash, userID, expires, now,
+	); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	if _, err := st.DB.Exec(
+		"INSERT INTO avatars(user_id,path) VALUES(?,?)",
+		userID, "avatars/u-throttle.webp",
+	); err != nil {
+		t.Fatalf("insert avatar: %v", err)
+	}
+
+	u1, h1 := st.ResolveSessionByRawToken(rawToken)
+	if u1 == nil || h1 != tokenHash || u1.AvatarURL == nil || *u1.AvatarURL == "" {
+		t.Fatalf("first resolve failed: user=%+v hash=%q", u1, h1)
+	}
+	var hitsAfterFirst int
+	if err := st.DB.QueryRow("SELECT web_hits FROM user_daily_activity WHERE user_id=?", userID).Scan(&hitsAfterFirst); err != nil {
+		t.Fatalf("query activity after first resolve: %v", err)
+	}
+	if hitsAfterFirst != 1 {
+		t.Fatalf("expected web_hits=1 after first resolve, got %d", hitsAfterFirst)
+	}
+
+	// Repeated reads within the throttle window must not issue redundant SQLite writes.
+	for i := 0; i < 10; i++ {
+		u, _ := st.ResolveSessionByRawToken(rawToken)
+		if u == nil || u.AvatarURL == nil || *u.AvatarURL != *u1.AvatarURL {
+			t.Fatalf("repeat resolve %d returned unexpected user: %+v", i, u)
+		}
+	}
+	var hitsAfterRepeat int
+	if err := st.DB.QueryRow("SELECT web_hits FROM user_daily_activity WHERE user_id=?", userID).Scan(&hitsAfterRepeat); err != nil {
+		t.Fatalf("query activity after repeat resolves: %v", err)
+	}
+	if hitsAfterRepeat != 1 {
+		t.Fatalf("expected throttled web_hits=1 after repeat resolves, got %d", hitsAfterRepeat)
 	}
 }

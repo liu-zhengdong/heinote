@@ -209,6 +209,42 @@ func (s *Store) RecordsColdDeltaRawJSON(scope, collection string, excludeKinds .
 	return fmt.Sprintf(`{"latest":%d,"epoch":%s,"rows":%s,"deleted":[]}`, latest, string(epochJSON), rowsJSON), nil
 }
 
+// RecordsColdPagesRawJSON returns a cold page-scoped RecordsDelta JSON payload
+// directly from SQLite without intermediate JSON unmarshal/marshal churn.
+func (s *Store) RecordsColdPagesRawJSON(scope, collection string, pageIDs []string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	latest, _ := s.watermarkStateQ(s.DB, scope, collection)
+	epochJSON, _ := json.Marshal(s.DBEpoch)
+	if len(pageIDs) == 0 {
+		return fmt.Sprintf(`{"latest":%d,"epoch":%s,"reset":false,"rows":[],"deleted":[]}`, latest, string(epochJSON)), nil
+	}
+	marks, idArgs := db.InPlaceholders(pageIDs)
+	globs := make([]string, len(pageIDs))
+	args := make([]any, 0, 4+len(pageIDs)*3)
+	args = append(args, scope, collection)
+	args = append(args, idArgs...)
+	args = append(args, scope, collection)
+	for i, pid := range pageIDs {
+		globs[i] = "id GLOB ?"
+		args = append(args, PageScopedPrefix(pid)+"*")
+	}
+	args = append(args, idArgs...)
+	var rowsJSON string
+	err := s.DB.QueryRow(
+		`SELECT '[' || coalesce(group_concat('{"id":' || json_quote(id) || ',"value":' || value || '}', ','), '') || ']' FROM (`+
+			`SELECT id, value FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (`+marks+`) `+
+			`UNION ALL `+
+			`SELECT id, value FROM records WHERE scope=? AND collection=? AND (`+strings.Join(globs, " OR ")+`) AND coalesce(json_extract(value,'$.page'),'') NOT IN (`+marks+`)`+
+			`)`,
+		args...,
+	).Scan(&rowsJSON)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`{"latest":%d,"epoch":%s,"reset":false,"rows":%s,"deleted":[]}`, latest, string(epochJSON), rowsJSON), nil
+}
+
 func (s *Store) RecordsSince(scope, collection string, after int64, excludeKinds ...string) (RecordsDelta, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

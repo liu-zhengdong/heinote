@@ -6,11 +6,12 @@ import (
 	"strings"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/core"
+	"github.com/liu-zhengdong/heinote/backend/internal/db"
 )
 
-func loadPageBlockTree(db *sql.DB, scope, pageID string) core.BlockTree {
+func loadPageBlockTree(sqlDB *sql.DB, scope, pageID string) core.BlockTree {
 	byID := make(map[string]*core.Block)
-	rows, err := db.Query(
+	rows, err := sqlDB.Query(
 		"SELECT id, value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value, '$.page')=?",
 		scope, pageID,
 	)
@@ -35,6 +36,69 @@ func loadPageBlockTree(db *sql.DB, scope, pageID string) core.BlockTree {
 		rows.Close()
 	}
 	return core.BlockTree{ByID: byID}
+}
+
+func (e *searchEnv) prefetchTrees(pool []*searchCandidate, offset, limit int) {
+	byScope := make(map[string][]string)
+	seen := make(map[string]struct{})
+	end := min(len(pool), offset+limit)
+	for i := offset; i < end; i++ {
+		c := pool[i]
+		if c.kind == "ready" || c.page == nil {
+			continue
+		}
+		key := c.page.Plane + "\x00" + c.page.ID
+		if _, cached := e.treeCache[key]; cached {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		byScope[c.page.Plane] = append(byScope[c.page.Plane], c.page.ID)
+	}
+	for scope, pageIDs := range byScope {
+		grouped := make(map[string]map[string]*core.Block, len(pageIDs))
+		for _, pid := range pageIDs {
+			grouped[pid] = make(map[string]*core.Block)
+		}
+		_ = db.QueryInChunks(
+			e.db,
+			"SELECT id, value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value, '$.page') IN (",
+			")",
+			[]any{scope},
+			pageIDs,
+			nil,
+			func(rows *sql.Rows) error {
+				var rid, raw string
+				if rows.Scan(&rid, &raw) != nil {
+					return nil
+				}
+				pid, bid, ok := core.ParseBlockRecordID(rid)
+				if !ok {
+					return nil
+				}
+				var m map[string]any
+				if json.Unmarshal([]byte(raw), &m) != nil {
+					return nil
+				}
+				if p, ok := m["page"].(string); ok && p != "" {
+					pid = p
+				}
+				bucket := grouped[pid]
+				if bucket == nil {
+					return nil
+				}
+				if blk := core.BlockOfRecord(bid, m); blk != nil {
+					bucket[blk.ID] = blk
+				}
+				return nil
+			},
+		)
+		for pid, byID := range grouped {
+			e.treeCache[scope+"\x00"+pid] = core.BlockTree{ByID: byID}
+		}
+	}
 }
 
 type searchCandidate struct {

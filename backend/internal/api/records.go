@@ -175,6 +175,14 @@ func (rt *Router) handleGetRecordsByPages(w http.ResponseWriter, scope, collecti
 			warm = append(warm, warmSpec{pageID: pid, since: since})
 		}
 	}
+	if len(warm) == 0 && len(cold) > 0 && len(cold) <= 200 {
+		raw, err := rt.cfg.Store.RecordsColdPagesRawJSON(scope, collection, cold)
+		if err != nil {
+			return err
+		}
+		httpx.WriteRawJSON(w, 200, raw)
+		return nil
+	}
 	if len(cold) > 0 {
 		d, err := rt.cfg.Store.RecordsSincePages(scope, collection, cold, 0)
 		if err != nil {

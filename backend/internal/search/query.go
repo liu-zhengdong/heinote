@@ -524,6 +524,7 @@ func SearchPages(db *sql.DB, idx *Index, ctx ScopeContext, opts Options) (Search
 	}
 
 	total := len(pool)
+	env.prefetchTrees(pool, offset, limit)
 	hits := make([]map[string]any, 0)
 	for i := offset; i < len(pool) && len(hits) < limit; i++ {
 		if h := env.hydrate(pool[i]); h != nil {

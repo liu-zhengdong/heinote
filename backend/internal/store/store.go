@@ -50,10 +50,20 @@ type Store struct {
 	// QuotaSuspended skips quota enforcement during internal startup tasks.
 	QuotaSuspended bool
 
+	// lastTouch throttles per-request activity telemetry writes (protected by mu).
+	lastTouch map[string]activityStamp
+
 	// Presence holds ephemeral space presence state (in-memory, same as PresenceHub).
 	presenceMu sync.Mutex
 	presence   map[string]map[string]presenceEntry
 }
+
+type activityStamp struct {
+	at  time.Time
+	day string
+}
+
+const activityThrottle = 5 * time.Minute
 
 type presenceEntry struct {
 	UserID   string
@@ -106,11 +116,12 @@ func Open(dataDir string) (*Store, error) {
 	}
 
 	st := &Store{
-		DB:       sqlDB,
-		DataDir:  absDir,
-		DBEpoch:  epoch,
-		Files:    fs,
-		presence: make(map[string]map[string]presenceEntry),
+		DB:        sqlDB,
+		DataDir:   absDir,
+		DBEpoch:   epoch,
+		Files:     fs,
+		lastTouch: make(map[string]activityStamp),
+		presence:  make(map[string]map[string]presenceEntry),
 	}
 	avStore, err := avatar.NewStore(sqlDB, func(q avatar.Querier, scope, path, contentType string, data []byte) (bool, error) {
 		hash, size, err := fs.WriteBlob(bytes.NewReader(data), int64(len(data))+1024)
@@ -348,16 +359,31 @@ func (s *Store) ResolveSessionByRawToken(rawToken string) (*User, string) {
 	defer s.mu.Unlock()
 
 	var id, handle, displayName, siteRole string
-	var createdAt sql.NullString
+	var createdAt, avatarPath, githubUID sql.NullString
 	err := s.DB.QueryRow(`
-		SELECT u.id, u.handle, u.display_name, u.site_role, u.created_at
-		FROM users u JOIN sessions s ON u.id=s.user_id
+		SELECT u.id, u.handle, u.display_name, u.site_role, u.created_at, a.path, o.provider_user_id
+		FROM users u
+		JOIN sessions s ON u.id=s.user_id
+		LEFT JOIN avatars a ON a.user_id=u.id
+		LEFT JOIN oauth_identities o ON o.user_id=u.id AND o.provider='github'
 		WHERE s.hash=? AND s.expires>? AND COALESCE(u.disabled,0)=0
-	`, tokenHash, time.Now().UnixMilli()).Scan(&id, &handle, &displayName, &siteRole, &createdAt)
+	`, tokenHash, time.Now().UnixMilli()).Scan(&id, &handle, &displayName, &siteRole, &createdAt, &avatarPath, &githubUID)
 	if err != nil {
 		return nil, ""
 	}
-	u := s.scanUserQ(s.DB, id, handle, displayName, siteRole, createdAt)
+	var created *string
+	if createdAt.Valid {
+		c := createdAt.String
+		created = &c
+	}
+	u := User{
+		ID:          id,
+		Handle:      handle,
+		DisplayName: displayName,
+		AvatarURL:   FormatAvatarURL(id, avatarPath.String, githubUID.String),
+		SiteRole:    siteRole,
+		CreatedAt:   created,
+	}
 	s.touchActivityLocked(u.ID, "web", tokenHash)
 	return &u, tokenHash
 }
@@ -449,8 +475,23 @@ func (s *Store) TouchActivity(userID, kind string) {
 }
 
 func (s *Store) touchActivityLocked(userID, kind, sessionHash string) {
-	now := httpx.NowISO()
+	nowTime := time.Now().UTC()
+	now := nowTime.Format("2006-01-02T15:04:05.000Z")
 	day := now[:10]
+	key := userID + "\x00" + kind + "\x00" + sessionHash
+	if s.lastTouch != nil {
+		if prev, ok := s.lastTouch[key]; ok && prev.day == day && nowTime.Sub(prev.at) < activityThrottle {
+			return
+		}
+		if len(s.lastTouch) > 20000 {
+			for k, v := range s.lastTouch {
+				if nowTime.Sub(v.at) > time.Hour {
+					delete(s.lastTouch, k)
+				}
+			}
+		}
+		s.lastTouch[key] = activityStamp{at: nowTime, day: day}
+	}
 	webDelta, agentDelta := 0, 0
 	if kind == "agent" {
 		agentDelta = 1
