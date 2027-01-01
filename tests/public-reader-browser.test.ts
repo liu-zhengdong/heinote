@@ -49,7 +49,7 @@ test("the public reader highlights a code block by its language", async ({ page,
     await expect(copyMdBtn).toBeVisible();
     await copyMdBtn.click();
     await expect(copyMdBtn).toContainText("已复制");
-    const publicMd = await reader.evaluate(() => navigator.clipboard.readText());
+    const publicMd = await reader.evaluate(() => navigator.clipboard.readText().then((t) => t.replace(/\r\n/g, "\n")));
     expect(publicMd).toContain("# 代码页");
     expect(publicMd).toContain("```ts\nconst message: string = \"hi\";\n```");
 

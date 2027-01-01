@@ -728,3 +728,21 @@
     margin-top: 0;
   }
 }
+
+@media print {
+  .public-reader,
+  .public-reader__stage,
+  .public-reader__surface {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  .public-reader__head,
+  .public-reader__nav-pane,
+  .public-mobile-pill-wrap {
+    display: none !important;
+  }
+}

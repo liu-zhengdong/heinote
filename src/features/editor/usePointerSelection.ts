@@ -10,16 +10,12 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import { createBlock } from "../../core/block-tree";
-import { createId } from "../../core/ids";
-import { inlineToHtml, replaceRange, sliceInlineContent } from "../../core/inline-content";
+import { replaceRange } from "../../core/inline-content";
 import type { Block, BlockTree, InlineContent } from "../../core/types";
 import {
-  isWholeStructuredBlockRange,
-  selectionToMarkdown,
+  buildSelectionClipboard,
   writeBlocks,
   type ClipboardSource,
-  type CopiedBlocks,
 } from "./block-clipboard";
 import { blockDefinition } from "./block-registry";
 import { deleteAcrossBlocks, selectionFragment, updateBlockContent, type EditorTransaction } from "./editor-commands";
@@ -249,31 +245,15 @@ function useSelectionClipboard(params: PointerSelectionParams) {
   const { pageId, readOnly, clipboardSource, latestTree, blocksRef, blockSelection, setFormat, titleOf, execute } = params;
 
   const copyTextSelection = useCallback((data: DataTransfer, cut: boolean): boolean => {
-    const currentTree = latestTree.current;
     const ranges = blocksRef.current ? selectedBlockRanges(blocksRef.current) : [];
-    if (ranges.length === 1) {
-      const [range] = ranges;
-      const sourceBlock = currentTree.by_id[range.blockId];
-      const words = sliceInlineContent(sourceBlock?.content ?? [], range.start, range.end);
-      if (!words.length) return false;
-      if (isWholeStructuredBlockRange(currentTree, range)) {
-        writeBlocks(data, { tree: selectionFragment(currentTree, ranges), cut, source: pageId }, titleOf, clipboardSource);
-        return true;
-      }
-      if (words.some((run) => run.mention)) {
-        const lineId = createId("block");
-        const payload: CopiedBlocks = { tree: { by_id: { [lineId]: createBlock(lineId, "text", { content: words }) } }, cut, source: pageId };
-        writeBlocks(data, payload, titleOf, clipboardSource);
-        return true;
-      }
-      data.setData("text/plain", selectionToMarkdown(currentTree, ranges, titleOf));
-      if (sourceBlock?.kind !== "code" && words.some((run) => Boolean(run.marks))) {
-        data.setData("text/html", `<meta charset="utf-8">${inlineToHtml(words)}`);
-      }
+    const built = buildSelectionClipboard(latestTree.current, ranges, titleOf, pageId, cut);
+    if (!built) return false;
+    if (built.copied) {
+      writeBlocks(data, built.copied, titleOf, clipboardSource);
       return true;
     }
-    if (ranges.length < 2) return false;
-    writeBlocks(data, { tree: selectionFragment(currentTree, ranges), cut, source: pageId }, titleOf, clipboardSource);
+    data.setData("text/plain", built.plain);
+    if (built.html) data.setData("text/html", built.html);
     return true;
   }, [blocksRef, latestTree, pageId, clipboardSource, titleOf]);
 

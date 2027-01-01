@@ -69,6 +69,7 @@ import { tableEdges } from "../database/table-edges";
 import { CELL_GRAMMAR, RichField } from "./RichField";
 import { focusRange, caretOnFirstLine, caretOnLastLine, caretOffset, placeCaretNear, selectionOffsets } from "./selection";
 import { readGrid, type ReadGrid } from "./table-clipboard";
+import { inlineToRichHtml } from "./block-clipboard";
 import { markForKey, MARKS } from "./marks";
 import { ColorMenu } from "./ColorMenu";
 
@@ -656,7 +657,7 @@ export const SimpleTable = memo(function SimpleTable({
       const covered = spanCovering(grid, rect.row + r, rect.column + c);
       return colorOf(grid, covered?.rect.row ?? rect.row + r, covered?.rect.column ?? rect.column + c);
     }));
-    event.clipboardData.setData("text/html", `<meta charset="utf-8">${tableToHtml(copied, false, spansInRect(grid, rect), alignMatrix, fillMatrix)}`);
+    event.clipboardData.setData("text/html", `<meta charset="utf-8">${tableToHtml(copied, false, spansInRect(grid, rect), alignMatrix, fillMatrix, { styled: true, formatInline: inlineToRichHtml })}`);
     if (cut && !readOnly) clearSelected();
   };
 

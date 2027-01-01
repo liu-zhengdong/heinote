@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { inflateSync } from "node:zlib";
 import { startServer } from "./helpers/go-server.ts";
 
 let server: Awaited<ReturnType<typeof startServer>>;
@@ -307,9 +308,9 @@ test("single-line newline trimming, identical paste, and DOM purity guard in Inl
   await expect(cell.locator("[style]")).toHaveCount(0);
 });
 
-test("editor Cmd/Ctrl+C copies Markdown for single-block inline marks, whole structured blocks, and preserves bold+color round-trip", async ({ page }) => {
+test("editor Cmd/Ctrl+C copies readable plain text + self-contained rich HTML, distinct from Copy as Markdown, and print preview preserves indentation", async ({ page, browser }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
-  await openPage(page, "copy_md_inline", "Editor Copy Markdown");
+  await openPage(page, "copy_md_inline", "Editor Copy Formats");
 
   const first = page.locator('.block__editable[contenteditable="true"]').first();
   await first.click();
@@ -321,15 +322,16 @@ test("editor Cmd/Ctrl+C copies Markdown for single-block inline marks, whole str
   await expect(first.locator("strong")).toHaveText("bold");
   await expect(first.locator('[data-color="red"]')).toHaveText("bold");
 
-  // 1. Single-block partial inline selection copies Markdown in text/plain and keeps bold+color on round-trip paste.
+  // 1. Single-block partial inline selection: clean readable plain text (no Markdown markers) + inline styled HTML, round-trips bold+color.
   await selectIn(first, "prefix ".length, "prefix bold and code".length);
   const inlineCopied = await first.evaluate((el) => {
     const data = new DataTransfer();
     el.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
     return { plain: data.getData("text/plain"), html: data.getData("text/html") };
   });
-  expect(inlineCopied.plain).toBe("**bold** and `code`");
-  expect(inlineCopied.html).toContain('data-color="red"');
+  expect(inlineCopied.plain).toBe("bold and code");
+  expect(inlineCopied.html).toContain('data-color="red" style="color:#d44c47"');
+  expect(inlineCopied.html).toContain("<code style=");
 
   await page.keyboard.press("ControlOrMeta+c");
   await page.keyboard.press("End");
@@ -341,7 +343,7 @@ test("editor Cmd/Ctrl+C copies Markdown for single-block inline marks, whole str
   await expect(roundTripLine.locator('[data-color="red"]')).toHaveText("bold");
   await expect(roundTripLine.locator("code")).toHaveText("code");
 
-  // 2. Selecting an entire Heading 1 copies "# Heading Title" in text/plain.
+  // 2. Whole structured Heading 1 copies clean plain text + rich <h1> HTML.
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await page.keyboard.type("# Heading Title");
@@ -350,13 +352,34 @@ test("editor Cmd/Ctrl+C copies Markdown for single-block inline marks, whole str
   const wholeH1Copied = await h1.evaluate((el) => {
     const data = new DataTransfer();
     el.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
-    return data.getData("text/plain");
+    return { plain: data.getData("text/plain"), html: data.getData("text/html") };
   });
-  expect(wholeH1Copied).toBe("# Heading Title");
+  expect(wholeH1Copied.plain).toBe("Heading Title");
+  expect(wholeH1Copied.html).toContain("<h1 style=");
 
-  // 3. Selecting inside a code block copies raw code without fences.
+  // 3. Build nested list + indented paragraph + todo + code block, then copy all blocks.
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
+  await page.keyboard.type("- Parent bullet");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Nested bullet");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("Parent paragraph");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Indented paragraph");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.type("[] Check item");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Nested check item");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Backspace");
   await page.keyboard.type("```js");
   await page.keyboard.press("Enter");
   const codeEditable = page.locator("pre.block__editable").last();
@@ -369,4 +392,126 @@ test("editor Cmd/Ctrl+C copies Markdown for single-block inline marks, whole str
     return data.getData("text/plain");
   });
   expect(codeCopied).toBe("const a = 1;");
+
+  // Select all blocks from h1 through Nested check item via block selection (Shift+click) and copy.
+  const blocks = page.locator(".blocks");
+  const multiCopied = await blocks.evaluate((root) => {
+    const items = [...root.querySelectorAll<HTMLElement>(".block__editable")];
+    const startEl = items.find((el) => el.textContent === "Heading Title");
+    const endEl = items.find((el) => el.textContent === "Nested check item");
+    if (!startEl || !endEl) throw new Error("missing test blocks");
+    const range = document.createRange();
+    range.setStart(startEl.firstChild!, 0);
+    range.setEnd(endEl.firstChild!, endEl.textContent!.length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const data = new DataTransfer();
+    root.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    return { plain: data.getData("text/plain"), html: data.getData("text/html") };
+  });
+
+  // Plain text (for chat apps): readable formatting, indentation preserved, zero Markdown syntax.
+  expect(multiCopied.plain).toContain("Heading Title");
+  expect(multiCopied.plain).toContain("• Parent bullet\n    ◦ Nested bullet");
+  expect(multiCopied.plain).toContain("Parent paragraph\n    Indented paragraph");
+  expect(multiCopied.plain).toContain("☐ Check item\n    ☐ Nested check item");
+  expect(multiCopied.plain).not.toContain("# Heading Title");
+  expect(multiCopied.plain).not.toContain("- Parent bullet");
+
+  // Rich HTML (for email clients with zero HeiNote CSS): verify actual rendered indentation in a bare page.
+  const mailPage = await browser.newPage();
+  try {
+    await mailPage.setContent(`<!doctype html><html><body style="margin:0;padding:16px">${multiCopied.html}</body></html>`);
+    const metrics = await mailPage.evaluate(() => {
+      const leftOf = (text: string) => {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.textContent?.includes(text)) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return Math.round(range.getBoundingClientRect().left);
+          }
+        }
+        return -1;
+      };
+      return {
+        parentBullet: leftOf("Parent bullet"),
+        nestedBullet: leftOf("Nested bullet"),
+        parentPara: leftOf("Parent paragraph"),
+        indentedPara: leftOf("Indented paragraph"),
+        parentTodo: leftOf("Check item"),
+        nestedTodo: leftOf("Nested check item"),
+      };
+    });
+    expect(metrics.nestedBullet).toBeGreaterThanOrEqual(metrics.parentBullet + 18);
+    expect(metrics.indentedPara).toBeGreaterThanOrEqual(metrics.parentPara + 18);
+    expect(metrics.nestedTodo).toBeGreaterThanOrEqual(metrics.parentTodo + 18);
+  } finally {
+    await mailPage.close();
+  }
+
+  // 4. Copy as Markdown from ··· menu explicitly emits raw Markdown syntax, distinct from direct editor copy.
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
+  const copiedMarkdown = await page.evaluate(() => navigator.clipboard.readText().then((t) => t.replace(/\r\n/g, "\n")));
+  expect(copiedMarkdown).toContain("# Editor Copy Formats");
+  expect(copiedMarkdown).toContain("# Heading Title");
+  expect(copiedMarkdown).toContain("- Parent bullet\n  - Nested bullet");
+  expect(copiedMarkdown).not.toBe(multiCopied.plain);
+
+  // 5. Print Preview (@media print + real Chromium PDF) hides workspace chrome and keeps both visual & text-stream indentation.
+  await page.emulateMedia({ media: "print" });
+  const printState = await page.evaluate(() => {
+    const leftOf = (text: string) => {
+      const el = [...document.querySelectorAll<HTMLElement>(".block__editable")].find((node) => node.textContent === text);
+      return el ? Math.round(el.getBoundingClientRect().left) : -1;
+    };
+    const rail = document.querySelector<HTMLElement>(".rail");
+    const sidebar = document.querySelector<HTMLElement>(".sidebar");
+    const topbar = document.querySelector<HTMLElement>(".topbar");
+    const doc = document.querySelector<HTMLElement>(".doc");
+    const indentSpans = [...document.querySelectorAll<HTMLElement>(".block__print-indent")].map((el) => ({
+      display: getComputedStyle(el).display,
+      width: Math.round(el.getBoundingClientRect().width),
+      nbspCount: (el.textContent?.match(/\u00A0/g) ?? []).length,
+    }));
+    return {
+      railDisplay: rail ? getComputedStyle(rail).display : "none",
+      sidebarDisplay: sidebar ? getComputedStyle(sidebar).display : "none",
+      topbarDisplay: topbar ? getComputedStyle(topbar).display : "none",
+      docTop: doc ? Math.round(doc.getBoundingClientRect().top) : -1,
+      parentBullet: leftOf("Parent bullet"),
+      nestedBullet: leftOf("Nested bullet"),
+      parentPara: leftOf("Parent paragraph"),
+      indentedPara: leftOf("Indented paragraph"),
+      indentSpans,
+    };
+  });
+  expect(printState.railDisplay).toBe("none");
+  expect(printState.sidebarDisplay).toBe("none");
+  expect(printState.topbarDisplay).toBe("none");
+  expect(printState.docTop).toBeLessThan(80);
+  expect(printState.nestedBullet).toBeGreaterThanOrEqual(printState.parentBullet + 20);
+  expect(printState.indentedPara).toBeGreaterThanOrEqual(printState.parentPara + 20);
+  expect(printState.indentSpans.length).toBeGreaterThanOrEqual(3);
+  expect(printState.indentSpans.every((item) => item.display === "block" && item.width >= 20 && item.nbspCount >= 4)).toBe(true);
+
+  const pdfBytes = await page.pdf({ format: "A4" });
+  expect(pdfBytes.byteLength).toBeGreaterThan(1000);
+  const pdfLatin1 = Buffer.from(pdfBytes).toString("latin1");
+  let hasIndentSpaceCmap = false;
+  for (const match of pdfLatin1.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    try {
+      const inflated = inflateSync(Buffer.from(match[1], "latin1")).toString("latin1");
+      if (inflated.includes("<0020>") || inflated.includes("<00A0>")) {
+        hasIndentSpaceCmap = true;
+        break;
+      }
+    } catch {
+      // Non-Flate stream; skip.
+    }
+  }
+  expect(hasIndentSpaceCmap).toBe(true);
+  await page.emulateMedia({ media: "screen" });
 });

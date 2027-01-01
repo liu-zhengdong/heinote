@@ -1341,12 +1341,21 @@ test("ITEM-90 AC-02: 手机端浏览态原生跨块选字、选区操作栏批�
   await expect(page.locator(".block__editable").nth(1).locator("strong")).toContainText("第二段文字内容");
   await expect(page.locator(".block__editable").nth(2).locator("strong")).toContainText("第三段文");
 
-  // Copy button in mobile selection bar preserves Markdown formatting across blocks.
+  // Copy button in mobile selection bar copies clean formatted plain text + rich HTML.
   await selBar.getByRole("button", { name: "复制选中文字", exact: true }).tap();
   await expect(selBar).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "**一段文字内容**\n**第二段文字内容**\n**第三段文**",
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText().then((t) => t.replace(/\r\n/g, "\n")))).toBe(
+    "一段文字内容\n第二段文字内容\n第三段文",
   );
+  const mobileCopiedHtml = await page.evaluate(async () => {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      if (item.types.includes("text/html")) return await (await item.getType("text/html")).text();
+    }
+    return "";
+  });
+  expect(mobileCopiedHtml).toContain("<strong>一段文字内容</strong>");
+  expect(mobileCopiedHtml).toContain("<strong>第二段文字内容</strong>");
   await expect(page.locator(".mobile-dock-wrap")).not.toHaveAttribute("aria-hidden", "true");
 
   // Clean tap on block 1 smoothly enters edit mode synchronously and exposes BlockMenu in MobileEditBar.

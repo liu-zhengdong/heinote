@@ -1108,6 +1108,16 @@ export function tableToTabs(cells: readonly (readonly InlineContent[])[]): strin
   return cells.map((row) => row.map((cell) => inlinePlainText(cell).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
 }
 
+export interface TableHtmlOptions {
+  /** Emit explicit inline borders, cell padding, and header shading so the
+   *  table renders cleanly when pasted into external email clients and docs. */
+  styled?: boolean;
+  /** Optional left margin in px when nested under an indented block. */
+  marginLeft?: number;
+  /** Custom inline run serializer (defaults to `inlineToHtml`). */
+  formatInline?: (content: InlineContent) => string;
+}
+
 /** The table as HTML, marks and links kept. `spans` are cell rects over
  *  the given matrix: an anchor cell gets colspan/rowspan, the cells it
  *  covers are skipped — so a copied merged selection stays merged when it
@@ -1118,7 +1128,10 @@ export function tableToHtml(
   spans: readonly CellRect[] = [],
   aligns?: ReadonlyArray<ReadonlyArray<CellAlign | undefined>>,
   fills?: ReadonlyArray<ReadonlyArray<CellColor | undefined>>,
+  options?: TableHtmlOptions,
 ): string {
+  const styled = options?.styled === true;
+  const formatInline = options?.formatInline ?? ((content: InlineContent) => inlineToHtml(content));
   const body = cells.map((row, index) => {
     const tag = headerRow && index === 0 ? "th" : "td";
     const out: string[] = [];
@@ -1136,13 +1149,25 @@ export function tableToHtml(
          read no data attribute. */
       const fillAttr = fill ? ` data-color="${fill}_background" bgcolor="${CELL_FILLS[fill]}"` : "";
       const styles: string[] = [];
-      if (align && align.h !== "left") styles.push(`text-align:${align.h}`);
+      if (styled) {
+        styles.push("border:1px solid #d3d1cb", "padding:6px 10px", "vertical-align:top");
+        if (tag === "th") {
+          styles.push("font-weight:600");
+          if (!fill) styles.push("background-color:#f7f6f3");
+        }
+      }
+      if (align && align.h && align.h !== "left") styles.push(`text-align:${align.h}`);
+      else if (styled && tag === "th") styles.push("text-align:left");
       if (fill) styles.push(`background-color:${CELL_FILLS[fill]}`);
       const style = styles.length ? ` style="${styles.join(";")}"` : "";
-      out.push(`<${tag}${attrs}${fillAttr}${style}>${inlineToHtml(row[c])}</${tag}>`);
+      out.push(`<${tag}${attrs}${fillAttr}${style}>${formatInline(row[c])}</${tag}>`);
     }
     return `<tr>${out.join("")}</tr>`;
   }).join("");
+  if (styled) {
+    const ml = options?.marginLeft && options.marginLeft > 0 ? ` 8px ${options.marginLeft}px` : "";
+    return `<table style="border-collapse:collapse;margin:8px 0${ml};font-size:14px;line-height:1.5">${body}</table>`;
+  }
   return `<table>${body}</table>`;
 }
 

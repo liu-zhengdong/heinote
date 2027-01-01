@@ -792,3 +792,37 @@
     min-height: 44px;
   }
 }
+
+@media print {
+  .app-shell,
+  .app-main,
+  .workspace-pane,
+  .pane-island,
+  .pane-island__body,
+  .page-surface {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+
+  .rail,
+  .sidebar-rail,
+  .sidebar,
+  .sidebar-resize,
+  .topbar,
+  .tabbar,
+  .page-outline,
+  .page-find,
+  .mobile-dock-wrap,
+  .mobile-edit-bar,
+  .side-peek,
+  .workspace-pane:not(.is-focused) {
+    display: none !important;
+  }
+}

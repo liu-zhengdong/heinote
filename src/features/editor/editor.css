@@ -4047,3 +4047,92 @@ button.block__equation.is-empty:hover {
 .equation-popover__remove {
   color: var(--ink-2);
 }
+
+/* Print-only indentation & checkbox glyphs stay out of screen layout and DOM
+   selection, then activate under `@media print` so browser Print Preview / PDF
+   copies preserve nesting depth and list markers faithfully. */
+.block__print-indent,
+.block__print-check {
+  display: none;
+}
+
+@media print {
+  .doc {
+    padding: 0 12px !important;
+    max-width: none !important;
+    background: #fff !important;
+    color: #37352f !important;
+  }
+
+  .doc__inner {
+    max-width: none !important;
+  }
+
+  .doc__head {
+    padding-top: 8px !important;
+  }
+
+  .doc__decorate,
+  .doc__cover-actions,
+  .doc__pad,
+  .block__add,
+  .block__handle,
+  .block__code-bar,
+  .page-frame__handle,
+  .page-frame__mark,
+  .page-frame__refs,
+  .remote-carets {
+    display: none !important;
+  }
+
+  .blocks__chunk {
+    content-visibility: visible !important;
+    contain-intrinsic-size: auto !important;
+    margin-inline: 0 !important;
+    padding-inline: 0 !important;
+  }
+
+  .block,
+  .page-frame {
+    margin-left: 0 !important;
+  }
+
+  .page-frame {
+    padding-left: 0 !important;
+  }
+
+  .page-frame::before {
+    display: none !important;
+  }
+
+  .block__print-indent {
+    display: block;
+    flex: none;
+    width: calc((var(--block-depth, 0) + var(--frames, 0)) * var(--indent));
+    font-family: Arial, Helvetica, "Segoe UI", sans-serif;
+    white-space: pre;
+    overflow: hidden;
+  }
+
+  .block__marker {
+    user-select: text !important;
+  }
+
+  .block--todo .checkbox {
+    display: none !important;
+  }
+
+  .block__print-check {
+    display: inline;
+    font-size: var(--read);
+    line-height: 1;
+  }
+
+  h1.block__editable,
+  h2.block__editable,
+  h3.block__editable,
+  h4.block__editable,
+  h5.block__editable {
+    break-after: avoid;
+  }
+}

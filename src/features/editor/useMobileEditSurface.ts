@@ -3,7 +3,7 @@ import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
 import type { ToastTone } from "../../components/Toast";
 import type { Rendered } from "../../core/block-layout";
 import { orderedBlocks } from "../../core/block-tree";
-import { copyText } from "../../core/clipboard";
+import { copyRichText } from "../../core/clipboard";
 import { createId } from "../../core/ids";
 import {
   inlinePlainText,
@@ -16,7 +16,7 @@ import type { TypingResume } from "../../core/inline-markdown";
 import { newSimpleTable } from "../../core/simple-table";
 import type { Block, BlockKind, BlockMutation, BlockTree, ContentColor, InlineMarks } from "../../core/types";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
-import { selectionToMarkdown } from "./block-clipboard";
+import { buildSelectionClipboard } from "./block-clipboard";
 import { blockDefinition } from "./block-registry";
 import {
   applyEditorTransaction,
@@ -270,9 +270,9 @@ function insertMobileMedia(ctx: MobileActionContext, kind: MediaInsertKind) {
 function copyMobileSelection(ctx: MobileActionContext) {
   const activeFormat = ctx.format ?? ctx.savedFormatRef.current;
   if (!activeFormat?.ranges.length) return;
-  const markdown = selectionToMarkdown(ctx.latestTree.current, activeFormat.ranges, ctx.titleOf);
-  if (!markdown) return;
-  void copyText(markdown)
+  const built = buildSelectionClipboard(ctx.latestTree.current, activeFormat.ranges, ctx.titleOf, ctx.pageId, false);
+  if (!built?.plain) return;
+  void copyRichText(built.plain, built.html)
     .then(() => {
       ctx.toast("已复制选中内容", "success");
       window.getSelection()?.removeAllRanges();

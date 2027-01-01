@@ -14,6 +14,7 @@ import {
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { rectOf } from "../../hooks/useAnchoredPosition";
 import { Select } from "../../components/Select";
+import { bulletFor, numberFor } from "../../core/block-layout";
 import { inlinePlainText } from "../../core/inline-content";
 import type { DescribeMention } from "../../core/inline-content";
 import type { Block, InlineContent } from "../../core/types";
@@ -30,32 +31,7 @@ import { FileBlock, type MediaActions, type UploadState } from "./MediaBlocks";
 import { focusAtEnd } from "./selection";
 import { SimpleTable, type TableActions } from "./SimpleTable";
 
-const BULLETS = ["•", "◦", "▪"];
-
-/** Notion cycles list markers by depth so nesting stays readable without
- *  colour or extra rules. */
-export function bulletFor(depth: number): string {
-  return BULLETS[depth % BULLETS.length];
-}
-
-export function numberFor(value: number, depth: number): string {
-  if (depth % 3 === 1) return `${String.fromCharCode(96 + ((value - 1) % 26) + 1)}.`;
-  if (depth % 3 === 2) return `${romanize(value)}.`;
-  return `${value}.`;
-}
-
-function romanize(value: number): string {
-  const table: Array<[number, string]> = [[10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
-  let remaining = value;
-  let result = "";
-  for (const [amount, symbol] of table) {
-    while (remaining >= amount) {
-      result += symbol;
-      remaining -= amount;
-    }
-  }
-  return result || "i";
-}
+export { bulletFor, numberFor };
 
 export interface BlockRowProps {
   block: Block;
@@ -402,6 +378,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
   const { block, depth, index, lineMarks = 0, frames = 0, readOnly, canToggle = !readOnly, disableCollaboration = false, linkLine, actions } = props;
   const definition = blockDefinition(block.kind);
   const done = block.kind === "todo" && block.checked === true;
+  const printIndent = depth + frames;
   // Emptiness is a fact about the model, never about the DOM: a
   // contenteditable that has been typed into and cleared keeps a stray <br>.
   const empty = !inlinePlainText(block.content);
@@ -466,6 +443,9 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             <Plus size={16} />
           </button>
         )}
+        {printIndent > 0 ? (
+          <span className="block__print-indent" aria-hidden="true">{"\u00A0\u00A0\u00A0\u00A0".repeat(printIndent)}</span>
+        ) : null}
         {block.kind === "todo" ? (
           <span className="block__marker">
             <button
@@ -478,6 +458,7 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             >
               {block.checked ? <Check size={12} strokeWidth={3} /> : null}
             </button>
+            <span className="block__print-check" aria-hidden="true">{block.checked ? "☑" : "☐"}</span>
           </span>
         ) : null}
 

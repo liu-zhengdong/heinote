@@ -1100,3 +1100,30 @@ kbd {
   font-family: inherit;
   font-size: 10.5px;
 }
+
+@media print {
+  :root[data-theme="dark"] {
+    --paper: #ffffff;
+    --surface: #ffffff;
+    --ink-strong: #111110;
+    --ink: #37352f;
+    --ink-2: rgba(55, 53, 47, 0.65);
+    --ink-3: rgba(55, 53, 47, 0.5);
+    --hairline: rgba(55, 53, 47, 0.09);
+    --hairline-strong: rgba(55, 53, 47, 0.16);
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #37352f !important;
+  }
+
+  .corner-stack,
+  .fullscreen-exit-pill {
+    display: none !important;
+  }
+}

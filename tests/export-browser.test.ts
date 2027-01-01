@@ -616,14 +616,14 @@ test("copy as Markdown works from page ··· menu, sidebar right-click (lazy hy
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
   await expect(page.getByText("已复制 Markdown")).toBeVisible();
-  const copiedDoc = await page.evaluate(() => navigator.clipboard.readText());
+  const copiedDoc = await page.evaluate(() => navigator.clipboard.readText().then((t) => t.replace(/\r\n/g, "\n")));
   expect(copiedDoc).toBe("# 已打开文档\n\n## 概览\n正文含 **加粗** 与 `code`。\n- [x] 已完成任务\n```ts\nconst ok = true;\n```");
 
   // 2. Sidebar right-click on an unvisited page (UC-48 lazy body hydration)
   await tree.getByRole("button", { name: "未点开文档", exact: true }).click({ button: "right" });
   const rowMenu = page.locator('.menu[role="menu"][aria-label="页面操作"]');
   await rowMenu.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText().then((t) => t.replace(/\r\n/g, "\n")))).toBe(
     "# 未点开文档\n\n### 懒加载小节\n> 来自未打开页面的引用",
   );
 
@@ -632,7 +632,7 @@ test("copy as Markdown works from page ··· menu, sidebar right-click (lazy hy
   await expect(page.locator(".db__table")).toContainText("v1.0");
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "复制为 Markdown", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText().then((t) => t.replace(/\r\n/g, "\n")))).toBe(
     "# 版本记录\n\n| 版本号 | 状态 |\n| --- | --- |\n| v1.0 | In progress |",
   );
 });

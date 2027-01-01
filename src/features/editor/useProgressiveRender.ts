@@ -70,6 +70,12 @@ export function useProgressiveRender(pageId: string, itemCount: number, disabled
     return () => observer.disconnect();
   }, [hasMoreItems, itemCount, pageId, visibleCount]);
 
+  useEffect(() => {
+    if (!hasMoreItems || typeof window === "undefined") return;
+    window.addEventListener("beforeprint", ensureAllRendered);
+    return () => window.removeEventListener("beforeprint", ensureAllRendered);
+  }, [ensureAllRendered, hasMoreItems]);
+
   return {
     visibleCount,
     hasMoreItems,

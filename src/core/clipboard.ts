@@ -23,6 +23,25 @@ export async function copyText(text: string): Promise<void> {
   }
 }
 
+/** Copies formatted text with both `text/plain` and optional `text/html` to the
+ *  system clipboard, falling back to plain `copyText` when rich ClipboardItem
+ *  writes are unavailable or refused. */
+export async function copyRichText(plain: string, html?: string): Promise<void> {
+  if (html && canCopyImage()) {
+    try {
+      const item = new ClipboardItem({
+        "text/plain": new Blob([plain], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      });
+      await navigator.clipboard.write([item]);
+      return;
+    } catch {
+      // Fall back to plain text copy below when the host blocks ClipboardItem writes.
+    }
+  }
+  await copyText(plain);
+}
+
 export const IMAGE_CLIPBOARD_UNSUPPORTED = "当前连接不支持复制图片（需 HTTPS 或本地访问），请使用下载";
 
 /** Whether the browser exposes the Async Clipboard API for writing binary images. */

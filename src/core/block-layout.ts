@@ -1,6 +1,33 @@
 import { orderedBlocks } from "./block-tree";
 import type { Block, BlockTree } from "./types";
 
+const BULLETS = ["•", "◦", "▪"] as const;
+
+/** Cycles list bullet glyphs by nesting depth (`•`, `◦`, `▪`). */
+export function bulletFor(depth: number): string {
+  return BULLETS[depth % BULLETS.length];
+}
+
+function romanize(value: number): string {
+  const table: Array<[number, string]> = [[10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
+  let remaining = value;
+  let result = "";
+  for (const [amount, symbol] of table) {
+    while (remaining >= amount) {
+      result += symbol;
+      remaining -= amount;
+    }
+  }
+  return result || "i";
+}
+
+/** Formats an ordered list marker by nesting depth (`1.`, `a.`, `i.`). */
+export function numberFor(value: number, depth: number): string {
+  if (depth % 3 === 1) return `${String.fromCharCode(96 + ((value - 1) % 26) + 1)}.`;
+  if (depth % 3 === 2) return `${romanize(value)}.`;
+  return `${value}.`;
+}
+
 export interface Rendered {
   /** A paragraph. (A block folded away is not drawn here at all: it is a
    *  sub-page's row in its page, for everyone.) */
