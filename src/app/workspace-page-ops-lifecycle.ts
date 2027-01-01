@@ -15,7 +15,6 @@ import {
 } from "../core/page-tree";
 import { firstPageInSpace, navigationSpaceOf } from "../core/space-navigation";
 import { pageBasis } from "../collaboration/client";
-import { publishRecovery } from "../collaboration/recovery";
 import { ApiError } from "../platform/http";
 import { isMountScope, requestForScope, wireScopeOf } from "../platform/remote-mounts";
 import type { WorkspaceMutation } from "../platform/workspace-document";
@@ -39,11 +38,7 @@ export function runCheckpointPage(
   void document.afterWrites(
     () => requestForScope(spaceId, `/api/v1/pages/${encodeURIComponent(pageId)}/checkpoint`, { method: "POST", body: JSON.stringify({ summary }) }),
     { trackRefusal: false },
-  ).catch((error) => {
-    if (!(error instanceof ApiError)) return;
-    if (error.status >= 500 || error.status === 404 || error.status === 409) return;
-    publishRecovery(platform.bootstrap.user.id, { message: error.message || "版本未保存。", writes: [], dedupe: `checkpoint:${pageId}` });
-  });
+  ).catch(() => undefined);
   return true;
 }
 
@@ -296,7 +291,11 @@ export function runRestoreVersion(
     const scope = spaceOfPage(document.state.pages, pageId) ?? "personal";
     const basis = pageBasis(scope, pageId);
     await requestForScope(scope, `/api/v1/pages/${encodeURIComponent(pageId)}/restore`, { method: "POST", body: JSON.stringify({ versionId: version.id, baseRevision: basis?.revision }) });
-  }).catch((error) => publishRecovery(platform.bootstrap.user.id, { message: error instanceof Error ? error.message : "版本未恢复。", writes: [] }));
+  }, { trackRefusal: false }).catch((error) => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("notes:toast", { detail: { message: error instanceof Error ? error.message : "版本未恢复。", tone: "error" } }));
+    }
+  });
 }
 
 export async function runSavePinnedVersion(

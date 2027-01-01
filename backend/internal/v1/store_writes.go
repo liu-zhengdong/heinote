@@ -210,7 +210,7 @@ func (s *Service) applyWritesTx(b *collab.Batch, actor store.Actor, writes []sto
 			if w.Collection == "pages" {
 				if current == nil {
 					markRaw(scope, w.ID, "created")
-				} else {
+				} else if store.RawPageWriteNeedsEpochReset(current, next) {
 					markRaw(scope, w.ID, "updated")
 				}
 				evPage, isRow := s.eventPageOfQ(tx, scope, w.ID, nil)

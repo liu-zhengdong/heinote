@@ -76,8 +76,8 @@ export function useWorkspacePageOps({
   const copyPageTo = useCallback((pageId: string, parentId: string | null) => runCopyPageTo({ document, platform }, pageId, parentId), [document, platform]);
   const movePages = useCallback(
     (pageIds: readonly string[], parentId: string | null, options: MovePagesOptions = {}) =>
-      runMovePages({ document, platform, spacesRef, commit }, pageIds, parentId, options),
-    [commit, document, platform, spacesRef],
+      runMovePages({ document, spacesRef, commit }, pageIds, parentId, options),
+    [commit, document, spacesRef],
   );
   const movePage = useCallback((pageId: string, parentId: string | null, options: MovePageOptions = {}) => {
     movePages([pageId], parentId, {

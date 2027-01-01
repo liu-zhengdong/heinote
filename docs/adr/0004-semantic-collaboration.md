@@ -35,7 +35,7 @@ ADR-002 使用 Yjs 二进制持有富文本，使用 SQLite 记录持有块树�
 1. **UTF-16 与原子嵌入保护**：所有文本偏移以 UTF-16 码元计量。引擎校验代理对完整性，原子嵌入（页面提及、日期、图片）长度固定为 1，并剥离嵌入节点上的非法格式标记（`code`、`link`）。
 2. **并发分段与合段**：`text` 对 `split_block` 变换时按切分点拆分为左右两段操作并保留边界插入归属；`text` 对 `merge_block` 变换时将源块文本偏移平移 `joinOffset` 至目标块。
 3. **块树无环与显式删除**：`move_blocks` 校验目标祖先链，阻断并发互移成环并记录 `skippedIds`；`blocks.order` 保持浮点数值，中点间距小于 `1e-6` 时自动重排并输出 `rebalancedOrders`。`delete_blocks` 仅删除显式 ID 列表，并发移入或新建于其下的存活子节点通过 `reparentTo` 确定性提升。
-4. **孤儿文字草稿**：当并发编辑的块或表格单元格已被删除（含 `set_block_fields` 声明的 `removedTableRows` / `removedTableColumns`）时，引擎抽取插入的富文本并通过 `orphaned` 字段交由客户端写入非模态恢复草稿，不静默丢弃文字。
+4. **孤儿文字兜底**：当并发编辑的块或表格单元格已被删除（含 `set_block_fields` 声明的 `removedTableRows` / `removedTableColumns`）时，引擎抽取非空插入富文本并通过 `orphaned` 字段交由客户端自动追加至个人「恢复草稿」页（附轻 Toast 一键查看）；个人空间不可写时降级为角落轻提示（复制 / 下载 Markdown）。非正文页级属性（宽屏、图标、封面、字体、侧边栏排序、置顶、归档等）写入不轮转协作 `epoch`。
 5. **有界存储与配额隔离**：`MaintenanceManager.pruneCollaborationOps` 在保留最近 1 小时且不超过 500 条（硬上限 5000 条）的窗口外批量裁剪旧日志，并推进 `pruned_before`。`scope_usage` 仅统计 `records_bytes`，确保超配额账户仍可正常删除内容（UC-16）。
 
 ## 客户端真相链、光标与撤销
@@ -57,7 +57,7 @@ ADR-002 使用 Yjs 二进制持有富文本，使用 SQLite 记录持有块树�
 客户端本地日志（`notes:pending:<account>`）持久化 `pageOps` 与字段级 `fallbackFields`。离线重连或刷新后：
 
 - 若 `epoch` 未变且 `baseSeq >= prunedBefore`，服务端直接通过 OT 合并离线操作。
-- 若遇到 `409 epoch_conflict` 或 `409 seq_pruned`，客户端拉取最新快照，利用 `fallbackFields` 对纯文字修改执行三路 OT 合并；无法跨越重置的结构操作与孤儿文字转入非模态 `SaveRecovery` 恢复草稿。升级前遗留的旧 Yjs 日志条目安全转为恢复草稿。
+- 若遇到 `409 epoch_conflict` 或 `409 seq_pruned`，客户端拉取最新快照，利用 `fallbackFields` 对纯文字修改执行三路 OT 合并；仅当确实存在非空未保存文字且无法合回原页（撤权、孤儿文字、跨重置输入法未提交文字等）时，静默追加至个人「恢复草稿」页并弹轻 Toast 跳转（个人空间不可写时降级为角落复制 / 下载 Markdown 提示）；空块、纯元数据/偏好与无文字结构操作绝不生成草稿。升级前遗留的含文字旧 Yjs 日志条目安全转为恢复草稿。
 
 Agent HTTP API（`/api/v1/pages/:id/operations` 与提案审核）将全部 9 类 Agent 操作翻译为语义 `PageOp` 执行，保持 `generation`、`baseRevision`、`requestId` 幂等键和 `code: "conflict"` 契约不变，并补充暴露 `collaboration.epoch`、`collaboration.seq` 及可选 `baseSeq`。
 

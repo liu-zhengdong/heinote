@@ -8,14 +8,14 @@ import {
   wireScopeOf,
 } from "../platform/remote-mounts";
 import { reportServerVersion } from "../platform/app-update";
-import { recordsFromPageState } from "./ot/page";
+import type { RichText } from "../platform/schema";
 import {
   documentKey,
-  fieldsInPage,
   type CommitEvent,
   type DocumentSnapshot,
 } from "./protocol";
-import { publishRecovery } from "./recovery";
+import { clearRecentlyRecovered, publishRecovery } from "./recovery";
+import { coalescePageOps } from "./client-edits";
 import {
   collabState,
   deleteSession,
@@ -59,15 +59,25 @@ function handleRevokedPage(scope: string, pageId: string, recoveryMessage: strin
   collabState.pageLifecycles.set(key, (collabState.pageLifecycles.get(key) ?? 0) + 1);
   if (session) {
     if (session.pending.length) {
-      const recs = recordsFromPageState(session.optimistic);
+      const fallbackFields: Record<string, { base: RichText; next: RichText }> = {};
+      const ops = coalescePageOps(session.pending.flatMap((entry) => {
+        for (const [fieldKey, intent] of Object.entries(entry.fallbackFields)) {
+          const existing = fallbackFields[fieldKey];
+          fallbackFields[fieldKey] = existing
+            ? { base: existing.base, next: intent.next }
+            : { base: intent.base, next: intent.next };
+        }
+        return entry.ops;
+      }));
       publishRecovery(collabState.accountId, {
         message: recoveryMessage,
-        writes: [],
-        documents: [{
-          scope: session.scope,
-          pageId: session.pageId,
-          generation: session.epoch,
-          fields: fieldsInPage(session.pageId, recs.page, recs.blocks),
+        batches: [{
+          pageOps: [{
+            scope: session.scope,
+            pageId: session.pageId,
+            ops,
+            fallbackFields,
+          }],
         }],
       });
     }
@@ -489,6 +499,7 @@ export function subscribeDesktopNavigate(listener: (path: string) => void): () =
 }
 
 export function closeCollaboration(): void {
+  if (collabState.accountId) clearRecentlyRecovered(collabState.accountId);
   collabState.lifecycle += 1;
   collabState.suspended = true;
   clearTimeout(collabState.reconnect);

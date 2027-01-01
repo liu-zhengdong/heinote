@@ -44,6 +44,7 @@ vi.mock("../collaboration/client", () => ({
   restoreJournalPageBatches: hooks.restoreJournalPageBatches,
   restoreJournalPageOps: hooks.restoreJournalPageOps,
   subscribeSpaceDelta: () => () => {},
+  syncRemotePageMetadata: () => {},
 }));
 vi.mock("../collaboration/binding", () => ({ observedText: () => null }));
 vi.mock("../collaboration/recovery", () => ({ publishRecovery: hooks.publishRecovery, navigationClosing: () => false }));

@@ -91,7 +91,14 @@ function applyObservedTextTarget(
 
   const sameObserved = observed?.field.pageId === session.pageId && observed.field.key === fieldKey;
   if (sameObserved && observed.field.epoch !== session.epoch) {
-    preserveTextDraft(observed, desired, "页面结构或版本已变化。输入中的文字已保留为草稿。");
+    const plain = richTextPlain(desired);
+    if (
+      plain.trim().length > 0
+      && plain !== richTextPlain(observed.shown)
+      && plain !== richTextPlain(live)
+    ) {
+      preserveTextDraft(observed, desired, "页面结构或版本已变化。");
+    }
     throw new Error("The rendered text belongs to an earlier document generation");
   }
 
@@ -454,6 +461,14 @@ export async function rebasePendingPageBatch(
   submission: PageOpSubmission,
   changes: readonly LocalPageChange[],
 ): Promise<PageOpSubmission | null> {
+  const tokens = new Set(changes.map((c) => c.token));
+  const priorSession = sessionFor(submission.scope, submission.pageId);
+  const hadTrackedSameEpoch = Boolean(
+    priorSession
+    && priorSession.epoch === submission.epoch
+    && tokens.size > 0
+    && priorSession.pending.some((entry) => tokens.has(entry.token)),
+  );
   const rawSnapshot = await requestForScope<DocumentSnapshot>(
     submission.scope,
     `/api/collaboration/${encodeURIComponent(wireScopeOf(submission.scope))}/${encodeURIComponent(submission.pageId)}`,
@@ -468,11 +483,19 @@ export async function rebasePendingPageBatch(
 
   if (sameEpoch && !pruned) {
     // Re-collect the batch's transformed ops from session.pending (if tracked) or replay submission ops directly.
-    const tokens = new Set(changes.map((c) => c.token));
     const tracked = session.pending.filter((entry) => tokens.has(entry.token));
     if (tracked.length) {
-      const ops = tracked.flatMap((entry) => entry.ops);
-      if (!ops.length) return null;
+      const ops = coalescePageOps(tracked.flatMap((entry) => entry.ops));
+      if (!ops.length) {
+        session.pending = session.pending.filter((entry) => !tokens.has(entry.token));
+        return {
+          scope: submission.scope,
+          pageId: submission.pageId,
+          epoch: session.epoch,
+          baseSeq: session.ackSeq,
+          ops: [],
+        };
+      }
       const fallbackFields: Record<string, { base: RichText; next: RichText }> = {};
       for (const entry of tracked) Object.assign(fallbackFields, entry.fallbackFields);
       return {
@@ -484,10 +507,19 @@ export async function rebasePendingPageBatch(
         ...(Object.keys(fallbackFields).length ? { fallbackFields } : {}),
       };
     }
+    if (hadTrackedSameEpoch) {
+      return {
+        scope: submission.scope,
+        pageId: submission.pageId,
+        epoch: session.epoch,
+        baseSeq: session.ackSeq,
+        ops: [],
+      };
+    }
     return {
       ...submission,
       epoch: session.epoch,
-      baseSeq: session.ackSeq,
+      baseSeq: Math.min(submission.baseSeq, session.ackSeq),
     };
   }
 
@@ -504,7 +536,6 @@ export async function rebasePendingPageBatch(
   if (!mergedOps.length) return { scope: submission.scope, pageId: submission.pageId, epoch: session.epoch, baseSeq: session.ackSeq, ops: [] };
 
   // Synchronize any tracked pending entries with the newly 3-way-merged ops.
-  const tokens = new Set(changes.map((c) => c.token));
   let replaced = false;
   session.pending = session.pending.flatMap((entry) => {
     if (!tokens.has(entry.token)) return [entry];

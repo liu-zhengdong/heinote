@@ -55,6 +55,24 @@ func (st *batchState) touch(scope string) *planeTouch {
 	return t
 }
 
+// RawPageWriteNeedsEpochReset reports whether a raw update to a `pages` record
+// changes collaboration-governed fields (`title_content`, `kind`,
+// `share_space_id`, `purging`). Pure page-level metadata writes (`full_width`,
+// `icon`, `cover`, `font`, `sidebar_order`, `pinned`, `shelved`, `archived`,
+// `properties`, `database`, `updated_at`, etc.) do not touch block trees or
+// `title_content` and must not rotate epoch or break concurrent `pageOps`.
+func RawPageWriteNeedsEpochReset(current, next Row) bool {
+	if current == nil || next == nil {
+		return true
+	}
+	for _, field := range []string{"title_content", "kind", "share_space_id", "purging"} {
+		if !JSONDeepEqual(current[field], next[field]) {
+			return true
+		}
+	}
+	return false
+}
+
 func (st *batchState) markRawPage(scope, pageID, action string) {
 	if pageID == "" {
 		return
@@ -496,10 +514,10 @@ func (s *Store) commitUpsertWriteTx(
 				return httpx.Fail(400, "分享空间不一致。")
 			}
 		}
-		if current != nil {
-			state.markRawPage(scope, w.ID, "updated")
-		} else {
+		if current == nil {
 			state.markRawPage(scope, w.ID, "created")
+		} else if RawPageWriteNeedsEpochReset(current, next) {
+			state.markRawPage(scope, w.ID, "updated")
 		}
 		pt.putPages[w.ID] = true
 		delete(pt.deletedPages, w.ID)

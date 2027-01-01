@@ -16,7 +16,6 @@ import {
   revealBlocks,
 } from "../features/editor/history-cursor";
 import { latestTextHistory, replayTextHistory, stopTextHistory } from "../collaboration/client";
-import { publishRecovery } from "../collaboration/recovery";
 import type { PlatformClient } from "../platform/client";
 import { withStrictRecordReplay } from "../platform/live";
 import type { WorkspaceDocument, WorkspaceMutation } from "../platform/workspace-document";
@@ -62,14 +61,20 @@ export function useWorkspaceHistory({
       }
     }
     if (!afterSave && document.unsaved) {
-      void document.afterWrites(async () => { replayHistory(direction, true); }).catch((error) => publishRecovery(platform.bootstrap.user.id, { message: error instanceof Error ? error.message : "结构撤销未保存。", writes: [] }));
+      void document.afterWrites(async () => { replayHistory(direction, true); }, { trackRefusal: false }).catch((error) => {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("notes:toast", { detail: { message: error instanceof Error ? error.message : "撤销未完成。", tone: "error" } }));
+        }
+      });
       return true;
     }
     let replay;
     try { replay = direction === "undo" ? history.undo(document.state) : history.redo(document.state); }
     catch (error) {
       if (!(error instanceof HistoryConflict)) throw error;
-      publishRecovery(platform.bootstrap.user.id, { message: error.message, writes: [...error.changes] });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("notes:toast", { detail: { message: error.message, tone: "info" } }));
+      }
       return false;
     }
     if (!replay) return false;

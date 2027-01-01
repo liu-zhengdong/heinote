@@ -37,6 +37,7 @@ vi.mock("../collaboration/client", () => ({
   restoreJournalPageBatches: async () => new Map(),
   restoreJournalPageOps: () => null,
   subscribeSpaceDelta: () => () => {},
+  syncRemotePageMetadata: () => {},
   withStructureText: (action: () => void) => action(),
 }));
 vi.mock("../collaboration/binding", () => ({ observedText: () => null }));
@@ -348,15 +349,32 @@ describe("background checkpoints and write dependencies", () => {
     expect(operation).not.toHaveBeenCalled();
   });
 
-  it("clears the refused sync status only when this account's drafts are handled", async () => {
+  it("clears the refused sync status once subsequent writes succeed or fallback drafts are handled", async () => {
     const events = new EventTarget(); vi.stubGlobal("window", events);
     const document = await open(); const statuses: string[] = [];
     document.onSyncStatus((status) => statuses.push(status));
+    // While an unhandled fallback draft exists, a subsequent successful write keeps refused until drafts clear.
+    hooks.getRecovery.mockReturnValue([{ id: "fallback-1", message: "quota" }] as never);
     document.track(Promise.reject(new Error("permanently refused"))); await drain();
+    expect(statuses.at(-1)).toBe("refused");
+    document.track(Promise.resolve()); await drain();
     expect(statuses.at(-1)).toBe("refused");
     events.dispatchEvent(new CustomEvent("notes:recovery-changed", { detail: { userId: "another-account" } }));
     expect(statuses.at(-1)).toBe("refused");
+    hooks.getRecovery.mockReturnValue([]);
     events.dispatchEvent(new CustomEvent("notes:recovery-changed", { detail: { userId: hooks.account } }));
+    expect(statuses.at(-1)).toBe("saved");
+
+    // When no fallback draft remains, a later normal save (or clearHandledRefusal after flush) clears sticky refused.
+    document.track(Promise.reject(new Error("handled refusal"))); await drain();
+    expect(statuses.at(-1)).toBe("refused");
+    document.track(Promise.resolve()); await drain();
+    expect(statuses.at(-1)).toBe("saved");
+
+    document.track(Promise.reject(new Error("another handled refusal"))); await drain();
+    expect(statuses.at(-1)).toBe("refused");
+    await document.flush();
+    document.clearHandledRefusal();
     expect(statuses.at(-1)).toBe("saved");
   });
 });

@@ -57,6 +57,7 @@ export {
   refreshCollaborativePage,
   resetRefusedPage,
   syncPageGap,
+  syncRemotePageMetadata,
 } from "./client-sync";
 
 export {

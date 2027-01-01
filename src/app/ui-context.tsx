@@ -247,6 +247,15 @@ export function UiProvider({ children }: { children: ReactNode }) {
     setToasts((current) => [...current.slice(-2), { id: createId("toast"), message, tone, ...(options?.action ? { action: options.action } : {}) }]);
   }, []);
 
+  useEffect(() => {
+    const onToast = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string; tone?: ToastTone }>).detail;
+      if (detail?.message) toast(detail.message, detail.tone ?? "info");
+    };
+    window.addEventListener("notes:toast", onToast);
+    return () => window.removeEventListener("notes:toast", onToast);
+  }, [toast]);
+
   const dismiss = useCallback((id: string) => {
     setToasts((current) => current.filter((item) => item.id !== id));
   }, []);

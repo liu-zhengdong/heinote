@@ -2,6 +2,7 @@ import { ApiError } from "../platform/http";
 import { requestForScope, wireScopeOf } from "../platform/remote-mounts";
 import { blockRecordId, parseBlockRecordId } from "../platform/record-ids";
 import { applyPageOp, clonePageState, pageStateFromRecords } from "./ot/page";
+import { deepEqual } from "./ot/text";
 import {
   documentKey,
   type CommitEvent,
@@ -76,6 +77,9 @@ function applyOwnCommitAck(session: PageSession, commit: CommitPayload): void {
   else {
     // Even when optimistic text/structure is identical, refresh presence projection listeners cleanly.
     collabState.collabVersion += 1;
+    if (commit.ops.some((op) => op.type !== "text")) {
+      for (const listener of [...(collabState.pageListeners.get(session.pageId) ?? [])]) listener();
+    }
   }
 }
 
@@ -171,10 +175,13 @@ function rebasePendingEntriesOnSnapshot(session: PageSession, orphaned: Orphaned
       entry.ops = rebased.ops;
       entry.fallbackFields = rebased.fallbackFields;
     } else {
+      const kept: PageOp[] = [];
       for (const op of entry.ops) {
         const res = applyPageOp(sim, op, "materialize");
+        if (res.applied) kept.push(op);
         if (res.orphaned.length) orphaned.push(...res.orphaned);
       }
+      entry.ops = kept;
     }
   }
   session.pending = session.pending.filter((entry) => entry.ops.length > 0);
@@ -524,6 +531,30 @@ export function applyAcceptedRawRecord(
     session.confirmed = { ...session.confirmed, blocks: nextBlocks };
   }
 
+  session.optimistic = rebuildOptimistic(session);
+  session.localVersion += 1;
+  collabState.collabVersion += 1;
+}
+
+/**
+ * Merge non-title page metadata delivered by incremental `pages` deltas into
+ * an active `PageSession` without resetting epoch or disturbing OT-owned
+ * `title_content` / block fields.
+ */
+export function syncRemotePageMetadata(
+  scope: string,
+  pageId: string,
+  remotePage: JsonRecord,
+): void {
+  const session = sessionFor(scope, pageId);
+  if (!session) return;
+  const current = session.confirmed.page;
+  const nextPage = structuredClone(remotePage);
+  if ("title_content" in current) {
+    nextPage.title_content = structuredClone(current.title_content);
+  }
+  if (deepEqual(current, nextPage)) return;
+  session.confirmed = { ...session.confirmed, page: nextPage };
   session.optimistic = rebuildOptimistic(session);
   session.localVersion += 1;
   collabState.collabVersion += 1;

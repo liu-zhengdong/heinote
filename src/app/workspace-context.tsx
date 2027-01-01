@@ -54,6 +54,7 @@ import {
   pagePresenceAnchor,
   recordTextManaged,
   setTextHistoryView,
+  subscribeCollaboration,
   type SemanticLocalOpInput,
 } from "../collaboration/client";
 import { hasMetadataChange, isStructureChange } from "../collaboration/protocol";
@@ -595,6 +596,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!timer) timer = setTimeout(say, Math.max(0, lastSaid + SELECTION_MS - Date.now()));
     };
     say();
+    const stopCollab = spaceId ? subscribeCollaboration(moved, selectedPageId) : undefined;
     if (spaceId) window.document.addEventListener("selectionchange", moved);
     void platform.presence.watch((next) => {
       if (active) setPresence(next);
@@ -606,6 +608,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       active = false;
+      stopCollab?.();
       window.document.removeEventListener("selectionchange", moved);
       if (timer) clearTimeout(timer);
       unsubscribe?.();
@@ -1046,8 +1049,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const saveNow = useCallback(async (): Promise<SyncStatus> => {
     if (!document) return "saved";
-    try { await document.flush(); }
-    catch { /* The status itself says what remains: in flight or refused. */ }
+    try {
+      await document.flush();
+      document.clearHandledRefusal();
+    } catch { /* The status itself says what remains: in flight or refused. */ }
     return document.status;
   }, [document]);
 

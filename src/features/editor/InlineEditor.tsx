@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ClipboardEvent,
   type CompositionEvent,
+  type FocusEvent,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
@@ -16,7 +17,7 @@ import { imeComposing } from "../../core/keyboard";
 import type { Block, InlineContent } from "../../core/types";
 import { contentOfRuns, storedRuns } from "../../core/stored-runs";
 import { collaborationFieldTick, consumePendingCaretOps, hasPendingRawPageWrites, subscribeCollaboration } from "../../collaboration/client";
-import { preserveTextDraft, refreshTextBinding, renderedText, withTextBasis, type BoundText } from "../../collaboration/binding";
+import { preserveUnsavedEditorText, refreshTextBinding, renderedText, withTextBasis, type BoundText } from "../../collaboration/binding";
 import { transformTextOffset } from "../../collaboration/ot/text";
 import { editableHtml } from "./block-html";
 import { invalidateEditableHtml, writeEditableHtml } from "./editable-dom";
@@ -128,43 +129,38 @@ export const InlineEditor = memo(function InlineEditor({
     return whenHighlighterReady(() => setColoured(true));
   }, [code, coloured]);
 
-  const saveDraft = (draft: NonNullable<typeof compositionDraft.current>) => {
-    if (draft.bound) preserveTextDraft(draft.bound, storedRuns(draft.content));
-    else if (draft.address) window.dispatchEvent(new CustomEvent("notes:save-refused", { detail: {
-      message: "编辑位置已变化。输入中的文字已保留为草稿。", writes: [],
-      documents: [{ pageId: draft.address.pageId, fields: { [draft.address.key]: storedRuns(draft.content) } }],
-    } }));
-  };
   const readDom = (element: HTMLElement) => code ? inlineFromText(element.textContent ?? "") : inlineFromNodes(element);
-  /* A field can draw before its collaborative session exists, and nothing
-     re-runs sync when the session arrives — the first commit then has no
-     shown basis at all. Adopt one only while the shared words still equal
-     what the DOM drew; when they do not, the DOM is stale and a naive diff
-     would bury words it never showed. */
   const adoptBound = (): BoundText | null => {
     if (bound.current || !collaboration) return bound.current;
     const live = renderedText(collaboration.pageId, collaboration.key);
     if (live && lastInput.current && sameInlineContent(contentOfRuns(live.shown), lastInput.current)) bound.current = live;
     return bound.current;
   };
+  const healDeadBinding = (previous: BoundText, domContent: InlineContent | null): BoundText | null => {
+    const live = collaboration ? renderedText(collaboration.pageId, collaboration.key) : null;
+    if (domContent) {
+      preserveUnsavedEditorText(storedRuns(domContent), {
+        bound: previous,
+        lastSaved: lastInput.current ? storedRuns(lastInput.current) : null,
+        address: collaboration,
+        message: "页面结构或版本已变化。",
+      });
+    }
+    bound.current = live;
+    if (live) sync.current(true);
+    return live;
+  };
   const run = (action: () => void): boolean => {
     let previous = bound.current;
     if (previous) {
       const current = refreshTextBinding(previous);
       if (!current) {
-        /* A dead binding (stale session, generation swap) must not swallow
-           the action: the event still has to reach onKeyDown/onPaste so the
-           record write lands. The binding itself stays dead — its DOM was
-           never drawn from the new document's atoms, so a commit authored
-           from it is refused into a draft instead of laundered into a
-           fresh-generation write over text it predates. */
-        if (ref.current) saveDraft({ bound: previous, content: readDom(ref.current) });
+        previous = healDeadBinding(previous, ref.current ? readDom(ref.current) : null);
       } else {
         previous = current; bound.current = current;
       }
     }
     const updated = withTextBasis(previous, action);
-    // A synchronous render may already have drawn and captured newer runs.
     if (bound.current === previous) bound.current = updated;
     return true;
   };
@@ -198,7 +194,13 @@ export const InlineEditor = memo(function InlineEditor({
     commit.current = (element) => {
       if (composing.current) return;
       if (readOnly) {
-        if (compositionDraft.current) saveDraft({ ...compositionDraft.current, content: readDom(element) });
+        if (compositionDraft.current) {
+          preserveUnsavedEditorText(storedRuns(readDom(element)), {
+            bound: compositionDraft.current.bound,
+            lastSaved: lastInput.current ? storedRuns(lastInput.current) : null,
+            address: compositionDraft.current.address,
+          });
+        }
         return;
       }
       const text = element.textContent ?? "";
@@ -211,10 +213,17 @@ export const InlineEditor = memo(function InlineEditor({
         if (selection) focusRange(element, selection.start, selection.end);
       }
       if (lastInput.current && sameInlineContent(lastInput.current, content)) return;
+      if (bound.current && !refreshTextBinding(bound.current)) {
+        if (healDeadBinding(bound.current, content)) return;
+      }
       if (!adoptBound() && collaboration) {
         const live = renderedText(collaboration.pageId, collaboration.key);
         if (live && !sameInlineContent(content, contentOfRuns(live.shown))) {
-          saveDraft({ bound: live, content, address: collaboration });
+          preserveUnsavedEditorText(storedRuns(content), {
+            bound: live,
+            lastSaved: lastInput.current ? storedRuns(lastInput.current) : null,
+            address: collaboration,
+          });
           lastInput.current = content;
           sync.current(true);
           return;
@@ -228,7 +237,14 @@ export const InlineEditor = memo(function InlineEditor({
   useEffect(() => () => {
     if (compositionTimer.current !== null) window.clearTimeout(compositionTimer.current);
     if (compositionFrame.current !== null) window.cancelAnimationFrame(compositionFrame.current);
-    if (compositionDraft.current) saveDraft(compositionDraft.current);
+    const draft = compositionDraft.current;
+    if (draft) {
+      preserveUnsavedEditorText(storedRuns(draft.content), {
+        bound: draft.bound,
+        lastSaved: lastInput.current ? storedRuns(lastInput.current) : null,
+        address: draft.address,
+      });
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -372,6 +388,9 @@ export const InlineEditor = memo(function InlineEditor({
         if (!composing.current && !run(() => onKeyDown(event))) event.preventDefault();
       }}
       onPaste={(event: ClipboardEvent<HTMLElement>) => { if (!composing.current && !run(() => onPaste(event))) event.preventDefault(); }}
+      onBlur={(event: FocusEvent<HTMLElement>) => {
+        if (compositionTimer.current !== null) finishComposition(event.currentTarget, false);
+      }}
       onCompositionStart={(event: CompositionEvent<HTMLElement>) => {
         invalidateEditableHtml(event.currentTarget);
         if (compositionTimer.current !== null) {

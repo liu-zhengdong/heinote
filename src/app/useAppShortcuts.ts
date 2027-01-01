@@ -131,7 +131,7 @@ export function useAppShortcuts({
         }
         void saveNow().then((status) => {
           if (status === "saved") toast("已保存", "success");
-          else if (status === "refused") toast("部分更改未能保存，已保留为草稿", "error");
+          else if (status === "refused") toast("部分更改未能保存，请留意提示", "error");
           else toast("尚未全部保存，联网后会自动完成", "info");
         });
         return;

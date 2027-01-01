@@ -5,6 +5,7 @@ import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, errorMessage } from "./api";
 import { validateHandleInput } from "./handle";
 import "./account.css";
+import { clearRecentlyRecovered } from "../../collaboration/recovery";
 import { clearPrefetchedSpaces, prefetchSpaces } from "../../platform/http";
 import { clearRemoteMounts, saveRemoteMountGrant } from "../../platform/remote-mounts";
 import {
@@ -391,6 +392,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
     clearOfflineSession();
     clearCachedSpaces(userId);
+    if (userId) clearRecentlyRecovered(userId);
     clearRemoteMounts();
     setOfflineSession(false);
     await clearPendingShare().catch(() => undefined);

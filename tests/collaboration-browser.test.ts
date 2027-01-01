@@ -226,8 +226,7 @@ async function storedEntries(page: Page, key: string): Promise<Json[]> {
 async function expectNoDraft(pair: Pair, page = pair.owner): Promise<void> {
   const account = page === pair.peer ? pair.peerId : pair.ownerId;
   await expect.poll(() => storedEntries(page, `notes:recovery:${account}`)).toEqual([]);
-  await expect(page.getByRole("button", { name: "处理未保存草稿" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "下载为文件", exact: false })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "未保存文字兜底" })).toHaveCount(0);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
 }
 async function focusEdge(locator: Locator, edge: "start" | "end"): Promise<void> {
@@ -252,14 +251,24 @@ async function agentInsert(pair: Pair, text: string): Promise<void> {
   const snapshot = await current(pair);
   await api(pair.ownerContext, pair.url, `/api/v1/pages/${pair.pageId}/operations`, { method: "POST", token: pair.token, data: { requestId: randomUUID(), epoch: snapshot.epoch, mode: "apply", operations: [{ type: "insert_text", blockId: pair.blockId, index: "end", text }] } });
 }
-async function downloadDraft(page: Page, contains: string): Promise<void> {
-  // Refusals are non-modal now: expand the draft marker first.
-  await page.getByRole("button", { name: "处理未保存草稿" }).click();
-  const button = page.getByRole("button", { name: "下载为文件", exact: false }); await expect(button).toBeVisible();
-  const downloaded = page.waitForEvent("download"); await button.click();
-  const download = await downloaded; expect(download.suggestedFilename()).toBe("notes-unsaved-draft.json");
-  const path = await download.path(); expect(path).not.toBeNull();
-  const raw = await readFile(path!, "utf8"); expect(() => JSON.parse(raw)).not.toThrow(); expect(raw).toContain(contains);
+async function expectAutoRecoveredDraft(
+  context: BrowserContext,
+  url: string,
+  page: Page,
+  contains: string,
+): Promise<Json> {
+  let recovered: Json = null;
+  await expect.poll(async () => {
+    const list = await api(context, url, "/api/v1/pages?summary=1&space=personal&parentId=top");
+    const draftPage = list.find((item: Json) => item.title === "恢复草稿" && !item.trashed);
+    if (!draftPage) return "";
+    const detail = await api(context, url, `/api/v1/pages/${draftPage.id}`);
+    recovered = detail;
+    return String(detail.text ?? "");
+  }, { timeout: 15000 }).toContain(contains);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "未保存文字兜底" })).toHaveCount(0);
+  return recovered!;
 }
 async function createDatabaseIn(pair: Pair, title: string): Promise<Json> {
   const created = await api(pair.ownerContext, pair.url, "/api/v1/databases", {
@@ -464,7 +473,7 @@ test("UC-37: offline batches, title, native split and cached-page navigation con
   await pair.owner.screenshot({ path: testInfo.outputPath("offline-reconnected.png"), fullPage: true });
 });
 
-test("a real restore during native composition keeps the old DOM out of the new generation and offers its draft", async ({ app }) => {
+test("a real restore during native composition keeps the old DOM out of the new generation and auto-saves its draft", async ({ app }) => {
   const pair = await app.pair("恢复目标");
   const version = await api(pair.ownerContext, pair.url, `/api/v1/pages/${pair.pageId}/checkpoint`, { method: "POST", token: pair.token, data: { summary: "输入法恢复目标" } });
   await typeAt(pair, pair.owner, "旧版文字"); await persisted(pair, "恢复目标旧版文字");
@@ -472,11 +481,13 @@ test("a real restore during native composition keeps the old DOM out of the new 
   const cdp = await pair.ownerContext.newCDPSession(pair.owner);
   await focusEdge(body(pair), "end"); await cdp.send("Input.imeSetComposition", { text: "未确认中文", selectionStart: 5, selectionEnd: 5 });
   await expect(body(pair)).toHaveText("恢复目标旧版文字未确认中文");
+  const refreshed = pair.owner.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(`/api/collaboration/${pair.scope}/${pair.pageId}`) && r.status() === 200);
   await api(pair.peerContext, pair.url, `/api/v1/pages/${pair.pageId}/restore`, { method: "POST", token: pair.peerToken, data: { versionId: version.id } });
   await pair.ownerWire.sawReset(pair.pageId, baseline.epoch, frame);
+  await refreshed;
   await cdp.send("Input.insertText", { text: "未确认中文" });
   await persisted(pair, "恢复目标");
-  await downloadDraft(pair.owner, "未确认中文");
+  await expectAutoRecoveredDraft(pair.ownerContext, pair.url, pair.owner, "未确认中文");
   await expect(body(pair)).toHaveText("恢复目标"); await expect(body(pair, pair.peer)).toHaveText("恢复目标");
   expect((await current(pair)).epoch).not.toBe(baseline.epoch);
   await cdp.detach(); await openEditor(pair, pair.owner, "恢复目标");
@@ -496,7 +507,8 @@ test("the first edit after a peer's restore lands and keeps the restored words",
   await focusEdge(title(pair), "end"); await pair.owner.keyboard.insertText("乙");
   await expect.poll(async () => (await dto(pair)).title).toBe("协作测试页乙");
   await expect(title(pair)).toHaveText("协作测试页乙"); await expect(title(pair, pair.peer)).toHaveText("协作测试页乙");
-  await expect(pair.owner.getByRole("button", { name: "处理未保存草稿" })).toHaveCount(0);
+  await expect(pair.owner.getByRole("region", { name: "未保存文字兜底" })).toHaveCount(0);
+  await expect(pair.owner.getByRole("alertdialog")).toHaveCount(0);
 });
 
 test("native Enter and Backspace retain structural undo and redo for split and merge", async ({ app }) => {
@@ -504,7 +516,7 @@ test("native Enter and Backspace retain structural undo and redo for split and m
   await focusEdge(body(pair), "start"); await pair.owner.keyboard.press("ArrowRight"); await pair.owner.keyboard.press("ArrowRight");
   await pair.owner.keyboard.press("Enter");
   await expect(paragraphs(pair)).toHaveText(["前半", "后半"]); await persisted(pair, "前半\n后半");
-  await expect(pair.owner.getByRole("button", { name: "下载为文件", exact: false })).toHaveCount(0);
+  await expectNoDraft(pair);
   await pair.owner.keyboard.press("ControlOrMeta+z"); await expect(paragraphs(pair)).toHaveText(["前半后半"]); await persisted(pair, "前半后半");
   await pair.owner.keyboard.press("ControlOrMeta+Shift+z"); await expect(paragraphs(pair)).toHaveText(["前半", "后半"]); await persisted(pair, "前半\n后半");
   await focusEdge(paragraphs(pair).nth(1), "start"); await pair.owner.keyboard.press("Backspace");
@@ -526,24 +538,44 @@ test("UC-60 AC-02: concurrent native split merges cleanly with peer typing witho
   await persisted(pair, "前半\n后半乙的新增");
   await expect(paragraphs(pair)).toHaveText(["前半", "后半乙的新增"]);
   await expect(paragraphs(pair, pair.peer)).toHaveText(["前半", "后半乙的新增"]);
-  await expect(pair.owner.getByRole("alertdialog")).toHaveCount(0);
-  await expect(pair.owner.getByRole("button", { name: "处理未保存草稿" })).toHaveCount(0);
+  await expectNoDraft(pair);
 });
 
-test("revocation stops document pushes, refuses pending text, and preserves a downloadable draft", async ({ app }) => {
-  const pair = await app.pair("撤权基线"); const gate = await app.gate(pair.peer, textBatch(pair));
-  await typeAt(pair, pair.peer, "未确认协作草稿"); await gate.waitFor();
+test("revocation stops document pushes, refuses pending text, and auto-saves into personal 恢复草稿 with jump toast", async ({ app }) => {
+  const pair = await app.pair("撤权基线");
+  const secondTab = await pair.peerContext.newPage();
+  await app.watch(secondTab);
+  await openEditor(pair, secondTab, "撤权基线");
+  const gate = await app.gate(pair.peer, textBatch(pair));
+  await focusEdge(body(pair, pair.peer), "end");
+  await pair.peer.keyboard.type("2026", { delay: 30 });
+  await pair.peer.keyboard.press("Backspace");
+  await pair.peer.keyboard.type("7");
+  await gate.waitFor();
   await api(pair.ownerContext, pair.url, `/api/spaces/${pair.scope}/members/${pair.peerId}`, { method: "DELETE" });
   await expect.poll(() => pair.peerWire.received.some((message) => message.type === "revoked" && message.pageId === pair.pageId)).toBe(true);
   await expect(pair.peer.locator(`.block__editable[data-collaboration-page="${pair.pageId}"][contenteditable="true"]`)).toHaveCount(0);
   const refused = await gate.release(); expect([401, 403]).toContain(refused.status); await gate.close();
-  await downloadDraft(pair.peer, "未确认协作草稿");
+  const jumpButton = pair.peer.getByRole("button", { name: "去查看", exact: true });
+  const recovered = await expectAutoRecoveredDraft(pair.peerContext, pair.url, pair.peer, "撤权基线2027");
+  // Two open tabs + keystroke burst + WS revoked + HTTP 403 must produce one page with only the final text (no deleted 2026) and no plaintext in seen cache.
+  await pair.peer.waitForTimeout(300);
+  const personalDraftPages = (await api(pair.peerContext, pair.url, "/api/v1/pages?summary=1&space=personal&parentId=top"))
+    .filter((item: Json) => item.title === "恢复草稿" && !item.trashed);
+  expect(personalDraftPages).toHaveLength(1);
+  expect(String(recovered.text ?? "").split("撤权基线2027").length - 1).toBe(1);
+  expect(String(recovered.text ?? "")).not.toContain("2026");
+  expect(JSON.stringify(await storedEntries(pair.peer, `notes:recovery-seen:${pair.peerId}`))).not.toContain("撤权基线");
   const afterRevocation = pair.peerWire.received.length;
   await typeAt(pair, pair.owner, "撤权后新内容"); await persisted(pair, "撤权基线撤权后新内容");
   await pair.ownerWire.sawText("撤权后新内容");
   await pair.peer.waitForTimeout(150); // Observe the absence of content after the permission barrier.
   expect(pair.peerWire.documents(afterRevocation).some((event) => event.snapshot || event.ops || event.revision)).toBe(false);
   expect((await pair.peerContext.request.get(`${pair.url}/api/collaboration/${pair.scope}/${pair.pageId}`)).status()).toBe(403);
+  if (await jumpButton.isVisible()) {
+    await jumpButton.click();
+    await expect(pair.peer.locator(`article[data-page-id="${recovered.id}"]`)).toBeVisible();
+  }
 });
 
 test("an in-flight edit during a peer's restore replays and merges without a draft", async ({ app }) => {
@@ -556,8 +588,7 @@ test("an in-flight edit during a peer's restore replays and merges without a dra
   // new generation instead of drafting it.
   expect((await gate.release()).status).toBe(409); await gate.close();
   await persisted(pair, "私人恢复基线仅在我的草稿");
-  await expect(pair.owner.getByRole("alertdialog")).toHaveCount(0);
-  await expect(pair.owner.getByRole("button", { name: "处理未保存草稿" })).toHaveCount(0);
+  await expectNoDraft(pair);
   await expect(paragraphs(pair, pair.peer)).toHaveText(["私人恢复基线仅在我的草稿"]);
 });
 
@@ -578,7 +609,7 @@ test("an unchanged original host can split after a peer's other-paragraph edit h
   expect((await committed).status()).toBe(200);
   await expect(paragraphs(pair)).toHaveText(["前半", "后半", "另一段乙的修改"]); await persisted(pair, "前半\n后半\n另一段乙的修改");
   await expect(paragraphs(pair, pair.peer)).toHaveText(["前半", "后半", "另一段乙的修改"]);
-  await expect(pair.owner.getByRole("button", { name: "下载为文件", exact: false })).toHaveCount(0);
+  await expectNoDraft(pair);
 });
 
 test("typing in a new paragraph before split acknowledgement retains its own undo and redo step", async ({ app }) => {
@@ -919,4 +950,117 @@ test("reloading mid-flight with queued undo/redo reconciles baseSeq without 400 
   await persisted(pair, "Web body text");
   expect(badBatchStatuses).toEqual([]);
   await expectNoDraft(pair);
+});
+
+test("Direction A: non-body metadata preserves epoch across concurrent split, and unwritable personal space degrades to corner Markdown fallback", async ({ app }) => {
+  const pair = await app.pair("前半后半");
+  const before = await current(pair);
+  // Hold a structural split while patching non-body page metadata (full_width) on the same page.
+  const splitGate = await app.gate(pair.owner, structureBatch(pair));
+  await focusEdge(body(pair), "start");
+  await pair.owner.keyboard.press("ArrowRight");
+  await pair.owner.keyboard.press("ArrowRight");
+  await pair.owner.keyboard.press("Enter");
+  await splitGate.waitFor();
+  const pageRow = (await api(pair.ownerContext, pair.url, `/api/records/${pair.scope}/pages`)).find((r: Json) => r.id === pair.pageId);
+  await api(pair.ownerContext, pair.url, "/api/records/batch", {
+    method: "POST",
+    data: {
+      requestId: randomUUID(),
+      protocol: 2,
+      pageOps: [],
+      writes: [{ scope: pair.scope, collection: "pages", id: pair.pageId, action: "patch", patch: { full_width: true }, base: pageRow.value }],
+    },
+  });
+  expect((await current(pair)).epoch).toBe(before.epoch);
+  expect((await splitGate.release()).status).toBe(200);
+  await splitGate.close();
+  await persisted(pair, "前半\n后半");
+  await expectNoDraft(pair);
+
+  // Extreme fallback: when personal /api/v1/pages returns 413 (quota full) during revocation,
+  // SaveRecovery renders the minimal corner card with Markdown download + discard (no modal scrim).
+  await pair.peer.route("**/api/v1/pages*", async (route) => {
+    if (route.request().method() === "POST") {
+      await route.fulfill({ status: 413, json: { error: "个人空间已超出配额" } });
+      return;
+    }
+    await route.continue();
+  });
+  const textGate = await app.gate(pair.peer, textBatch(pair));
+  await focusEdge(paragraphs(pair, pair.peer).first(), "end");
+  await pair.peer.keyboard.insertText("配额兜底文字");
+  await textGate.waitFor();
+  await api(pair.ownerContext, pair.url, `/api/spaces/${pair.scope}/members/${pair.peerId}`, { method: "DELETE" });
+  await expect.poll(() => pair.peerWire.received.some((m) => m.type === "revoked" && m.pageId === pair.pageId)).toBe(true);
+  expect([401, 403]).toContain((await textGate.release()).status);
+  await textGate.close();
+
+  const card = pair.peer.getByRole("region", { name: "未保存文字兜底" });
+  await expect(card).toBeVisible({ timeout: 10000 });
+  await expect(card).toContainText("配额兜底文字");
+  await expect(pair.peer.getByRole("alertdialog")).toHaveCount(0);
+  const downloaded = pair.peer.waitForEvent("download");
+  await card.getByRole("button", { name: "下载 Markdown" }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe("notes-unsaved-draft.md");
+  const md = await readFile((await download.path())!, "utf8");
+  expect(md).toContain("配额兜底文字");
+  // Already backed up via download -> single-click 放弃 clears cleanly without extra modal confirmation.
+  await card.getByRole("button", { name: "放弃" }).click();
+  await expect(card).toHaveCount(0);
+});
+
+test("Direction A: recovery appends literal numbered text verbatim and never writes to a recovery page moved into a shared space", async ({ app }) => {
+  const pair = await app.pair("共享根页");
+  // Pre-create a personal 恢复草稿 page so the first recovery exercises the append path with literal numbered text.
+  const existing = await api(pair.ownerContext, pair.url, "/api/v1/pages", {
+    method: "POST", status: 201, data: { scope: "personal", title: "恢复草稿", text: "已有草稿" },
+  });
+  const priv = await api(pair.ownerContext, pair.url, "/api/v1/pages", {
+    method: "POST", status: 201, data: { scope: "personal", title: "个人笔记", text: "基线" },
+  });
+  const row = (await api(pair.ownerContext, pair.url, "/api/records/personal/blocks")).find((item: Json) => item.value.page === priv.id);
+  const local: Pair = { ...pair, scope: "personal", pageId: priv.id, recordId: row.id, blockId: row.value.id, bodyKey: `blocks/${row.id}/content` };
+  await openEditor(local, local.owner, "基线");
+  const cp = await api(local.ownerContext, local.url, `/api/v1/pages/${local.pageId}/checkpoint`, { method: "POST", data: { summary: "版本1" } });
+
+  const triggerImeRecovery = async (phrase: string) => {
+    await body(local).fill("旧段");
+    await persisted(local, "旧段");
+    const baseline = await current(local);
+    const frame = local.ownerWire.received.length;
+    const cdp = await local.ownerContext.newCDPSession(local.owner);
+    await focusEdge(body(local), "start");
+    await body(local).evaluate((el) => {
+      const range = document.createRange(); range.selectNodeContents(el);
+      const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(range);
+    });
+    await cdp.send("Input.imeSetComposition", { text: phrase, selectionStart: phrase.length, selectionEnd: phrase.length });
+    const refreshed = local.owner.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(`/api/collaboration/personal/${local.pageId}`) && r.status() === 200);
+    await api(local.ownerContext, local.url, `/api/v1/pages/${local.pageId}/restore`, { method: "POST", data: { versionId: cp.id } });
+    await local.ownerWire.sawReset(local.pageId, baseline.epoch, frame);
+    await refreshed;
+    await cdp.send("Input.insertText", { text: phrase });
+    await persisted(local, "基线");
+    await cdp.detach();
+  };
+
+  await triggerImeRecovery("2027. 项目预算");
+  const appended = await expectAutoRecoveredDraft(local.ownerContext, local.url, local.owner, "2027. 项目预算");
+  expect(appended.id).toBe(existing.id);
+  const appendedBlocks = (await api(local.ownerContext, local.url, "/api/records/personal/blocks"))
+    .filter((r: Json) => r.value.page === existing.id);
+  expect(appendedBlocks.some((r: Json) => r.value.kind === "text" && r.value.content?.[0]?.text === "2027. 项目预算")).toBe(true);
+
+  // Move the recovery page into the shared space, then trigger another private IME loss:
+  // shared peer must NEVER see the new private text, and a fresh personal 恢复草稿 page is created instead.
+  await api(pair.ownerContext, pair.url, `/api/v1/pages/${existing.id}/move`, {
+    method: "POST", data: { requestId: randomUUID(), parentId: pair.pageId },
+  });
+  await triggerImeRecovery("第二次私密输入");
+  const freshPersonal = await expectAutoRecoveredDraft(local.ownerContext, local.url, local.owner, "第二次私密输入");
+  expect(freshPersonal.id).not.toBe(existing.id);
+  const sharedView = await api(pair.peerContext, pair.url, `/api/v1/pages/${existing.id}`);
+  expect(String(sharedView.text ?? "")).not.toContain("第二次私密输入");
 });

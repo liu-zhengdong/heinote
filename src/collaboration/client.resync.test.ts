@@ -22,6 +22,7 @@ import {
   refreshCollaborativePage,
   replayTextHistory,
   restoreJournalPageBatches,
+  syncRemotePageMetadata,
 } from "./client";
 
 const runs = (text: string): RichText => (text ? [{ text }] : []);
@@ -427,5 +428,54 @@ describe("semantic PageSession truth-chain, rebase, presence & selective undo", 
 
     expect(restored.size).toBe(0);
     expect(readSessionField("page", key)).toEqual(runs("Remote"));
+  });
+
+  it("returns empty no-op submission instead of null when same-epoch rebase transforms pending ops to empty", async () => {
+    const initial = snapshotOf("page", "e1", [{ id: "b1", text: "keep" }, { id: "b2", text: "gone" }], { seq: 1 });
+    fetchTo(() => initial);
+    await openCollaborativePage("A", "page");
+
+    const change = recordLocalSemanticOps("A", "page", [{
+      op: { type: "delete_blocks", blockIds: ["b2"] },
+    }])!;
+
+    // Peer already deleted b2 at seq 2 in the same epoch.
+    const nextSnap = snapshotOf("page", "e1", [{ id: "b1", text: "keep" }], { seq: 2 });
+    fetchTo(() => nextSnap);
+
+    const rebased = await rebasePendingPageBatch({
+      scope: "A",
+      pageId: "page",
+      epoch: change.epoch,
+      baseSeq: change.baseSeq,
+      ops: change.ops,
+    }, [change]);
+
+    expect(rebased).not.toBeNull();
+    expect(rebased!.epoch).toBe("e1");
+    expect(rebased!.baseSeq).toBe(2);
+    expect(rebased!.ops).toEqual([]);
+  });
+
+  it("merges remote non-title page metadata into active session without resetting epoch or clobbering pending title", async () => {
+    const snap = snapshotOf("page", "e1", [], { seq: 0, title: "原题" });
+    fetchTo(() => snap);
+    await openCollaborativePage("A", "page");
+
+    recordLocalTextEdit("A", "pages", "page", { id: "page", title_content: runs("原题") }, { id: "page", title_content: runs("原题修改中") });
+    syncRemotePageMetadata("A", "page", {
+      id: "page",
+      kind: "document",
+      title_content: runs("陈旧远端标题"),
+      full_width: true,
+      icon: "🚀",
+    });
+
+    const active = activeSessionRecords("A", "pages");
+    expect(active?.records.get("page")).toMatchObject({
+      full_width: true,
+      icon: "🚀",
+      title_content: runs("原题修改中"),
+    });
   });
 });

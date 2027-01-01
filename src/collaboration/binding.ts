@@ -1,5 +1,5 @@
 import type { RichText } from "../platform/schema";
-import { deepEqual, normalizeRichText } from "./ot/text";
+import { deepEqual, normalizeRichText, richTextPlain } from "./ot/text";
 import { publishRecovery } from "./recovery";
 
 export interface RegisteredField {
@@ -89,9 +89,12 @@ export function withTextBasis(bound: BoundText | null, action: () => void): Boun
 export function preserveTextDraft(
   bound: BoundText | null,
   content: RichText,
-  message = "编辑位置已变化。输入中的文字已保留为草稿。",
+  message = "编辑位置已变化。",
 ): void {
   if (!bound) return;
+  const normalized = normalizeRichText(content);
+  const plain = richTextPlain(normalized);
+  if (!plain.trim() || plain === richTextPlain(bound.shown)) return;
   const draft = {
     message,
     writes: [],
@@ -99,9 +102,42 @@ export function preserveTextDraft(
       scope: bound.field.scope,
       pageId: bound.field.pageId,
       generation: bound.field.epoch,
-      fields: { [bound.field.key]: content },
+      fields: { [bound.field.key]: normalized },
     }],
   };
   if (bound.field.userId) publishRecovery(bound.field.userId, draft);
   else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("notes:save-refused", { detail: draft }));
+}
+
+/** Preserve editor text only when it is non-empty and differs in plain text
+ *  from its rendered basis, last committed value, and live collaborative field. */
+export function preserveUnsavedEditorText(
+  runs: RichText,
+  options: {
+    bound?: BoundText | null;
+    lastSaved?: RichText | null;
+    address?: { pageId: string; key: string };
+    message?: string;
+  } = {},
+): boolean {
+  const normalized = normalizeRichText(runs);
+  const plain = richTextPlain(normalized);
+  if (!plain.trim()) return false;
+  if (options.bound && plain === richTextPlain(options.bound.shown)) return false;
+  if (options.lastSaved && plain === richTextPlain(normalizeRichText(options.lastSaved))) return false;
+  const live = options.address ? renderedText(options.address.pageId, options.address.key) : null;
+  if (live && plain === richTextPlain(live.shown)) return false;
+  const message = options.message ?? "编辑位置已变化。";
+  if (options.bound) {
+    preserveTextDraft(options.bound, normalized, message);
+  } else if (options.address && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("notes:save-refused", {
+      detail: {
+        message,
+        writes: [],
+        documents: [{ pageId: options.address.pageId, fields: { [options.address.key]: normalized } }],
+      },
+    }));
+  }
+  return true;
 }

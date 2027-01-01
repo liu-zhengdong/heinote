@@ -16,7 +16,6 @@ import {
 } from "../core/page-tree";
 import { comparePages, nextSidebarOrder, planSidebarReorder, SIDEBAR_ORDER_STEP } from "../features/sidebar/tree";
 import { renamedTitle } from "../core/title";
-import { publishRecovery } from "../collaboration/recovery";
 import type { PlatformClient } from "../platform/client";
 import { isMountScope, requestForScope, wireScopeOf } from "../platform/remote-mounts";
 import type { WorkspaceDocument, WorkspaceMutation } from "../platform/workspace-document";
@@ -392,12 +391,12 @@ function buildLocalMoveMutations(
  *  tree. Normalizes parent+descendant selections so subtrees stay intact, and
  *  validates every target before writing. */
 export function runMovePages(
-  deps: Pick<PageOpsDeps, "document" | "platform" | "spacesRef" | "commit">,
+  deps: Pick<PageOpsDeps, "document" | "spacesRef" | "commit">,
   pageIds: readonly string[],
   parentId: string | null,
   options: MovePagesOptions = {},
 ): void {
-  const { document, platform, spacesRef, commit } = deps;
+  const { document, spacesRef, commit } = deps;
   if (!document || !pageIds.length) return;
   const state = document.state;
   const targets = normalizeMovedPageIds(state.pages, pageIds);
@@ -477,7 +476,9 @@ export function runMovePages(
         if (writes.length) commit(writes);
       }
     })().catch((error) => {
-      if (platform) publishRecovery(platform.bootstrap.user.id, { message: error instanceof Error ? error.message : "页面移动失败。", writes: [] });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("notes:toast", { detail: { message: error instanceof Error ? error.message : "页面移动失败。", tone: "error" } }));
+      }
     });
   }
 }

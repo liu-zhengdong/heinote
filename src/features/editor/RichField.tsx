@@ -36,7 +36,7 @@ import { replaceInTitle, titleRuns } from "../../core/title";
 import type { InlineContent } from "../../core/types";
 import { contentOfRuns, storedRuns } from "../../core/stored-runs";
 import { collaborationFieldTick, consumePendingCaretOps, hasPendingRawPageWrites, subscribeCollaboration } from "../../collaboration/client";
-import { preserveTextDraft, refreshTextBinding, renderedText, withTextBasis, type BoundText } from "../../collaboration/binding";
+import { preserveUnsavedEditorText, refreshTextBinding, renderedText, withTextBasis, type BoundText } from "../../collaboration/binding";
 import { transformTextOffset } from "../../collaboration/ot/text";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DismissReason } from "../../hooks/useDismiss";
@@ -205,11 +205,11 @@ export function RichField({
   const collaborationTick = useSyncExternalStore(subscribeCollab, collabSnapshot, collabSnapshot);
 
   const saveDraft = (draft: NonNullable<typeof compositionDraft.current>) => {
-    if (draft.bound) preserveTextDraft(draft.bound, storedRuns(draft.content));
-    else if (draft.address) window.dispatchEvent(new CustomEvent("notes:save-refused", { detail: {
-      message: "编辑位置已变化。输入中的文字已保留为草稿。", writes: [],
-      documents: [{ pageId: draft.address.pageId, fields: { [draft.address.key]: storedRuns(draft.content) } }],
-    } }));
+    preserveUnsavedEditorText(storedRuns(draft.content), {
+      bound: draft.bound,
+      lastSaved: lastInput.current ? storedRuns(lastInput.current) : null,
+      address: draft.address,
+    });
   };
   /* A field can draw before its collaborative session exists, and nothing
      re-runs sync when the session arrives — the first commit then has no
@@ -254,7 +254,14 @@ export function RichField({
   useEffect(() => () => {
     if (compositionTimer.current !== null) window.clearTimeout(compositionTimer.current);
     if (compositionFrame.current !== null) window.cancelAnimationFrame(compositionFrame.current);
-    if (compositionDraft.current) saveDraft(compositionDraft.current);
+    const draft = compositionDraft.current;
+    if (draft) {
+      preserveUnsavedEditorText(storedRuns(draft.content), {
+        bound: draft.bound,
+        lastSaved: lastInput.current ? storedRuns(lastInput.current) : null,
+        address: draft.address,
+      });
+    }
   }, []);
 
   /* Capture a basis only after these shared runs are actually in the DOM. */
@@ -659,6 +666,7 @@ export function RichField({
   const onFieldBlur = (event: FocusEvent<HTMLElement>) => {
     // The field's own bar or Link box taking the caret is not a letting go.
     if ((event.relatedTarget as Element | null)?.closest?.(`[data-pop-group="${POP_GROUP}"]`)) return;
+    if (compositionTimer.current !== null) finishComposition(false);
     resume.current = null;
     setBar(null);
     setLinkOpen(false);

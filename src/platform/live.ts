@@ -36,6 +36,7 @@ import {
   recordLocalTextEdit,
   restoreJournalPageBatches,
   subscribeSpaceDelta,
+  syncRemotePageMetadata,
   type LocalPageChange,
 } from "../collaboration/client";
 import { navigationClosing, publishRecovery } from "../collaboration/recovery";
@@ -353,14 +354,27 @@ function scopes(batch: SavedBatch): string[] {
   return [...new Set([...batch.writes, ...batch.pageOps].map((item) => item.scope))];
 }
 
+function isStampOnlyBatch(batch: SavedBatch): boolean {
+  if (batch.pageOps.length > 0 || !batch.writes.length) return false;
+  return batch.writes.every((write) => (
+    write.action === "patch"
+    && isObject(write.patch)
+    && Object.keys(write.patch).every((key) => STAMP_FIELDS.has(key))
+  ));
+}
+
 function preserveBatch(owner: AccountQueue, batch: SavedBatch, error: unknown, dedupe?: string): void {
   const { unsent: _unsent, ...clean } = batch;
-  publishRecovery(owner.account, {
-    message: error instanceof Error ? error.message : "保存失败。内容已保留为草稿。",
+  const message = error instanceof Error ? error.message : "操作未能保存。";
+  const entry = publishRecovery(owner.account, {
+    message,
     writes: clean.writes,
     batches: [clean],
     dedupe,
   });
+  if (entry === null && !isStampOnlyBatch(clean) && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("notes:toast", { detail: { message, tone: "error" } }));
+  }
 }
 
 function cancelBatch(_batch: SavedBatch, items: Pending[]): void {
@@ -1241,7 +1255,9 @@ export class LiveCollection<R extends object> {
       return;
     }
     for (const row of delta.rows) {
-      this.remote.set(row.id, this.name === "pages" ? translateIncomingPageRecord(this.scope, row.value) : row.value);
+      const value = this.name === "pages" ? translateIncomingPageRecord(this.scope, row.value) : row.value;
+      this.remote.set(row.id, value);
+      if (this.name === "pages") syncRemotePageMetadata(this.scope, row.id, value as JsonRecord);
     }
     for (const id of delta.deleted) this.remote.delete(id);
     this.persistMirror();

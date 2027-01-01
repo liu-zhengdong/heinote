@@ -562,7 +562,9 @@ export class WorkspaceDocument {
     const write = changed?.action === "patch" && base && Object.keys(base).some((field) => field in changed.patch) ? { ...changed, base } : changed;
     if (!write) return;
     const tracked: Promise<void> = plane.write(write).then(
-      () => undefined,
+      () => {
+        if (!this.closed) this.clearHandledRefusal();
+      },
       () => {
         // A plane let go of (a space left) drops what was on its way there;
         // anything else was refused for good, and its collection took it back.
@@ -578,8 +580,19 @@ export class WorkspaceDocument {
 
   private refuse(): void { this.refusals += 1; this.refusalVersion += 1; }
 
+  /** Clear sticky `refused` status once no fallback drafts remain unhandled. */
+  clearHandledRefusal(): void {
+    if (this.refusals <= 0) return;
+    if (getRecovery(this.platform.bootstrap.user.id).length > 0) return;
+    this.refusals = 0;
+    this.updateSyncStatus();
+  }
+
   track(work: Promise<unknown>): void {
-    const tracked = work.then(() => undefined, () => { if (!this.closed) this.refuse(); }).finally(() => { this.writing.delete(tracked); this.updateSyncStatus(); });
+    const tracked = work.then(
+      () => { if (!this.closed) this.clearHandledRefusal(); },
+      () => { if (!this.closed) this.refuse(); },
+    ).finally(() => { this.writing.delete(tracked); this.updateSyncStatus(); });
     this.writing.add(tracked); this.updateSyncStatus();
   }
 
