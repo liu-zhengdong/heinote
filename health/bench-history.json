@@ -1,6 +1,86 @@
 {
-  "version": 1,
+  "version": 2,
   "records": [
+    {
+      "hash": "27e0d2a",
+      "fullHash": "27e0d2addbd86480220b953470c02900e179e5c0",
+      "tag": "",
+      "ts": 1798815371,
+      "msg": "fix(bench,ci): prevent web_perf fixture process leak from hanging Health Dashboard",
+      "env": "linux/x64 · CI",
+      "go": {
+        "OTTransformBatch100": {
+          "ns": 405780,
+          "bytes": 515203,
+          "allocs": 5700
+        },
+        "OTDiffRichText": {
+          "ns": 16495,
+          "bytes": 16000,
+          "allocs": 103
+        },
+        "SQLiteListPages300": {
+          "ns": 324719,
+          "bytes": 83336,
+          "allocs": 29
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 317069,
+          "bytes": 101918,
+          "allocs": 62
+        },
+        "FTS5Search300Pages": {
+          "ns": 1321470,
+          "bytes": 50216,
+          "allocs": 1240
+        },
+        "SearchPages300": {
+          "ns": 4279346,
+          "bytes": 1749451,
+          "allocs": 25581
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 1460241,
+          "bytes": 589435,
+          "allocs": 11232
+        },
+        "HTTPListPages300": {
+          "ns": 967132,
+          "bytes": 266060,
+          "allocs": 219
+        },
+        "HTTPLoadPageBlocks200": {
+          "ns": 882625,
+          "bytes": 212980,
+          "allocs": 257
+        },
+        "HTTPCollabSnapshot200Blocks": {
+          "ns": 2357139,
+          "bytes": 1026174,
+          "allocs": 14276
+        },
+        "HTTPSearch300Pages": {
+          "ns": 5356019,
+          "bytes": 2536779,
+          "allocs": 27569
+        }
+      },
+      "web": {
+        "bootTtiMs": 1009.4,
+        "bootDomNodes": 3148,
+        "bootHeapMB": 7.84,
+        "switchMedianMs": 36.2,
+        "scrollFps": 60,
+        "scrollFrameP95Ms": 16.7,
+        "scrollFrameMaxMs": 16.8,
+        "scrollLongTasks": 0,
+        "idleScriptMs": 0.5,
+        "idleLongTasks": 0
+      },
+      "webAttempted": true
+    }
+  ],
+  "legacyRecords": [
     {
       "hash": "21097ca",
       "fullHash": "21097ca340fad59a812117e59c53bba64761eb9a",
