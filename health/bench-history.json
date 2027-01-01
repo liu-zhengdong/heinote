@@ -144,6 +144,84 @@
         }
       },
       "web": {}
+    },
+    {
+      "hash": "cf3ba4a",
+      "fullHash": "cf3ba4a145ad3a22ff0b89c92c3b0bfd3417ba56",
+      "tag": "",
+      "ts": 1798817136,
+      "msg": "refactor(features): clear export-html, editor-commands, database-model CatScoop exemptions",
+      "env": "linux/x64 · CI",
+      "go": {
+        "OTTransformBatch100": {
+          "ns": 604018,
+          "bytes": 515204,
+          "allocs": 5700
+        },
+        "OTDiffRichText": {
+          "ns": 22620,
+          "bytes": 16000,
+          "allocs": 103
+        },
+        "SQLiteListPages300": {
+          "ns": 587843,
+          "bytes": 83336,
+          "allocs": 29
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 572871,
+          "bytes": 102178,
+          "allocs": 62
+        },
+        "FTS5Search300Pages": {
+          "ns": 2327175,
+          "bytes": 50216,
+          "allocs": 1240
+        },
+        "SearchPages300": {
+          "ns": 7416259,
+          "bytes": 1749338,
+          "allocs": 25580
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 2257157,
+          "bytes": 591205,
+          "allocs": 11232
+        },
+        "HTTPListPages300": {
+          "ns": 1406933,
+          "bytes": 261541,
+          "allocs": 219
+        },
+        "HTTPLoadPageBlocks200": {
+          "ns": 1259278,
+          "bytes": 238058,
+          "allocs": 257
+        },
+        "HTTPCollabSnapshot200Blocks": {
+          "ns": 3628636,
+          "bytes": 1134126,
+          "allocs": 14283
+        },
+        "HTTPSearch300Pages": {
+          "ns": 9058825,
+          "bytes": 2529370,
+          "allocs": 27575
+        }
+      },
+      "web": {
+        "bootTtiMs": 1513.9,
+        "bootDomNodes": 3148,
+        "bootHeapMB": 7.74,
+        "switchMedianMs": 60.6,
+        "scrollFps": 60,
+        "scrollFrameP95Ms": 16.7,
+        "scrollFrameMaxMs": 16.8,
+        "scrollLongTasks": 0,
+        "idleScriptMs": 0.8,
+        "idleLongTasks": 0
+      },
+      "webAttempted": true
     }
   ],
   "legacyRecords": [
