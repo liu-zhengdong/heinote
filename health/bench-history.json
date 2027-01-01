@@ -78,6 +78,72 @@
         "idleLongTasks": 0
       },
       "webAttempted": true
+    },
+    {
+      "hash": "c1a0080",
+      "fullHash": "c1a00807b5a1a0bfe5273a6cd6f8bc64024c52eb",
+      "tag": "",
+      "ts": 1798815652,
+      "msg": "fix(update): clean staging and upload dirs before marking update applied",
+      "env": "linux/x64 · CI",
+      "go": {
+        "OTTransformBatch100": {
+          "ns": 585215,
+          "bytes": 515202,
+          "allocs": 5700
+        },
+        "OTDiffRichText": {
+          "ns": 20856,
+          "bytes": 16000,
+          "allocs": 103
+        },
+        "SQLiteListPages300": {
+          "ns": 611095,
+          "bytes": 83336,
+          "allocs": 29
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 519426,
+          "bytes": 102153,
+          "allocs": 62
+        },
+        "FTS5Search300Pages": {
+          "ns": 2236285,
+          "bytes": 50216,
+          "allocs": 1240
+        },
+        "SearchPages300": {
+          "ns": 6674127,
+          "bytes": 1753621,
+          "allocs": 25581
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 2159374,
+          "bytes": 590545,
+          "allocs": 11232
+        },
+        "HTTPListPages300": {
+          "ns": 1352161,
+          "bytes": 268784,
+          "allocs": 218
+        },
+        "HTTPLoadPageBlocks200": {
+          "ns": 1182078,
+          "bytes": 240669,
+          "allocs": 257
+        },
+        "HTTPCollabSnapshot200Blocks": {
+          "ns": 3378227,
+          "bytes": 1017908,
+          "allocs": 14275
+        },
+        "HTTPSearch300Pages": {
+          "ns": 8643807,
+          "bytes": 2506041,
+          "allocs": 27572
+        }
+      },
+      "web": {}
     }
   ],
   "legacyRecords": [
