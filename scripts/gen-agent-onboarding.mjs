@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const goAssetsDir = join(root, "backend/internal/site/assets");
+const cliAssetsDir = join(root, "cli/assets");
 
 // Normalize line endings: a Windows checkout with core.autocrlf hands back CRLF,
 // which would embed \r\n in the generated file and make --check fail on a tree
@@ -16,8 +17,17 @@ const goAssetsDir = join(root, "backend/internal/site/assets");
 const read = (p) => readFileSync(join(root, p), "utf8").replace(/\r\n/g, "\n");
 const stripFrontmatter = (md) => md.replace(/^---\n[\s\S]*?\n---\n+/, "");
 
+function extractAppShim(tsSource) {
+  const match = /export const APP_SHIM = `([^`]+)`;/.exec(tsSource);
+  if (!match) {
+    throw new Error("Could not extract APP_SHIM from src/core/artifact.ts");
+  }
+  return match[1];
+}
+
 const skillBody = stripFrontmatter(read("skills/heinote/SKILL.md")).trim();
 const agentApi = read("docs/agent-api.md").trim();
+const appShim = extractAppShim(read("src/core/artifact.ts"));
 
 const FENCE = "```";
 
@@ -99,24 +109,26 @@ const llmsTxt = [
   "",
 ].join("\n");
 
-const goAssets = [
-  ["llms.txt", llmsTxt],
-  ["skill.md", skillMd],
-  ["agent-api.md", agentApi],
+const generatedAssets = [
+  ["backend/internal/site/assets/llms.txt", llmsTxt],
+  ["backend/internal/site/assets/skill.md", skillMd],
+  ["backend/internal/site/assets/agent-api.md", agentApi],
+  ["cli/assets/app-shim.txt", appShim],
 ];
 
 if (process.argv.includes("--check")) {
-  for (const [name, expected] of goAssets) {
-    if (read(`backend/internal/site/assets/${name}`) !== expected) {
-      console.error(`backend/internal/site/assets/${name} is out of date; run \`node scripts/gen-agent-onboarding.mjs\`.`);
+  for (const [relPath, expected] of generatedAssets) {
+    if (read(relPath) !== expected) {
+      console.error(`${relPath} is out of date; run \`node scripts/gen-agent-onboarding.mjs\`.`);
       process.exit(1);
     }
   }
-  console.log("Go onboarding assets are in sync.");
+  console.log("Go onboarding and CLI shim assets are in sync.");
 } else {
   mkdirSync(goAssetsDir, { recursive: true });
-  for (const [name, content] of goAssets) {
-    writeFileSync(join(goAssetsDir, name), content);
+  mkdirSync(cliAssetsDir, { recursive: true });
+  for (const [relPath, content] of generatedAssets) {
+    writeFileSync(join(root, relPath), content);
   }
-  console.log(`wrote ${goAssetsDir}`);
+  console.log(`wrote ${goAssetsDir} and ${cliAssetsDir}`);
 }

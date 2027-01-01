@@ -152,7 +152,8 @@ test("MCP endpoint rejects oversized JSON-RPC batches (>20)", async (t) => {
 test("cli/cmd_app_shim.go stays byte-identical to src/core/artifact.ts APP_CSP and APP_SHIM", () => {
   const goSrc = readFileSync(resolve(import.meta.dirname, "../cli/cmd_app_shim.go"), "utf8");
   const cspMatch = /appCSP\s*=\s*"([^"]+)"/.exec(goSrc);
-  const shimMatch = /const appProductionShim = `([^`]+)`/.exec(goSrc);
   assert.equal(cspMatch?.[1], APP_CSP);
-  assert.equal(shimMatch?.[1], APP_SHIM);
+  assert.match(goSrc, /\/\/go:embed assets\/app-shim\.txt\r?\nvar appProductionShim string/);
+  const embeddedShim = readFileSync(resolve(import.meta.dirname, "../cli/assets/app-shim.txt"), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(embeddedShim, APP_SHIM);
 });

@@ -1,7 +1,8 @@
-import { Redo2, Search, Undo2, X, Zap } from "lucide-react";
+import { Search, X, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ActiveEditSurface } from "../../workspace/edit-surface";
 import type { MemoQuickFilter } from "../../workspace/ui-context";
+import { MobileEditHeader } from "../../components/MobileEditHeader";
 import { Modal } from "../../components/Modal";
 import { memoSummaryTitle } from "../../core/memos";
 import type { StoredFile } from "../../core/types";
@@ -26,38 +27,13 @@ export function MemoTopBar({
   return (
     <header className={`topbar ${mobile ? "topbar--mobile" : ""}`}>
       {mobileEditingMain ? (
-        <>
-          <button
-            type="button"
-            className="btn topbar__done"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => activeSurface.done()}
-          >
-            完成
-          </button>
-          <div className="topbar__actions">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Undo"
-              disabled={!activeSurface.canUndo}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => activeSurface.undo?.()}
-            >
-              <Undo2 size={16} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Redo"
-              disabled={!activeSurface.canRedo}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => activeSurface.redo?.()}
-            >
-              <Redo2 size={16} />
-            </button>
-          </div>
-        </>
+        <MobileEditHeader
+          onDone={() => activeSurface.done()}
+          canUndo={activeSurface.canUndo}
+          canRedo={activeSurface.canRedo}
+          onUndo={activeSurface.undo}
+          onRedo={activeSurface.redo}
+        />
       ) : (
         <>
           <div className="topbar__crumbs">

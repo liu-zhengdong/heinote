@@ -1,6 +1,6 @@
 import "../../styles/panel.css";
 import "./side-peek.css";
-import { ChevronsDown, ChevronsRight, ChevronsUp, Link as LinkIcon, Maximize2, Redo2, Undo2, X } from "lucide-react";
+import { ChevronsDown, ChevronsRight, ChevronsUp, Link as LinkIcon, Maximize2, X } from "lucide-react";
 import {
   Suspense,
   lazy,
@@ -13,6 +13,7 @@ import {
 import { useActiveEditSurface } from "../../workspace/edit-surface";
 import { LinkSurfaceContext, type LinkSurface } from "../../workspace/link-surface";
 import { BottomSheet } from "../../components/BottomSheet";
+import { MobileEditHeader } from "../../components/MobileEditHeader";
 import { useLayer } from "../../hooks/layer-stack";
 import { Tooltip } from "../../components/Tooltip";
 import { useCopyPageLink } from "../../workspace/useCopyPageLink";
@@ -314,39 +315,16 @@ export function SidePeek({
         header={({ expanded, toggleExpanded }) => (
           <header className="side-peek__head side-peek__head--mobile">
             {editingPeek ? (
-              <>
-                <button
-                  type="button"
-                  className="btn topbar__done"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => activeSurface.done()}
-                >
-                  完成
-                </button>
-                <div className="side-peek__head-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Undo"
-                    disabled={!activeSurface.canUndo}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => activeSurface.undo?.()}
-                  >
-                    <Undo2 size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Redo"
-                    disabled={!activeSurface.canRedo}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => activeSurface.redo?.()}
-                  >
-                    <Redo2 size={16} />
-                  </button>
-                  <PageActions page={drawn} compact link onHistory={onHistory} />
-                </div>
-              </>
+              <MobileEditHeader
+                onDone={() => activeSurface.done()}
+                canUndo={activeSurface.canUndo}
+                canRedo={activeSurface.canRedo}
+                onUndo={activeSurface.undo}
+                onRedo={activeSurface.redo}
+                actionsClassName="side-peek__head-actions"
+              >
+                <PageActions page={drawn} compact link onHistory={onHistory} />
+              </MobileEditHeader>
             ) : (
               <>
                 <button

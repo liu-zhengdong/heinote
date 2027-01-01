@@ -1,0 +1,113 @@
+(() => {
+  let instance = null;
+  let init = null;
+  const pending = new Map();
+  const changeListeners = new Set();
+  let seq = 0;
+  const isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
+  function call(op, args) {
+    if (!instance) return Promise.reject(Object.assign(new Error("小应用尚未就绪。"), { code: "not_ready" }));
+    return new Promise((resolve, reject) => {
+      const id = "c" + (++seq);
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ t: "call", instance, id, op, args: args ?? {} }, "*");
+    });
+  }
+  const need = (args, key, op) => {
+    if (typeof (args || {})[key] !== "string" || !args[key])
+      throw Object.assign(new Error(op + " 需要 " + key + "。"), { code: "bad_request" });
+  };
+  const subscribeChange = (fn, dbId) => {
+    if (typeof fn !== "function")
+      throw Object.assign(new Error("onChange 需要回调函数。"), { code: "bad_request" });
+    const entry = { fn, dbId: dbId || null };
+    changeListeners.add(entry);
+    return () => { changeListeners.delete(entry); };
+  };
+  const bind = (db) => ({
+    id: db.id, title: db.title, read: db.read, write: db.write,
+    schema: () => call("schema", { db: db.id }),
+    onChange: (fn) => subscribeChange(fn, db.id),
+    rows: {
+      list: (args) => call("rows.list", { ...(isObject(args) ? args : {}), db: db.id }),
+      query: (args) => call("rows.query", { ...(isObject(args) ? args : {}), db: db.id }),
+      create: (args) => { need(args, "requestId", "rows.create"); return call("rows.create", { ...args, db: db.id }); },
+      update: (args) => { need(args, "requestId", "rows.update"); need(args, "rowId", "rows.update"); return call("rows.update", { ...args, db: db.id }); },
+    },
+  });
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.t === "init") {
+      instance = msg.instance; init = msg;
+      /* A new run replaces this instance; calls sent under the old one get
+       *  no answer, so end them instead of leaving them pending. */
+      for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(Object.assign(new Error("小应用已重新启动。"), { code: "restarted" })); }
+      window.notes.databases = (msg.databases || []).map(bind);
+      window.notes.connections = Array.isArray(msg.connections) ? msg.connections : [];
+      window.notes.preview = msg.preview === true;
+      window.notes.public = msg.public === true;
+      window.dispatchEvent(new Event("notes:ready"));
+      return;
+    }
+    if (msg.t === "change" && instance && msg.instance === instance && typeof msg.databaseId === "string" && msg.databaseId) {
+      const detail = { databaseId: msg.databaseId, at: typeof msg.at === "number" ? msg.at : Date.now() };
+      for (const entry of [...changeListeners]) {
+        if (entry.dbId && entry.dbId !== detail.databaseId) continue;
+        try { entry.fn(detail); } catch (err) { emitDiag("error", err instanceof Error ? err.message : String(err || "onChange 回调错误")); }
+      }
+      window.dispatchEvent(new CustomEvent("notes:change", { detail }));
+      return;
+    }
+    if (msg.t === "result" && instance && msg.instance === instance && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.ok) resolve(msg.data); else reject(Object.assign(new Error(msg.message || "调用失败。"), { code: msg.code }));
+    }
+  });
+  window.notes = {
+    databases: [],
+    connections: [],
+    preview: false,
+    /* Set by the public reader's init: no databases follow, and calls
+     *  made against the empty list stay errors — the app must degrade. */
+    public: false,
+    ready: () => new Promise((resolve) => init ? resolve(init) : window.addEventListener("notes:ready", () => resolve(init), { once: true })),
+    onChange: (fn) => subscribeChange(fn),
+    fetch: (connection, options) => {
+      if (typeof connection !== "string" || !connection)
+        throw Object.assign(new Error("fetch 需要连接名。"), { code: "bad_request" });
+      const opts = isObject(options) ? options : {};
+      return call("net.fetch", {
+        connection,
+        path: typeof opts.path === "string" ? opts.path : "",
+        method: typeof opts.method === "string" ? opts.method.toUpperCase() : "GET",
+        ...(isObject(opts.headers) ? { headers: opts.headers } : {}),
+        ...(opts.body !== undefined ? { body: opts.body } : {}),
+      });
+    },
+  };
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+      window.parent.postMessage({ t: "escape" }, "*");
+    }
+  });
+  const emitDiag = (kind, message, line) => {
+    try {
+      const text = String(message || "").slice(0, 240);
+      window.parent.postMessage({ t: "diag", kind, message: text, ...(line ? { line } : {}) }, "*");
+    } catch {}
+  };
+  window.addEventListener("error", (event) => {
+    emitDiag("error", event.message || (event.error && event.error.message) || "脚本执行错误", event.lineno || 0);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const r = event.reason;
+    emitDiag("unhandledrejection", r instanceof Error ? r.message : String(r || "未处理的异步拒绝"));
+  });
+  document.addEventListener("securitypolicyviolation", (event) => {
+    const dir = event.violatedDirective || event.effectiveDirective || "CSP";
+    const uri = event.blockedURI || "";
+    emitDiag("csp", uri ? dir + ": " + uri : dir, event.lineNumber || 0);
+  });
+})();

@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight, Redo2, Settings2, Undo2, Waypoints, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Settings2, Waypoints, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isApplePlatform } from "../../core/keyboard";
 import { canStepNav } from "../../core/nav-history";
 import type { PaneId } from "../../core/tab-layout";
 import { KnowledgeBaseSettings } from "../knowledge/KnowledgeBaseSettings";
+import { MobileEditHeader } from "../../components/MobileEditHeader";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
 import { Tooltip } from "../../components/Tooltip";
 import { useFold } from "../../hooks/useFold";
@@ -137,39 +138,15 @@ export function TopBar({
     <header className={`topbar ${mobile ? "topbar--mobile" : ""}`}>
       {mobile ? (
         mobileEditingMain ? (
-          <>
-            <button
-              type="button"
-              className="btn topbar__done"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => activeSurface.done()}
-            >
-              完成
-            </button>
-            <div className="topbar__actions">
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Undo"
-                disabled={!activeSurface.canUndo}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => activeSurface.undo?.()}
-              >
-                <Undo2 size={16} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Redo"
-                disabled={!activeSurface.canRedo}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => activeSurface.redo?.()}
-              >
-                <Redo2 size={16} />
-              </button>
-              {opened ? <OpenPageActions pageId={effectivePageId} compact onHistory={onHistory} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} /> : null}
-            </div>
-          </>
+          <MobileEditHeader
+            onDone={() => activeSurface.done()}
+            canUndo={activeSurface.canUndo}
+            canRedo={activeSurface.canRedo}
+            onUndo={activeSurface.undo}
+            onRedo={activeSurface.redo}
+          >
+            {opened ? <OpenPageActions pageId={effectivePageId} compact onHistory={onHistory} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} /> : null}
+          </MobileEditHeader>
         ) : graphOpen ? (
           <>
             <span className="topbar__space-badge">

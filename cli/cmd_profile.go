@@ -312,30 +312,7 @@ func cmdProfile(c *Client, rawArgs []string) {
 		})
 
 	case "remove", "rm", "delete":
-		a, err := parseFlags(rest, nil)
-		if err != nil {
-			die(err.Error(), 2)
-		}
-		key := a.requirePos(0, "key")
-		delete(pc.Agents, key)
-		for instKey, agentMap := range pc.Credentials {
-			delete(agentMap, key)
-			if len(agentMap) == 0 {
-				delete(pc.Credentials, instKey)
-			}
-		}
-		if pc.DefaultAgent == key {
-			pc.DefaultAgent = ""
-			for k := range pc.Agents {
-				if pc.DefaultAgent == "" || k < pc.DefaultAgent {
-					pc.DefaultAgent = k
-				}
-			}
-		}
-		if err := saveProfilesConfig(pc); err != nil {
-			die(err.Error(), 2)
-		}
-		emit(200, map[string]any{"removed": key, "defaultAgent": pc.DefaultAgent})
+		removeAgentProfile(pc, rest)
 
 	default:
 		die(fmt.Sprintf("未知 profile 子操作: %s（支持 list / create / use / remove）", action), 2)
