@@ -52,7 +52,12 @@ func (h *CollabHub) authenticate(r *http.Request) (credentials, bool) {
 	if r.Header.Get("Authorization") != "" {
 		return c, false
 	}
-	if !httpx.IsAllowedRequestOrigin(r, h.cfg.PublicURL, h.cfg.Secure, h.cfg.TrustProxy, h.cfg.DesktopMode) {
+	if !httpx.IsAllowedRequestOrigin(r, httpx.RequestSecurityPolicy{
+		PublicURL:   h.cfg.PublicURL,
+		Secure:      h.cfg.Secure,
+		TrustProxy:  h.cfg.TrustProxy,
+		DesktopMode: h.cfg.DesktopMode,
+	}) {
 		return c, false
 	}
 	for _, name := range []string{"notes_embed", "notes_session"} {

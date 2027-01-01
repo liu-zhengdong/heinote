@@ -74,14 +74,23 @@ function setReadout(el: HTMLSpanElement | null, width: number, isFull: boolean):
   el.classList.toggle("is-full", isFull);
 }
 
-function useScopeWidth(
-  rootRef: RefObject<HTMLDivElement | null>,
-  scopeRef: RefObject<HTMLElement | null> | undefined,
-  disabled: boolean,
-  fullWidth: boolean,
-  allowFullWidthSnap: boolean,
-  pageKey: string | undefined,
-) {
+interface ScopeWidthOptions {
+  rootRef: RefObject<HTMLDivElement | null>;
+  scopeRef?: RefObject<HTMLElement | null>;
+  disabled: boolean;
+  fullWidth: boolean;
+  allowFullWidthSnap: boolean;
+  pageKey?: string;
+}
+
+function useScopeWidth({
+  rootRef,
+  scopeRef,
+  disabled,
+  fullWidth,
+  allowFullWidthSnap,
+  pageKey,
+}: ScopeWidthOptions) {
   const [available, setAvailable] = useState(0);
   const [localOverride, setLocalOverride] = useState(false);
 
@@ -283,9 +292,9 @@ export function ReadingWidthHandles({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const readoutRefs = useRef<Record<ReadingWidthSide, HTMLSpanElement | null>>({ left: null, right: null });
 
-  const { available, localOverride, setLocalOverride, resolveScope } = useScopeWidth(
+  const { available, localOverride, setLocalOverride, resolveScope } = useScopeWidth({
     rootRef, scopeRef, disabled, fullWidth, allowFullWidthSnap, pageKey,
-  );
+  });
   const visible = shouldShowReadingHandles(available, disabled);
   const effectiveFull = fullWidth && !localOverride;
   const effectiveWidth = effectiveFull

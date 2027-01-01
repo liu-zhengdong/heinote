@@ -428,7 +428,11 @@ func (rt *Router) handleLogout(w http.ResponseWriter, r *http.Request) error {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   httpx.IsSecureRequest(r, rt.cfg.Secure, rt.cfg.TrustProxy, rt.cfg.DesktopMode),
+		Secure: httpx.IsSecureRequest(r, httpx.RequestSecurityPolicy{
+			Secure:      rt.cfg.Secure,
+			TrustProxy:  rt.cfg.TrustProxy,
+			DesktopMode: rt.cfg.DesktopMode,
+		}),
 		MaxAge:   -1,
 	})
 	if embedded != nil {

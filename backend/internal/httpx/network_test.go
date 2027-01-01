@@ -95,7 +95,13 @@ func TestIsAllowedRequestOrigin(t *testing.T) {
 			if tc.fwdProto != "" {
 				req.Header.Set("X-Forwarded-Proto", tc.fwdProto)
 			}
-			if got := IsAllowedRequestOrigin(req, tc.publicURL, tc.secure, tc.trustProxy, tc.desktopMode); got != tc.want {
+			policy := RequestSecurityPolicy{
+				PublicURL:   tc.publicURL,
+				Secure:      tc.secure,
+				TrustProxy:  tc.trustProxy,
+				DesktopMode: tc.desktopMode,
+			}
+			if got := IsAllowedRequestOrigin(req, policy); got != tc.want {
 				t.Fatalf("IsAllowedRequestOrigin = %v, want %v", got, tc.want)
 			}
 		})
@@ -113,19 +119,19 @@ func TestIsSecureRequest(t *testing.T) {
 	fwdReq.Host = "127.0.0.1:3000"
 	fwdReq.Header.Set("X-Forwarded-Proto", "https")
 
-	if IsSecureRequest(loopbackReq, true, false, true) {
+	if IsSecureRequest(loopbackReq, RequestSecurityPolicy{Secure: true, DesktopMode: true}) {
 		t.Fatal("desktop loopback HTTP should not be treated as secure")
 	}
-	if !IsSecureRequest(publicReq, true, false, true) {
+	if !IsSecureRequest(publicReq, RequestSecurityPolicy{Secure: true, DesktopMode: true}) {
 		t.Fatal("desktop external host with HTTPS PublicURL should stay secure")
 	}
-	if !IsSecureRequest(fwdReq, true, true, true) {
+	if !IsSecureRequest(fwdReq, RequestSecurityPolicy{Secure: true, TrustProxy: true, DesktopMode: true}) {
 		t.Fatal("desktop forwarded HTTPS request should stay secure")
 	}
-	if !IsSecureRequest(loopbackReq, true, false, false) {
+	if !IsSecureRequest(loopbackReq, RequestSecurityPolicy{Secure: true}) {
 		t.Fatal("non-desktop HTTPS PublicURL should stay secure")
 	}
-	if IsSecureRequest(publicReq, false, false, true) {
+	if IsSecureRequest(publicReq, RequestSecurityPolicy{DesktopMode: true}) {
 		t.Fatal("non-HTTPS config should stay non-secure")
 	}
 }

@@ -156,16 +156,25 @@ func IsDirectLoopbackHost(hostHeader string) bool {
 	return h == "localhost" || h == "::1" || h == "0:0:0:0:0:0:0:1" || loopbackIPv4Pattern.MatchString(h)
 }
 
+// RequestSecurityPolicy describes the host TLS/proxy/desktop posture used to
+// evaluate HTTPS cookie/HSTS enforcement and same-origin checks.
+type RequestSecurityPolicy struct {
+	PublicURL   string
+	Secure      bool
+	TrustProxy  bool
+	DesktopMode bool
+}
+
 // IsSecureRequest reports whether cookies and HSTS for this request should be
 // treated as HTTPS. In desktop mode, direct plain-HTTP loopback traffic stays
 // non-secure even when PublicURL is HTTPS so WKWebView accepts session cookies.
-func IsSecureRequest(r *http.Request, secure, trustProxy, desktopMode bool) bool {
-	if !secure {
+func IsSecureRequest(r *http.Request, policy RequestSecurityPolicy) bool {
+	if !policy.Secure {
 		return false
 	}
-	if desktopMode && r != nil && r.TLS == nil &&
-		IsDirectLoopbackHost(RequestHost(r, trustProxy)) &&
-		RequestProto(r, false, trustProxy) != "https" {
+	if policy.DesktopMode && r != nil && r.TLS == nil &&
+		IsDirectLoopbackHost(RequestHost(r, policy.TrustProxy)) &&
+		RequestProto(r, false, policy.TrustProxy) != "https" {
 		return false
 	}
 	return true
@@ -174,21 +183,21 @@ func IsSecureRequest(r *http.Request, secure, trustProxy, desktopMode bool) bool
 // IsAllowedRequestOrigin checks the browser Origin header for CSRF and collab
 // WebSocket handshakes. In desktop mode, same-origin loopback requests remain
 // allowed even when PublicURL is pinned to a LAN IP or external HTTPS URL.
-func IsAllowedRequestOrigin(r *http.Request, publicURL string, secure, trustProxy, desktopMode bool) bool {
+func IsAllowedRequestOrigin(r *http.Request, policy RequestSecurityPolicy) bool {
 	reqOrigin := r.Header.Get("Origin")
 	if reqOrigin == "" {
 		return true
 	}
-	if publicURL != "" {
-		expectedPublic := NormalizeOrigin(publicURL)
+	if policy.PublicURL != "" {
+		expectedPublic := NormalizeOrigin(policy.PublicURL)
 		if expectedPublic == "" {
 			return false
 		}
 		if reqOrigin == expectedPublic {
 			return true
 		}
-		if desktopMode && r.TLS == nil && RequestProto(r, false, trustProxy) != "https" {
-			reqHost := RequestHost(r, trustProxy)
+		if policy.DesktopMode && r.TLS == nil && RequestProto(r, false, policy.TrustProxy) != "https" {
+			reqHost := RequestHost(r, policy.TrustProxy)
 			if IsDirectLoopbackHost(reqHost) {
 				localOrigin := NormalizeOrigin("http://" + reqHost)
 				return localOrigin != "" && reqOrigin == localOrigin
@@ -196,7 +205,7 @@ func IsAllowedRequestOrigin(r *http.Request, publicURL string, secure, trustProx
 		}
 		return false
 	}
-	expected := RequestProto(r, secure, trustProxy) + "://" + RequestHost(r, trustProxy)
+	expected := RequestProto(r, policy.Secure, policy.TrustProxy) + "://" + RequestHost(r, policy.TrustProxy)
 	return reqOrigin == expected
 }
 

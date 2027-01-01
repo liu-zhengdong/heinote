@@ -323,7 +323,11 @@ func (c *DesktopAuthController) ClearSetupCookie(w http.ResponseWriter, r *http.
 	http.SetCookie(w, &http.Cookie{
 		Name: desktopSetupCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: httpx.IsSecureRequest(r, c.svc.deps.Secure, c.svc.deps.TrustProxy, c.svc.deps.DesktopMode),
+		Secure: httpx.IsSecureRequest(r, httpx.RequestSecurityPolicy{
+			Secure:      c.svc.deps.Secure,
+			TrustProxy:  c.svc.deps.TrustProxy,
+			DesktopMode: c.svc.deps.DesktopMode,
+		}),
 	})
 }
 
@@ -543,7 +547,11 @@ func (c *DesktopAuthController) handleEnter(w http.ResponseWriter, r *http.Reque
 			Name: desktopSetupCookie, Value: grant, Path: "/",
 			MaxAge: int(desktopSetupGrantTTL / time.Second), HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
-			Secure:   httpx.IsSecureRequest(r, c.svc.deps.Secure, c.svc.deps.TrustProxy, c.svc.deps.DesktopMode),
+			Secure: httpx.IsSecureRequest(r, httpx.RequestSecurityPolicy{
+				Secure:      c.svc.deps.Secure,
+				TrustProxy:  c.svc.deps.TrustProxy,
+				DesktopMode: c.svc.deps.DesktopMode,
+			}),
 		})
 	}
 	http.Redirect(w, r, "/", http.StatusFound)

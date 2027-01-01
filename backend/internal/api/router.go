@@ -595,7 +595,11 @@ func (rt *Router) establishSession(w http.ResponseWriter, r *http.Request, userI
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   httpx.IsSecureRequest(r, rt.cfg.Secure, rt.cfg.TrustProxy, rt.cfg.DesktopMode),
+		Secure: httpx.IsSecureRequest(r, httpx.RequestSecurityPolicy{
+			Secure:      rt.cfg.Secure,
+			TrustProxy:  rt.cfg.TrustProxy,
+			DesktopMode: rt.cfg.DesktopMode,
+		}),
 		MaxAge:   30 * 86400,
 	})
 	return nil
