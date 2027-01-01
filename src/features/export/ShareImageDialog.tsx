@@ -2,6 +2,7 @@ import { Check, Copy, Download, Package, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { copyImageBlob } from "../../core/clipboard";
+import { readShareImagePrefs, writeShareImagePrefs } from "../../core/local-prefs";
 import { pageName } from "../../core/block-tree";
 import { inTrash } from "../../core/page-tree";
 import type { NotePage } from "../../core/types";
@@ -41,12 +42,17 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
   const { toast } = useUi();
   const livePage = usePage(page.id) ?? page;
 
-  const [mode, setMode] = useState<ShareImageMode>("mobile-long");
-  const [theme, setTheme] = useState<ShareImageTheme>("white");
-  const [tableLayout, setTableLayout] = useState<ShareTableLayout>("auto");
-  const [singleImage, setSingleImage] = useState(false);
-  const [framed, setFramed] = useState(true);
-  const [showFooter, setShowFooter] = useState(true);
+  const initialPrefs = useMemo(() => readShareImagePrefs(), []);
+  const [mode, setMode] = useState<ShareImageMode>(initialPrefs.mode);
+  const [theme, setTheme] = useState<ShareImageTheme>(initialPrefs.theme);
+  const [tableLayout, setTableLayout] = useState<ShareTableLayout>(initialPrefs.tableLayout);
+  const [singleImage, setSingleImage] = useState(initialPrefs.singleImage);
+  const [framed, setFramed] = useState(initialPrefs.framed);
+  const [showFooter, setShowFooter] = useState(initialPrefs.showFooter);
+
+  useEffect(() => {
+    writeShareImagePrefs({ mode, theme, tableLayout, singleImage, framed, showFooter });
+  }, [framed, mode, showFooter, singleImage, tableLayout, theme]);
 
   const [bodyLoaded, setBodyLoaded] = useState(false);
   const [assets, setAssets] = useState<Map<string, string>>(() => new Map());

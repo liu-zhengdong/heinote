@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { delimiterMark, markForKey, mentionOpener, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
+import { delimiterMark, isRepeatColorKey, markForKey, mentionOpener, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 
 describe("markForKey", () => {
   it("maps the usual keys, shift only where the mark asks for it, and falls back to physical Key code under IME", () => {
@@ -10,6 +10,17 @@ describe("markForKey", () => {
     expect(markForKey({ key: "x", shiftKey: false })).toBeNull();
     expect(markForKey({ key: "Process", code: "KeyB", shiftKey: false })).toBe("bold");
     expect(markForKey({ key: "Process", code: "KeyS", shiftKey: true })).toBe("strike");
+  });
+});
+
+describe("isRepeatColorKey", () => {
+  it("matches Cmd/Ctrl+Shift+H including uppercase and IME physical KeyH, rejecting plain H or Alt+Shift+H", () => {
+    expect(isRepeatColorKey({ key: "h", shiftKey: true })).toBe(true);
+    expect(isRepeatColorKey({ key: "H", shiftKey: true })).toBe(true);
+    expect(isRepeatColorKey({ key: "Process", code: "KeyH", shiftKey: true })).toBe(true);
+    expect(isRepeatColorKey({ key: "h", shiftKey: false })).toBe(false);
+    expect(isRepeatColorKey({ key: "h", shiftKey: true, altKey: true })).toBe(false);
+    expect(isRepeatColorKey({ key: "b", code: "KeyH", shiftKey: true })).toBe(false);
   });
 });
 

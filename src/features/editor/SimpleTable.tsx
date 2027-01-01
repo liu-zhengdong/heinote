@@ -1,4 +1,4 @@
-import { AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignLeft, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Baseline, ChevronDown, Combine, Copy, Eraser, GripHorizontal, GripVertical, Plus, Rows3, Columns3, Trash2, Ungroup } from "lucide-react";
+import { AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignLeft, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ChevronDown, Combine, Copy, Eraser, GripHorizontal, GripVertical, Plus, Rows3, Columns3, Trash2, Ungroup } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -71,8 +71,9 @@ import { CELL_GRAMMAR, RichField } from "./RichField";
 import { focusRange, caretOnFirstLine, caretOnLastLine, caretOffset, placeCaretNear, selectionOffsets } from "./selection";
 import { readGrid, type ReadGrid } from "./table-clipboard";
 import { inlineToRichHtml } from "./block-clipboard";
-import { markForKey, MARKS } from "./marks";
-import { ColorMenu } from "./ColorMenu";
+import { lastRememberedColor } from "../../core/local-prefs";
+import { isRepeatColorKey, markForKey, MARKS } from "./marks";
+import { ColorMenu, ColorSplitButton, isBackgroundColor } from "./ColorMenu";
 
 /* A simple table — Notion's: a grid of cells in a page, drawn and edited in
    place (the model, and every way reading one can go wrong, head
@@ -288,7 +289,7 @@ export const SimpleTable = memo(function SimpleTable({
   const lastPress = useRef<{ x: number; y: number; when: number; moved: boolean } | null>(null);
   // The colour picker hanging off the cell toolbar.
   const [colorOpen, setColorOpen] = useState(false);
-  const colorBtnRef = useRef<HTMLButtonElement | null>(null);
+  const colorBtnRef = useRef<HTMLDivElement | null>(null);
   // …and the 3×3 align picker.
   const [alignOpen, setAlignOpen] = useState(false);
   const alignBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -517,6 +518,13 @@ export const SimpleTable = memo(function SimpleTable({
     })));
   };
 
+  const applyQuickColor = (color: ContentColor) => {
+    const where = isBackgroundColor(color) ? "background" : "text";
+    const current = where === "background" ? selectedFill() : selectedColor();
+    applyColorToSelected(current === color ? undefined : color, where);
+    setColorOpen(false);
+  };
+
   /** Every selected cell's words wear the mark (so the button shows on). */
   const markShared = (mark: ToggleableMark): boolean => {
     const touched = selectedVisibleCells().filter((cell) => inlinePlainText(cell.content));
@@ -632,6 +640,14 @@ export const SimpleTable = memo(function SimpleTable({
       return;
     }
     if (meta && !readOnly) {
+      if (isRepeatColorKey(event)) {
+        const last = lastRememberedColor();
+        if (last) {
+          event.preventDefault();
+          applyQuickColor(last);
+        }
+        return;
+      }
       const mark = markForKey(event);
       if (mark) {
         event.preventDefault();
@@ -1722,19 +1738,15 @@ export const SimpleTable = memo(function SimpleTable({
             </Tooltip>
           </div>
           <div className="format-bar__group">
-            <Tooltip label="Color">
-              <button
-                type="button"
-                ref={colorBtnRef}
-                className="format-bar__turn format-bar__color"
-                data-color={selectedColor()}
-                aria-label="Color"
-                onClick={() => setColorOpen((open) => !open)}
-              >
-                <Baseline size={16} />
-                <ChevronDown size={12} />
-              </button>
-            </Tooltip>
+            <ColorSplitButton
+              containerRef={colorBtnRef}
+              currentColor={selectedColor()}
+              currentBackground={selectedFill()}
+              menuOpen={colorOpen}
+              menuLabel="Color"
+              onApplyLast={applyQuickColor}
+              onToggleMenu={() => setColorOpen((open) => !open)}
+            />
           </div>
         </div>
       </Popover>

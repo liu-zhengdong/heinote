@@ -716,3 +716,118 @@ test("Chinese IME block shortcuts, CJK @date mentions, and CJK-terminated autoli
   await page.keyboard.insertText("与https://example.com。");
   await expect(lastParagraph.locator('a[href="https://example.com"]')).toHaveText("https://example.com");
 });
+
+test("color memory: compact grid, split quick-apply, Cmd+Shift+H on text/blocks/table, and skip code blocks", async ({ page }) => {
+  await openPage(page, "color-mem", "Color Memory");
+  const blocks = page.locator('.block__editable[contenteditable="true"]');
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting", exact: true });
+
+  await blocks.first().click();
+  await blocks.first().pressSequentially("重点一 重点二 重点三");
+  await page.keyboard.press("Enter");
+  await blocks.nth(1).pressSequentially("整段着色测试");
+  await page.keyboard.press("Enter");
+  await blocks.nth(2).pressSequentially("```js");
+  await page.keyboard.press("Enter");
+  await blocks.nth(2).pressSequentially("const x = 1;");
+
+  // 1. Before any memory, left half of split button opens the compact zero-scroll colour grid.
+  await selectIn(blocks.first(), 0, 3);
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole("button", { name: "Text color（选择颜色）", exact: true }).click();
+  const colorMenu = page.getByRole("menu", { name: "颜色", exact: true });
+  await expect(colorMenu).toBeVisible();
+  await expect(colorMenu.getByText("最近使用")).toHaveCount(0);
+  await colorMenu.getByRole("menuitem", { name: "黄色背景", exact: true }).click();
+  await expect(blocks.first().locator('[data-color="yellow_background"]')).toHaveText("重点一");
+
+  // 2. Picking another phrase -> left half of split button directly applies yellow_background, second click clears without overwriting memory.
+  await selectIn(blocks.first(), 4, 7);
+  await expect(toolbar).toBeVisible();
+  const quickBtn = toolbar.getByRole("button", { name: "套用上次颜色：黄色背景", exact: true });
+  await expect(quickBtn).toBeVisible();
+  await quickBtn.click();
+  await expect(blocks.first().locator('[data-color="yellow_background"]')).toHaveCount(2);
+  await quickBtn.click();
+  await expect(blocks.first().locator('[data-color="yellow_background"]')).toHaveCount(1);
+
+  // Opening via caret shows recent strip and clearing via "默认背景" keeps yellow_background remembered.
+  await toolbar.getByRole("button", { name: "Text color", exact: true }).click();
+  await expect(colorMenu).toBeVisible();
+  await expect(colorMenu.getByRole("menuitem", { name: "最近：黄色背景", exact: true })).toBeVisible();
+  await colorMenu.getByRole("menuitem", { name: "默认背景", exact: true }).click();
+  await expect(toolbar.getByRole("button", { name: "套用上次颜色：黄色背景", exact: true })).toBeVisible();
+
+  // 3. Cmd/Ctrl+Shift+H toggles remembered colour on text selection.
+  await selectIn(blocks.first(), 8, 11);
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(blocks.first().locator('[data-color="yellow_background"]').last()).toHaveText("重点三");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(blocks.first().locator('[data-color="yellow_background"]')).toHaveCount(1);
+
+  // 4. Cmd/Ctrl+Shift+H on selected paragraph block toggles block colour, and skips code block.
+  await blocks.nth(1).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(page.locator(".block").nth(1)).toHaveAttribute("data-color", "yellow_background");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(page.locator(".block").nth(1)).not.toHaveAttribute("data-color", "yellow_background");
+
+  await selectIn(blocks.nth(2), 0, 5);
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(blocks.nth(2).locator("[data-color]")).toHaveCount(0);
+
+  // 5. Table cell selection supports split quick-apply and Cmd/Ctrl+Shift+H toggle.
+  await blocks.nth(2).click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await blocks.last().pressSequentially("/table");
+  await page.getByRole("option", { name: "Table", exact: true }).click();
+  const table = page.locator(".stbl__table").first();
+  await expect(table).toBeVisible();
+  const td0 = table.locator('td[data-row-index="0"][data-column-index="0"]');
+  const td1 = table.locator('td[data-row-index="0"][data-column-index="1"]');
+  const b0 = (await td0.boundingBox())!;
+  const b1 = (await td1.boundingBox())!;
+  await page.mouse.move(b0.x + 6, b0.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(b1.x + b1.width - 8, b1.y + 10, { steps: 6 });
+  await page.mouse.up();
+  const cellBar = page.getByRole("toolbar", { name: "Cell format", exact: true });
+  await expect(cellBar).toBeVisible();
+  await cellBar.getByRole("button", { name: "套用上次颜色：黄色背景", exact: true }).click();
+  await expect(td0).toHaveAttribute("data-color", "yellow_background");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(td0).not.toHaveAttribute("data-color", "yellow_background");
+
+  // 6. Cross-tab colour sync when Tab A has no toolbar mounted: Tab A shortcut picks Tab B's colour and preserves it on next write.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    localStorage.setItem("notes.color-memory", JSON.stringify(["blue_background", "yellow_background"]));
+  });
+  await selectIn(blocks.first(), 8, 11);
+  await page.keyboard.press("ControlOrMeta+Shift+KeyH");
+  await expect(blocks.first().locator('[data-color="blue_background"]')).toHaveText("重点三");
+  await toolbar.getByRole("button", { name: "Text color", exact: true }).click();
+  await colorMenu.getByRole("menuitem", { name: "绿色", exact: true }).click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("notes.color-memory") ?? "[]"))).toEqual([
+    "green",
+    "blue_background",
+    "yellow_background",
+  ]);
+
+  // 7. ColorMenu keyboard focus matches Enter (Tab to 灰色 + Enter applies 灰色, not stale active item; ArrowDown aligns rows).
+  await blocks.nth(1).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+/");
+  await page.getByRole("menuitem", { name: "颜色", exact: true }).click();
+  const blockColorMenu = page.locator('.color-grid[role="menu"][aria-label="颜色"]');
+  await expect(blockColorMenu).toBeVisible();
+  await expect(blockColorMenu.getByRole("menuitem", { name: "最近：绿色", exact: true })).toBeFocused();
+  // ArrowDown from col 0 of short recent row lands on col 0 of text row ("默认"), ArrowRight moves to "灰色".
+  await page.keyboard.press("ArrowDown");
+  await expect(blockColorMenu.getByRole("menuitem", { name: "默认", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(blockColorMenu.getByRole("menuitem", { name: "灰色", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".block").nth(1)).toHaveAttribute("data-color", "gray");
+});

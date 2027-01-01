@@ -25,6 +25,7 @@ import { embedFromUrl } from "../../core/embeds";
 import { downloadFileName, fileCategory, normalizeStoredFile } from "../../core/files";
 import { downloadHrefFile } from "../../platform/download";
 import { createId } from "../../core/ids";
+import { readCanvasToolPrefs, writeCanvasToolPrefs } from "../../core/local-prefs";
 import { spaceOfPage } from "../../core/page-tree";
 import { storedRuns } from "../../core/stored-runs";
 import type {
@@ -114,10 +115,14 @@ export function CanvasPage({
   viewportRef.current = viewport;
   const fittedPageIdRef = useRef<string | null>(null);
 
+  const initialTools = useMemo(() => readCanvasToolPrefs(), []);
   const [tool, setTool] = useState<CanvasTool>(readOnly ? "hand" : "select");
-  const [shapeKind, setShapeKind] = useState<CanvasShapeKind>("rect");
-  const [penColor, setPenColor] = useState("#111110");
-  const [penWidth, setPenWidth] = useState(3.5);
+  const [shapeKind, setShapeKind] = useState<CanvasShapeKind>(initialTools.shapeKind);
+  const [penColor, setPenColor] = useState(initialTools.penColor);
+  const [penWidth, setPenWidth] = useState(initialTools.penWidth);
+  useEffect(() => {
+    writeCanvasToolPrefs({ shapeKind, penColor, penWidth });
+  }, [penColor, penWidth, shapeKind]);
   const [spacePressed, setSpacePressed] = useState(false);
   const spaceDraggedRef = useRef(false);
   const [panning, setPanning] = useState(false);

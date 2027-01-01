@@ -1,4 +1,4 @@
-import { Baseline, Braces, Link2, MessageSquareQuote, Scissors, Sigma } from "lucide-react";
+import { Braces, Link2, MessageSquareQuote, Scissors, Sigma } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "../../components/Popover";
 import { imeComposing } from "../../core/keyboard";
@@ -7,7 +7,7 @@ import { findAddresses } from "../../core/autolink";
 import { isExternalLink, MENTION_CHAR, type ToggleableMark } from "../../core/inline-content";
 import type { BlockKind, ContentColor, NotePage } from "../../core/types";
 import { PageIcon } from "./block-registry";
-import { ColorMenu } from "./ColorMenu";
+import { ColorMenu, ColorSplitButton } from "./ColorMenu";
 import { MARKS } from "./marks";
 import { MentionMenu } from "./MentionMenu";
 import { mentionItems, type MentionItem } from "./mentions";
@@ -123,7 +123,7 @@ export function FormatToolbar({
   onReturn(): void;
 }) {
   const linkRef = useRef<HTMLButtonElement | null>(null);
-  const colorRef = useRef<HTMLButtonElement | null>(null);
+  const colorRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLButtonElement | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
@@ -219,22 +219,23 @@ export function FormatToolbar({
             >
               <Link2 size={15} />
             </button>
-            <button
-              type="button"
-              ref={colorRef}
-              className={`icon-btn format-bar__color ${state.color ? "is-on" : ""}`}
-              aria-label="Text color"
-              title="Text color"
-              data-color={state.color}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
+            <ColorSplitButton
+              containerRef={colorRef}
+              currentColor={state.color}
+              menuOpen={colorOpen}
+              menuLabel="Text color"
+              onApplyLast={(color) => {
+                setLinkOpen(false);
+                setPageOpen(false);
+                setColorOpen(false);
+                onColor(state.color === color ? undefined : color);
+              }}
+              onToggleMenu={() => {
                 setLinkOpen(false);
                 setPageOpen(false);
                 setColorOpen((open) => !open);
               }}
-            >
-              <Baseline size={15} />
-            </button>
+            />
           </div>
           {state.ranges.length === 1 && (onLinkPage || onCreateEquation) ? (
             <div className="format-bar__group">

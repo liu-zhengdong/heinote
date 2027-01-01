@@ -2,12 +2,15 @@ import { useEffect } from "react";
 import { clipboardFiles, isFilePaste } from "../../core/clipboard";
 import { createId } from "../../core/ids";
 import { imeComposing } from "../../core/keyboard";
+import { lastRememberedColor } from "../../core/local-prefs";
 import { createBlock, orderedBlocks } from "../../core/block-tree";
 import { inlineFromText } from "../../core/inline-content";
+import type { Block } from "../../core/types";
 import { type ClipboardSource, readBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
 import { blockKindForKey } from "./block-registry";
 import {
   checkLines,
+  colorBlocks,
   extractFragment,
   indentBlocks,
   insertFragmentAfter,
@@ -16,6 +19,7 @@ import {
   toggleBlockKind,
   topLevelBlocks,
 } from "./editor-commands";
+import { isRepeatColorKey } from "./marks";
 import { editableWithin, focusAtEnd } from "./selection";
 import type { Editor } from "./editor-state";
 import type { Landing } from "./useMedia";
@@ -121,6 +125,15 @@ export function useSelectedBlockKeys(editor: Editor & { clipboardSource: Clipboa
       } else if (shortcut === "p" && event.shiftKey) {
         event.preventDefault();
         openMoveTo(selectedIds);
+      } else if (isRepeatColorKey(event)) {
+        const last = lastRememberedColor();
+        const colorable = selectedIds
+          .map((id) => tree.by_id[id])
+          .filter((block): block is Block => Boolean(block) && block.kind !== "divider" && block.kind !== "page" && block.kind !== "embed" && block.kind !== "code");
+        if (!last || !colorable.length) return;
+        event.preventDefault();
+        const already = colorable.every((block) => block.color === last);
+        executeOnBlocks(colorBlocks(tree, colorable.map((block) => block.id), already ? undefined : last));
       } else if (key === "/" || key === "、" || event.code === "Slash") {
         // ⌘/ opens the block menu for the selection, as in Notion (also under Chinese IME).
         event.preventDefault();

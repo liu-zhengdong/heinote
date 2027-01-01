@@ -3800,35 +3800,164 @@ pre.block__editable {
   white-space: normal;
 }
 
-/* ── Colour menu ─────────────────────────────────────────────────────────
-   Notion's "A" swatches: the letter in each text colour, then each
-   background behind it. */
-.swatch {
-  display: grid;
-  width: 20px;
-  height: 20px;
-  place-items: center;
-  border: 1px solid var(--hairline);
+/* ── Colour menu & split trigger ───────────────────────────────────────── */
+.color-split {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   border-radius: var(--r-xs);
-  color: var(--tone-text, var(--ink));
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
+  overflow: hidden;
 }
 
-.swatch[data-kind="background"] {
-  border-color: transparent;
-  background: var(--tone-bg, var(--fill-strong));
+.color-split:hover { background: var(--fill); }
+
+.color-split__apply,
+.color-split__caret {
+  height: 28px;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.color-split__apply {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  border-radius: var(--r-xs) 0 0 var(--r-xs);
+  color: var(--ink-2);
+}
+
+.color-split__caret {
+  display: inline-grid;
+  width: 16px;
+  place-items: center;
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  color: var(--ink-3);
+}
+
+.color-split__apply:hover,
+.color-split__caret:hover,
+.color-split__caret.is-open {
+  background: var(--fill-hover);
   color: var(--ink);
 }
 
-.format-bar__color[data-color]:not([data-color$="_background"]) {
-  color: var(--tone-text);
+.color-split__glyph {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink);
 }
 
-.format-bar__color[data-color$="_background"] {
+.color-split__glyph[data-color]:not([data-color$="_background"]) { color: var(--tone-text); }
+
+.color-split__glyph[data-color$="_background"] {
   background: var(--tone-bg);
+  color: var(--ink);
 }
+
+.color-split__bar {
+  width: 13px;
+  height: 2.5px;
+  border-radius: 2px;
+  margin-top: 1px;
+  background: var(--ink-3);
+}
+
+.color-split__bar[data-color]:not([data-color$="_background"]) { background: var(--tone-text); }
+
+.color-grid {
+  width: 256px;
+  padding: 8px 10px 10px;
+  outline: none;
+  user-select: none;
+}
+
+.color-grid__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.color-grid__head + .color-grid__row { margin-bottom: 10px; }
+.color-grid__row:last-child { margin-bottom: 0; }
+
+.color-grid__kbd {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--ink-3);
+  background: var(--fill);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.color-grid__recent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.color-grid__row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.color-grid__swatch {
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  display: grid;
+  place-items: center;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--tone-text, var(--ink));
+  background: var(--paper);
+  outline: none;
+  transition: background var(--t-tap) var(--e-out), box-shadow var(--t-tap) var(--e-out);
+}
+
+.color-grid__swatch[data-kind="background"] {
+  border-color: transparent;
+  background: var(--tone-bg, var(--fill));
+  color: var(--ink);
+}
+
+.color-grid__swatch:hover,
+.color-grid__swatch:focus-visible {
+  background: var(--fill-hover);
+  box-shadow: 0 0 0 1.5px var(--hairline-strong);
+}
+
+.color-grid__swatch[data-kind="background"]:hover,
+.color-grid__swatch[data-kind="background"]:focus-visible {
+  background: var(--tone-bg, var(--fill-hover));
+}
+
+.color-grid__swatch.is-selected { box-shadow: inset 0 0 0 1.5px var(--blue); }
+
+.color-grid__swatch.is-selected:hover,
+.color-grid__swatch.is-selected:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--blue), 0 0 0 1.5px var(--hairline-strong);
+}
+
+.color-grid__swatch--recent { width: 30px; flex: none; }
+
+.pop--sheet .color-grid { width: 100%; padding: 8px 14px 14px; }
+.pop--sheet .color-grid__swatch { height: 40px; font-size: 15px; }
+.pop--sheet .color-grid__swatch--recent { width: 44px; }
+.pop--sheet .color-grid__kbd { display: none; }
 
 @container page (max-width: 520px) {
   .doc {

@@ -5,6 +5,7 @@ import { useWorkspace } from "../../workspace/workspace-context";
 import { useWorkspaceState } from "../../workspace/workspace-store";
 import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
 import { copyText } from "../../core/clipboard";
+import { readTodoDraftColorPref, writeTodoDraftColorPref } from "../../core/local-prefs";
 import { inTrash } from "../../core/page-tree";
 import {
   formatTodoDayFull,
@@ -56,7 +57,10 @@ export function TodoWorkspace() {
   const [days, setDays] = useState<TodoDaySummary[]>([]);
   const [colorLabels, setColorLabels] = useState<Partial<Record<ColorName, string>>>({});
   const [colorFilter, setColorFilter] = useState<"all" | "none" | ColorName>("all");
-  const [draftColor, setDraftColor] = useState<ColorName | null>(null);
+  const [draftColor, setDraftColor] = useState<ColorName | null>(() => readTodoDraftColorPref());
+  useEffect(() => {
+    writeTodoDraftColorPref(draftColor);
+  }, [draftColor]);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);

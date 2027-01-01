@@ -1,8 +1,9 @@
 import { FileDown, FileType, FileText, FileCode, Image as ImageIcon, Presentation, Table } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { pageName } from "../../core/block-tree";
+import { readExportFormatPref, writeExportFormatPref, type ExportFormatScope } from "../../core/local-prefs";
 import { resolveSourceFileExport } from "../../core/source-file";
 import type { NotePage } from "../../core/types";
 import { useWorkspace } from "../../workspace/workspace-context";
@@ -80,11 +81,19 @@ export function ExportDialog({
     : isSlides
       ? SLIDES_FORMATS
       : (sourceOption ? [sourceOption, ...documentFormats] : documentFormats);
-  // Keep user's explicit choice, while defaulting to `formats[0]` so late-loaded
-  // `block_tree` / `sourceSpec` automatically promotes `"source"` without stale `"markdown"`.
+  const exportScope: ExportFormatScope = isDatabase
+    ? "database"
+    : isSlides
+      ? "slides"
+      : (sourceOption ? "source" : "document");
+  // Keep user's explicit choice for this dialog, falling back to this page-kind's
+  // remembered format, then `formats[0]` so late-loaded `block_tree` / `sourceSpec`
+  // still promotes `"source"` without ordinary-document preferences bleeding over.
+  const rememberedFormat = useMemo(() => readExportFormatPref(exportScope), [exportScope]);
   const [selectedFormat, setSelectedFormat] = useState<DialogFormat | null>(null);
-  const format: DialogFormat = selectedFormat && formats.some((item) => item.id === selectedFormat)
-    ? selectedFormat
+  const preferredFormat = selectedFormat ?? rememberedFormat;
+  const format: DialogFormat = preferredFormat && formats.some((item) => item.id === preferredFormat)
+    ? preferredFormat
     : formats[0].id;
   const views = isDatabase ? page.database!.views : [];
   const [viewId, setViewId] = useState<string>(() => isDatabase ? activeView(page.database!, preferences.database_views[page.id]).id : "");
@@ -141,7 +150,10 @@ export function ExportDialog({
               aria-checked={format === item.id}
               disabled={busy}
               className={`export-dialog__format${format === item.id ? " is-on" : ""}`}
-              onClick={() => setSelectedFormat(item.id)}
+              onClick={() => {
+                setSelectedFormat(item.id);
+                writeExportFormatPref(exportScope, item.id);
+              }}
             >
               <Icon size={19} aria-hidden="true" />
               <span className="export-dialog__format-text">

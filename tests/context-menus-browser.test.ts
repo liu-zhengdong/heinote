@@ -220,7 +220,7 @@ test("all context menus and adjacent action menus share unified Chinese terminol
   await page.screenshot({ path: "test-results/context-menu-block.png" });
 
   await blockMenu.getByRole("menuitem", { name: "颜色", exact: true }).click();
-  const colorMenu = page.locator('.menu[role="menu"][aria-label="颜色"]');
+  const colorMenu = page.locator('.color-grid[role="menu"][aria-label="颜色"]');
   await expect(colorMenu).toBeVisible();
   await expect(colorMenu.getByRole("menuitem", { name: "红色", exact: true })).toBeVisible();
   await expect(colorMenu.getByRole("menuitem", { name: "蓝色背景", exact: true })).toBeVisible();

@@ -27,6 +27,14 @@ export function markForKey(event: { key: string; code?: string; shiftKey: boolea
   return null;
 }
 
+/** Whether a ⌘/Ctrl key event is ⌘⇧H (repeat last text or background colour).
+ *  Falls back to physical `KeyH` when an IME remaps `event.key`. */
+export function isRepeatColorKey(event: { key: string; code?: string; shiftKey: boolean; altKey?: boolean }): boolean {
+  if (!event.shiftKey || event.altKey) return false;
+  if (event.key.toLowerCase() === "h") return true;
+  return Boolean(event.code === "KeyH" && !/^[a-z]$/i.test(event.key));
+}
+
 /** A delimiter typed over selected words applies its mark — as Notion wraps a
  *  selection when `` ` ``, `*` or `~` is pressed. Half-width and the full-width
  *  characters Chinese keyboards emit are one trigger; `·` is the backtick's

@@ -5,11 +5,13 @@ import { createId } from "../../core/ids";
 import {
   inlineFromText,
   inlinePlainText,
+  rangeColor,
   rangeHasMark,
   replaceRange,
   splitInlineContent,
 } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
+import { lastRememberedColor } from "../../core/local-prefs";
 import type { Block, BlockTree, InlineContent } from "../../core/types";
 import { pointRect } from "../../hooks/useAnchoredPosition";
 import { isEnterBlockShortcut } from "./adapters";
@@ -38,7 +40,7 @@ import {
 } from "./editor-commands";
 import { CARET_KEYS, type Editor } from "./editor-state";
 import { slashCommands } from "./SlashMenu";
-import { markForKey, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
+import { isRepeatColorKey, markForKey, selectionDelimiterMark, selectionMentionOpener, wordsCanQueryMention } from "./marks";
 import {
   caretOffset,
   caretOnFirstLine,
@@ -58,6 +60,15 @@ type KeyEventLike = KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent;
 
 function liveTreeOf(editor: KeyEditor): BlockTree {
   return editor.latestTree?.current ?? editor.tree;
+}
+
+function selectedTextRanges(editor: KeyEditor, blockId: string, element: HTMLElement): BlockTextRange[] {
+  const across = editor.blocksRef.current ? selectedBlockRanges(editor.blocksRef.current).filter((each) => each.start !== each.end) : [];
+  if (across.length) return across;
+  const within = selectionOffsets(element);
+  return within && within.start !== within.end
+    ? [{ blockId, start: Math.min(within.start, within.end), end: Math.max(within.start, within.end) }]
+    : [];
 }
 
 function openSelectionMention(
@@ -109,25 +120,19 @@ function delimitSelection(editor: KeyEditor, block: Block, element: HTMLElement,
     return true;
   }
   const tree = liveTreeOf(editor);
-  const across = editor.blocksRef.current ? selectedBlockRanges(editor.blocksRef.current).filter((span) => span.start !== span.end) : [];
-  const within = across.length ? null : selectionOffsets(element);
-  const spans: BlockTextRange[] | null = across.length
-    ? across
-    : within && within.start !== within.end
-      ? [{ blockId: block.id, start: Math.min(within.start, within.end), end: Math.max(within.start, within.end) }]
-      : null;
-  const singleWords = spans?.length === 1 && spans[0].blockId === block.id
+  const spans = selectedTextRanges(editor, block.id, element);
+  const singleWords = spans.length === 1 && spans[0].blockId === block.id
     ? inlinePlainText((tree.by_id[block.id] ?? block).content).slice(spans[0].start, spans[0].end)
     : undefined;
   const mark = selectionDelimiterMark(char, singleWords);
-  if (mark && spans
+  if (mark && spans.length
     && spans.every((span) => tree.by_id[span.blockId] && tree.by_id[span.blockId].kind !== "code")
     && spans.some((span) => inlinePlainText(tree.by_id[span.blockId]?.content ?? []).slice(span.start, span.end).trim().length > 0)) {
     const enabled = spans.every((span) => rangeHasMark(tree.by_id[span.blockId].content, span.start, span.end, mark));
     editor.applyMarkToBlocks(spans, mark, !enabled);
     return true;
   }
-  if (spans?.length === 1 && spans[0].blockId === block.id && block.kind !== "code") {
+  if (spans.length === 1 && spans[0].blockId === block.id && block.kind !== "code") {
     const liveBlock = tree.by_id[block.id] ?? block;
     const words = singleWords ?? inlinePlainText(liveBlock.content).slice(spans[0].start, spans[0].end);
     if (selectionMentionOpener(char, words)) {
@@ -239,7 +244,7 @@ function handleCodeAndFileKeys(
       return true;
     }
     const key = event.key.toLowerCase();
-    if (meta && (event.shiftKey ? key === "s" : ["b", "i", "u", "e"].includes(key))) {
+    if (meta && (isRepeatColorKey(event) || (event.shiftKey ? key === "s" : ["b", "i", "u", "e"].includes(key)))) {
       event.preventDefault();
       return true;
     }
@@ -307,11 +312,18 @@ function handleMetaKey(
     editor.openMoveTo([block.id]);
     return true;
   }
+  if (isRepeatColorKey(event)) {
+    const last = lastRememberedColor();
+    const ranges = selectedTextRanges(editor, block.id, element);
+    if (!last || !ranges.length || ranges.some((each) => tree.by_id[each.blockId]?.kind === "code")) return false;
+    event.preventDefault();
+    const already = ranges.every((each) => rangeColor(tree.by_id[each.blockId].content, each.start, each.end) === last);
+    editor.applyMarkToBlocks(ranges, "color", already ? undefined : last);
+    return true;
+  }
   const mark = markForKey(event);
   if (mark) {
-    const selected = editor.blocksRef.current ? selectedBlockRanges(editor.blocksRef.current).filter((each) => each.start !== each.end) : [];
-    const range = selectionOffsets(element);
-    const ranges = selected.length > 0 ? selected : range && range.start !== range.end ? [{ blockId: block.id, ...range }] : [];
+    const ranges = selectedTextRanges(editor, block.id, element);
     if (!ranges.length) return true;
     event.preventDefault();
     const enabled = ranges.every((each) => rangeHasMark(tree.by_id[each.blockId].content, each.start, each.end, mark));

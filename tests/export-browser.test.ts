@@ -514,6 +514,18 @@ test("Issue #29: source/text pages default to raw file export and directory ZIP 
     await normalDialog.getByRole("button", { name: "取消", exact: true }).click();
   }
 
+  // Explicitly choose HTML on an ordinary note -> remembered for ordinary notes without overriding raw source pages.
+  await page.locator(".tree-row__main").filter({ hasText: "普通笔记页" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+  await page.locator(".export-dialog").getByRole("radio", { name: /HTML/ }).click();
+  await page.locator(".export-dialog").getByRole("button", { name: "取消", exact: true }).click();
+  await page.locator(".tree-row__main").filter({ hasText: "Node.js" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+  await expect(page.locator(".export-dialog").getByRole("radio", { name: /HTML/ })).toHaveAttribute("aria-checked", "true");
+  await page.locator(".export-dialog").getByRole("button", { name: "取消", exact: true }).click();
+
   // Verify legacy stevedb.sql (even with mixed divider/remark text) shows 原文件（.sql） first and selected by default.
   await page.locator(".tree-row__main").filter({ hasText: "stevedb.sql" }).first().click();
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
