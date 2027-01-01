@@ -11,6 +11,7 @@ import { useActiveEditSurface } from "../../app/edit-surface";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
+import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
 import { BLOCK_ORDER_STEP, orderedBlocks } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { extractTagsFromBlockTree, memoSummaryTitle } from "../../core/memos";
@@ -634,6 +635,7 @@ export function MemoStream() {
             onFollowLink={handleFollowLink}
             onScrollTop={scrollSurfaceTop}
             toast={toast}
+            readingHandles={<ReadingWidthHandles scopeRef={surfaceRef} anchor="memo-composer" disabled={mobile} />}
           />
 
           <MemoFilterToolbar

@@ -654,6 +654,8 @@ export function DocumentEditor({
           followLink={mountOps.followLink} switchSpace={switchSpace} setPreference={setPreference}
           closePeek={closePeek} openTodo={openTodo} setPicker={setPicker}
           setFocusedBlockId={setFocusedBlockId} setEditingMode={setEditingMode}
+          fullWidth={fullWidth}
+          showReadingHandles={!mobile && surfaceContainer === "main" && linkSurface.kind !== "peek"}
         />
         <KnowledgeBaseHome pageId={page.id} />
         {properties}

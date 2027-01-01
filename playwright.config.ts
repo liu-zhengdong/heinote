@@ -35,6 +35,7 @@ const FUNCTIONAL_SPECS = [
   "uc67-tabs-split-browser.test.ts",
   "navigation-browser.test.ts",
   "uc68-width-fullscreen-browser.test.ts",
+  "reading-width-browser.test.ts",
   "uc70-multiselect-browser.test.ts",
   "uc71-page-database-convert-browser.test.ts",
   "uc72-pwa-browser.test.ts",

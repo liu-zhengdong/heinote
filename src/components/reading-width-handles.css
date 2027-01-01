@@ -1,0 +1,230 @@
+/* Fixed shoulder reading-width handles: 0px resting chrome, hover/focus reveal,
+   inward-aligned tooltip & drag-only width readout (never overflows container). */
+
+.reading-resize {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.reading-resize__handle {
+  position: absolute;
+  top: 50%;
+  width: 20px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  cursor: col-resize;
+  outline: none;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translateY(-50%);
+  user-select: none;
+  transition: background var(--t-fast) var(--e-out);
+}
+
+.reading-resize__handle[data-side="left"] {
+  right: calc(100% + var(--rw-offset, 8px));
+}
+
+.reading-resize__handle[data-side="right"] {
+  left: calc(100% + var(--rw-offset, 8px));
+}
+
+.reading-resize--memo-composer {
+  --rw-offset: 6px;
+}
+
+.reading-resize--memo-composer .reading-resize__handle {
+  top: 8px;
+  bottom: 8px;
+  height: auto;
+  transform: none;
+}
+
+.reading-resize--todo-header {
+  --rw-offset: 6px;
+}
+
+.reading-resize--todo-header .reading-resize__handle {
+  height: 34px;
+}
+
+.reading-resize__handle::after {
+  content: "";
+  width: 2.5px;
+  height: 22px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-strong) 26%, transparent);
+  opacity: 0;
+  transition:
+    opacity var(--t-fast) var(--e-out),
+    background var(--t-fast) var(--e-out),
+    height var(--t-fast) var(--e-out),
+    width var(--t-fast) var(--e-out);
+}
+
+.doc__head:hover .reading-resize__handle::after,
+.memo-composer:hover .reading-resize__handle::after,
+.todo-header:hover .reading-resize__handle::after,
+.reading-resize:has(.reading-resize__handle:hover) .reading-resize__handle::after,
+.reading-resize:focus-within .reading-resize__handle::after,
+.reading-resize.is-dragging .reading-resize__handle::after {
+  opacity: 1;
+}
+
+.reading-resize__handle:hover {
+  background: var(--fill-hover);
+}
+
+.reading-resize__handle:hover::after {
+  width: 3px;
+  height: 32px;
+  background: color-mix(in srgb, var(--ink-strong) 48%, transparent);
+}
+
+.reading-resize__handle:focus-visible {
+  background: var(--blue-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 52%, transparent);
+}
+
+.reading-resize__handle:focus-visible::after {
+  width: 3px;
+  height: 34px;
+  background: var(--blue);
+}
+
+.reading-resize.is-dragging .reading-resize__handle::after {
+  width: 3px;
+  height: 32px;
+  background: color-mix(in srgb, var(--blue) 42%, transparent);
+}
+
+.reading-resize__handle.is-dragging {
+  background: var(--blue-tint);
+}
+
+.reading-resize__handle.is-dragging::after {
+  width: 3.5px;
+  height: 36px;
+  background: color-mix(in srgb, var(--blue) 82%, transparent);
+}
+
+.reading-resize__handle.is-snapped::after {
+  width: 4px;
+  height: 40px;
+  background: var(--blue);
+}
+
+/* Always align tip and readout inward from the handle's outer edge so they never clip or expand scrollWidth. */
+.reading-resize__tip,
+.reading-resize__readout {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: var(--z-tooltip);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.reading-resize__handle[data-side="left"] :is(.reading-resize__tip, .reading-resize__readout) {
+  left: 0;
+}
+
+.reading-resize__handle[data-side="right"] :is(.reading-resize__tip, .reading-resize__readout) {
+  right: 0;
+}
+
+.reading-resize--memo-composer :is(.reading-resize__tip, .reading-resize__readout) {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.reading-resize__tip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: rgb(24, 24, 23);
+  box-shadow: rgba(15, 15, 15, 0.16) 0 4px 12px;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: center;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.reading-resize__tip-sub {
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 11px;
+}
+
+.reading-resize__handle:hover .reading-resize__tip,
+.reading-resize__handle:focus-visible .reading-resize__tip {
+  opacity: 1;
+}
+
+.reading-resize.is-dragging .reading-resize__tip {
+  opacity: 0;
+}
+
+.reading-resize__readout {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-strong);
+  font-family: var(--heinote-font-code);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.reading-resize__readout.is-full {
+  color: var(--blue);
+  font-family: var(--heinote-font-body);
+}
+
+.reading-resize__handle.is-dragging .reading-resize__readout {
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .reading-resize__tip {
+  background: #2e2e2c;
+  box-shadow: rgba(0, 0, 0, 0.38) 0 4px 14px, rgba(255, 255, 255, 0.08) 0 0 0 1px;
+}
+
+body.is-col-resizing,
+body.is-col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-col-resizing iframe {
+  pointer-events: none !important;
+}
+
+@media (pointer: coarse) {
+  .reading-resize {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reading-resize__handle,
+  .reading-resize__handle::after,
+  .reading-resize__tip {
+    transition: none;
+  }
+}
+
+@media print {
+  .reading-resize {
+    display: none !important;
+  }
+}

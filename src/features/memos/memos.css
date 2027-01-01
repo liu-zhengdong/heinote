@@ -13,13 +13,13 @@
 }
 
 .memo-page-surface {
-  padding-bottom: 84px;
+  padding: 0 var(--gutter) 84px;
 }
 
 .memo-col {
+  width: 100%;
   max-width: var(--column);
   margin: 0 auto;
-  padding: 0 var(--gutter);
 }
 
 /* ── Page Header ─────────────────────────────────────────────────────────── */
@@ -1012,8 +1012,8 @@
 }
 
 @media (max-width: 559.98px) {
-  .memo-col {
-    padding: 0 16px;
+  .memo-page-surface {
+    padding-inline: 16px;
   }
 
   .memo-head {

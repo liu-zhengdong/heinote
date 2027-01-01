@@ -263,7 +263,7 @@
 /* ── Reserve right gutter only when pinned on wide screens ─────────────── */
 
 .doc:has(.page-outline--pinned) {
-  --doc-pad-end: max(var(--gutter-end), 256px);
+  --doc-pad-end: max(var(--gutter-end), 268px);
 }
 
 @media (prefers-reduced-motion: reduce) {

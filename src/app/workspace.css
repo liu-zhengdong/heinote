@@ -252,6 +252,7 @@
 
 /* The page sits in flex below `.topbar` and scrolls independently inside `.app-main`. */
 .page-surface {
+  --column: var(--reading-preview, var(--reading-width, var(--column-default)));
   position: relative;
   min-width: 0;
   flex: 1;
@@ -729,17 +730,23 @@
    ========================================================================== */
 
 @container page (min-width: 900px) {
-  .doc,
-  .db,
-  .history-banner {
+  .db {
     --gutter: 96px;
+  }
+
+  .history-banner {
+    --gutter: 60px;
+  }
+}
+
+@container page (min-width: 520.02px) and (max-width: 899.98px) {
+  .history-banner {
+    --gutter: 40px;
   }
 }
 
 @container page (max-width: 640px) {
-  .doc,
-  .db,
-  .history-banner {
+  .db {
     --gutter: 40px;
   }
 }
@@ -751,12 +758,6 @@
   .doc,
   .db,
   .history-banner {
-    --gutter: 26px;
-  }
-
-  .doc--full,
-  .history-banner:has(+ :where(.doc--full)),
-  .history-banner:has(+ .page-cache-host .doc--full) {
     --gutter: 26px;
   }
 

@@ -65,8 +65,9 @@
   --sidebar-w: 216px;
   --sidebar-rail: 46px;
   --sidebar-drawer: 232px;
-  --column: 704px;
-  --column: 44ric;
+  --column-default: 704px;
+  --column-default: 44ric;
+  --column: var(--reading-width, var(--column-default));
   --gutter: 28px;
   --topbar-h: 44px;
 

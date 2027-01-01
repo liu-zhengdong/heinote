@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
+import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
 import { copyText } from "../../core/clipboard";
 import { inTrash } from "../../core/page-tree";
 import {
@@ -541,6 +542,8 @@ export function TodoWorkspace() {
     />
   );
 
+  const todoWidthHandles = <ReadingWidthHandles anchor="todo-header" disabled={mobile} />;
+
   return (
     <main className="todo-ws" aria-label="极简待办">
       <div className="todo-ws__scroll">
@@ -577,6 +580,7 @@ export function TodoWorkspace() {
                   </span>
                 </div>
                 {!mobile ? filterPills : null}
+                {todoWidthHandles}
               </header>
               {mobile && activeColorCounts.colored > 0 ? (
                 <div className="todo-mobile-filters">{filterPills}</div>
@@ -652,6 +656,7 @@ export function TodoWorkspace() {
                   <Copy size={13} aria-hidden="true" />
                   <span>复制日报 Markdown</span>
                 </button>
+                {todoWidthHandles}
               </header>
               {todos.length ? (
                 <div className="todo-list todo-list--done" role="list" aria-label="当日已完成待办">
@@ -668,6 +673,7 @@ export function TodoWorkspace() {
                   <h1 className="todo-header__title">全部已完成</h1>
                   <span className="todo-header__sub">共 {counts.completed} 项</span>
                 </div>
+                {todoWidthHandles}
               </header>
               {groupedDoneTodos.length ? (
                 <div className="todo-all-done">

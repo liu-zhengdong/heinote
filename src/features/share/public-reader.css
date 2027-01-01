@@ -320,6 +320,7 @@
 }
 
 .public-reader__surface {
+  --column: var(--reading-preview, var(--reading-width, var(--column-default)));
   position: relative;
   min-width: 0;
   min-height: 0;

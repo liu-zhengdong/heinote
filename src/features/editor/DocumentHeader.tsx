@@ -1,6 +1,7 @@
 import { ArrowUpRight, ImageIcon, ListTodo, RefreshCw, Smile, X } from "lucide-react";
 import { useEffect, useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
+import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
 import type { Rendered } from "../../core/block-layout";
 import { pageFirstLine, pageName } from "../../core/block-tree";
 import { titleFields } from "../../core/title";
@@ -49,6 +50,8 @@ interface DocumentHeaderProps {
   setPicker: Dispatch<SetStateAction<PickerOpen | null>>;
   setFocusedBlockId: Dispatch<SetStateAction<string | null>>;
   setEditingMode: Dispatch<SetStateAction<"block" | "title" | null>>;
+  fullWidth: boolean;
+  showReadingHandles: boolean;
 }
 
 export function DocumentCover({
@@ -116,6 +119,8 @@ export function DocumentHeader({
   setPicker,
   setFocusedBlockId,
   setEditingMode,
+  fullWidth,
+  showReadingHandles,
 }: DocumentHeaderProps) {
   const [backlinksOpen, setBacklinksOpen] = useState(false);
   const backlinks = useMemo(() => backlinksTo(pages, page), [page, pages]);
@@ -170,44 +175,55 @@ export function DocumentHeader({
         </button>
       ) : null}
 
-      <TitleField
-        elementRef={(element) => { titleRef.current = element; }}
-        className="doc__title"
-        label="Page title"
-        historyField="title"
-        blockId={page.id}
-        collaboration={historical || shareToken ? undefined : { pageId: page.id, key: titleField(page.id) }}
-        content={titleContent}
-        readOnly={readOnly}
-        placeholder={pageFirstLine(page, describeMention) || "Untitled"}
-        onChange={(next) => updatePage(page.id, titleFields(next))}
-        onFocus={() => {
-          if (!mobile || readOnly) return;
-          setFocusedBlockId(null);
-          setEditingMode("title");
-        }}
-        onBlur={() => checkpointPage(page.id, "Renamed page")}
-        onOpenPage={(href, full) => {
-          const target = linkedPageId(href, pagesRef.current);
-          if (target) followLink(target, full);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== "ArrowDown") return;
-          if (event.key === "ArrowDown" && !caretOnLastLine(event.currentTarget)) return;
-          event.preventDefault();
-          const first = rows[0] ? editableWithin(blocksRef.current, rows[0].block.id) ?? nextEditable(rows[0].block.id, 1) : null;
-          if (first) {
-            const firstId = first.closest<HTMLElement>("[data-block-id]")?.dataset.blockId ?? null;
-            if (mobileBrowseEnabled && editingMode !== "block" && firstId) {
-              flushSync(() => {
-                setFocusedBlockId(firstId);
-                setEditingMode("block");
-              });
+      <div className="doc__title-wrap">
+        <TitleField
+          elementRef={(element) => { titleRef.current = element; }}
+          className="doc__title"
+          label="Page title"
+          historyField="title"
+          blockId={page.id}
+          collaboration={historical || shareToken ? undefined : { pageId: page.id, key: titleField(page.id) }}
+          content={titleContent}
+          readOnly={readOnly}
+          placeholder={pageFirstLine(page, describeMention) || "Untitled"}
+          onChange={(next) => updatePage(page.id, titleFields(next))}
+          onFocus={() => {
+            if (!mobile || readOnly) return;
+            setFocusedBlockId(null);
+            setEditingMode("title");
+          }}
+          onBlur={() => checkpointPage(page.id, "Renamed page")}
+          onOpenPage={(href, full) => {
+            const target = linkedPageId(href, pagesRef.current);
+            if (target) followLink(target, full);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== "ArrowDown") return;
+            if (event.key === "ArrowDown" && !caretOnLastLine(event.currentTarget)) return;
+            event.preventDefault();
+            const first = rows[0] ? editableWithin(blocksRef.current, rows[0].block.id) ?? nextEditable(rows[0].block.id, 1) : null;
+            if (first) {
+              const firstId = first.closest<HTMLElement>("[data-block-id]")?.dataset.blockId ?? null;
+              if (mobileBrowseEnabled && editingMode !== "block" && firstId) {
+                flushSync(() => {
+                  setFocusedBlockId(firstId);
+                  setEditingMode("block");
+                });
+              }
+              focusRange(first, 0);
             }
-            focusRange(first, 0);
-          }
-        }}
-      />
+          }}
+        />
+        {showReadingHandles ? (
+          <ReadingWidthHandles
+            anchor="doc-head"
+            fullWidth={fullWidth}
+            allowFullWidthSnap={!readOnly && !historical && !shareToken}
+            pageKey={page.id}
+            onFullWidthChange={(next) => updatePage(page.id, { full_width: next })}
+          />
+        ) : null}
+      </div>
 
       {(backlinks.length || todoBacklinks.length) ? (
         <div className="doc__backlinks">

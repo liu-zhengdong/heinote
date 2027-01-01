@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
+  type ReactNode,
 } from "react";
 import { BLOCK_ORDER_STEP, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
 import { fileCategory } from "../../core/files";
@@ -50,6 +51,7 @@ export interface MemoComposerProps {
   onFollowLink(pageId: string): void;
   onScrollTop(): void;
   toast(message: string, tone?: "info" | "success" | "error"): void;
+  readingHandles?: ReactNode;
 }
 
 export function MemoComposer({
@@ -70,6 +72,7 @@ export function MemoComposer({
   onFollowLink,
   onScrollTop,
   toast,
+  readingHandles,
 }: MemoComposerProps) {
   const [composerEpoch, setComposerEpoch] = useState(1);
   const [composerTree, setComposerTree] = useState<BlockTree>(() => freshBlankTree());
@@ -241,6 +244,7 @@ export function MemoComposer({
       className={`memo-composer ${composerShake ? "is-shake" : ""}`}
       aria-label="闪念速记框"
     >
+      {readingHandles}
       <DocumentEditor
         key={`composer-${composerEpoch}`}
         page={composerPage}
