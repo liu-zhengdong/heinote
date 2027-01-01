@@ -13,9 +13,6 @@
     "maxLayerViolations": 0
   },
   "files": {
-    "src/features/database/database-model.ts": 1857,
-    "src/features/editor/editor-commands.ts": 1074,
-    "src/features/export/export-html.tsx": 1032,
     "tools/onenote-wasm/src/lib.rs": 1724
   },
   "funcs": {
