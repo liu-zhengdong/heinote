@@ -13,6 +13,11 @@ on:
   schedule:
     - cron: "0 3 * * 0"
   workflow_dispatch:
+    inputs:
+      run_web:
+        description: Force Web benchmark
+        type: boolean
+        default: true
 
 concurrency:
   group: health-dashboard
@@ -45,15 +50,10 @@ jobs:
           cache: npm
 
       - name: Setup Go
-        if: github.event_name != 'schedule'
         uses: actions/setup-go@v5
         with:
           go-version: "1.26"
           cache-dependency-path: backend/go.mod
-
-      - name: Install dependencies (for server benchmark recording)
-        if: github.event_name != 'schedule'
-        run: npm ci
 
       - name: Prepare gh-pages workspace (preserve existing health data)
         run: |
@@ -69,16 +69,39 @@ jobs:
           mkdir -p /tmp/gh-pages/health
           touch /tmp/gh-pages/.nojekyll
 
-      - name: Record server hot-path benchmarks for HEAD commit (skipped on schedule or if cached)
-        if: github.event_name != 'schedule'
+      - name: Decide whether to sample Web performance
+        id: web_gate
+        env:
+          FORCE_WEB: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_web != false) }}
+        run: |
+          flags=()
+          if [[ "$FORCE_WEB" == true ]]; then flags+=(--force); fi
+          run_web=$(node scripts/bench/record.mjs --should-run-web --history /tmp/gh-pages/health/bench-history.json "${flags[@]}")
+          echo "run_web=$run_web" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies and build Web assets for Web benchmark
+        id: web_build
+        if: steps.web_gate.outputs.run_web == 'true'
+        continue-on-error: true
+        run: |
+          npm ci
+          npm run build
+
+      - name: Record Go and selected Web benchmarks
+        env:
+          WEB_REQUESTED: ${{ steps.web_gate.outputs.run_web }}
+          WEB_READY: ${{ steps.web_build.outcome == 'success' }}
         run: |
           set -euo pipefail
+          flags=(--skip-if-present)
+          if [[ "$WEB_READY" == true ]]; then
+            flags=(--run-web --web-soft-fail)
+          elif [[ "$WEB_REQUESTED" == true ]]; then
+            flags=(--web-build-failed)
+          fi
           node scripts/bench/record.mjs \
             --history /tmp/gh-pages/health/bench-history.json \
-            --run-server \
-            --count 3 \
-            --benchms 200 \
-            --skip-if-present
+            --run-go --count 3 --benchtime 250ms "${flags[@]}"
 
       - name: Export sliced anti-rot dashboard into /health/ via CatScoop
         env:

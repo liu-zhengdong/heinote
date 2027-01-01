@@ -43,7 +43,8 @@ async function main() {
       },
     });
     for (let b = 0; b < 120; b++) {
-      const bid = `${hid.length}_${hid}_b${String(b).padStart(4, "0")}`;
+      const bareId = `b${String(b).padStart(4, "0")}`;
+      const bid = `${hid.length}_${hid}_${bareId}`;
       writes.push({
         scope: "personal",
         collection: "blocks",
@@ -51,9 +52,9 @@ async function main() {
         action: "put",
         base: null,
         value: {
-          id: bid,
+          id: bareId,
           page: hid,
-          kind: b % 12 === 0 ? "h2" : b % 7 === 0 ? "code" : "text",
+          kind: b % 12 === 0 ? "heading2" : b % 7 === 0 ? "code" : "text",
           order: (b + 1) * 1024,
           content: [
             {
@@ -90,7 +91,7 @@ async function main() {
       action: "put",
       base: null,
       value: {
-        id: `${pid.length}_${pid}_b0`,
+        id: "b0",
         page: pid,
         kind: "text",
         order: 1024,
