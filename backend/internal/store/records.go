@@ -216,16 +216,28 @@ func (s *Store) RecordsColdPagesRawJSON(scope, collection string, pageIDs []stri
 	defer s.mu.Unlock()
 	latest, _ := s.watermarkStateQ(s.DB, scope, collection)
 	epochJSON, _ := json.Marshal(s.DBEpoch)
-	if len(pageIDs) == 0 {
+	cleanIDs := make([]string, 0, len(pageIDs))
+	seen := make(map[string]struct{}, len(pageIDs))
+	for _, pid := range pageIDs {
+		if pid == "" {
+			continue
+		}
+		if _, dup := seen[pid]; dup {
+			continue
+		}
+		seen[pid] = struct{}{}
+		cleanIDs = append(cleanIDs, pid)
+	}
+	if len(cleanIDs) == 0 {
 		return fmt.Sprintf(`{"latest":%d,"epoch":%s,"reset":false,"rows":[],"deleted":[]}`, latest, string(epochJSON)), nil
 	}
-	marks, idArgs := db.InPlaceholders(pageIDs)
-	globs := make([]string, len(pageIDs))
-	args := make([]any, 0, 4+len(pageIDs)*3)
+	marks, idArgs := db.InPlaceholders(cleanIDs)
+	globs := make([]string, len(cleanIDs))
+	args := make([]any, 0, 4+len(cleanIDs)*3)
 	args = append(args, scope, collection)
 	args = append(args, idArgs...)
 	args = append(args, scope, collection)
-	for i, pid := range pageIDs {
+	for i, pid := range cleanIDs {
 		globs[i] = "id GLOB ?"
 		args = append(args, PageScopedPrefix(pid)+"*")
 	}

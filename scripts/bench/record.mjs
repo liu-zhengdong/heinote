@@ -29,26 +29,34 @@ const WEB_WATCH_PATHS = [
   "index.html",
 ];
 
-function legacyServerToGo(server) {
-  const out = {};
-  if (!server || typeof server !== "object") return out;
-  for (const [k, v] of Object.entries(server)) {
-    const ns = Number(v?.ns);
-    if (Number.isFinite(ns) && ns > 0) {
-      // Legacy Node black-box records only map latency; never mislabel Node heap bytes as Go B/op.
-      out[k] = { ns };
-    }
-  }
-  return out;
+function isNativeGoMetrics(go) {
+  if (!go || typeof go !== "object") return false;
+  return Object.values(go).some((v) => Number.isFinite(Number(v?.bytes)) || Number.isFinite(Number(v?.allocs)));
 }
 
-function normalizeRecord(rec) {
-  if (!rec || typeof rec !== "object") return rec;
-  const server = rec.server && typeof rec.server === "object" ? rec.server : {};
-  const existingGo = rec.go && typeof rec.go === "object" ? rec.go : {};
-  const go = Object.keys(existingGo).length > 0 ? existingGo : legacyServerToGo(server);
+function isLegacyOnlyRecord(rec) {
+  if (!rec || typeof rec !== "object") return false;
+  const hasWeb = rec.web && typeof rec.web === "object" && Object.keys(rec.web).length > 0;
+  if (hasWeb || rec.webAttempted) return false;
+  return !isNativeGoMetrics(rec.go);
+}
+
+function normalizeNativeRecord(rec) {
   const { custom: _dropCustom, ...rest } = rec;
-  return { ...rest, go, web: rec.web && typeof rec.web === "object" ? rec.web : {} };
+  const go = isNativeGoMetrics(rec.go) ? rec.go : {};
+  const web = rec.web && typeof rec.web === "object" ? rec.web : {};
+  return { ...rest, go, web };
+}
+
+function dedupeByHash(list) {
+  const byKey = new Map();
+  for (const r of list) {
+    if (!r || typeof r !== "object") continue;
+    const key = r.fullHash || r.hash;
+    if (!key) continue;
+    byKey.set(key, r);
+  }
+  return [...byKey.values()].sort((a, b) => (a.ts || 0) - (b.ts || 0));
 }
 
 export function goSummaryToMap(text) {
@@ -68,41 +76,53 @@ export function goSummaryToMap(text) {
 
 export function loadBenchHistory(filePath) {
   if (!filePath || !fs.existsSync(filePath)) {
-    return { version: 1, records: [] };
+    return { version: 2, records: [], legacyRecords: [] };
   }
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
     if (raw && Array.isArray(raw.records)) {
-      return { version: raw.version || 1, records: raw.records.map(normalizeRecord) };
+      const legacy = Array.isArray(raw.legacyRecords) ? [...raw.legacyRecords] : [];
+      const active = [];
+      for (const rec of raw.records) {
+        if (isLegacyOnlyRecord(rec)) {
+          legacy.push(rec);
+        } else {
+          active.push(normalizeNativeRecord(rec));
+        }
+      }
+      return {
+        version: 2,
+        records: dedupeByHash(active),
+        legacyRecords: dedupeByHash(legacy),
+      };
     }
   } catch {
     // ignore corrupt cache and start fresh
   }
-  return { version: 1, records: [] };
+  return { version: 2, records: [], legacyRecords: [] };
 }
 
 export function mergeBenchRecord(history, entry) {
-  const records = Array.isArray(history?.records) ? history.records.map(normalizeRecord) : [];
-  const incomingGo =
-    entry.go && Object.keys(entry.go).length > 0
-      ? entry.go
-      : legacyServerToGo(entry.server);
+  const baseLegacy = Array.isArray(history?.legacyRecords) ? [...history.legacyRecords] : [];
+  const records = [];
+  for (const rec of Array.isArray(history?.records) ? history.records : []) {
+    if (isLegacyOnlyRecord(rec)) baseLegacy.push(rec);
+    else records.push(normalizeNativeRecord(rec));
+  }
+
+  const incomingGo = isNativeGoMetrics(entry.go) ? entry.go : {};
   const incomingWeb = entry.web && typeof entry.web === "object" ? entry.web : {};
   const idx = records.findIndex(
     (r) => (entry.fullHash && r.fullHash === entry.fullHash) || r.hash === entry.hash,
   );
   if (idx >= 0) {
     const prev = records[idx];
-    const next = {
+    records[idx] = {
       ...prev,
       ...entry,
       go: { ...prev.go, ...incomingGo },
       web: { ...prev.web, ...incomingWeb },
     };
-    if (entry.server || prev.server) {
-      next.server = { ...prev.server, ...entry.server };
-    }
-    records[idx] = next;
   } else {
     records.push({
       hash: entry.hash,
@@ -111,14 +131,16 @@ export function mergeBenchRecord(history, entry) {
       ts: entry.ts || Math.floor(Date.now() / 1000),
       msg: entry.msg || "",
       env: entry.env || "",
-      ...(entry.server && Object.keys(entry.server).length > 0 ? { server: entry.server } : {}),
       go: incomingGo,
       web: incomingWeb,
       ...(entry.webAttempted ? { webAttempted: true } : {}),
     });
   }
-  records.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-  return { version: 1, records };
+  return {
+    version: 2,
+    records: dedupeByHash(records),
+    legacyRecords: dedupeByHash(baseLegacy),
+  };
 }
 
 const lastWebAttempt = (history) =>

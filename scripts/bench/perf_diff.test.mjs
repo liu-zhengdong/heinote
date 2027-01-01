@@ -37,4 +37,9 @@ test("evaluatePerfDiff blocks only when both relative pct and absolute floor are
   const md = formatMarkdownSummary(res, { baseRef: "base1234", packages: ["./internal/store"] });
   assert.match(md, /Gate status: \*\*FAIL\*\*/);
   assert.match(md, /`Fast`/);
+
+  const onlyNew = evaluatePerfDiff(new Map(), head);
+  assert.equal(onlyNew.passed, true);
+  assert.equal(onlyNew.comparableCount, 0);
+  assert.match(formatMarkdownSummary(onlyNew), /PASS \(no comparable benchmarks\)/);
 });

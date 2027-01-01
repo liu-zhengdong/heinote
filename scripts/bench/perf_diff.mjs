@@ -128,7 +128,14 @@ export function evaluatePerfDiff(baseMap, headMap, thresholds = DEFAULT_THRESHOL
     if (status === "block") blocked.push(row);
   }
 
-  return { passed: blocked.length === 0, thresholds: { maxPct, minBytes, minAllocs }, rows, blocked };
+  const comparableCount = rows.filter((r) => r.status !== "new" && r.status !== "removed").length;
+  return {
+    passed: blocked.length === 0,
+    comparableCount,
+    thresholds: { maxPct, minBytes, minAllocs },
+    rows,
+    blocked,
+  };
 }
 
 function fmtBytes(b) {
@@ -175,11 +182,12 @@ function statusBadge(status) {
 }
 
 export function formatMarkdownSummary(result, meta = {}) {
-  const { thresholds, rows, blocked, passed } = result;
+  const { thresholds, rows, blocked, passed, comparableCount = 0 } = result;
+  const gateLabel = !passed ? "FAIL" : comparableCount === 0 ? "PASS (no comparable benchmarks)" : "PASS";
   const lines = [
     "## HeiNote Core Package Deterministic Performance Diff",
     "",
-    `- Gate status: **${passed ? "PASS" : "FAIL"}**`,
+    `- Gate status: **${gateLabel}**`,
     `- Blocking rule: relative regression \`>${thresholds.maxPct}%\` **AND** absolute delta \`≥${fmtBytes(thresholds.minBytes)}/op\` (for \`B/op\`) or \`≥${thresholds.minAllocs} allocs/op\` (for \`allocs/op\`). \`ns/op\` is informational only.`,
   ];
   if (meta.packages?.length) {
@@ -320,7 +328,11 @@ function main() {
   if (opts.compare) {
     const baseText = fs.readFileSync(path.resolve(opts.compare[0]), "utf8");
     const headText = fs.readFileSync(path.resolve(opts.compare[1]), "utf8");
-    const result = evaluatePerfDiff(parseBenchText(baseText), parseBenchText(headText), thresholds);
+    const headMap = parseBenchText(headText);
+    if (headMap.size === 0) {
+      throw new Error(`Head benchmark file produced no results: ${opts.compare[1]}`);
+    }
+    const result = evaluatePerfDiff(parseBenchText(baseText), headMap, thresholds);
     emitOutput(result, { baseRef: opts.compare[0] }, opts);
     return;
   }

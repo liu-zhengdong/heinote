@@ -143,14 +143,15 @@ jobs:
           const benchPath = `${dir}/bench-history.json`;
           if (fs.existsSync(benchPath)) {
             const bh = JSON.parse(fs.readFileSync(benchPath, "utf8"));
-            const expected = (bh?.records || []).filter((r) => Object.keys(r?.go || r?.server || {}).length > 0).length;
+            const expected = (bh?.records || []).filter((r) => Object.keys(r?.go || {}).length > 0).length;
             if (expected > 0) {
               const perfPath = `${dir}/data/${repo.id}/perf.json`;
               if (!fs.existsSync(perfPath)) throw new Error(`missing ${perfPath} while bench-history has ${expected} records`);
               const perf = JSON.parse(fs.readFileSync(perfPath, "utf8"));
               const hasIdx = (perf?.records || []).some((r) => Number.isFinite(r?.perfIdx));
-              if (!perf?.goCount || !(perf?.goKeys?.length > 0) || !hasIdx) {
-                throw new Error(`perf.json broken: goCount=${perf?.goCount}, goKeys=${perf?.goKeys?.length || 0}, hasIdx=${hasIdx}`);
+              const hasMemIdx = (perf?.records || []).some((r) => Number.isFinite(r?.memIdx));
+              if (!perf?.goCount || !(perf?.goKeys?.length > 0) || !hasIdx || !hasMemIdx) {
+                throw new Error(`perf.json broken: goCount=${perf?.goCount}, goKeys=${perf?.goKeys?.length || 0}, hasIdx=${hasIdx}, hasMemIdx=${hasMemIdx}`);
               }
             }
           }

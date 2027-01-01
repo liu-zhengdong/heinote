@@ -20,7 +20,7 @@ test("goSummaryToMap parses standard go test -bench -benchmem output with bytes 
   });
 });
 
-test("loadBenchHistory and mergeBenchRecord preserve native Go bytes/allocs and keep legacy server compatibility", () => {
+test("loadBenchHistory archives legacy ns-only server records separately so native Go benchmarks start a clean baseline", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heinote-bench-record-"));
   try {
     const file = path.join(dir, "bench-history.json");
@@ -32,7 +32,8 @@ test("loadBenchHistory and mergeBenchRecord preserve native Go bytes/allocs and 
           {
             hash: "abc1234",
             ts: 100,
-            server: { readPage: { ns: 1200, bytes: 64000 } },
+            server: { SQLiteListPages300: { ns: 1200, bytes: 64000 } },
+            go: { SQLiteListPages300: { ns: 1200 } },
             web: {},
           },
         ],
@@ -40,8 +41,11 @@ test("loadBenchHistory and mergeBenchRecord preserve native Go bytes/allocs and 
     );
 
     const loaded = loadBenchHistory(file);
-    assert.deepEqual(loaded.records[0].go, { readPage: { ns: 1200 } });
-    assert.equal(loaded.records[0].go.readPage.bytes, undefined);
+    assert.equal(loaded.version, 2);
+    assert.equal(loaded.records.length, 0);
+    assert.equal(loaded.legacyRecords.length, 1);
+    assert.equal(loaded.legacyRecords[0].hash, "abc1234");
+    assert.equal(loaded.legacyRecords[0].server.SQLiteListPages300.ns, 1200);
 
     const merged = mergeBenchRecord(loaded, {
       hash: "def5678",
@@ -50,32 +54,36 @@ test("loadBenchHistory and mergeBenchRecord preserve native Go bytes/allocs and 
       web: { bootTtiMs: 420, scrollFps: 60 },
       webAttempted: true,
     });
-    assert.equal(merged.records.length, 2);
-    assert.deepEqual(merged.records[1].go, { SQLiteListPages300: { ns: 187000, bytes: 83320, allocs: 27 } });
-    assert.deepEqual(merged.records[1].web, { bootTtiMs: 420, scrollFps: 60 });
-    assert.equal(merged.records[1].webAttempted, true);
+    assert.equal(merged.records.length, 1);
+    assert.equal(merged.legacyRecords.length, 1);
+    assert.deepEqual(merged.records[0].go, { SQLiteListPages300: { ns: 187000, bytes: 83320, allocs: 27 } });
+    assert.deepEqual(merged.records[0].web, { bootTtiMs: 420, scrollFps: 60 });
+    assert.equal(merged.records[0].webAttempted, true);
 
+    // --normalize-only archives legacy records idempotently without losing data.
     const norm = spawnSync(process.execPath, [RECORD_SCRIPT, "--history", file, "--normalize-only"], {
       encoding: "utf8",
     });
     assert.equal(norm.status, 0, norm.stderr);
     const rewritten = JSON.parse(fs.readFileSync(file, "utf8"));
-    assert.deepEqual(rewritten.records[0].go, { readPage: { ns: 1200 } });
+    assert.equal(rewritten.records.length, 0);
+    assert.equal(rewritten.legacyRecords.length, 1);
+    assert.equal(rewritten.legacyRecords[0].hash, "abc1234");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("shouldRunWebBench gates sampling by cooldown, web diff, and failed attempt retry", () => {
-  const empty = { version: 1, records: [] };
+  const empty = { version: 2, records: [], legacyRecords: [] };
   assert.equal(shouldRunWebBench(empty, { commitsSinceLast: 0, webChangedSinceLast: false }), true);
 
-  const okHistory = { version: 1, records: [{ hash: "a", ts: 1, web: { bootTtiMs: 300 } }] };
+  const okHistory = { version: 2, records: [{ hash: "a", ts: 1, web: { bootTtiMs: 300 } }], legacyRecords: [] };
   assert.equal(shouldRunWebBench(okHistory, { commitsSinceLast: 3, webChangedSinceLast: true }), false);
   assert.equal(shouldRunWebBench(okHistory, { commitsSinceLast: 5, webChangedSinceLast: false }), false);
   assert.equal(shouldRunWebBench(okHistory, { commitsSinceLast: 5, webChangedSinceLast: true }), true);
   assert.equal(shouldRunWebBench(okHistory, { force: true, commitsSinceLast: 0, webChangedSinceLast: false }), true);
 
-  const failedHistory = { version: 1, records: [{ hash: "b", ts: 2, web: {}, webAttempted: true }] };
+  const failedHistory = { version: 2, records: [{ hash: "b", ts: 2, web: {}, webAttempted: true }], legacyRecords: [] };
   assert.equal(shouldRunWebBench(failedHistory, { commitsSinceLast: 5, webChangedSinceLast: false }), true);
 });
