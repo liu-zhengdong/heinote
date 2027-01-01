@@ -8,7 +8,7 @@ import { pageTitleContent, titleHasLinks, titleRuns } from "../core/title";
 import { emptyWorkspace, readPreferences } from "../core/workspace-state";
 import type { Block, BlockRecord, EventRecord, HistoryPart, NotePage, PageEvent, PageRecord, PageVersion, SettingsRecord, SimpleTable, WorkspacePreferences, WorkspaceState } from "../core/types";
 import { historyParts, versionOfParts } from "./history-record";
-import { blockRecordId, parseBlockRecordId, parseEventId, parseHistoryId } from "./record-ids";
+import { blockRecordId, parseBlockRecordId, parseEventId, parseHistoryId } from "../core/record-ids";
 
 /* What HeiNote keeps, as records — and the workspace they make.
 

@@ -1,6 +1,6 @@
 import { Globe } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useThemeAttribute } from "../../app/ui-context";
+import { useThemeAttribute } from "../../workspace/ui-context";
 import { useLayer } from "../../hooks/layer-stack";
 import { downloadFileName } from "../../core/files";
 import { githubMessages, type GithubResult } from "../../core/github-auth";

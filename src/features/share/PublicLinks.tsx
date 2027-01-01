@@ -1,7 +1,7 @@
 import "./share.css";
 import { Copy, ExternalLink, Link, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { copyText } from "../../core/clipboard";
 import { buildShareUrl, isLoopbackOnlyShareOrigin } from "../../core/share-origin";
 import { api, errorMessage } from "../account/api";

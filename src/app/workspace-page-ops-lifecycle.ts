@@ -18,7 +18,7 @@ import { pageBasis } from "../collaboration/client";
 import { ApiError } from "../platform/http";
 import { isMountScope, requestForScope, wireScopeOf } from "../platform/remote-mounts";
 import type { WorkspaceMutation } from "../platform/workspace-document";
-import { trashWrites } from "./page-rows";
+import { trashWrites } from "../workspace/page-rows";
 import type { PageOpsDeps } from "./workspace-page-ops-tree";
 
 export function runCheckpointPage(

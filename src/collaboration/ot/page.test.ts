@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blockRecordId } from "../../platform/record-ids";
-import type { RichText } from "../../platform/schema";
+import { blockRecordId } from "../../core/record-ids";
+import type { RichText } from "../../core/types";
 import {
   applyPageOp,
   assertValidBlockTree,

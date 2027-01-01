@@ -1,6 +1,6 @@
 import type { DatabaseConfig, DatabaseProperty, NotePage, OptionColor } from "../../core/types";
 import type { WorkspaceMutation } from "../../platform/workspace-document";
-import { pagePatchMutations } from "../../app/page-mutations";
+import { pagePatchMutations } from "../../workspace/page-mutations";
 import {
   addSelectOption,
   multiValues,

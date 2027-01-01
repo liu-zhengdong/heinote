@@ -5,9 +5,9 @@ import { copyImageBlob } from "../../core/clipboard";
 import { pageName } from "../../core/block-tree";
 import { inTrash } from "../../core/page-tree";
 import type { NotePage } from "../../core/types";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { usePage } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { usePage } from "../../workspace/workspace-store";
 import { formatExportFeedback, saveExportFile } from "./download";
 import { ShareImageCard } from "./ShareImageCard";
 import {

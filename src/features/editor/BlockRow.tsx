@@ -19,7 +19,7 @@ import { inlinePlainText } from "../../core/inline-content";
 import type { DescribeMention } from "../../core/inline-content";
 import type { Block, InlineContent } from "../../core/types";
 import { blockField } from "../../collaboration/protocol";
-import { blockRecordId } from "../../platform/record-ids";
+import { blockRecordId } from "../../core/record-ids";
 import { blockDefinition } from "./block-registry";
 import { CODE_LANGUAGES, codeLanguage, isDiagramLanguage } from "./code-highlight";
 import { MermaidDiagram } from "./MermaidDiagram";

@@ -3,7 +3,7 @@ import { inTrash } from "../core/page-tree";
 import type { NotePage } from "../core/types";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
-import { useWorkspaceState } from "./workspace-store";
+import { useWorkspaceState } from "../workspace/workspace-store";
 
 function useCanDockChatWidth(): boolean {
   const [canDockChatWidth, setCanDockChatWidth] = useState(

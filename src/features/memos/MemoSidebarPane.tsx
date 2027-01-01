@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Hash, Pencil, Pin, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { Modal } from "../../components/Modal";
 import type { MemoTagNode } from "../../core/memos";
 import { deleteMemoTag, listMemoTags, renameMemoTag, setPinnedMemoTags } from "./memo-api";

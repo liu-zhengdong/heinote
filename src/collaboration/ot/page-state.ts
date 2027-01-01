@@ -1,4 +1,4 @@
-import { blockRecordId, parseBlockRecordId } from "../../platform/record-ids";
+import { blockRecordId, parseBlockRecordId } from "../../core/record-ids";
 import { normalizeRichText } from "./rich-text";
 import type { JsonRecord, PageState, RichText } from "./types";
 

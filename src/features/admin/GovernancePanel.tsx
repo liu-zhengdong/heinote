@@ -1,6 +1,6 @@
 import { Activity, RefreshCw, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { api, errorMessage } from "../account/api";
 import { AUDIT_ACTION_LABEL, useBusy } from "./shared";
 import { formatDateTime, type AdminAuditLog, type AdminSiteSettings } from "./types";

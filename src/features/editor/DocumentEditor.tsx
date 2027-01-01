@@ -13,10 +13,10 @@ import {
   type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
-import { useLinkSurface } from "../../app/link-surface";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { usePages, useWorkspaceStore } from "../../app/workspace-store";
+import { useLinkSurface } from "../../workspace/link-surface";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { usePages, useWorkspaceStore } from "../../workspace/workspace-store";
 import { PageFindBar } from "../../components/PageFindBar";
 import { PageOutline } from "../../components/PageOutline";
 import { layout } from "../../core/block-layout";
@@ -29,7 +29,7 @@ import { supportsPageChat } from "../../core/page-chat";
 import type { NotePage, StoredFile } from "../../core/types";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
-import { useCopyPageLink } from "../../app/useCopyPageLink";
+import { useCopyPageLink } from "../../workspace/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { KnowledgeBaseHome } from "../knowledge/KnowledgeBaseHome";
 import type { BlockActions } from "./BlockRow";

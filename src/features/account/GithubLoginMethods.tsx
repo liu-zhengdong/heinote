@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { GithubStatus } from "../../core/github-auth";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { api, ApiError, errorMessage } from "./api";
 import { GithubMark } from "./Github";
 import { ListStatus } from "./ListStatus";

@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "./helpers/go-server.ts";
-import { blockRecordId, historyId } from "../src/platform/record-ids.ts";
+import { blockRecordId, historyId } from "../src/core/record-ids.ts";
 
 // Acceptance for content-addressed attachments: PUT/GET /api/files/:scope keeps
 // the same HTTP contract, but bytes live at DATA_DIR/attachments/<hh>/<sha256>

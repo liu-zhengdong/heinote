@@ -38,7 +38,7 @@ import { followHref } from "../../editor/RichField";
 import { pageCover } from "../../editor/page-decoration";
 import { CoverImage } from "../../editor/CoverImage";
 import { PageIconMark } from "../../editor/PageIcon";
-import { useWorkspaceState } from "../../../app/workspace-store";
+import { useWorkspaceState } from "../../../workspace/workspace-store";
 
 /** A row's set values, small, for the layouts that cannot give every property
  *  a column. Only what was actually set: a list where every row repeats "Not

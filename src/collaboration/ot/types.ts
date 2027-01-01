@@ -1,4 +1,4 @@
-import type { RichText } from "../../platform/schema";
+import type { RichText } from "../../core/types";
 
 export type { RichText };
 

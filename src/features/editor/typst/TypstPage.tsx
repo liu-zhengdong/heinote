@@ -21,9 +21,9 @@ import {
 import type { Block, LoadedNotePage, NotePage, StoredFile } from "../../../core/types";
 import { formatExportFeedback, saveExportFile } from "../../../platform/download";
 import { storedBlock } from "../../../platform/records";
-import { useUi } from "../../../app/ui-context";
-import { useWorkspace } from "../../../app/workspace-context";
-import { usePages } from "../../../app/workspace-store";
+import { useUi } from "../../../workspace/ui-context";
+import { useWorkspace } from "../../../workspace/workspace-context";
+import { usePages } from "../../../workspace/workspace-store";
 import { refuseFiles, stageFile } from "../file-store";
 import { TypstAttachmentsPopover } from "./TypstAttachmentsPopover";
 import { TypstEditorPane } from "./TypstEditorPane";

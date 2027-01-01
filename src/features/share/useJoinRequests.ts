@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import {
   closeCollaborativePage,
   subscribeJoinRequests,

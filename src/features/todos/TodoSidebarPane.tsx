@@ -1,6 +1,6 @@
 import { Calendar, CheckCircle2, Circle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { formatTodoDayLabel } from "../../core/todos";
 import { listTodos, type TodoCounts, type TodoDaySummary } from "./todo-api";
 

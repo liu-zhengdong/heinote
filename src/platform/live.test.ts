@@ -28,6 +28,7 @@ vi.mock("../collaboration/client", () => ({
   collaborationAccount: () => hooks.account,
   collaborationVersion: () => 0,
   failPageBatch: hooks.failPageBatch,
+  installCollaborationHost: () => {},
   installPendingWriteChecker: () => {},
   installRecordReader: vi.fn(),
   installRecordRefresh: vi.fn(),

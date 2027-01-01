@@ -1,4 +1,4 @@
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import type { RegisteredField } from "./binding";
 import {
   advanceCommittedAcrossIncoming,

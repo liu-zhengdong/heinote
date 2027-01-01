@@ -15,7 +15,7 @@ import { consumePendingShare, type SharedPayload } from "../platform/pwa";
 import { routes } from "../platform/schema";
 import { useUi, type ToastOptions } from "./ui-context";
 import { useWorkspace, type CreatePageOptions } from "./workspace-context";
-import { useWorkspaceStore } from "./workspace-store";
+import { useWorkspaceStore } from "../workspace/workspace-store";
 import type { ToastTone } from "../components/Toast";
 import type { TodoNavTarget } from "../features/todos/todo-api";
 

@@ -1,7 +1,7 @@
 import { Settings } from "lucide-react";
 import { useRef } from "react";
 import { Tooltip } from "../../components/Tooltip";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { useSession } from "./AuthGate";
 
 export function AccountSettingsButton({ onOpen }: { onOpen?(): void } = {}) {

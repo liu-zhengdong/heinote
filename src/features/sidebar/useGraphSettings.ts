@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import type { GraphSettings } from "../../core/types";
 
 /** How long a setting holds still before it is kept. */

@@ -12,8 +12,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { VIEW_KINDS } from "../../../schema";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { ImeInput } from "../../components/ImeInput";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { createId, createPageId } from "../../core/ids";

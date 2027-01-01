@@ -4,7 +4,7 @@ import { useLayer } from "../../hooks/layer-stack";
 import { ProfileAvatar, personName } from "../../components/ProfileAvatar";
 import { DesktopTrayStrip } from "../../components/DesktopWindowControls";
 import { useFold } from "../../hooks/useFold";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { useSession } from "../account/AuthGate";
 import { errorMessage } from "../account/api";
 import { AboutPanel } from "./AboutPanel";

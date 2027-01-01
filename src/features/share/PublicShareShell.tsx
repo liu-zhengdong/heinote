@@ -14,7 +14,7 @@ import {
 } from "react";
 import { BottomSheet } from "../../components/BottomSheet";
 import { FullscreenExitPill } from "../../components/FullscreenExitPill";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { copyText } from "../../core/clipboard";
 import type { NotePage, StoredFile } from "../../core/types";
 import type { ChatQuoteDraft } from "../chat/PageChatDrawer";

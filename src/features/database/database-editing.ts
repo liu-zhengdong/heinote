@@ -1,5 +1,5 @@
-import { pagePatchMutations } from "../../app/page-mutations";
-import type { PagePatch } from "../../app/workspace-context";
+import { pagePatchMutations } from "../../workspace/page-mutations";
+import type { PagePatch } from "../../workspace/workspace-context";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { isoDate } from "../../core/inline-content";

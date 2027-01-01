@@ -1,3 +1,4 @@
+export type { RichText, RecordPatch, FileUrl } from "../../schema-dsl";
 import type app from "../../schema";
 import type { CANVAS_BLOCK_KINDS, COLOR_NAMES } from "../../schema";
 

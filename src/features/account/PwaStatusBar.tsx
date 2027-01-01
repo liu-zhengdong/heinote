@@ -1,6 +1,6 @@
 import { RefreshCw, WifiOff, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import {
   applyAppUpdate,
   dismissAppUpdate,

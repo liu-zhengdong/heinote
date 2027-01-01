@@ -24,7 +24,7 @@
    by name, and a space's records through its `.in(spaceId)`. History is
    bounded by the host's retention. */
 
-import { schema, t } from "./src/platform/schema";
+import { schema, t } from "./schema-dsl";
 
 /** What a paragraph is: a line of words, a heading, a list item, a code
  *  block, a file. A picture, or a link to a page, is never a paragraph of

@@ -14,8 +14,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Tooltip } from "../../components/Tooltip";
-import { useWorkspaceState } from "../../app/workspace-store";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspaceState } from "../../workspace/workspace-store";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { pagesInSpace } from "../../core/space-navigation";
 import { groupColors } from "../../core/graph-settings";
 import type { ColorName, WorkspaceState } from "../../core/types";

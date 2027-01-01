@@ -5,9 +5,9 @@ import { imeComposing } from "../../core/keyboard";
 import { pageName } from "../../core/block-tree";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { NotePage } from "../../core/types";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { pageAncestry } from "../../core/page-tree";
-import { usePages } from "../../app/workspace-store";
+import { usePages } from "../../workspace/workspace-store";
 import { PageIconMark } from "./PageIcon";
 
 /** Notion's "Move to": the page picker that sends blocks — or a whole page —

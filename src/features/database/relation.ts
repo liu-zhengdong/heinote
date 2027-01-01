@@ -1,7 +1,7 @@
 import type { DatabaseProperty, NotePage } from "../../core/types";
 import type { WorkspaceMutation } from "../../platform/workspace-document";
 import { databaseRows, relationIds, relationPeerWrites, rowValues } from "./database-model";
-import { pagePatchMutations } from "../../app/page-mutations";
+import { pagePatchMutations } from "../../workspace/page-mutations";
 
 /* The writes a relation cell owes beyond its own cell: the mirror
    property's cells on the target database's rows, which move with every

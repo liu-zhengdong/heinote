@@ -9,8 +9,8 @@ import { defineConfig, type Plugin } from "vite";
 
 function browserSchema(): Plugin {
   const root = dirname(fileURLToPath(import.meta.url));
-  const realSchema = resolve(root, "src/platform/schema.ts");
-  const browserShim = resolve(root, "src/platform/schema.browser.ts");
+  const realSchema = resolve(root, "schema-dsl.ts");
+  const browserShim = resolve(root, "schema-dsl.browser.ts");
   return {
     name: "heinote-browser-schema",
     enforce: "pre",

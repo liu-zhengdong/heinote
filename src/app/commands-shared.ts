@@ -10,7 +10,7 @@ import { composeTree, routeTransaction, type Composite, type ShowInPlace } from 
 import { withoutEmptyPages, type EditorTransaction } from "../features/editor/editor-commands";
 import type { WorkspaceDocument, WorkspaceMutation } from "../platform/workspace-document";
 import type { PagePatch, WorkspaceContextValue } from "./workspace-context";
-import { pagePatchMutations } from "./page-mutations";
+import { pagePatchMutations } from "../workspace/page-mutations";
 
 /** A refusal in the command's own words: the SDK answers its `code`, which
  *  agents branch on, and its message. */

@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import sharp from "sharp";
 import { startServer } from "./helpers/go-server.ts";
-import { blockRecordId } from "../src/platform/record-ids.ts";
+import { blockRecordId } from "../src/core/record-ids.ts";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 type RunningServer = Awaited<ReturnType<typeof startServer>>;

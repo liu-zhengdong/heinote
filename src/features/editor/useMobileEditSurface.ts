@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
+import { clearEditSurface, registerEditSurface } from "../../workspace/edit-surface";
 import type { ToastTone } from "../../components/Toast";
 import type { Rendered } from "../../core/block-layout";
 import { orderedBlocks } from "../../core/block-tree";

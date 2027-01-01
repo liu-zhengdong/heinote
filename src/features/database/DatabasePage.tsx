@@ -1,9 +1,9 @@
 import "./database.css";
 import { useCallback, useEffect, useId, useMemo, useRef } from "react";
-import { clearEditSurface, registerEditSurface, updateEditSurface } from "../../app/edit-surface";
-import { useLinkSurface } from "../../app/link-surface";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { clearEditSurface, registerEditSurface, updateEditSurface } from "../../workspace/edit-surface";
+import { useLinkSurface } from "../../workspace/link-surface";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { titleField } from "../../collaboration/protocol";
 import { pageTitleContent, titleFields } from "../../core/title";
 import type { NotePage } from "../../core/types";
@@ -15,7 +15,7 @@ import { IconImage } from "../editor/PageIcon";
 import { pageIcon } from "../editor/page-decoration";
 import { consumeFresh } from "./fresh";
 import { DatabaseViews } from "./DatabaseViews";
-import { usePage, useWorkspaceStore } from "../../app/workspace-store";
+import { usePage, useWorkspaceStore } from "../../workspace/workspace-store";
 
 /** A database opened as a page of its own: its name, large, above the same
  *  database a document shows inline. */

@@ -1,6 +1,6 @@
 import { Check, ChevronRight, FileText, FolderUp, Loader2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { captureDropPayload, entriesFromFileList, resolveCapturedDrop, type DroppedFileEntry } from "../../core/browser-drop";
 import { readBlobBytes } from "../../core/file-read";
 import { planFolderImport, type FolderImportPlan } from "../../core/folder-import";

@@ -1,5 +1,8 @@
 import type { BlockTree, ColorName, InlineContent, StoredFile } from "../../core/types";
+import type { TodoNavTarget } from "../../core/todos";
 import { request } from "../../platform/http";
+
+export type { TodoNavTarget };
 
 export interface TodoLinkedPageDto {
   pageId: string;
@@ -46,11 +49,6 @@ export interface TodoListResponse {
   days: TodoDaySummary[];
   colorLabels: Partial<Record<ColorName, string>>;
 }
-
-export type TodoNavTarget =
-  | { kind: "active" }
-  | { kind: "all-done" }
-  | { kind: "day"; date: string };
 
 export interface ListTodosOptions {
   space?: string;

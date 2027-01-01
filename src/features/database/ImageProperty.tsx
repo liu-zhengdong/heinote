@@ -1,8 +1,8 @@
 import { Check, Copy, GripVertical, ImageIcon, ImageOff, Plus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Popover } from "../../components/Popover";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { clipboardFiles } from "../../core/clipboard";
 import { formatFileSize } from "../../core/files";
 import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";

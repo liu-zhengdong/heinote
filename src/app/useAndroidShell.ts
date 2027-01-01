@@ -6,7 +6,7 @@ import {
   setAndroidBackHandler,
   subscribeAndroidEvents,
 } from "../platform/android-bridge";
-import { getActiveEditSurface } from "./edit-surface";
+import { getActiveEditSurface } from "../workspace/edit-surface";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
 

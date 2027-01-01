@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { Modal } from "../../components/Modal";
 import { ApiError } from "../../platform/http";
 import { uuid } from "../../core/ids";

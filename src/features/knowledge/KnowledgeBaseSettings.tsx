@@ -1,6 +1,6 @@
 import { Archive, ArrowRightLeft, RotateCcw, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { personName } from "../../components/ProfileAvatar";

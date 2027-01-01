@@ -6,8 +6,8 @@ import { isPageFullWidth } from "../../core/workspace-state";
 import { AppSurface } from "./AppSurface";
 import { AppConnectionsTab } from "./AppConnectionsTab";
 import { Select } from "../../components/Select";
-import { usePages } from "../../app/workspace-store";
-import { useWorkspace } from "../../app/workspace-context";
+import { usePages } from "../../workspace/workspace-store";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { inTrash, spaceOfPage } from "../../core/page-tree";
 import "./artifact.css";
 

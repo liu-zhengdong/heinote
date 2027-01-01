@@ -1,4 +1,4 @@
-import type { MemoQuickFilter } from "../../app/ui-context";
+import type { MemoQuickFilter } from "../../workspace/ui-context";
 import { BLOCK_ORDER_STEP, blocksInOrder, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
 import { isImageType } from "../../core/files";
 import { createId } from "../../core/ids";

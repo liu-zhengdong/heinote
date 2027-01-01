@@ -1,6 +1,5 @@
-import { requestForScope, wireScopeOf } from "../platform/remote-mounts";
-import { parseBlockRecordId } from "../platform/record-ids";
-import type { RichText } from "../platform/schema";
+import { parseBlockRecordId } from "../core/record-ids";
+import type { RichText } from "../core/types";
 import { observedText, preserveTextDraft, setObservedShown } from "./binding";
 import { applyPageOp, clonePageState, invertPageOp, readField } from "./ot/page";
 import {
@@ -469,9 +468,9 @@ export async function rebasePendingPageBatch(
     && tokens.size > 0
     && priorSession.pending.some((entry) => tokens.has(entry.token)),
   );
-  const rawSnapshot = await requestForScope<DocumentSnapshot>(
+  const rawSnapshot = await collabState.host.requestForScope<DocumentSnapshot>(
     submission.scope,
-    `/api/collaboration/${encodeURIComponent(wireScopeOf(submission.scope))}/${encodeURIComponent(submission.pageId)}`,
+    `/api/collaboration/${encodeURIComponent(collabState.host.wireScopeOf(submission.scope))}/${encodeURIComponent(submission.pageId)}`,
   );
   receiveSnapshot(normalizeIncomingSnapshot(submission.scope, rawSnapshot));
   const session = sessionFor(submission.scope, submission.pageId);
@@ -633,9 +632,9 @@ async function restoreSessionJournalGroup(
   if (minBaseSeq < session.ackSeq) {
     let history: OpsSinceResponse;
     try {
-      history = await requestForScope<OpsSinceResponse>(
+      history = await collabState.host.requestForScope<OpsSinceResponse>(
         scope,
-        `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}/ops?after=${minBaseSeq}&epoch=${encodeURIComponent(session.epoch)}`,
+        `/api/collaboration/${encodeURIComponent(collabState.host.wireScopeOf(scope))}/${encodeURIComponent(pageId)}/ops?after=${minBaseSeq}&epoch=${encodeURIComponent(session.epoch)}`,
       );
     } catch {
       return;

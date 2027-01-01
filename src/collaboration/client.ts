@@ -19,12 +19,13 @@ if (typeof window !== "undefined") {
   window.__collabSession = (pageId) => Boolean(sessionForPage(pageId));
 }
 
-export type { LocalPageChange, SemanticLocalOpInput } from "./client-state";
+export type { CollaborationHost, LocalPageChange, RemoteMountInfo, SemanticLocalOpInput } from "./client-state";
 
 export {
   collaborationAccount,
   collaborationVersion,
   hasPendingRawPageWrites,
+  installCollaborationHost,
   installPendingWriteChecker,
   installRecordReader,
   installRecordRefresh,

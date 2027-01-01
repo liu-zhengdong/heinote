@@ -10,18 +10,18 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useActiveEditSurface } from "../../app/edit-surface";
-import { LinkSurfaceContext, type LinkSurface } from "../../app/link-surface";
+import { useActiveEditSurface } from "../../workspace/edit-surface";
+import { LinkSurfaceContext, type LinkSurface } from "../../workspace/link-surface";
 import { BottomSheet } from "../../components/BottomSheet";
 import { useLayer } from "../../hooks/layer-stack";
 import { Tooltip } from "../../components/Tooltip";
-import { useCopyPageLink } from "../../app/useCopyPageLink";
+import { useCopyPageLink } from "../../workspace/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { useMountTransition } from "../../hooks/useMountTransition";
 import { pageName } from "../../core/block-tree";
 import type { NotePage } from "../../core/types";
-import { useWorkspace, type PagePatch } from "../../app/workspace-context";
-import { useUi } from "../../app/ui-context";
+import { useWorkspace, type PagePatch } from "../../workspace/workspace-context";
+import { useUi } from "../../workspace/ui-context";
 import { AppSurface } from "../artifact/AppSurface";
 import { DocumentEditor } from "../editor/DocumentEditor";
 import { PageActions } from "../topbar/PageActions";
@@ -36,8 +36,8 @@ const DatabaseSheet = lazy(() => import("./DatabasePage").then((module) => ({ de
 import { PropertyEditor, PropertyIcon } from "./properties";
 import { propertyName, rowValues } from "./database-model";
 import { relationPeerMutations } from "./relation";
-import { pagePatchMutations } from "../../app/page-mutations";
-import { usePage, useWorkspaceState } from "../../app/workspace-store";
+import { pagePatchMutations } from "../../workspace/page-mutations";
+import { usePage, useWorkspaceState } from "../../workspace/workspace-store";
 import { spaceOfPage } from "../../core/page-tree";
 import { useHomedImages } from "./ImageProperty";
 

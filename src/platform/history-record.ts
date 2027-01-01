@@ -1,6 +1,6 @@
 import { normalizeVersion } from "../core/workspace-state";
 import type { HistoryPart, PageVersion } from "../core/types";
-import { historyId } from "./record-ids";
+import { historyId } from "../core/record-ids";
 
 /* A checkpoint of a page is kept in parts: its JSON cut into records small
    enough for any host, each naming the page, the version, how many parts

@@ -14,9 +14,9 @@ import {
   type ActivityValue,
   type WorkspaceActionsValue,
   type WorkspaceContextValue,
-} from "../../app/workspace-context";
-import { UiContext, useThemeAttribute, type UiContextValue } from "../../app/ui-context";
-import { WorkspaceStateStore, WorkspaceStoreContext } from "../../app/workspace-store";
+} from "../../workspace/workspace-context";
+import { UiContext, useThemeAttribute, type UiContextValue } from "../../workspace/ui-context";
+import { WorkspaceStateStore, WorkspaceStoreContext } from "../../workspace/workspace-store";
 
 function publicFileHref(token: string, path: string): string {
   return `/api/public/${encodeURIComponent(token)}/files?path=${encodeURIComponent(path)}`;

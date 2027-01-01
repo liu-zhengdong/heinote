@@ -1,7 +1,7 @@
 import { Redo2, Search, Undo2, X, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ActiveEditSurface } from "../../app/edit-surface";
-import type { MemoQuickFilter } from "../../app/ui-context";
+import type { ActiveEditSurface } from "../../workspace/edit-surface";
+import type { MemoQuickFilter } from "../../workspace/ui-context";
 import { Modal } from "../../components/Modal";
 import { memoSummaryTitle } from "../../core/memos";
 import type { StoredFile } from "../../core/types";

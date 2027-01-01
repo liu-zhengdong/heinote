@@ -2,7 +2,7 @@ import { Image as ImageIcon, Shuffle, Trash2, Upload } from "lucide-react";
 import "./picker.css";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { Popover } from "../../components/Popover";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { formatFileSize } from "../../core/files";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { maxFileBytes } from "./file-store";

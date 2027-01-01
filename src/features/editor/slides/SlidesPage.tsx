@@ -21,9 +21,9 @@ import {
   useState,
   type DragEvent,
 } from "react";
-import { useUi } from "../../../app/ui-context";
-import { useWorkspace } from "../../../app/workspace-context";
-import { usePages } from "../../../app/workspace-store";
+import { useUi } from "../../../workspace/ui-context";
+import { useWorkspace } from "../../../workspace/workspace-context";
+import { usePages } from "../../../workspace/workspace-store";
 import { createBlock, descendantsOf, pageName } from "../../../core/block-tree";
 import { safeName } from "../../../core/export-names";
 import { createId } from "../../../core/ids";

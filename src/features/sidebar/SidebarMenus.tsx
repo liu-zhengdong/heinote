@@ -20,7 +20,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useMemo, type RefObject } from "react";
-import { sameItems, useWorkspaceState } from "../../app/workspace-store";
+import { sameItems, useWorkspaceState } from "../../workspace/workspace-store";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { pageName } from "../../core/block-tree";

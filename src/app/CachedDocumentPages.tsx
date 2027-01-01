@@ -4,7 +4,7 @@ import type { NotePage } from "../core/types";
 import { inTrash, isPurging } from "../core/page-tree";
 import { DocumentEditor } from "../features/editor/DocumentEditor";
 import { useWorkspace } from "./workspace-context";
-import { sameItems, usePage, useWorkspaceState } from "./workspace-store";
+import { sameItems, usePage, useWorkspaceState } from "../workspace/workspace-store";
 
 /** Baseline number of recently visited document pages kept warm per pane.
  *  Pinned tabs are retained above this baseline up to MAX_CACHED_CAP. */

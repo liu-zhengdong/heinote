@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import { blockField, type DocumentSnapshot, type JsonRecord } from "./protocol";
 import {
   acknowledgePageBatch,

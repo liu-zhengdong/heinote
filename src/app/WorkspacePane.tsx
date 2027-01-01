@@ -11,10 +11,10 @@ import { TAB_DRAG, TabBar } from "../features/tabs/TabBar";
 import { TopBar } from "../features/topbar/TopBar";
 import { PAGE_DRAG } from "../features/sidebar/TreeRow";
 import { CachedDocumentPages, OpenPage } from "./CachedDocumentPages";
-import { LinkSurfaceContext, type LinkSurface } from "./link-surface";
+import { LinkSurfaceContext, type LinkSurface } from "../workspace/link-surface";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
-import { usePage, useWorkspaceState } from "./workspace-store";
+import { usePage, useWorkspaceState } from "../workspace/workspace-store";
 import { remoteMountHostLabel, retryRemoteMount } from "../platform/remote-mounts";
 
 const DatabasePage = lazy(() => import("../features/database/DatabasePage").then((module) => ({ default: module.DatabasePage })));

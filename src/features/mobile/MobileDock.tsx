@@ -1,8 +1,8 @@
 import { AppWindow, FileText, ListTodo, Menu, Plus, Search, Table2, Zap } from "lucide-react";
 import { useState } from "react";
-import { useIsMobileEditing } from "../../app/edit-surface";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useIsMobileEditing } from "../../workspace/edit-surface";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { BottomSheet } from "../../components/BottomSheet";
 import { MenuItem, MenuList } from "../../components/Menu";
 import type { PageKind } from "../../core/types";

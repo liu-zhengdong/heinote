@@ -1,8 +1,8 @@
 import { Calendar, ChevronDown, ChevronRight, Copy, ListTodo } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { useWorkspaceState } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { useWorkspaceState } from "../../workspace/workspace-store";
 import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
 import { copyText } from "../../core/clipboard";
 import { inTrash } from "../../core/page-tree";

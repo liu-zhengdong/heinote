@@ -4,6 +4,7 @@ import { setShareOriginInfo, type ShareOriginInfo } from "../core/share-origin";
 import type { FileUrl } from "./schema";
 import { uuid } from "../core/ids";
 import { ApiError, poll, request } from "./http";
+import { ensureCollaborationHost } from "./collab-host";
 import {
   configureCollaboration,
   disconnectRemoteCollaboration,
@@ -90,6 +91,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
     user = session.user;
   }
   if (!user) throw new Error("请先登录小黑笔记。");
+  ensureCollaborationHost();
   configureCollaboration(user.id);
   const stops = new Set<() => void>();
   const spaceChangeTriggers = new Set<(spaceId?: string) => void>();

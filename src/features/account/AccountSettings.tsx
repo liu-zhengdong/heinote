@@ -2,12 +2,12 @@ import { Archive, ArrowUpRight, Bot, ChevronLeft, ChevronRight, Inbox, LogOut, Q
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { applyAppUpdate, getAppUpdateState, subscribeAppUpdateState } from "../../platform/app-update";
 import { isAndroidApp } from "../../platform/android-bridge";
 import { useSession } from "./AuthGate";
-import { useUi, type AccountSettingsSection } from "../../app/ui-context";
+import { useUi, type AccountSettingsSection } from "../../workspace/ui-context";
 import { errorMessage } from "./api";
 import type { TokenSecret } from "./account-panel";
 import { ProfileSettings } from "./ProfileSettings";

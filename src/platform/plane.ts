@@ -1,4 +1,5 @@
-import type { CollectionHandle, LiveCollection, RecordPatch } from "./schema";
+import type { CollectionHandle, RecordPatch } from "../../schema-dsl";
+import { LiveCollection } from "./live";
 import app from "../../schema";
 import { COLLECTIONS, emptyPlane, SPACE_COLLECTIONS, type HeiNoteCollection, type PlaneRecords, type RecordRef, type RecordValue, type RecordWrite } from "./records";
 
@@ -25,8 +26,9 @@ async function openCollections(
   names: readonly HeiNoteCollection[],
   options: { paused?: boolean; seedPageId?: string } = {},
 ): Promise<Array<[HeiNoteCollection, LiveCollection<RecordValue>]>> {
-  const settled = await Promise.allSettled(names.map((name) =>
-    (spaceId ? HANDLES[name].in(spaceId) : HANDLES[name]).live({
+  const settled = await Promise.allSettled(names.map((name) => {
+    const handle = spaceId ? HANDLES[name].in(spaceId) : HANDLES[name];
+    return LiveCollection.open<RecordValue>(handle.name, handle.scope, {
       lazy: LAZY_COLLECTIONS.has(name),
       ...(options.paused !== undefined ? { paused: options.paused } : {}),
       ...(name === "pages" && options.seedPageId ? { seedPageId: options.seedPageId } : {}),
@@ -35,8 +37,8 @@ async function openCollections(
         void live.loadPages([options.seedPageId]).catch(() => undefined);
       }
       return live;
-    }),
-  ));
+    });
+  }));
   const opened = settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   const refused = settled.find((result) => result.status === "rejected");
   if (refused) {

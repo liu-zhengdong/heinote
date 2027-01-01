@@ -10,7 +10,7 @@ import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { PlatformClient } from "../../platform/client";
 import type { WorkspaceDocument, WorkspaceMutation } from "../../platform/workspace-document";
 import type { DescribeMention } from "../../core/inline-content";
-import type { WorkspaceStateStore } from "../../app/workspace-store";
+import type { WorkspaceStateStore } from "../../workspace/workspace-store";
 import { databaseFromList, databaseFromTable, isList, listRefusal, type ConversionIds } from "../database/convert";
 import { markFresh } from "../database/fresh";
 import { fileForRead, getRemoteMount } from "../../platform/remote-mounts";

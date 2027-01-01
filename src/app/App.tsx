@@ -15,7 +15,7 @@ import { useFold } from "../hooks/useFold";
 import { useVisualViewport } from "../hooks/useVisualViewport";
 import { useClaimDesktopChrome, useDesktopShell } from "../platform/desktop-shell";
 import { AppOverlays, WorkspaceChatHost } from "./AppOverlays";
-import { getActiveEditSurface } from "./edit-surface";
+import { getActiveEditSurface } from "../workspace/edit-surface";
 import { useUi } from "./ui-context";
 import { useAndroidShell } from "./useAndroidShell";
 import { useAppPanels } from "./useAppPanels";

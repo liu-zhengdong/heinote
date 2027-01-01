@@ -1,4 +1,4 @@
-import { bodyPath, trashWrites } from "../../app/page-rows";
+import { bodyPath, trashWrites } from "../../workspace/page-rows";
 import { createBlock, descendantsOf, lineLink, pageLine } from "../../core/block-tree";
 import { isPurging } from "../../core/page-tree";
 import { storedRuns } from "../../core/stored-runs";

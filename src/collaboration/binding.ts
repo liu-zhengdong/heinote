@@ -1,4 +1,4 @@
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import { deepEqual, normalizeRichText, richTextPlain } from "./ot/text";
 import { publishRecovery } from "./recovery";
 

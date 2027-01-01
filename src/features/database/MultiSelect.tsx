@@ -4,7 +4,7 @@ import { Popover } from "../../components/Popover";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { imeComposing } from "../../core/keyboard";
 import type { DatabaseProperty, NotePage } from "../../core/types";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { multiValues, propertyName, toMultiValue } from "./database-model";
 import { canCreateOption, createOptionWithValue, matchingOption, pickOptionColor } from "./option-create";
 import { OptionTag } from "./properties";

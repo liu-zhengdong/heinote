@@ -7,10 +7,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useActiveEditSurface } from "../../app/edit-surface";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { useWorkspaceState } from "../../app/workspace-store";
+import { useActiveEditSurface } from "../../workspace/edit-surface";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { useWorkspaceState } from "../../workspace/workspace-store";
 import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
 import { BLOCK_ORDER_STEP, orderedBlocks } from "../../core/block-tree";
 import { createId } from "../../core/ids";

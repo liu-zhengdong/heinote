@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { usePage, useWorkspaceState } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { usePage, useWorkspaceState } from "../../workspace/workspace-store";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { inTrash, isPurging, pageAncestry } from "../../core/page-tree";

@@ -4,7 +4,7 @@ import { BLOCK_ORDER_STEP, isLoadedPage, linesFor, newPage, orderedBlocks, pageL
 import { databaseRows, newDatabaseConfig, rowKey, rowOrderAfter } from "../features/database/database-model";
 import { markFresh } from "../features/database/fresh";
 import { reidentify } from "../features/editor/editor-commands";
-import type { BlockMutation, BlockTree, DatabaseConfig, NotePage, SourceFileMeta, SpaceSummary } from "../core/types";
+import type { BlockMutation, BlockTree, NotePage, SpaceSummary } from "../core/types";
 import {
   canMovePage as canMovePageIn,
   canOrderPage as canOrderPageIn,
@@ -20,47 +20,10 @@ import type { PlatformClient } from "../platform/client";
 import { isMountScope, requestForScope, wireScopeOf } from "../platform/remote-mounts";
 import type { WorkspaceDocument, WorkspaceMutation } from "../platform/workspace-document";
 import type { OpenPageMode, PaneId } from "../core/tab-layout";
-import { bodyPath, linkIntoParent } from "./page-rows";
+import { bodyPath, linkIntoParent } from "../workspace/page-rows";
+import type { CreatePageOptions, MovePageOptions, MovePagesOptions, PagePatch } from "../workspace/workspace-context";
 
-/** The fields of a page a caller may change directly; its body is the
- *  editor's, written block by block. */
-export type PagePatch = Partial<Omit<NotePage, "id" | "block_tree" | "created_at" | "created_by" | "updated_at" | "updated_by">>;
-
-export interface CreatePageOptions {
-  /** Open the page once it exists. On by default: creating a page is usually
-   *  the start of writing in it. An inline database is the exception — it is
-   *  made to be drawn where you already are, not to take you somewhere else. */
-  select?: boolean;
-  /** A database's starting shape, in place of the blank one-table default. */
-  database?: DatabaseConfig;
-  /** Leave the page's block at the end of its parent's body, as Notion does
-   *  for a page made from the sidebar. The editor, which leaves its own block
-   *  where the caret is, does not ask. */
-  block?: boolean;
-  /** Its name from the start — a page made from a mention is named by what
-   *  was typed after the `@`. */
-  title?: string;
-  /** Pre-parsed body blocks (e.g. from importing a single Markdown file). */
-  blockTree?: BlockTree;
-  /** Original source file metadata when imported from a code/config/text file. */
-  sourceFile?: SourceFileMeta;
-  pane?: PaneId;
-  openMode?: OpenPageMode;
-}
-
-export interface MovePageOptions {
-  /** Target manual sidebar order for the moved/reordered page. */
-  sidebarOrder?: number;
-  /** Optional sibling re-spacing map produced by `planSidebarReorder`. */
-  rewriteOrders?: Record<string, number>;
-}
-
-export interface MovePagesOptions {
-  /** Target manual sidebar order per moved/reordered page. */
-  sidebarOrders?: Record<string, number>;
-  /** Optional sibling re-spacing map produced by `planSidebarBatchReorder`. */
-  rewriteOrders?: Record<string, number>;
-}
+export type { CreatePageOptions, MovePageOptions, MovePagesOptions, PagePatch };
 
 export interface PageOpsDeps {
   document: WorkspaceDocument | null;

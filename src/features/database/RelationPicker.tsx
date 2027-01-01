@@ -6,8 +6,8 @@ import { imeComposing } from "../../core/keyboard";
 import { inTrash } from "../../core/page-tree";
 import { pageName } from "../../core/block-tree";
 import type { DatabaseProperty, NotePage } from "../../core/types";
-import { useWorkspace } from "../../app/workspace-context";
-import { useWorkspaceState } from "../../app/workspace-store";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { useWorkspaceState } from "../../workspace/workspace-store";
 import { databaseRows, relationIds, toMultiValue } from "./database-model";
 import { subItemDescendants } from "./sub-items";
 

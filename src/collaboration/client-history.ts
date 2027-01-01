@@ -1,6 +1,6 @@
 import type { CollaboratorPresence } from "../core/types";
 import { nextHistoryOrder } from "../core/history-clock";
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import {
   applyPageOp,
   clonePageState,

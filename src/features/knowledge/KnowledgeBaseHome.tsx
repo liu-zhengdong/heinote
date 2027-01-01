@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import { useWorkspace } from "../../app/workspace-context";
-import { useWorkspaceState } from "../../app/workspace-store";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { useWorkspaceState } from "../../workspace/workspace-store";
 import { pageName } from "../../core/block-tree";
 import { inTrash } from "../../core/page-tree";
 import { pagesInSpace } from "../../core/space-navigation";

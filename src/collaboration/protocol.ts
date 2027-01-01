@@ -1,4 +1,4 @@
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import { sha256Hex } from "./ot/sha256";
 import type { JsonRecord, OrphanedText, PageOp, PageOpCommitResult, PageOpSubmission, SelectionRange, TextStep } from "./ot/types";
 

@@ -10,9 +10,9 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace, type PagePatch } from "../../app/workspace-context";
-import { sameItems, usePage, useWorkspaceState } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace, type PagePatch } from "../../workspace/workspace-context";
+import { sameItems, usePage, useWorkspaceState } from "../../workspace/workspace-store";
 import { isBareRow, isPurging, spaceOfPage } from "../../core/page-tree";
 import { titleFields } from "../../core/title";
 import type { DatabaseConfig, DatabaseView as View, InlineContent, NotePage } from "../../core/types";

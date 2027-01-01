@@ -4,7 +4,7 @@ import { ImeInput } from "../../components/ImeInput";
 import { MenuItem, MenuList } from "../../components/Menu";
 import { Select } from "../../components/Select";
 import { pageName } from "../../core/block-tree";
-import { useWorkspaceState } from "../../app/workspace-store";
+import { useWorkspaceState } from "../../workspace/workspace-store";
 import type { DatabaseProperty, FilterCondition, FilterGroup, ViewFilter } from "../../core/types";
 import {
   databaseRows, defaultFilterOp, FILTER_OPS, FILTER_OP_LABELS, filterNeedsValue, propertyOptions,

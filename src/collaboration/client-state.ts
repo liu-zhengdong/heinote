@@ -1,7 +1,6 @@
 import type { CollaboratorPresence } from "../core/types";
 import type { ChatRealtimeEvent } from "../core/page-chat";
-import { isMountScope, translateIncomingPageRecord, wireScopeOf } from "../platform/remote-mounts";
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import { clonePageState, pageStateFromRecords, recordsFromPageState } from "./ot/page";
 import {
   documentKey,
@@ -113,6 +112,51 @@ export type UndoSubmitter = (change: LocalPageChange) => Promise<unknown>;
 export type SnapshotConsumer = (snapshot: DocumentSnapshot) => void;
 export type ScopeRecordRefresher = (scope: string) => void;
 
+export interface RemoteMountInfo {
+  origin: string;
+  status: string;
+}
+
+export interface CollaborationHost {
+  isMountScope(scope: string | null | undefined): boolean;
+  wireScopeOf(scope: string): string;
+  translateIncomingPageRecord<T>(scope: string, record: T): T;
+  getRemoteMount(scope: string | null | undefined): RemoteMountInfo | undefined;
+  ensureFreshMountTickets(scope: string, options?: { forceWs?: boolean }): Promise<{ wsTicket: string; mediaTicket: string } | null>;
+  markRemoteMountStatus(scope: string, status: "online" | "revoked"): void;
+  requestForScope<T>(scope: string, path: string, init?: RequestInit): Promise<T>;
+  reportServerVersion(info: { version?: string; buildId?: string }): void;
+}
+
+async function defaultRequestForScope<T>(_scope: string, path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { error?: string; code?: string };
+    const error = new Error(body.error ?? `Request failed (${response.status})`) as Error & { status: number; code: string };
+    error.status = response.status;
+    error.code = body.code ?? "request_failed";
+    throw error;
+  }
+  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+}
+
+const defaultCollaborationHost: CollaborationHost = {
+  isMountScope: () => false,
+  wireScopeOf: (scope) => scope,
+  translateIncomingPageRecord: (_scope, record) => record,
+  getRemoteMount: () => undefined,
+  ensureFreshMountTickets: async () => null,
+  markRemoteMountStatus: () => {},
+  requestForScope: defaultRequestForScope,
+  reportServerVersion: () => {},
+};
+
+export function httpErrorStatus(error: unknown): number | null {
+  if (!(error instanceof Error)) return null;
+  const status = (error as { status?: unknown }).status;
+  return typeof status === "number" ? status : null;
+}
+
 export const collabState = {
   sessions: new Map<string, PageSession>(),
   sessionsByPage: new Map<string, PageSession>(),
@@ -147,6 +191,7 @@ export const collabState = {
   consumeSnapshot: (() => {}) as SnapshotConsumer,
   refreshScopeRecords: (() => {}) as ScopeRecordRefresher,
   connectScopeHook: (() => {}) as (scope: string) => void,
+  host: defaultCollaborationHost as CollaborationHost,
 
   socket: null as WebSocket | null,
   socketConnected: false,
@@ -170,7 +215,7 @@ export function isOffline(): boolean {
 }
 
 export function isCollaborationConnected(scope?: string): boolean {
-  if (scope && isMountScope(scope)) {
+  if (scope && collabState.host.isMountScope(scope)) {
     return Boolean(collabState.remoteSockets.get(scope)?.connected);
   }
   return collabState.socketConnected;
@@ -188,23 +233,23 @@ export function setSocketConnected(connected: boolean): void {
 }
 
 export function normalizeIncomingSnapshot(scope: string, snapshot: DocumentSnapshot): DocumentSnapshot {
-  if (!isMountScope(scope)) return snapshot;
+  if (!collabState.host.isMountScope(scope)) return snapshot;
   return {
     ...snapshot,
     scope,
     records: {
-      page: translateIncomingPageRecord(scope, snapshot.records.page),
+      page: collabState.host.translateIncomingPageRecord(scope, snapshot.records.page),
       blocks: snapshot.records.blocks,
     },
   };
 }
 
 export function wsSend(payload: unknown, targetScope?: string): boolean {
-  if (targetScope && isMountScope(targetScope)) {
+  if (targetScope && collabState.host.isMountScope(targetScope)) {
     const entry = collabState.remoteSockets.get(targetScope);
     if (entry?.socket?.readyState !== WebSocket.OPEN) return false;
     try {
-      const wire = wireScopeOf(targetScope);
+      const wire = collabState.host.wireScopeOf(targetScope);
       const record = payload as Record<string, unknown>;
       const translated: Record<string, unknown> = { ...record };
       if (translated.scope === targetScope) translated.scope = wire;
@@ -238,8 +283,8 @@ export function hasRemoteSocketInterest(scope: string): boolean {
 
 export function hasAnySocketInterest(): boolean {
   return (
-    [...collabState.sessions.values()].some((s) => !isMountScope(s.scope))
-    || [...collabState.subscribedSpaces].some((s) => !isMountScope(s))
+    [...collabState.sessions.values()].some((s) => !collabState.host.isMountScope(s.scope))
+    || [...collabState.subscribedSpaces].some((s) => !collabState.host.isMountScope(s))
     || collabState.authRequestListeners.size > 0
     || collabState.joinRequestListeners.size > 0
     || collabState.joinResolvedListeners.size > 0
@@ -408,4 +453,8 @@ export function installSnapshotConsumer(consumer: SnapshotConsumer): void {
 
 export function installRecordRefresh(refresh: ScopeRecordRefresher): void {
   collabState.refreshScopeRecords = refresh;
+}
+
+export function installCollaborationHost(host: CollaborationHost): void {
+  collabState.host = host;
 }

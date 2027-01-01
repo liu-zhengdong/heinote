@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, CloudUpload, DatabaseBackup, Info, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { api, errorMessage } from "../account/api";
 import { useBusy } from "./shared";
 import { formatDateTime, type BackupStatus, type BackupTestResult } from "./types";

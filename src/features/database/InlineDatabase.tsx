@@ -1,12 +1,12 @@
 import { Table2 } from "lucide-react";
 import { useCallback, useRef } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { ImeInput } from "../../components/ImeInput";
 import { PageIconMark } from "../editor/PageIcon";
 import { RemoteCarets } from "../editor/RemoteCarets";
 import { DatabaseViews } from "./DatabaseViews";
 import { consumeFresh } from "./fresh";
-import { usePage } from "../../app/workspace-store";
+import { usePage } from "../../workspace/workspace-store";
 
 /** A database drawn inside a document, where the `/table`, `/board`, `/list`,
  *  `/gallery` or `/calendar` command was typed. It is a real database page —

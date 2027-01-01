@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useActiveEditSurface } from "../../app/edit-surface";
+import { useActiveEditSurface } from "../../workspace/edit-surface";
 import { BottomSheet } from "../../components/BottomSheet";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import type { BlockKind } from "../../core/types";

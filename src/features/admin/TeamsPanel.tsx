@@ -2,7 +2,7 @@ import { Archive, ArrowLeft, ArrowRightLeft, BookMarked, Search } from "lucide-r
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { Select } from "../../components/Select";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { api, ApiError, errorMessage } from "../account/api";
 import { LimitEditor, Meter, OverBadge, ROLE_LABEL, useBusy, type ConfirmState, type LimitEdit } from "./shared";
 import { formatBytes, formatDate, formatRelativeTime, type AdminTeam, type AdminTeamDetail, type AdminUser } from "./types";

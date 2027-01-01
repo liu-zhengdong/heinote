@@ -9,9 +9,9 @@ import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosit
 import { pageName } from "../../core/block-tree";
 import type { PaneId, PaneState, TabItem } from "../../core/tab-layout";
 import type { PageKind } from "../../core/types";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { usePages } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { usePages } from "../../workspace/workspace-store";
 import { pageGlyph } from "../editor/block-registry";
 import { PAGE_DRAG } from "../sidebar/TreeRow";
 

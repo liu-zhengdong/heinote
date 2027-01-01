@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowLeft, Ban, BookMarked, CheckCircle2, KeyRound, LogO
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProfileAvatar, personName } from "../../components/ProfileAvatar";
 import { Select } from "../../components/Select";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { useSession } from "../account/AuthGate";
 import { api, ApiError, errorMessage } from "../account/api";
 import { LimitEditor, LOGIN_METHOD_LABEL, Meter, OverBadge, ROLE_LABEL, SecretRevealBox, useBusy, type ConfirmState, type LimitEdit } from "./shared";

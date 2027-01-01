@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { AppWindow, FileText, Frame, ListTodo, Presentation, Table2, Type, Zap } from "lucide-react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { normalizeStoredFile } from "../../core/files";
 import type { NotePage, StoredFile } from "../../core/types";
 import { homeFile } from "./file-store";

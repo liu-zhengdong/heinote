@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { normalizeStoredFile } from "../../core/files";
 import type { NotePage, StoredFile } from "../../core/types";
 import { fileForRead } from "../../platform/remote-mounts";

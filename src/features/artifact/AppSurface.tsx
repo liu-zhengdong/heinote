@@ -6,8 +6,8 @@ import { FullscreenExitPill } from "../../components/FullscreenExitPill";
 import { useLayer } from "../../hooks/layer-stack";
 import { AppBridge } from "./bridge";
 import { PublicBridge } from "./public-bridge";
-import { usePages, useWorkspaceStore } from "../../app/workspace-store";
-import { useWorkspaceOptional } from "../../app/workspace-context";
+import { usePages, useWorkspaceStore } from "../../workspace/workspace-store";
+import { useWorkspaceOptional } from "../../workspace/workspace-context";
 import "./artifact.css";
 
 /** The host bar under a running app, drawn only where it carries

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { api, ApiError, errorMessage } from "../account/api";
 import { useBusy, type ConfirmState } from "./shared";
 import { formatBytes, parseBytesInput, type QuotaImpact, type QuotaSettings } from "./types";

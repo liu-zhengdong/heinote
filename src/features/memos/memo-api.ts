@@ -1,4 +1,4 @@
-import type { MemoQuickFilter } from "../../app/ui-context";
+import type { MemoQuickFilter } from "../../workspace/ui-context";
 import { getFileUploadLimits, normalizeAudioDuration, normalizeMediaType } from "../../core/files";
 import type { MemoTagNode } from "../../core/memos";
 import type { BlockTree, StoredFile } from "../../core/types";

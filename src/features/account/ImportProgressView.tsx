@@ -1,8 +1,8 @@
 import { AlertCircle, Bot, Check, CheckCircle2, FolderTree, Loader2, Upload, User, X } from "lucide-react";
 import { useState } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
-import { useWorkspaceState } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
+import { useWorkspaceState } from "../../workspace/workspace-store";
 import { pageName } from "../../core/block-tree";
 import { isActiveImportStatus, type ImportJobDto } from "./useImports";
 import "./ImportProgressView.css";

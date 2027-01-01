@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { colorOf } from "../../components/Avatar";
 import { personName } from "../../components/ProfileAvatar";
-import { useActivity, useWorkspace } from "../../app/workspace-context";
+import { useActivity, useWorkspace } from "../../workspace/workspace-context";
 import { projectRemotePresence, subscribeCollaboration } from "../../collaboration/client";
 import { pointRect, rangeRects } from "./selection";
 

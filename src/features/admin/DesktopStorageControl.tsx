@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, FolderOpen, FolderSync } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { useLayer } from "../../hooks/layer-stack";
 import { api, errorMessage } from "../account/api";
 import {

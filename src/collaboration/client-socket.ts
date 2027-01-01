@@ -1,15 +1,7 @@
 import type { CollaboratorPresence, PresenceState } from "../core/types";
 import type { ChatRealtimeEvent } from "../core/page-chat";
 import { setShareOriginInfo, type ShareOriginSource } from "../core/share-origin";
-import {
-  ensureFreshMountTickets,
-  getRemoteMount,
-  isMountScope,
-  markRemoteMountStatus,
-  wireScopeOf,
-} from "../platform/remote-mounts";
-import { reportServerVersion } from "../platform/app-update";
-import type { RichText } from "../platform/schema";
+import type { RichText } from "../core/types";
 import {
   documentKey,
   type CommitEvent,
@@ -101,7 +93,7 @@ function handleRemoteSocketMessage(scope: string, rawData: unknown): void {
     return;
   }
 
-  const wireScope = wireScopeOf(scope);
+  const wireScope = collabState.host.wireScopeOf(scope);
   if (message.type === "commit") {
     for (const item of message.documents ?? []) {
       if (item.scope !== wireScope) continue;
@@ -159,7 +151,7 @@ function handleLocalSocketMessage(rawData: unknown): void {
 
   if (message.type === "server_version") {
     setShareOriginInfo(message);
-    reportServerVersion({ version: message.version, buildId: message.buildId });
+    collabState.host.reportServerVersion({ version: message.version, buildId: message.buildId });
     return;
   }
 
@@ -247,7 +239,7 @@ export function disconnectRemoteCollaboration(scope: string): void {
 
 async function connectRemote(scope: string): Promise<void> {
   if (collabState.suspended || !collabState.accountId) return;
-  const mount = getRemoteMount(scope);
+  const mount = collabState.host.getRemoteMount(scope);
   if (!mount || mount.status === "revoked") return;
   let entry = collabState.remoteSockets.get(scope);
   if (!entry) {
@@ -260,11 +252,11 @@ async function connectRemote(scope: string): Promise<void> {
   clearTimeout(entry.reconnect);
   entry.connecting = true;
   const runEpoch = collabState.lifecycle;
-  const tickets = await ensureFreshMountTickets(scope, { forceWs: true });
+  const tickets = await collabState.host.ensureFreshMountTickets(scope, { forceWs: true });
   entry.connecting = false;
   if (collabState.suspended || runEpoch !== collabState.lifecycle || !collabState.remoteSockets.has(scope) || !hasRemoteSocketInterest(scope)) return;
   if (!tickets) {
-    const currentMount = getRemoteMount(scope);
+    const currentMount = collabState.host.getRemoteMount(scope);
     if (currentMount && currentMount.status !== "revoked") {
       entry.reconnect = setTimeout(() => void connectRemote(scope), entry.reconnectDelay);
       entry.reconnectDelay = Math.min(10_000, entry.reconnectDelay * 2);
@@ -280,7 +272,7 @@ async function connectRemote(scope: string): Promise<void> {
     if (entry.socket !== link) return;
     entry.reconnectDelay = 250;
     entry.connected = true;
-    markRemoteMountStatus(scope, "online");
+    collabState.host.markRemoteMountStatus(scope, "online");
     for (const session of collabState.sessions.values()) {
       if (session.scope !== scope) continue;
       subscribePageOnSocket(session);
@@ -300,11 +292,11 @@ async function connectRemote(scope: string): Promise<void> {
     entry.socket = null;
     entry.connected = false;
     if (closeEvent.code === 1008) {
-      markRemoteMountStatus(scope, "revoked");
+      collabState.host.markRemoteMountStatus(scope, "revoked");
       return;
     }
     if (collabState.suspended || !hasRemoteSocketInterest(scope)) return;
-    const currentMount = getRemoteMount(scope);
+    const currentMount = collabState.host.getRemoteMount(scope);
     if (!currentMount || currentMount.status === "revoked") return;
     entry.reconnect = setTimeout(() => void connectRemote(scope), entry.reconnectDelay);
     entry.reconnectDelay = Math.min(10_000, entry.reconnectDelay * 2);
@@ -325,12 +317,12 @@ export function connect(): void {
     collabState.hasConnectedOnce = true;
     setSocketConnected(true);
     for (const session of collabState.sessions.values()) {
-      if (isMountScope(session.scope)) continue;
+      if (collabState.host.isMountScope(session.scope)) continue;
       subscribePageOnSocket(session);
       if (wasDisconnected && session.ackSeq > 0) void syncPageGap(session.scope, session.pageId);
     }
     for (const scope of collabState.subscribedSpaces) {
-      if (isMountScope(scope)) continue;
+      if (collabState.host.isMountScope(scope)) continue;
       wsSend({ type: "subscribe_space", scope });
     }
     if (collabState.authRequestListeners.size > 0) {
@@ -357,7 +349,7 @@ export function connect(): void {
 }
 
 export function connectScope(scope: string): void {
-  if (isMountScope(scope)) {
+  if (collabState.host.isMountScope(scope)) {
     void connectRemote(scope);
   } else {
     connect();
@@ -382,7 +374,7 @@ function syncSpaceSubscriptions(): void {
       collabState.subscribedSpaces.delete(scope);
       collabState.latestSpacePresence.delete(scope);
       wsSend({ type: "unsubscribe_space", scope }, scope);
-      if (isMountScope(scope) && !hasRemoteSocketInterest(scope)) {
+      if (collabState.host.isMountScope(scope) && !hasRemoteSocketInterest(scope)) {
         disconnectRemoteCollaboration(scope);
       }
     }

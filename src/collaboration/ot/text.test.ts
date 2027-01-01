@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RichText } from "../../platform/schema";
+import type { RichText } from "../../core/types";
 import { sha256Hex } from "./sha256";
 import {
   applyTextOps,

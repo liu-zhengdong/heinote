@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpaceSummary } from "../core/types";
 import type { PlatformClient } from "./client";
-import { blockRecordId, parseBlockRecordId } from "./record-ids";
+import { blockRecordId, parseBlockRecordId } from "../core/record-ids";
 import { Plane } from "./plane";
 import { WorkspaceDocument } from "./workspace-document";
 
@@ -19,6 +19,7 @@ vi.mock("../collaboration/client", () => ({
   collaborationVersion: () => 0,
   failPageBatch: vi.fn(),
   hasEditableSession: () => false,
+  installCollaborationHost: () => {},
   installPendingWriteChecker: () => {},
   installRecordReader: vi.fn(),
   installRecordRefresh: vi.fn(),

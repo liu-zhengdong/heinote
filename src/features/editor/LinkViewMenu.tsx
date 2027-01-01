@@ -6,7 +6,7 @@ import { pageName } from "../../core/block-tree";
 import { inTrash } from "../../core/page-tree";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { NotePage } from "../../core/types";
-import { sameItems, useWorkspaceState } from "../../app/workspace-store";
+import { sameItems, useWorkspaceState } from "../../workspace/workspace-store";
 import { viewKindLabel } from "../database/database-model";
 import { ViewIcon } from "../database/view-icons";
 

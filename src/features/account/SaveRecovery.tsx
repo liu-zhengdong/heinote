@@ -1,7 +1,7 @@
 import { Check, CircleAlert, Copy, Download, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import {
   addRecovery,
   buildRecoverySections,

@@ -1,5 +1,5 @@
 import { uuid } from "../core/ids";
-import { parseBlockRecordId } from "../platform/record-ids";
+import { parseBlockRecordId } from "../core/record-ids";
 import { sha256Hex } from "./ot/sha256";
 
 export interface RecoveryDraft {

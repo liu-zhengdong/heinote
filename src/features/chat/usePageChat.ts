@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace } from "../../app/workspace-context";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { subscribeChatEvents } from "../../collaboration/client";
 import { createId } from "../../core/ids";
 import { formatFileSize, getFileUploadLimits } from "../../core/files";

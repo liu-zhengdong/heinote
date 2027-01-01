@@ -12,8 +12,8 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { clearEditSurface, registerEditSurface } from "../../app/edit-surface";
-import { useWorkspace } from "../../app/workspace-context";
+import { clearEditSurface, registerEditSurface } from "../../workspace/edit-surface";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
@@ -63,7 +63,7 @@ import {
 } from "../../core/simple-table";
 import type { Block, ContentColor, InlineContent } from "../../core/types";
 import { cellField } from "../../collaboration/protocol";
-import { blockRecordId } from "../../platform/record-ids";
+import { blockRecordId } from "../../core/record-ids";
 import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { measureSymmetricBreakout } from "../../shared/symmetric-breakout";
 import { tableEdges } from "../database/table-edges";

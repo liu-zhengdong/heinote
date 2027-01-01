@@ -1,9 +1,9 @@
 import { Plus, SlidersHorizontal, Table2, X } from "lucide-react";
 import { useState } from "react";
 import { VIEW_KINDS } from "../../../schema";
-import { useUi } from "../../app/ui-context";
-import { useWorkspace, type PagePatch } from "../../app/workspace-context";
-import { sameItems, useWorkspaceState } from "../../app/workspace-store";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace, type PagePatch } from "../../workspace/workspace-context";
+import { sameItems, useWorkspaceState } from "../../workspace/workspace-store";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { pageName } from "../../core/block-tree";

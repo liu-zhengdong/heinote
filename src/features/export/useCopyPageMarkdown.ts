@@ -1,8 +1,8 @@
 import { useCallback } from "react";
-import { copyText } from "../core/clipboard";
-import { formatPageMarkdown, formatPageMarkdownSync } from "../features/export/page-markdown";
-import { useUi } from "./ui-context";
-import { useWorkspace } from "./workspace-context";
+import { copyText } from "../../core/clipboard";
+import { formatPageMarkdown, formatPageMarkdownSync } from "./page-markdown";
+import { useUi } from "../../workspace/ui-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 
 /** Copies any non-app page as a complete Markdown document (`# 标题` +正文)
  *  with lazy UC-48 body hydration when triggered from the sidebar before a

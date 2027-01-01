@@ -1,5 +1,5 @@
 import type { Dispatch, DragEvent, RefObject, SetStateAction } from "react";
-import type { CreatePageOptions } from "../../app/workspace-context";
+import type { CreatePageOptions } from "../../workspace/workspace-context";
 import type { ToastTone } from "../../components/Toast";
 import type { InlineContent, BlockTree, NotePage } from "../../core/types";
 import type { ToggleableMark } from "../../core/inline-content";

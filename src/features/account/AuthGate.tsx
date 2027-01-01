@@ -6,7 +6,7 @@ import { api, errorMessage } from "./api";
 import { validateHandleInput } from "./handle";
 import "./account.css";
 import { clearRecentlyRecovered } from "../../collaboration/recovery";
-import { clearPrefetchedSpaces, prefetchSpaces } from "../../platform/http";
+import { clearPrefetchedSpaces, prefetchSpaces, prefetchWorkspaceShell } from "../../platform/http";
 import { clearRemoteMounts, saveRemoteMountGrant } from "../../platform/remote-mounts";
 import {
   clearCachedSpaces,
@@ -63,7 +63,7 @@ let pendingInitialSession: Promise<SessionResponse> | null = (() => {
     setShareOriginInfo(data);
     if (data.user) {
       prefetchSpaces(data.user.id);
-      void import("../../app/WorkspaceShell");
+      prefetchWorkspaceShell();
     }
   }).catch(() => undefined);
   return promise;
@@ -106,7 +106,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const warmWorkspace = useCallback(() => {
     if (prefetchedShell.current) return;
     prefetchedShell.current = true;
-    void import("../../app/WorkspaceShell");
+    prefetchWorkspaceShell();
   }, []);
 
   // AuthGate is the only consumer of the OAuth callback query. The ticket is

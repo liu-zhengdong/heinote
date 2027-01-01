@@ -60,6 +60,11 @@ export function todoColorDisplayName(
   return custom || TODO_COLOR_DEFAULT_NAMES[color];
 }
 
+export type TodoNavTarget =
+  | { kind: "active" }
+  | { kind: "all-done" }
+  | { kind: "day"; date: string };
+
 export interface TodoMarkdownItem {
   title: string;
   titleContent?: InlineContent;

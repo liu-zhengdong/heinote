@@ -11,7 +11,7 @@ import { QuickFind } from "../features/quickfind/QuickFind";
 import { DeletePageConfirm } from "../features/sidebar/TrashView";
 import { useUi } from "./ui-context";
 import { useWorkspace } from "./workspace-context";
-import { usePage, useWorkspaceState } from "./workspace-store";
+import { usePage, useWorkspaceState } from "../workspace/workspace-store";
 
 /* Sharing, page history, chat, settings and the admin console are loaded the
    first time they are opened. */

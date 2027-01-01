@@ -1,6 +1,6 @@
 import { MessageSquareQuote } from "lucide-react";
 import { lazy, Suspense, type ComponentProps, type Dispatch, type RefObject, type SetStateAction } from "react";
-import type { CreatePageOptions } from "../../app/workspace-context";
+import type { CreatePageOptions } from "../../workspace/workspace-context";
 import { Popover } from "../../components/Popover";
 import type { ToastTone } from "../../components/Toast";
 import { pageFirstLine, pageName } from "../../core/block-tree";

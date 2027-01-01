@@ -5,6 +5,7 @@ import { ErrorBoundary } from "./app/ErrorBoundary";
 import { DesktopFallbackChrome } from "./components/DesktopWindowControls";
 import { getReadingWidthPreference } from "./core/reading-width";
 import { initDesktopShell } from "./platform/desktop-shell";
+import { registerWorkspacePrefetch } from "./platform/http";
 import {
   initPwaInstallListeners,
   installStandaloneExternalLinkHandler,
@@ -25,7 +26,9 @@ const isRemoteMountLanding = window.location.pathname.startsWith("/m/");
 const PublicShare = lazy(() => import("./features/share/PublicShare").then((module) => ({ default: module.PublicShare })));
 const RemoteMountLanding = lazy(() => import("./features/share/RemoteMountLanding").then((module) => ({ default: module.RemoteMountLanding })));
 const AuthGate = lazy(() => import("./features/account/AuthGate").then((module) => ({ default: module.AuthGate })));
-const WorkspaceShell = lazy(() => import("./app/WorkspaceShell").then((module) => ({ default: module.WorkspaceShell })));
+const preloadWorkspaceShell = () => import("./app/WorkspaceShell");
+registerWorkspacePrefetch(() => { void preloadWorkspaceShell(); });
+const WorkspaceShell = lazy(() => preloadWorkspaceShell().then((module) => ({ default: module.WorkspaceShell })));
 
 const loadingScreen = (
   <div className="state-screen state-screen--loading" role="status" aria-label="正在打开小黑笔记">

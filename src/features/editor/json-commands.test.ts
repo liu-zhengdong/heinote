@@ -7,7 +7,7 @@ import { linkifyContent } from "../../core/autolink";
 import { inlineFromText, inlinePlainText, MENTION_CHAR } from "../../core/inline-content";
 import { storedRuns } from "../../core/stored-runs";
 import type { BlockTree, InlineContent, NotePage } from "../../core/types";
-import { blockRecordId } from "../../platform/record-ids";
+import { blockRecordId } from "../../core/record-ids";
 import { storedBlock } from "../../platform/records";
 import { composeTree, extractSinglePageOps } from "./composite";
 import { applyEditorTransaction } from "./editor-commands";

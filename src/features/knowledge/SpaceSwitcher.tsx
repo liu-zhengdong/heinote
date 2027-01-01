@@ -1,6 +1,6 @@
 import { BookOpen, ChevronsUpDown, Database, FolderKanban, Globe, LockKeyhole, Plus } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspace } from "../../workspace/workspace-context";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";

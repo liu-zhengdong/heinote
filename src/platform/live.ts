@@ -9,8 +9,9 @@ import {
   wireScopeOf,
 } from "./remote-mounts";
 import { isNetworkError } from "./pwa";
-import type { RecordPatch, RichText } from "./schema";
-import { pageOfRecordId, parseBlockRecordId } from "./record-ids";
+import type { RecordPatch, RichText } from "../../schema-dsl";
+import { pageOfRecordId, parseBlockRecordId } from "../core/record-ids";
+import { ensureCollaborationHost } from "./collab-host";
 import { MAX_CACHED_BLOCK_PAGES, MIRRORED_COLLECTIONS, readMirror, scheduleWriteMirror } from "./mirror";
 import {
   acknowledgePageBatch,
@@ -840,6 +841,7 @@ export async function restoreSavedWrites(): Promise<void> {
   await owner.restoration;
 }
 
+ensureCollaborationHost();
 installUndoSubmitter((change) => submitPageOps(change));
 installRecordReader((scope, name) => [...(collections.get(collectionKey(scope, name)) ?? [])].at(-1)?.records as Array<{ id: string; value: JsonRecord }> ?? []);
 installPendingWriteChecker((scope, pageId) => {

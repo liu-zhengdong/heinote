@@ -8,7 +8,7 @@ import { request } from "./http";
 import { isMountScope } from "./remote-mounts";
 import { Plane } from "./plane";
 import { deleteScopeMirror, setMirrorUser } from "./mirror";
-import { blockRecordId } from "./record-ids";
+import { blockRecordId } from "../core/record-ids";
 import { restoreSavedWrites, submitPageOps, withRecordTransaction } from "./live";
 import { hasMetadataChange } from "../collaboration/protocol";
 import { closeCollaborativePage, hasEditableSession, recordLocalSemanticOps, withStructureText, type SemanticLocalOpInput } from "../collaboration/client";

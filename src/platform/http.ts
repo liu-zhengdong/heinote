@@ -42,6 +42,19 @@ export function clearPrefetchedSpaces(): void {
   prefetchedSpaces = null;
 }
 
+let workspaceShellPrefetcher: (() => void) | null = null;
+
+/** Registers the top-level WorkspaceShell chunk preloader without creating a
+ *  feature -> app backedge. */
+export function registerWorkspacePrefetch(loader: () => void): void {
+  workspaceShellPrefetcher = loader;
+}
+
+/** Triggers preloading of the WorkspaceShell chunk once a session is known. */
+export function prefetchWorkspaceShell(): void {
+  workspaceShellPrefetcher?.();
+}
+
 export interface PollOptions<T> {
   initial?: T;
   /** Pause periodic polling while the browser tab is hidden (default true). */

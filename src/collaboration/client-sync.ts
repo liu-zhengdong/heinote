@@ -1,6 +1,4 @@
-import { ApiError } from "../platform/http";
-import { requestForScope, wireScopeOf } from "../platform/remote-mounts";
-import { blockRecordId, parseBlockRecordId } from "../platform/record-ids";
+import { blockRecordId, parseBlockRecordId } from "../core/record-ids";
 import { applyPageOp, clonePageState, pageStateFromRecords } from "./ot/page";
 import { deepEqual } from "./ot/text";
 import {
@@ -17,6 +15,7 @@ import {
 import {
   collabState,
   deleteSession,
+  httpErrorStatus,
   isOffline,
   newSession,
   normalizeIncomingSnapshot,
@@ -281,8 +280,8 @@ export function syncPageGap(scope: string, pageId: string): Promise<void> {
     const current = collabState.sessions.get(key);
     if (!current || runEpoch !== collabState.lifecycle || pageEpoch !== collabState.pageLifecycles.get(key)) return;
     try {
-      const url = `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}/ops?after=${current.ackSeq}&epoch=${encodeURIComponent(current.epoch)}`;
-      const res = await requestForScope<OpsSinceResponse>(scope, url);
+      const url = `/api/collaboration/${encodeURIComponent(collabState.host.wireScopeOf(scope))}/${encodeURIComponent(pageId)}/ops?after=${current.ackSeq}&epoch=${encodeURIComponent(current.epoch)}`;
+      const res = await collabState.host.requestForScope<OpsSinceResponse>(scope, url);
       if (runEpoch !== collabState.lifecycle || pageEpoch !== collabState.pageLifecycles.get(key)) return;
       const live = collabState.sessions.get(key);
       if (!live) return;
@@ -304,7 +303,8 @@ export function syncPageGap(scope: string, pageId: string): Promise<void> {
         }
       }
     } catch (error) {
-      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+      const status = httpErrorStatus(error);
+      if (status !== null && [401, 403, 404].includes(status)) {
         const live = collabState.sessions.get(key);
         if (live) live.canEdit = false;
         return;
@@ -357,7 +357,7 @@ export async function openCollaborativePage(scope: string, pageId: string): Prom
   if (!pending) {
     const runEpoch = collabState.lifecycle;
     const pageEpoch = collabState.pageLifecycles.get(key);
-    pending = requestForScope<DocumentSnapshot>(scope, `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}`)
+    pending = collabState.host.requestForScope<DocumentSnapshot>(scope, `/api/collaboration/${encodeURIComponent(collabState.host.wireScopeOf(scope))}/${encodeURIComponent(pageId)}`)
       .then((rawSnapshot) => {
         if (runEpoch !== collabState.lifecycle || pageEpoch !== collabState.pageLifecycles.get(key)) return;
         const snapshot = normalizeIncomingSnapshot(scope, rawSnapshot);
@@ -382,12 +382,13 @@ export async function refreshCollaborativePage(scope: string, pageId: string): P
   const key = documentKey({ scope, pageId });
   const pageEpoch = collabState.pageLifecycles.get(key);
   try {
-    const rawSnapshot = await requestForScope<DocumentSnapshot>(scope, `/api/collaboration/${encodeURIComponent(wireScopeOf(scope))}/${encodeURIComponent(pageId)}`);
+    const rawSnapshot = await collabState.host.requestForScope<DocumentSnapshot>(scope, `/api/collaboration/${encodeURIComponent(collabState.host.wireScopeOf(scope))}/${encodeURIComponent(pageId)}`);
     if (runEpoch === collabState.lifecycle && pageEpoch === collabState.pageLifecycles.get(key)) receiveSnapshot(normalizeIncomingSnapshot(scope, rawSnapshot));
   } catch (error) {
     if (runEpoch !== collabState.lifecycle || pageEpoch !== collabState.pageLifecycles.get(key)) return;
     const session = sessionFor(scope, pageId);
-    if (session && error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+    const status = httpErrorStatus(error);
+    if (session && status !== null && [401, 403, 404].includes(status)) {
       session.canEdit = false;
       notify(scope, pageId);
     }
@@ -417,7 +418,7 @@ export async function openWhenDocument(scope: string, pageId: string, timeoutMs 
     }
     const error = await openCollaborativePage(scope, pageId).then(() => undefined, (reason: unknown) => reason);
     if (sessionFor(scope, pageId)) return;
-    if (error instanceof ApiError && error.status === 404 && !collabState.readRecords(scope, "pages").some((row) => row.id === pageId)) return;
+    if (httpErrorStatus(error) === 404 && !collabState.readRecords(scope, "pages").some((row) => row.id === pageId)) return;
     if (isOffline()) return;
     await new Promise((resolve) => setTimeout(resolve, delay));
     delay = Math.min(500, delay * 1.5);
@@ -432,7 +433,7 @@ export async function awaitCollaborativeBasis(scope: string, pageId: string): Pr
   while (Date.now() < deadline) {
     const error = await openCollaborativePage(scope, pageId).then(() => undefined, (reason: unknown) => reason);
     if (sessionFor(scope, pageId)) return;
-    if (error instanceof ApiError && error.status === 404 && !collabState.readRecords(scope, "pages").some((row) => row.id === pageId)) return;
+    if (httpErrorStatus(error) === 404 && !collabState.readRecords(scope, "pages").some((row) => row.id === pageId)) return;
     if (isOffline()) return;
     await new Promise((resolve) => setTimeout(resolve, delay));
     delay = Math.min(delay * 2, 800);

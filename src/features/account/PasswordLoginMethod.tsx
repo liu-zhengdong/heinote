@@ -1,6 +1,6 @@
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import { useUi } from "../../app/ui-context";
+import { useUi } from "../../workspace/ui-context";
 import { useSession } from "./AuthGate";
 import { api, errorMessage } from "./api";
 import type { AccountPanelProps } from "./account-panel";
