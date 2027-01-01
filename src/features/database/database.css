@@ -782,11 +782,35 @@ button.db__th:hover,
   }
 
   .db__row-name > .db__row-actions {
+    --row-actions-bg: var(--paper);
     position: absolute;
     top: 50%;
-    right: 6px;
+    right: 8px;
     margin-left: 0;
+    padding-left: 16px;
+    background: linear-gradient(to right, transparent, var(--row-actions-bg) 14px);
+    opacity: 0;
+    pointer-events: none;
     transform: translateY(-50%);
+    transition: opacity var(--t-fast) var(--e-out);
+  }
+
+  .db__table tbody tr:hover .db__row-name > .db__row-actions {
+    --row-actions-bg: color-mix(in srgb, var(--ink) 4%, var(--paper));
+  }
+
+  .db__table tbody tr.is-peeked .db__row-name > .db__row-actions {
+    --row-actions-bg: color-mix(in srgb, var(--blue) 12%, var(--paper));
+  }
+
+  .db__table tr:hover .db__row-name > .db__row-actions,
+  .db__row-name > .db__row-actions:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .db__row-name > .db__row-actions:focus-within :is(.db__open, .db__sub-add) {
+    opacity: 1;
   }
 
   .db__row-name.is-wrapped > .db__row-actions {
@@ -794,12 +818,12 @@ button.db__th:hover,
     transform: none;
   }
 
-  .db__row-name > .db__row-actions .db__open {
+  .db__row-name > .db__row-actions :is(.db__open, .db__sub-add) {
     background: var(--paper);
     box-shadow: var(--shadow-card);
   }
 
-  .db__row-name > .db__row-actions .db__open:hover {
+  .db__row-name > .db__row-actions :is(.db__open, .db__sub-add):hover {
     background: color-mix(in srgb, var(--ink) 6%, var(--paper));
   }
 }
@@ -1184,6 +1208,27 @@ button.db__th:hover,
   color: var(--ink-2);
 }
 
+@media (hover: hover) {
+  .db__multi-remove {
+    width: 0;
+    margin-left: -2px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--t-fast) var(--e-out);
+  }
+
+  .db__multi-cell:hover .db__multi-remove,
+  .db__multi-pill:hover .db__multi-remove,
+  .db__multi-cell:focus-within .db__multi-remove,
+  .db__multi-remove:focus-visible {
+    width: 14px;
+    margin-left: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .db__multi-empty {
   color: var(--ink-4);
   font-size: 14px;
@@ -1282,7 +1327,7 @@ button.db__th:hover,
   height: var(--db-row, 33px);
   align-items: center;
   gap: 6px;
-  padding-left: 8px;
+  padding: 0 8px;
   font-size: 14px;
 }
 
@@ -2250,27 +2295,38 @@ button.db__th:hover,
 }
 
 /* A group is a header over its rows: the chevron turns as it folds, the
-   value's pill or name, how many rows are in it, and its New — quiet until
-   the pointer is near. Folded rows are gone from the grid entirely. */
+   value's pill or name, how many rows are in it, and its New — tucked right
+   after the count, quiet until the row is approached. Folded rows are gone
+   from the grid entirely. */
 .grp-row td {
-  height: 34px;
+  height: 36px;
+  border-right-color: transparent;
   vertical-align: middle;
+}
+
+.db__table tbody tr.grp-row:hover,
+.db__table tbody tr.grp-row:hover .db__name {
+  background: color-mix(in srgb, var(--ink) 2%, var(--paper));
 }
 
 .grp-h {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   user-select: none;
+}
+
+.db__table .grp-h {
+  padding: 0 10px 0 8px;
 }
 
 .grp-h__toggle {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   align-items: center;
   gap: 6px;
-  padding: 4px 0;
+  padding: 4px 2px 4px 0;
   color: var(--ink);
   font-size: 13px;
   text-align: left;
@@ -2309,12 +2365,13 @@ button.db__th:hover,
 
 .grp-h__add {
   display: inline-flex;
-  height: 24px;
+  height: 22px;
   flex: none;
   align-items: center;
-  gap: 4px;
-  padding: 0 7px;
-  border-radius: var(--r-sm);
+  gap: 3px;
+  margin-left: 2px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
   color: var(--ink-3);
   font-size: 12px;
   font-weight: 500;
@@ -2325,23 +2382,31 @@ button.db__th:hover,
 
 .grp-h__add:hover {
   background: var(--fill-hover);
-  color: var(--ink-2);
+  color: var(--ink);
 }
 
+.grp-row:hover .grp-h__add,
 .grp-h:hover .grp-h__add,
 .grp-h__add:focus-visible { opacity: 1; }
 
 /* A column counting under a group's rows puts its subtotal in the header
-   row, as quiet as the group's count. */
+   row, aligned with its column's own padding and numeric side. */
 .grp-sum {
+  padding: 0 8px;
   color: var(--ink-3);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.grp-sum--number {
+  text-align: right;
 }
 
 .db__table tr.is-folded { display: none; }
 
 .db-list__group {
+  height: 36px;
   padding: 0 8px;
 }
 
@@ -2349,14 +2414,21 @@ button.db__th:hover,
    each column's calculation, its answer in a steady face. */
 .db__table tfoot td {
   position: sticky;
-  height: 32px;
+  height: 34px;
   bottom: 0;
+  padding: 0 8px;
+  border-right-color: transparent;
   border-bottom: 0;
   background: var(--paper);
   box-shadow: 0 -1px 0 var(--hairline-strong);
   color: var(--ink-2);
   font-size: 12px;
+  vertical-align: middle;
   z-index: 1;
+}
+
+.db__table tfoot td.db__calc-td--number {
+  text-align: right;
 }
 
 .db__table tfoot.is-idle td {
@@ -2365,8 +2437,8 @@ button.db__th:hover,
 
 .db__calc {
   display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
 }
 
 .db__calc.is-unset {
@@ -2389,6 +2461,10 @@ button.db__th:hover,
 .db__calc-fn {
   color: var(--ink-3);
   font-size: 11.5px;
+}
+
+.db__table tfoot td:not(.db__calc-td--number) .db__calc-fn:has(button) {
+  margin-left: -6px;
 }
 
 .db__calc-val {
@@ -2611,6 +2687,27 @@ button.db__th:hover,
   color: var(--ink-2);
 }
 
+@media (hover: hover) {
+  .db-rel__remove {
+    width: 0;
+    margin-left: -4px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--t-fast) var(--e-out);
+  }
+
+  .db-rel-cell:hover .db-rel__remove,
+  .db-rel:hover .db-rel__remove,
+  .db-rel-cell:focus-within .db-rel__remove,
+  .db-rel__remove:focus-visible {
+    width: 12px;
+    margin-left: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* The picker's New page row, at the foot of its list. */
 .db-multi-menu__new {
   display: flex;
@@ -2690,7 +2787,8 @@ button.db__th:hover,
 }
 
 .db__table tbody tr:hover .db__sub-add,
-.db__table tbody tr:focus-within .db__sub-add {
+.db__row-actions:focus-within .db__sub-add,
+.db__sub-add:focus-visible {
   opacity: 1;
 }
 
@@ -4008,11 +4106,17 @@ button.db__th:hover,
   border-bottom: 1px solid var(--hairline);
 }
 
+.db-feed__group .grp-h__toggle {
+  flex: 1;
+}
+
 .dbv--inline .db-feed__group {
   padding-inline: 2px;
 }
 
 .db-feed__group-add {
+  height: 28px;
+  padding: 0 8px;
   opacity: 1;
 }
 
@@ -4297,7 +4401,11 @@ button.db__th:hover,
 
 @media (hover: none) {
   .db__open,
+  .db__sub-add,
+  .grp-h__add,
+  .board__column-head .icon-btn,
   .board__add,
+  .db-cal__add,
   .card-rename {
     opacity: 1;
   }

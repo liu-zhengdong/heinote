@@ -141,6 +141,9 @@ test("inline select/multi_select Enter-to-create, sub-items tree, and formula ed
   await page.keyboard.press("Escape");
 
   await firstRow.hover();
+  const subBox = await firstRow.getByRole("button", { name: "添加子项", exact: true }).boundingBox();
+  const openBox = await firstRow.locator(".db__open").boundingBox();
+  expect(subBox && openBox && subBox.x + subBox.width <= openBox.x).toBe(true);
   await firstRow.getByRole("button", { name: "添加子项", exact: true }).click();
   await page.keyboard.type("购买电源");
   await page.keyboard.press("Enter");

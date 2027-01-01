@@ -299,12 +299,10 @@ export function PublicCalcCell({ column, property, view, rows }: {
   if (!kind) return null;
   const value = calcValue(rows, column, property, kind);
   return (
-    <div className="db__th">
-      <span className="db__calc">
-        <span className="db__calc-fn">{CALC_LABELS[kind] ?? kind}</span>
-        <span className={`db__calc-val ${value === null ? "is-empty" : ""}`}>{value ?? "—"}</span>
-      </span>
-    </div>
+    <span className="db__calc">
+      <span className="db__calc-fn">{CALC_LABELS[kind] ?? kind}</span>
+      <span className={`db__calc-val ${value === null ? "is-empty" : ""}`}>{value ?? "—"}</span>
+    </span>
   );
 }
 

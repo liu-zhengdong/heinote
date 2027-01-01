@@ -124,7 +124,7 @@ function PublicTableLayout({ database, view, properties, rows, groups, groupedBy
                   {properties.map((property) => {
                     const kind = view.calcs?.[property.id];
                     const value = kind ? calcValue(group.rows, property.id, property, kind) : null;
-                    return <td key={property.id} className={value !== null ? "grp-sum" : undefined}>{value !== null ? <span className="grp-sum__val">{value}</span> : null}</td>;
+                    return <td key={property.id} className={value !== null ? `grp-sum${property.type === "number" ? " grp-sum--number" : ""}` : undefined}>{value !== null ? <span className="grp-sum__val">{value}</span> : null}</td>;
                   })}
                 </tr>
                 {group.rows.map((row) => rowTr(row, isFolded))}
@@ -140,7 +140,7 @@ function PublicTableLayout({ database, view, properties, rows, groups, groupedBy
             <tr>
               <td className="db__name"><PublicCalcCell column={TITLE_COLUMN} view={view} rows={rows} /></td>
               {properties.map((property) => (
-                <td key={property.id}><PublicCalcCell column={property.id} property={property} view={view} rows={rows} /></td>
+                <td key={property.id} className={property.type === "number" ? "db__calc-td--number" : undefined}><PublicCalcCell column={property.id} property={property} view={view} rows={rows} /></td>
               ))}
             </tr>
           </tfoot>

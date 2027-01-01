@@ -345,9 +345,10 @@ export function RowGrip({
 
 /** What a row offers when it is pointed at: Notion's Open — the row as the
  *  page it is, beside, in the side peek; ⌘/Ctrl, whole. */
-export function RowActions({ row, onOpen }: { row: NotePage; onOpen(pageId: string, full?: boolean): void }) {
+export function RowActions({ row, onOpen, before }: { row: NotePage; onOpen(pageId: string, full?: boolean): void; before?: ReactNode }) {
   return (
     <span className="db__row-actions">
+      {before}
       <Tooltip label="Open">
         <button type="button" className="db__open" aria-label={`Open ${row.title || "Untitled"}`} onClick={(event) => onOpen(row.id, fullPage(event))}>
           <Maximize2 size={13} />

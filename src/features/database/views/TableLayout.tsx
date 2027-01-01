@@ -497,8 +497,10 @@ export function TableLayout({
             />
             {tree?.collapsed ? <span className="db__sub-count" title={`${tree.childCount} 个子项`}>{tree.childCount}</span> : null}
             {row.id === renamingId || mobile ? null : (
-              <>
-                {!readOnly && onAddSubItem ? (
+              <RowActions
+                row={row}
+                onOpen={onOpen}
+                before={!readOnly && onAddSubItem ? (
                   <button
                     type="button"
                     className="db__sub-add"
@@ -513,8 +515,7 @@ export function TableLayout({
                     <Plus size={12} />
                   </button>
                 ) : null}
-                <RowActions row={row} onOpen={onOpen} />
-              </>
+              />
             )}
           </div>
         </td>
@@ -579,7 +580,7 @@ export function TableLayout({
           {properties.map((property) => {
             const kind = view.calcs?.[property.id];
             const value = kind ? calcValue(group.rows, property.id, property, kind, allProperties ?? properties) : null;
-            return <td key={property.id} className={value !== null ? "grp-sum" : undefined}>{value !== null ? <span className="grp-sum__val">{value}</span> : null}</td>;
+            return <td key={property.id} className={value !== null ? `grp-sum${property.type === "number" ? " grp-sum--number" : ""}` : undefined}>{value !== null ? <span className="grp-sum__val">{value}</span> : null}</td>;
           })}
           {minimal ? null : <td />}
         </tr>
@@ -673,7 +674,7 @@ export function TableLayout({
                   applied — under the column it belongs to. */}
               <td className="db__name"><CalcCell column={TITLE_COLUMN} view={view} rows={rows} readOnly={readOnly} onCalc={onCalc} /></td>
               {properties.map((property) => (
-                <td key={property.id}><CalcCell column={property.id} property={property} allProperties={allProperties ?? properties} view={view} rows={rows} readOnly={readOnly} onCalc={onCalc} /></td>
+                <td key={property.id} className={property.type === "number" ? "db__calc-td--number" : undefined}><CalcCell column={property.id} property={property} allProperties={allProperties ?? properties} view={view} rows={rows} readOnly={readOnly} onCalc={onCalc} /></td>
               ))}
               {minimal ? null : <td />}
             </tr>

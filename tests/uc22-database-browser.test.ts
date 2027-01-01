@@ -275,7 +275,47 @@ test("UC-22: new property types, relation, views and linked view render and are 
   await expect(table.locator("tr.grp-row")).toHaveCount(2);
   await expect(table.locator(".grp-h__label").first()).toContainText("刘工");
   await expect(table.locator(".grp-h__count").first()).toHaveText("2");
+  const firstGroupRow = table.locator("tr.grp-row").first();
+  await firstGroupRow.hover();
+  await expect(firstGroupRow.locator(".grp-h__add")).toHaveCSS("opacity", "1");
+  const groupGeom = await firstGroupRow.evaluate((tr) => {
+    const td = tr.querySelector("td.db__name")!;
+    const chev = tr.querySelector(".grp-h__chev")!;
+    const count = tr.querySelector(".grp-h__count")!;
+    const add = tr.querySelector(".grp-h__add")!;
+    const footTd = tr.closest("table")!.querySelector("tfoot td.db__name")!;
+    const calc = footTd.querySelector(".db__calc")!;
+    const tdR = td.getBoundingClientRect();
+    const chevR = chev.getBoundingClientRect();
+    const countR = count.getBoundingClientRect();
+    const addR = add.getBoundingClientRect();
+    const footR = footTd.getBoundingClientRect();
+    const calcR = calc.getBoundingClientRect();
+    return {
+      chevLeft: chevR.left - tdR.left,
+      addAfterCount: addR.left - countR.right,
+      addRightGap: tdR.right - addR.right,
+      groupBorderRight: getComputedStyle(td).borderRightColor,
+      footBorderRight: getComputedStyle(footTd).borderRightColor,
+      calcVerticalDrift: Math.abs((calcR.top - footR.top) - (footR.bottom - calcR.bottom)),
+    };
+  });
+  expect(groupGeom.chevLeft).toBeGreaterThanOrEqual(6);
+  expect(groupGeom.addAfterCount).toBeGreaterThanOrEqual(2);
+  expect(groupGeom.addAfterCount).toBeLessThanOrEqual(20);
+  expect(groupGeom.addRightGap).toBeGreaterThanOrEqual(8);
+  expect(groupGeom.groupBorderRight).toBe("rgba(0, 0, 0, 0)");
+  expect(groupGeom.footBorderRight).toBe("rgba(0, 0, 0, 0)");
+  expect(groupGeom.calcVerticalDrift).toBeLessThanOrEqual(3);
   await shot(page, join(evidence, "uc22-grouped-view@2x.png"), page.locator(".dbv").first());
+  // Multi/select remove × stays hidden at rest and appears when hovering its cell.
+  const multiCell = table.locator("tbody tr:not(.grp-row) .db__multi-cell").filter({ has: page.locator(".db__multi-remove") }).first();
+  if (await multiCell.count()) {
+    const removeBtn = multiCell.locator(".db__multi-remove").first();
+    expect(await removeBtn.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
+    await multiCell.hover();
+    await expect(removeBtn).toHaveCSS("opacity", "1");
+  }
 
   /* ── Relation cell: chips, then the picker ─────────────────────────── */
   await page.getByRole("tab", { name: "全部任务", exact: true }).click();
