@@ -46,7 +46,7 @@ test("desktop first-run name onboarding, password setup in settings, and ticket 
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "账号设置", exact: true });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("未设置密码", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("本机桌面端免密进入；跨设备登录需先设置密码", { exact: true })).toBeVisible();
 
     await dialog.getByRole("button", { name: "设置密码", exact: true }).click();
     await expect(dialog.getByText("设置后，可在手机或其他电脑使用账号 @owner 与密码登录。")).toBeVisible();

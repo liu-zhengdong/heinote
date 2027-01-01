@@ -91,7 +91,7 @@ test("GitHub sign-in follows real redirects, retains its account and protects it
   await methods(page);
   await expect(page.getByRole("region", { name: "登录方式", exact: true }).getByText("browser-octocat", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "解除绑定", exact: true })).toHaveCount(0);
-  await expect(page.getByText("GitHub 是该账号目前唯一的登录方式，不能解除绑定。", { exact: true })).toBeVisible();
+  await expect(page.getByText("已绑定 @browser-octocat · 当前唯一登录方式，无法解绑", { exact: true })).toBeVisible();
   await photo(page, "only-github-mobile@2x.png");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await signOut(page);
