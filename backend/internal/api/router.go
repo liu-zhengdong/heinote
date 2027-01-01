@@ -59,6 +59,9 @@ type Config struct {
 	UpdateConfig            *site.UpdateConfig
 	CLIReleaseBaseURL       string
 	CLILocalBinDir          string
+	AndroidReleaseBaseURL   string
+	AndroidLocalDir         string
+	AndroidShellFingerprint string
 	OnboardingDocs          *site.OnboardingDocs
 	ChangelogReleases       []site.ChangelogRelease
 	CimdFetcher             mcp.CimdFetcher
@@ -101,17 +104,18 @@ type Router struct {
 	userSearchLimiter     *httpx.BoundedRateLimiter
 	searchLimiter         *httpx.BoundedRateLimiter
 
-	buildIDMu        sync.Mutex
-	buildIDMtimeNs   int64
-	buildIDCachedVal string
+	distMetaMu               sync.Mutex
+	distMetaMtimeNs          int64
+	distMetaBuildID          string
+	distMetaAndroidShellFP   string
 }
 
-var reMetaBuildID = regexp.MustCompile(`(?i)<meta\s+name="heinote-build"\s+content="([^"]+)"`)
+var (
+	reMetaBuildID      = regexp.MustCompile(`(?i)<meta\s+name="heinote-build"\s+content="([^"]+)"`)
+	reMetaAndroidShell = regexp.MustCompile(`(?i)<meta\s+name="heinote-android-shell"\s+content="([^"]+)"`)
+)
 
-func (rt *Router) resolveBuildID() string {
-	if rt.cfg.BuildID != "" {
-		return rt.cfg.BuildID
-	}
+func (rt *Router) readDistMeta() (string, string) {
 	distDir := rt.cfg.DistDir
 	if distDir == "" && rt.cfg.RepoRoot != "" {
 		distDir = filepath.Join(rt.cfg.RepoRoot, "dist")
@@ -122,27 +126,48 @@ func (rt *Router) resolveBuildID() string {
 	indexPath := filepath.Join(distDir, "index.html")
 	info, err := os.Stat(indexPath)
 	if err != nil || info.IsDir() {
-		return rt.cfg.AppVersion
+		return rt.cfg.AppVersion, ""
 	}
 	mtime := info.ModTime().UnixNano()
-	rt.buildIDMu.Lock()
-	defer rt.buildIDMu.Unlock()
-	if rt.buildIDCachedVal != "" && rt.buildIDMtimeNs == mtime {
-		return rt.buildIDCachedVal
+	rt.distMetaMu.Lock()
+	defer rt.distMetaMu.Unlock()
+	if rt.distMetaMtimeNs == mtime && rt.distMetaBuildID != "" {
+		return rt.distMetaBuildID, rt.distMetaAndroidShellFP
 	}
 	raw, err := os.ReadFile(indexPath)
 	if err != nil {
-		return rt.cfg.AppVersion
+		return rt.cfg.AppVersion, ""
 	}
-	val := rt.cfg.AppVersion
+	buildID := rt.cfg.AppVersion
 	if m := reMetaBuildID.FindSubmatch(raw); len(m) == 2 {
 		if trimmed := strings.TrimSpace(string(m[1])); trimmed != "" {
-			val = trimmed
+			buildID = trimmed
 		}
 	}
-	rt.buildIDMtimeNs = mtime
-	rt.buildIDCachedVal = val
-	return val
+	shellFP := ""
+	if m := reMetaAndroidShell.FindSubmatch(raw); len(m) == 2 {
+		shellFP = strings.TrimSpace(string(m[1]))
+	}
+	rt.distMetaMtimeNs = mtime
+	rt.distMetaBuildID = buildID
+	rt.distMetaAndroidShellFP = shellFP
+	return buildID, shellFP
+}
+
+func (rt *Router) resolveBuildID() string {
+	if rt.cfg.BuildID != "" {
+		return rt.cfg.BuildID
+	}
+	buildID, _ := rt.readDistMeta()
+	return buildID
+}
+
+func (rt *Router) resolveAndroidShellFingerprint() string {
+	if trimmed := strings.TrimSpace(rt.cfg.AndroidShellFingerprint); trimmed != "" {
+		return trimmed
+	}
+	_, shellFP := rt.readDistMeta()
+	return shellFP
 }
 
 func newRouter(cfg Config) *Router {
@@ -259,6 +284,9 @@ func (r *Router) registerSiteService(ws *workspace.Service, ioSvc *ioops.Service
 		ChangelogReleases:       cfg.ChangelogReleases,
 		CLIReleaseBaseURL:       cfg.CLIReleaseBaseURL,
 		CLILocalBinDir:          cfg.CLILocalBinDir,
+		AndroidReleaseBaseURL:   cfg.AndroidReleaseBaseURL,
+		AndroidLocalDir:         cfg.AndroidLocalDir,
+		AndroidShellFingerprint: r.resolveAndroidShellFingerprint,
 		UpdateAPIBase:           cfg.UpdateAPIBase,
 		UpdateRunnerPath:        cfg.UpdateRunnerPath,
 		UpdateConfig:            cfg.UpdateConfig,

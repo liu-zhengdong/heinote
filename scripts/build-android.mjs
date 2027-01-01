@@ -14,6 +14,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFi
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeAndroidShellFingerprint } from "./android-shell-fingerprint.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ANDROID_DIR = join(ROOT, "android");
@@ -154,8 +155,13 @@ function main() {
   }
 
   const versionName = opts.tag.replace(/^v/i, "");
+  const shellFingerprint = computeAndroidShellFingerprint(ROOT);
   const task = opts.variant === "release" ? "assembleRelease" : "assembleDebug";
-  const gradleArgs = ["--no-daemon", `-PheinoteVersionName=${versionName}`];
+  const gradleArgs = [
+    "--no-daemon",
+    `-PheinoteVersionName=${versionName}`,
+    `-PheinoteShellFingerprint=${shellFingerprint}`,
+  ];
   if (opts.requireSigning) gradleArgs.push("-PheinoteRequireReleaseSigning=true");
   gradleArgs.push(task);
 
@@ -195,7 +201,7 @@ function main() {
 
   const digest = sha256File(outPath);
   writeFileSync(`${outPath}.sha256`, `${digest}  ${outName}\n`, "utf8");
-  console.log(`[android] Built ${outPath} (sha256: ${digest.slice(0, 16)}...)`);
+  console.log(`[android] Built ${outPath} (shell: ${shellFingerprint || "none"}, sha256: ${digest.slice(0, 16)}...)`);
 
   if (opts.install) {
     execFileSync("adb", ["install", "-r", outPath], { cwd: ROOT, env, stdio: "inherit" });

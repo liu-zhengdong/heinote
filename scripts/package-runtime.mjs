@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { computeAndroidShellFingerprint } from "./android-shell-fingerprint.mjs";
 
 const args = process.argv.slice(2);
 const skipBuild = args.includes("--skip-build");
@@ -33,10 +34,16 @@ if (!skipBuild || !existsSync(join(root, "dist", "index.html"))) {
 
 const staging = mkdtempSync(join(tmpdir(), "heinote-runtime-"));
 try {
+  const androidShellFingerprint = computeAndroidShellFingerprint(root);
   const outBin = join(staging, "heinote-server");
+  const ldflags = [
+    "-s -w",
+    `-X main.Version=${version}`,
+    ...(androidShellFingerprint ? [`-X main.AndroidShellFingerprint=${androidShellFingerprint}`] : []),
+  ].join(" ");
   run(
     "go",
-    ["build", "-trimpath", "-ldflags", `-s -w -X main.Version=${version}`, "-o", outBin, "./cmd/heinote-server"],
+    ["build", "-trimpath", "-ldflags", ldflags, "-o", outBin, "./cmd/heinote-server"],
     {
       cwd: join(root, "backend"),
       env: { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: goarch },
@@ -59,6 +66,7 @@ try {
     name: "heinote",
     version,
     arch: `linux-${goarch}`,
+    ...(androidShellFingerprint ? { androidShellFingerprint } : {}),
     files: ["heinote-server", "dist", "public", "package.json", "runtime-manifest.json"],
   }, null, 2));
 

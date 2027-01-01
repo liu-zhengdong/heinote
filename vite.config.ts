@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -38,7 +39,7 @@ function heinotePwaSw(): Plugin {
       const hasIndexHtml = existsSync(indexHtmlPath);
       const rawIndexHtml = hasIndexHtml ? readFileSync(indexHtmlPath, "utf8") : "";
       const baseIndexHtml = rawIndexHtml.replace(
-        /\n?[ \t]*<meta\s+name="heinote-(?:version|build)"\s+content="[^"]*"\s*\/?>/gi,
+        /\n?[ \t]*<meta\s+name="heinote-(?:version|build|android-shell)"\s+content="[^"]*"\s*\/?>/gi,
         "",
       );
 
@@ -60,8 +61,15 @@ function heinotePwaSw(): Plugin {
         .digest("hex")
         .slice(0, 12);
 
+      const fpScript = resolve(root, "scripts/android-shell-fingerprint.mjs");
+      const androidShell = existsSync(fpScript)
+        ? execFileSync(process.execPath, [fpScript], { cwd: root, encoding: "utf8" }).trim()
+        : "";
       if (hasIndexHtml && /<\/head>/i.test(baseIndexHtml)) {
-        const metaTags = `    <meta name="heinote-version" content="${escapeAttr(pkgVersion)}" />\n    <meta name="heinote-build" content="${escapeAttr(buildId)}" />\n  </head>`;
+        const shellTag = androidShell
+          ? `    <meta name="heinote-android-shell" content="${escapeAttr(androidShell)}" />\n`
+          : "";
+        const metaTags = `    <meta name="heinote-version" content="${escapeAttr(pkgVersion)}" />\n    <meta name="heinote-build" content="${escapeAttr(buildId)}" />\n${shellTag}  </head>`;
         writeFileSync(indexHtmlPath, baseIndexHtml.replace(/<\/head>/i, metaTags), "utf8");
       }
 

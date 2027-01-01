@@ -1,9 +1,6 @@
 package site
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,10 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/liu-zhengdong/heinote/backend/internal/httpx"
 )
@@ -35,10 +29,7 @@ var CLIPlatforms = []string{
 	"windows-arm64",
 }
 
-var (
-	reSafeHost  = regexp.MustCompile(`(?i)^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:]+\](?::\d{1,5})?$`)
-	reSHA256Hex = regexp.MustCompile(`\b([0-9a-fA-F]{64})\b`)
-)
+var reSafeHost = regexp.MustCompile(`(?i)^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:]+\](?::\d{1,5})?$`)
 
 // CLIAssetName builds the canonical Go CLI release asset filename.
 func CLIAssetName(tag, osName, arch string) string {
@@ -47,14 +38,6 @@ func CLIAssetName(tag, osName, arch string) string {
 		ext = ".exe"
 	}
 	return fmt.Sprintf("heinote-cli-%s-%s-%s%s", tag, osName, arch, ext)
-}
-
-func normalizeCLITag(version string) string {
-	clean := NormalizeVersion(version)
-	if clean == "" {
-		return "v0.0.0"
-	}
-	return "v" + clean
 }
 
 // ResolveCLIUpstreamBases returns the ordered release download bases for CLI assets.
@@ -66,7 +49,7 @@ func ResolveCLIUpstreamBases(releaseBaseURL, repository, tag string) []string {
 	if explicit != "" {
 		return []string{explicit}
 	}
-	repo := strings.TrimRight(strings.TrimSpace(repository), "/")
+	repo := NormalizeRepositoryURL(repository)
 	if repo == "" {
 		return nil
 	}
@@ -78,53 +61,14 @@ func ResolveCLIUpstreamBases(releaseBaseURL, repository, tag string) []string {
 
 // PruneOldCLICache removes cached CLI version directories other than currentVersion.
 func PruneOldCLICache(dataDir, currentVersion string) int {
-	cacheRoot := filepath.Join(dataDir, "cli-cache")
-	entries, err := os.ReadDir(cacheRoot)
-	if err != nil {
-		return 0
-	}
-	keepTag := normalizeCLITag(currentVersion)
-	removed := 0
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == keepTag {
-			continue
-		}
-		if os.RemoveAll(filepath.Join(cacheRoot, entry.Name())) == nil {
-			removed++
-		}
-	}
-	return removed
-}
-
-type cachedCLIBinary struct {
-	binPath string
-	sha256  string
-	size    int64
-}
-
-type sfCall[T any] struct {
-	done chan struct{}
-	val  T
-	err  error
+	return pruneCacheDirs(dataDir, "cli-cache", currentVersion)
 }
 
 type cliDistributor struct {
-	version       string
-	tag           string
-	cacheDir      string
-	localBinDir   string
-	publicURL     string
-	upstreamBases []string
-	httpClient    *http.Client
-
-	mu           sync.Mutex
-	inFlightSha  map[string]*sfCall[string]
-	inFlightBin  map[string]*sfCall[cachedCLIBinary]
-	localShaMemo map[string]struct {
-		size  int64
-		mtime int64
-		sha   string
-	}
+	version   string
+	tag       string
+	publicURL string
+	cache     *releaseAssetCache
 }
 
 func newCLIDistributor(deps Deps) *cliDistributor {
@@ -132,25 +76,30 @@ func newCLIDistributor(deps Deps) *cliDistributor {
 	if ver == "" {
 		ver = "0.0.0"
 	}
-	tag := normalizeCLITag(ver)
+	tag := normalizeReleaseTag(ver)
 	localDir := strings.TrimSpace(deps.CLILocalBinDir)
 	if localDir == "" {
 		localDir = strings.TrimSpace(os.Getenv("CLI_LOCAL_BIN_DIR"))
 	}
 	return &cliDistributor{
-		version:       ver,
-		tag:           tag,
-		cacheDir:      filepath.Join(deps.DataDir, "cli-cache", tag),
-		localBinDir:   localDir,
-		publicURL:     strings.TrimRight(deps.PublicURL, "/"),
-		upstreamBases: ResolveCLIUpstreamBases(deps.CLIReleaseBaseURL, deps.Repository, tag),
-		httpClient:    deps.HTTPClient,
-		inFlightSha:   make(map[string]*sfCall[string]),
-		inFlightBin:   make(map[string]*sfCall[cachedCLIBinary]),
-		localShaMemo: make(map[string]struct {
-			size  int64
-			mtime int64
-			sha   string
+		version:   ver,
+		tag:       tag,
+		publicURL: strings.TrimRight(deps.PublicURL, "/"),
+		cache: newReleaseAssetCache(&releaseAssetCache{
+			tag:           tag,
+			cacheDir:      filepath.Join(deps.DataDir, "cli-cache", tag),
+			localDir:      localDir,
+			upstreamBases: ResolveCLIUpstreamBases(deps.CLIReleaseBaseURL, deps.Repository, tag),
+			httpClient:    deps.HTTPClient,
+			maxBytes:      maxCLIBinaryBytes,
+			fileMode:      0o755,
+			errPrefix:     "cli",
+			unavailMsg:    "服务端未配置 CLI 发布源（CLI_RELEASE_BASE_URL 或 repository）。",
+			assetLabel:    "CLI 二进制",
+			shaLabel:      "CLI 校验文件",
+			notFoundText: func(t, missing string) string {
+				return fmt.Sprintf("当前版本 %s 尚未发布该平台的 CLI 二进制（%s）。", t, missing)
+			},
 		}),
 	}
 }
@@ -180,14 +129,6 @@ func validateCLIPlatform(osRaw, archRaw string) (string, string, error) {
 	return o, a, nil
 }
 
-func parseSHA256Text(raw string) (string, error) {
-	m := reSHA256Hex.FindStringSubmatch(strings.TrimSpace(raw))
-	if len(m) != 2 {
-		return "", httpx.Fail(502, "SHA-256 校验文件内容无效。", "cli_upstream_failed")
-	}
-	return strings.ToLower(m[1]), nil
-}
-
 func (c *cliDistributor) requestOrigin(r *http.Request) string {
 	if c.publicURL != "" {
 		return c.publicURL
@@ -201,192 +142,6 @@ func (c *cliDistributor) requestOrigin(r *http.Request) string {
 		return proto + "://" + host
 	}
 	return "http://localhost:3000"
-}
-
-func (c *cliDistributor) resolveLocal(asset string) (*cachedCLIBinary, error) {
-	if c.localBinDir == "" {
-		return nil, nil
-	}
-	binPath := filepath.Join(c.localBinDir, asset)
-	st, err := os.Stat(binPath)
-	if err != nil || st.IsDir() {
-		return nil, nil
-	}
-	shaPath := binPath + ".sha256"
-	if raw, err := os.ReadFile(shaPath); err == nil {
-		sha, err := parseSHA256Text(string(raw))
-		if err != nil {
-			return nil, err
-		}
-		return &cachedCLIBinary{binPath: binPath, sha256: sha, size: st.Size()}, nil
-	}
-	mtime := st.ModTime().UnixNano()
-	c.mu.Lock()
-	if memo, ok := c.localShaMemo[binPath]; ok && memo.size == st.Size() && memo.mtime == mtime {
-		c.mu.Unlock()
-		return &cachedCLIBinary{binPath: binPath, sha256: memo.sha, size: st.Size()}, nil
-	}
-	c.mu.Unlock()
-
-	raw, err := os.ReadFile(binPath)
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(raw)
-	shaHex := hex.EncodeToString(sum[:])
-	c.mu.Lock()
-	c.localShaMemo[binPath] = struct {
-		size  int64
-		mtime int64
-		sha   string
-	}{size: st.Size(), mtime: mtime, sha: shaHex}
-	c.mu.Unlock()
-	return &cachedCLIBinary{binPath: binPath, sha256: shaHex, size: st.Size()}, nil
-}
-
-func (c *cliDistributor) fetchUpstream(ctx context.Context, filename string, timeout time.Duration, label string) ([]byte, error) {
-	if len(c.upstreamBases) == 0 {
-		return nil, httpx.Fail(503, "服务端未配置 CLI 发布源（CLI_RELEASE_BASE_URL 或 repository）。", "cli_unavailable")
-	}
-	missing := strings.TrimSuffix(filename, ".sha256")
-	for _, base := range c.upstreamBases {
-		u := base + "/" + url.PathEscape(filename)
-		rctx, cancel := context.WithTimeout(ctx, timeout)
-		req, err := http.NewRequestWithContext(rctx, http.MethodGet, u, nil)
-		if err != nil {
-			cancel()
-			return nil, httpx.Fail(502, "无法构建上游请求："+err.Error(), "cli_upstream_failed")
-		}
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			cancel()
-			return nil, httpx.Fail(502, "无法从上游获取"+label+"："+err.Error(), "cli_upstream_failed")
-		}
-		if resp.StatusCode == http.StatusNotFound {
-			resp.Body.Close()
-			cancel()
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			code := resp.StatusCode
-			resp.Body.Close()
-			cancel()
-			return nil, httpx.Fail(502, fmt.Sprintf("上游返回 HTTP %d，无法获取%s。", code, label), "cli_upstream_failed")
-		}
-		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxCLIBinaryBytes+1))
-		resp.Body.Close()
-		cancel()
-		if readErr != nil {
-			return nil, httpx.Fail(502, "上游"+label+"读取异常："+readErr.Error(), "cli_upstream_failed")
-		}
-		if len(data) > maxCLIBinaryBytes {
-			return nil, httpx.Fail(502, "上游"+label+"体积超出 50 MiB 上限。", "cli_upstream_failed")
-		}
-		return data, nil
-	}
-	return nil, httpx.Fail(404, fmt.Sprintf("当前版本 %s 尚未发布该平台的 CLI 二进制（%s）。", c.tag, missing), "cli_asset_not_found")
-}
-
-func (c *cliDistributor) resolveSHA256(ctx context.Context, asset string) (string, error) {
-	if local, err := c.resolveLocal(asset); err != nil || local != nil {
-		if err != nil {
-			return "", err
-		}
-		return local.sha256, nil
-	}
-	cachedSha := filepath.Join(c.cacheDir, asset+".sha256")
-	if raw, err := os.ReadFile(cachedSha); err == nil {
-		if sha, err := parseSHA256Text(string(raw)); err == nil {
-			return sha, nil
-		}
-	}
-	c.mu.Lock()
-	if call, ok := c.inFlightSha[asset]; ok {
-		c.mu.Unlock()
-		<-call.done
-		return call.val, call.err
-	}
-	call := &sfCall[string]{done: make(chan struct{})}
-	c.inFlightSha[asset] = call
-	c.mu.Unlock()
-
-	raw, err := c.fetchUpstream(ctx, asset+".sha256", 20*time.Second, "CLI 校验文件")
-	if err == nil {
-		var parsed string
-		parsed, err = parseSHA256Text(string(raw))
-		if err == nil {
-			_ = os.MkdirAll(c.cacheDir, 0o700)
-			tmp := cachedSha + ".tmp-" + httpx.NewUUID()[:8]
-			if os.WriteFile(tmp, []byte(parsed+"  "+asset+"\n"), 0o644) == nil {
-				_ = os.Rename(tmp, cachedSha)
-			}
-			call.val = parsed
-		}
-	}
-	call.err = err
-	c.mu.Lock()
-	delete(c.inFlightSha, asset)
-	c.mu.Unlock()
-	close(call.done)
-	return call.val, call.err
-}
-
-func (c *cliDistributor) ensureBinaryCached(ctx context.Context, asset string) (cachedCLIBinary, error) {
-	if local, err := c.resolveLocal(asset); err != nil || local != nil {
-		if err != nil {
-			return cachedCLIBinary{}, err
-		}
-		return *local, nil
-	}
-	cachedBin := filepath.Join(c.cacheDir, asset)
-	cachedSha := filepath.Join(c.cacheDir, asset+".sha256")
-	if st, err := os.Stat(cachedBin); err == nil && st.Size() > 0 {
-		if raw, err := os.ReadFile(cachedSha); err == nil {
-			if expected, err := parseSHA256Text(string(raw)); err == nil {
-				return cachedCLIBinary{binPath: cachedBin, sha256: expected, size: st.Size()}, nil
-			}
-		}
-	}
-
-	c.mu.Lock()
-	if call, ok := c.inFlightBin[asset]; ok {
-		c.mu.Unlock()
-		<-call.done
-		return call.val, call.err
-	}
-	call := &sfCall[cachedCLIBinary]{done: make(chan struct{})}
-	c.inFlightBin[asset] = call
-	c.mu.Unlock()
-
-	expectedSha, err := c.resolveSHA256(ctx, asset)
-	if err == nil {
-		var buf []byte
-		buf, err = c.fetchUpstream(ctx, asset, 120*time.Second, "CLI 二进制")
-		if err == nil {
-			sum := sha256.Sum256(buf)
-			actual := hex.EncodeToString(sum[:])
-			if actual != expectedSha {
-				err = httpx.Fail(502, fmt.Sprintf("上游 CLI 二进制 SHA-256 校验不匹配（期望 %s，实际 %s）。", expectedSha, actual), "cli_checksum_mismatch")
-			} else {
-				_ = os.MkdirAll(c.cacheDir, 0o700)
-				tmp := cachedBin + ".tmp-" + httpx.NewUUID()[:8]
-				if wErr := os.WriteFile(tmp, buf, 0o755); wErr != nil {
-					err = wErr
-				} else if rErr := os.Rename(tmp, cachedBin); rErr != nil {
-					_ = os.Remove(tmp)
-					err = rErr
-				} else {
-					call.val = cachedCLIBinary{binPath: cachedBin, sha256: expectedSha, size: int64(len(buf))}
-				}
-			}
-		}
-	}
-	call.err = err
-	c.mu.Lock()
-	delete(c.inFlightBin, asset)
-	c.mu.Unlock()
-	close(call.done)
-	return call.val, call.err
 }
 
 func (c *cliDistributor) handleManifest(w http.ResponseWriter, r *http.Request) error {
@@ -404,7 +159,7 @@ func (c *cliDistributor) handleManifest(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	asset := CLIAssetName(c.tag, osName, arch)
-	sha, err := c.resolveSHA256(r.Context(), asset)
+	sha, _, err := c.cache.resolveSHA256(r.Context(), asset)
 	if err != nil {
 		return err
 	}
@@ -424,30 +179,15 @@ func (c *cliDistributor) handleDownload(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	asset := CLIAssetName(c.tag, osName, arch)
-	cached, err := c.ensureBinaryCached(r.Context(), asset)
+	cached, err := c.cache.ensureCached(r.Context(), asset)
 	if err != nil {
 		return err
 	}
-	etag := `"` + cached.sha256 + `"`
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, asset))
-	w.Header().Set("Content-Length", strconv.FormatInt(cached.size, 10))
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	w.Header().Set("ETag", etag)
-	w.Header().Set("X-HeiNote-CLI-Version", c.version)
-	w.Header().Set("X-HeiNote-CLI-SHA256", cached.sha256)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return nil
-	}
-	f, err := os.Open(cached.binPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, f)
-	return nil
+	return serveCachedAsset(
+		w, r, cached,
+		"application/octet-stream", asset,
+		"X-HeiNote-CLI-Version", "X-HeiNote-CLI-SHA256", c.version,
+	)
 }
 
 func renderInstallSh(siteOrigin string) string {

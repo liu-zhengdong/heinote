@@ -471,6 +471,7 @@ export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
   "/api/session",
   "/api/auth/",
   "/api/desktop/",
+  "/api/android/",
   "/api/oauth/",
   "/api/admin/",
   "/api/account/",

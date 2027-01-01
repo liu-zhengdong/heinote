@@ -12,7 +12,15 @@ import {
   type ChatBadgeScope,
 } from "../../platform/desktop-alerts";
 import { getPwaState, subscribePwaState, triggerPwaInstall } from "../../platform/pwa";
-import { getAndroidHostInfo, openAndroidServerSwitcher } from "../../platform/android-bridge";
+import { getAndroidHostInfo, openAndroidServerSwitcher, type AndroidHostInfo } from "../../platform/android-bridge";
+import { formatAndroidUpdateProgressLabel } from "../../platform/android-update";
+import {
+  checkAndroidAppUpdateManual,
+  getAppUpdateState,
+  subscribeAppUpdateState,
+  triggerAndroidAppUpdate,
+  type AndroidManualCheckResult,
+} from "../../platform/app-update";
 import type { AccountPanelProps } from "./account-panel";
 import { api, errorMessage } from "./api";
 import { MobileConnectCard } from "./MobileConnectCard";
@@ -65,6 +73,96 @@ function ThemeThumb({ kind }: { kind: ThemePreference }) {
   );
 }
 
+function AndroidClientSection({ androidInfo }: { androidInfo: AndroidHostInfo }) {
+  const update = useSyncExternalStore(subscribeAppUpdateState, getAppUpdateState, getAppUpdateState);
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [checkResult, setCheckResult] = useState<AndroidManualCheckResult | null>(null);
+  const [installError, setInstallError] = useState("");
+
+  const handleCheck = async () => {
+    if (checking || installing) return;
+    setChecking(true);
+    setInstallError("");
+    try {
+      setCheckResult(await checkAndroidAppUpdateManual());
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleUpdate = async () => {
+    if (installing) return;
+    if (checkResult && !checkResult.supportsSelfUpdate) {
+      window.location.assign(checkResult.downloadUrl || "/api/android/download");
+      return;
+    }
+    setInstalling(true);
+    setInstallError("");
+    try {
+      await triggerAndroidAppUpdate();
+    } catch (reason) {
+      setInstallError(errorMessage(reason));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const busyStage = update.androidStage;
+  const installBusyLabel = formatAndroidUpdateProgressLabel(busyStage, update.androidProgress);
+  const canTriggerUpdate = checkResult?.status === "update_available" || (update.available && update.source === "android");
+  const effectiveError = installError || update.androidError;
+  const statusText = effectiveError
+    || (busyStage === "permission_required"
+      ? "请在系统设置中开启「允许来自此来源的应用」，返回后将自动继续安装。"
+      : busyStage === "installing"
+        ? "已拉起系统安装器，请按系统提示完成覆盖安装。"
+        : checkResult?.message || "");
+
+  return (
+    <section className="settings-sec" aria-label="Android 客户端" data-setting="pwa-install" tabIndex={-1}>
+      <div className="settings-sec__head"><h2 className="settings-sec__title">Android 客户端</h2></div>
+      <div className="settings-card">
+        <div className="settings-row">
+          <div className="settings-row__text">
+            <div className="settings-row__title">小黑笔记 Android v{androidInfo.appVersion}</div>
+            <div className="settings-row__sub">当前连接：{androidInfo.serverUrl || window.location.origin}</div>
+          </div>
+          <div className="settings-row__right">
+            {canTriggerUpdate ? (
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={installing}
+                onClick={() => void handleUpdate()}
+              >
+                {installing ? installBusyLabel : (checkResult && !checkResult.supportsSelfUpdate ? "下载新版 APK" : "下载并安装")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--soft"
+                disabled={checking || installing}
+                onClick={() => void handleCheck()}
+              >
+                {checking ? "检查中…" : "检查更新"}
+              </button>
+            )}
+            <button type="button" className="btn btn--soft" onClick={() => openAndroidServerSwitcher()}>切换服务器</button>
+          </div>
+        </div>
+        {statusText ? (
+          <div className="settings-row">
+            <p className={effectiveError || checkResult?.status === "unavailable" ? "account-error" : "settings-saved"} role="status">
+              {statusText}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 function AppInstallSection({
   installing,
   notice,
@@ -79,22 +177,7 @@ function AppInstallSection({
   const canDirectInstall = !pwa.standalone && !pwa.installed && (pwa.supportsWebInstall || pwa.canPromptInstall);
 
   if (androidInfo) {
-    return (
-      <section className="settings-sec" aria-label="Android 客户端" data-setting="pwa-install" tabIndex={-1}>
-        <div className="settings-sec__head"><h2 className="settings-sec__title">Android 客户端</h2></div>
-        <div className="settings-card">
-          <div className="settings-row">
-            <div className="settings-row__text">
-              <div className="settings-row__title">小黑笔记 Android v{androidInfo.appVersion}</div>
-              <div className="settings-row__sub">当前连接：{androidInfo.serverUrl || window.location.origin}</div>
-            </div>
-            <div className="settings-row__right">
-              <button type="button" className="btn btn--soft" onClick={() => openAndroidServerSwitcher()}>切换服务器</button>
-            </div>
-          </div>
-        </div>
-      </section>
-    );
+    return <AndroidClientSection androidInfo={androidInfo} />;
   }
 
   return (

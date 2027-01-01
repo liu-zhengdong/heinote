@@ -1,4 +1,18 @@
-export type AppUpdateSource = "server" | "sw" | "chunk" | "desktop" | null;
+import {
+  getAndroidHostInfo,
+  supportsAndroidSelfUpdate,
+  type AndroidUpdateStage,
+} from "./android-bridge";
+import {
+  compareSemver,
+  createAndroidUpdateRunner,
+  fetchAndroidManifest,
+  isAndroidShellUpgradeNeeded,
+  type AndroidManualCheckResult,
+} from "./android-update";
+
+export type { AndroidManualCheckResult } from "./android-update";
+export type AppUpdateSource = "server" | "sw" | "chunk" | "desktop" | "android" | null;
 export type DesktopUpdateMode = "hot_update" | "installer" | null;
 
 export interface DesktopUpdatePayload {
@@ -22,6 +36,9 @@ export interface AppUpdateState {
   desktopMode: DesktopUpdateMode;
   desktopStaged: boolean;
   desktopState: string;
+  androidStage: AndroidUpdateStage;
+  androidProgress: number | null;
+  androidError: string;
 }
 
 const MIN_CHECK_INTERVAL_MS = 60_000;
@@ -57,6 +74,9 @@ function buildInitialState(overrides?: { version?: string; buildId?: string }): 
     desktopMode: null,
     desktopStaged: false,
     desktopState: "",
+    androidStage: "",
+    androidProgress: null,
+    androidError: "",
   };
 }
 
@@ -81,6 +101,10 @@ let bootTimer: ReturnType<typeof setTimeout> | undefined;
 let desktopFollowUpTimer: ReturnType<typeof setTimeout> | undefined;
 let desktopFollowUpDone = false;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
+let androidBootChecked = false;
+let androidManifestVerifiedKey: string | null = null;
+let androidTargetFingerprint = "";
+const androidRunner = createAndroidUpdateRunner((patch) => updateState(patch));
 
 function updateState(patch: Partial<AppUpdateState>): void {
   const next: AppUpdateState = { ...currentState, ...patch };
@@ -95,6 +119,9 @@ function updateState(patch: Partial<AppUpdateState>): void {
     && next.desktopMode === currentState.desktopMode
     && next.desktopStaged === currentState.desktopStaged
     && next.desktopState === currentState.desktopState
+    && next.androidStage === currentState.androidStage
+    && next.androidProgress === currentState.androidProgress
+    && next.androidError === currentState.androidError
   ) {
     return;
   }
@@ -158,6 +185,9 @@ export function reportServerVersion(info: { version?: string; buildId?: string }
     desktopMode: null,
     desktopStaged: false,
     desktopState: "",
+    androidStage: "",
+    androidProgress: null,
+    androidError: "",
   });
   return true;
 }
@@ -193,7 +223,7 @@ export function reportDesktopUpdate(info: DesktopUpdatePayload | null | undefine
   }
 
   // Never override an active server/sw/chunk reload prompt with desktop state.
-  if (currentState.available && currentState.source && currentState.source !== "desktop") {
+  if (currentState.available && currentState.source && currentState.source !== "desktop" && currentState.source !== "android") {
     return false;
   }
 
@@ -232,6 +262,107 @@ export function reportDesktopUpdate(info: DesktopUpdatePayload | null | undefine
   return false;
 }
 
+async function checkAndroidShellFromVersion(serverVersion: string, serverFingerprint: string): Promise<boolean> {
+  androidBootChecked = true;
+  // Never override an active web/sw/chunk/desktop update prompt.
+  if (currentState.available && currentState.source && currentState.source !== "android") {
+    return false;
+  }
+  const { needed, nextVersion, nextFingerprint } = isAndroidShellUpgradeNeeded(serverVersion, serverFingerprint);
+  if (!needed) {
+    if (currentState.source === "android") {
+      updateState({
+        available: false,
+        dismissed: false,
+        latestVersion: "",
+        latestBuildId: "",
+        source: null,
+        androidStage: "",
+        androidProgress: null,
+        androidError: "",
+      });
+    }
+    return false;
+  }
+
+  const verifyKey = `${nextVersion}|${nextFingerprint}`;
+  if (androidManifestVerifiedKey !== verifyKey) {
+    const manifest = await fetchAndroidManifest();
+    if (!manifest.ok) return false;
+    androidManifestVerifiedKey = verifyKey;
+  }
+
+  androidRunner.ensureSubscribed();
+  androidTargetFingerprint = nextFingerprint;
+  const dismissKey = `android|${nextVersion}|${nextFingerprint}`;
+  updateState({
+    available: true,
+    dismissed: dismissedKey === dismissKey,
+    latestVersion: nextVersion,
+    latestBuildId: "",
+    source: "android",
+    desktopMode: null,
+    desktopStaged: false,
+    desktopState: "",
+  });
+  return true;
+}
+
+export async function checkAndroidAppUpdateManual(): Promise<AndroidManualCheckResult> {
+  const hostInfo = getAndroidHostInfo();
+  const currentVersion = (hostInfo?.appVersion || "").trim().replace(/^v/i, "");
+  const currentFp = (hostInfo?.shellFingerprint || "").trim().toLowerCase();
+  const canSelfUpdate = supportsAndroidSelfUpdate();
+
+  const manifest = await fetchAndroidManifest();
+  if (!manifest.ok) {
+    return {
+      status: "unavailable",
+      currentVersion,
+      latestVersion: "",
+      supportsSelfUpdate: canSelfUpdate,
+      message: manifest.message,
+    };
+  }
+
+  const newer = Boolean(currentVersion && compareSemver(manifest.version, currentVersion) > 0);
+  if (!newer) {
+    return {
+      status: "up_to_date",
+      currentVersion,
+      latestVersion: manifest.version,
+      supportsSelfUpdate: canSelfUpdate,
+      message: `当前 v${currentVersion || manifest.version} 已是最新 Android 客户端。`,
+    };
+  }
+
+  if (currentFp && manifest.shellFingerprint && currentFp === manifest.shellFingerprint) {
+    return {
+      status: "shell_unchanged",
+      currentVersion,
+      latestVersion: manifest.version,
+      supportsSelfUpdate: canSelfUpdate,
+      downloadUrl: manifest.downloadUrl,
+      message: `当前原生壳已是最新（界面和功能已自动同步至 v${manifest.version}），无需重装 APK。`,
+    };
+  }
+
+  return {
+    status: "update_available",
+    currentVersion,
+    latestVersion: manifest.version,
+    supportsSelfUpdate: canSelfUpdate,
+    downloadUrl: manifest.downloadUrl,
+    message: canSelfUpdate
+      ? `发现新版 Android 客户端 v${manifest.version}，可一键下载校验并安装。`
+      : `发现新版 Android 客户端 v${manifest.version}，当前版本需先下载安装一次以启用应用内自动更新。`,
+  };
+}
+
+export function triggerAndroidAppUpdate(): Promise<void> {
+  return androidRunner.trigger();
+}
+
 function activateWaitingServiceWorkerSilently(registration?: ServiceWorkerRegistration | null): void {
   const reg = registration ?? waitingRegistration;
   if (!reg) return;
@@ -260,7 +391,7 @@ export function reportServiceWorkerUpdate(registration: ServiceWorkerRegistratio
 
   // If a real server/chunk update is already surfaced, keep it as-is; the waiting
   // SW will be activated when the user confirms reload.
-  if (currentState.available && currentState.source && currentState.source !== "sw" && currentState.source !== "desktop") {
+  if (currentState.available && currentState.source && currentState.source !== "sw" && currentState.source !== "desktop" && currentState.source !== "android") {
     if (!currentState.latestVersion) {
       void checkForAppUpdate({ force: true });
     }
@@ -320,7 +451,8 @@ async function runVersionCheck(options?: { force?: boolean; checkSw?: boolean })
   if (typeof navigator !== "undefined" && navigator.onLine === false) return "unknown";
 
   const now = Date.now();
-  if (!options?.force && lastCheckedAt > 0 && now - lastCheckedAt < MIN_CHECK_INTERVAL_MS) {
+  const needsInitialAndroidCheck = supportsAndroidSelfUpdate() && !androidBootChecked;
+  if (!options?.force && !needsInitialAndroidCheck && lastCheckedAt > 0 && now - lastCheckedAt < MIN_CHECK_INTERVAL_MS) {
     return "unknown";
   }
 
@@ -344,9 +476,13 @@ async function runVersionCheck(options?: { force?: boolean; checkSw?: boolean })
         version?: unknown;
         buildId?: unknown;
         desktopUpdate?: DesktopUpdatePayload;
+        androidShellFingerprint?: unknown;
       };
       const nextVersion = typeof payload?.version === "string" ? payload.version.trim() : "";
       const nextBuildId = typeof payload?.buildId === "string" ? payload.buildId.trim() : "";
+      const nextAndroidShell = typeof payload?.androidShellFingerprint === "string"
+        ? payload.androidShellFingerprint.trim()
+        : "";
       const hadBaseline = Boolean(currentState.currentVersion || currentState.currentBuildId);
       const serverChanged = reportServerVersion({
         version: nextVersion,
@@ -355,6 +491,8 @@ async function runVersionCheck(options?: { force?: boolean; checkSw?: boolean })
       if (serverChanged) return "changed";
       const desktopChanged = reportDesktopUpdate(payload?.desktopUpdate);
       if (desktopChanged) return "changed";
+      const androidChanged = await checkAndroidShellFromVersion(nextVersion, nextAndroidShell);
+      if (androidChanged) return "changed";
       if (hadBaseline && nextBuildId !== "dev" && (nextVersion || nextBuildId)) {
         if (currentState.source === "sw") {
           updateState({
@@ -390,6 +528,11 @@ export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: b
 export function dismissAppUpdate(): void {
   if (currentState.source === "desktop" && currentState.latestVersion) {
     dismissedKey = `desktop|${currentState.latestVersion}`;
+    updateState({ dismissed: true });
+    return;
+  }
+  if (currentState.source === "android" && currentState.latestVersion) {
+    dismissedKey = `android|${currentState.latestVersion}|${androidTargetFingerprint}`;
     updateState({ dismissed: true });
     return;
   }
@@ -491,6 +634,11 @@ export async function applyAppUpdate(flush?: () => Promise<unknown>): Promise<vo
 
   if (currentState.source === "desktop") {
     await applyDesktopAppUpdate();
+    return;
+  }
+
+  if (currentState.source === "android") {
+    await triggerAndroidAppUpdate();
     return;
   }
 
@@ -605,5 +753,9 @@ export function __resetAppUpdateForTests(initial?: { version?: string; buildId?:
   inFlightCheck = null;
   silentlyActivatedWorkers = new WeakSet<ServiceWorker>();
   desktopFollowUpDone = false;
+  androidBootChecked = false;
+  androidManifestVerifiedKey = null;
+  androidTargetFingerprint = "";
+  androidRunner.reset();
   currentState = buildInitialState(initial);
 }

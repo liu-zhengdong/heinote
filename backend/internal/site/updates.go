@@ -646,6 +646,8 @@ func ReconcileUpdateOnBoot(cfg UpdateConfig) UpdateState {
 	if st.Status != "running" {
 		PruneOldVersions(cfg.DataDir)
 		PrunePreUpdateBackups(cfg.DataDir, PreUpdateBackupsKept)
+		PruneOldCLICache(cfg.DataDir, cfg.Version)
+		PruneOldAndroidCache(cfg.DataDir, cfg.Version)
 	}
 	return st
 }

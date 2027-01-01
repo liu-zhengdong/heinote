@@ -9,7 +9,8 @@ COPY public ./public
 COPY docs ./docs
 COPY skills ./skills
 COPY tests/fixtures ./tests/fixtures
-COPY scripts/gen-agent-onboarding.mjs scripts/gen-changelog.mjs ./scripts/
+COPY android ./android
+COPY scripts/gen-agent-onboarding.mjs scripts/gen-changelog.mjs scripts/android-shell-fingerprint.mjs ./scripts/
 RUN npm run build -- --logLevel warn
 
 FROM golang:1.26-bookworm AS go-build

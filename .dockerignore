@@ -10,3 +10,6 @@ test-results
 playwright-report
 .env*
 *.log
+android/.gradle
+android/.kotlin
+android/app/build

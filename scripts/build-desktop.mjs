@@ -18,6 +18,7 @@ import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openS
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { computeAndroidShellFingerprint } from "./android-shell-fingerprint.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DESKTOP_DIR = join(ROOT, "desktop");
@@ -359,7 +360,13 @@ export function buildDesktopBundle({ outDir, tag, skipClientBuild = false }) {
     const src = join(ROOT, name);
     if (existsSync(src)) cpSync(src, join(outDir, name), { recursive: true });
   }
-  const manifest = { name: WEB_BUNDLE, version, minLauncherVersion };
+  const androidShellFingerprint = computeAndroidShellFingerprint(ROOT);
+  const manifest = {
+    name: WEB_BUNDLE,
+    version,
+    minLauncherVersion,
+    ...(androidShellFingerprint ? { androidShellFingerprint } : {}),
+  };
   writeFileSync(join(outDir, "desktop-app-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   return outDir;
 }

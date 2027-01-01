@@ -18,7 +18,7 @@ import { DataExport } from "./DataExport";
 import { SpaceAttachmentsPanel } from "./SpaceAttachmentsPanel";
 import { GithubLoginMethods } from "./GithubLoginMethods";
 import { PasswordLoginMethod } from "./PasswordLoginMethod";
-import { ChangelogModal, type ChangelogUpdateKind } from "./ChangelogModal";
+import { ChangelogModal, describeAppUpdateUi } from "./ChangelogModal";
 import "./settings.css";
 
 type SectionId = AccountSettingsSection;
@@ -153,6 +153,7 @@ export function AccountSettings({
   const { openAdmin } = useUi();
   const { document: workspaceDocument, spaces, selectPage, saveNow } = useWorkspace();
   const appUpdate = useSyncExternalStore(subscribeAppUpdateState, getAppUpdateState, getAppUpdateState);
+  const updateUi = describeAppUpdateUi(appUpdate);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
   const [updateAppError, setUpdateAppError] = useState("");
@@ -460,26 +461,25 @@ export function AccountSettings({
       <ChangelogModal
         open={changelogOpen}
         mode="history"
-        currentVersion={appUpdate.currentVersion}
+        currentVersion={updateUi.currentVersion}
         targetVersion={appUpdate.latestVersion}
-        updateKind={(appUpdate.source === "desktop"
-          ? (appUpdate.desktopMode === "installer"
-            ? "desktop-installer"
-            : appUpdate.desktopStaged
-              ? "desktop-hot-staged"
-              : "desktop-hot")
-          : "reload") as ChangelogUpdateKind}
+        updateKind={updateUi.updateKind}
         updating={updatingApp}
-        actionError={updateAppError}
+        updatingLabel={updateUi.modalBusyLabel}
+        actionError={updateUi.actionError(updateAppError)}
         onClose={() => { setUpdateAppError(""); setChangelogOpen(false); }}
         onConfirmUpdate={appUpdate.available ? () => {
           if (updatingApp) return;
           setUpdatingApp(true);
           setUpdateAppError("");
-          void applyAppUpdate(saveNow).catch((reason) => {
-            setUpdateAppError(errorMessage(reason));
-            setUpdatingApp(false);
-          });
+          void applyAppUpdate(saveNow)
+            .then(() => {
+              if (updateUi.unlocksOnResolve) setUpdatingApp(false);
+            })
+            .catch((reason) => {
+              setUpdateAppError(errorMessage(reason));
+              setUpdatingApp(false);
+            });
         } : undefined}
       />
     </>

@@ -328,6 +328,128 @@ func TestCLIDistributionProxyCacheAndChecksum(t *testing.T) {
 	}
 }
 
+func TestAndroidDistributionManifestCacheAndLocalOverride(t *testing.T) {
+	apkPayload := []byte("fake-android-apk-bytes-v0.2.0")
+	sum := sha256.Sum256(apkPayload)
+	goodHex := hex.EncodeToString(sum[:])
+
+	var upstreamHits atomic.Int32
+	var corruptSHA atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		if strings.HasSuffix(r.URL.Path, ".sha256") {
+			if corruptSHA.Load() {
+				_, _ = io.WriteString(w, strings.Repeat("0", 64)+"  HeiNote-v0.2.0-android.apk\n")
+				return
+			}
+			_, _ = io.WriteString(w, goodHex+"  HeiNote-v0.2.0-android.apk\n")
+			return
+		}
+		_, _ = w.Write(apkPayload)
+	}))
+	defer upstream.Close()
+
+	dataDir := t.TempDir()
+	staleDir := filepath.Join(dataDir, "android-cache", "v0.1.0")
+	_ = os.MkdirAll(staleDir, 0o755)
+
+	mux := http.NewServeMux()
+	svc := site.Register(mux, site.Deps{
+		AppVersion:              "0.2.0",
+		DataDir:                 dataDir,
+		AndroidReleaseBaseURL:   upstream.URL,
+		AndroidShellFingerprint: func() string { return "0123456789abcdef" },
+	})
+	if !svc.AndroidUpdateReady() {
+		t.Fatal("expected AndroidUpdateReady=true")
+	}
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale android-cache/v0.1.0 pruned on init, err=%v", err)
+	}
+
+	man := doHTTP(t, mux, "GET", "/api/android/manifest", nil, nil)
+	if man.Code != 200 || !strings.Contains(man.Body.String(), `"shellFingerprint":"0123456789abcdef"`) || !strings.Contains(man.Body.String(), goodHex) {
+		t.Fatalf("android manifest failed: %d %s", man.Code, man.Body.String())
+	}
+
+	dl1 := doHTTP(t, mux, "GET", "/api/android/download", nil, nil)
+	if dl1.Code != 200 || !bytes.Equal(dl1.Body.Bytes(), apkPayload) || dl1.Header().Get("X-HeiNote-Android-SHA256") != goodHex {
+		t.Fatalf("first android download failed: %d len=%d sha=%q", dl1.Code, dl1.Body.Len(), dl1.Header().Get("X-HeiNote-Android-SHA256"))
+	}
+	hitsAfterFirst := upstreamHits.Load()
+	dl2 := doHTTP(t, mux, "GET", "/api/android/download", nil, map[string]string{
+		"If-None-Match": `"` + goodHex + `"`,
+	})
+	if dl2.Code != 304 || upstreamHits.Load() != hitsAfterFirst {
+		t.Fatalf("expected cached 304 without upstream hit, got %d hits=%d->%d", dl2.Code, hitsAfterFirst, upstreamHits.Load())
+	}
+
+	// Corrupt SHA-256 on uncached instance -> 502, evicts bad .sha256 cache, recovers once upstream fixes it
+	corruptSHA.Store(true)
+	badDir := t.TempDir()
+	badMux := http.NewServeMux()
+	site.Register(badMux, site.Deps{
+		AppVersion:            "0.2.0",
+		DataDir:               badDir,
+		AndroidReleaseBaseURL: upstream.URL,
+	})
+	badDL := doHTTP(t, badMux, "GET", "/api/android/download", nil, nil)
+	if badDL.Code != 502 {
+		t.Fatalf("expected 502 on SHA-256 mismatch, got %d %s", badDL.Code, badDL.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(badDir, "android-cache", "v0.2.0", "HeiNote-v0.2.0-android.apk")); !os.IsNotExist(err) {
+		t.Fatalf("corrupted APK should not be cached, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(badDir, "android-cache", "v0.2.0", "HeiNote-v0.2.0-android.apk.sha256")); !os.IsNotExist(err) {
+		t.Fatalf("stale .sha256 cache should be evicted after mismatch, err=%v", err)
+	}
+	corruptSHA.Store(false)
+	recoveredDL := doHTTP(t, badMux, "GET", "/api/android/download", nil, nil)
+	if recoveredDL.Code != 200 || !bytes.Equal(recoveredDL.Body.Bytes(), apkPayload) {
+		t.Fatalf("expected recovery after upstream SHA fix, got %d %s", recoveredDL.Code, recoveredDL.Body.String())
+	}
+
+	// Desktop short slug ("owner/repo") & git URL normalization work for both Android and CLI bases
+	for _, rawRepo := range []string{
+		"liu-zhengdong/heinote",
+		"github.com/liu-zhengdong/heinote",
+		"https://github.com/liu-zhengdong/heinote.git",
+		"git@github.com:liu-zhengdong/heinote.git",
+	} {
+		androidBases := site.ResolveAndroidUpstreamBases("", rawRepo, "v0.2.0")
+		if len(androidBases) != 1 || androidBases[0] != "https://github.com/liu-zhengdong/heinote/releases/download/v0.2.0" {
+			t.Fatalf("unexpected Android upstream bases for %q: %v", rawRepo, androidBases)
+		}
+		cliBases := site.ResolveCLIUpstreamBases("", rawRepo, "v0.2.0")
+		if len(cliBases) != 2 || cliBases[0] != "https://github.com/liu-zhengdong/heinote/releases/download/cli-assets" {
+			t.Fatalf("unexpected CLI upstream bases for %q: %v", rawRepo, cliBases)
+		}
+	}
+
+	// Local directory override works offline without .sha256 sidecar
+	localDir := t.TempDir()
+	localBytes := []byte("offline-local-apk-payload")
+	localSum := sha256.Sum256(localBytes)
+	localHex := hex.EncodeToString(localSum[:])
+	if err := os.WriteFile(filepath.Join(localDir, "HeiNote-v0.3.0-android.apk"), localBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localMux := http.NewServeMux()
+	site.Register(localMux, site.Deps{
+		AppVersion:      "0.3.0",
+		DataDir:         t.TempDir(),
+		AndroidLocalDir: localDir,
+	})
+	localMan := doHTTP(t, localMux, "GET", "/api/android/manifest", nil, nil)
+	if localMan.Code != 200 || !strings.Contains(localMan.Body.String(), localHex) {
+		t.Fatalf("local manifest failed: %d %s", localMan.Code, localMan.Body.String())
+	}
+	localDL := doHTTP(t, localMux, "GET", "/api/android/download", nil, nil)
+	if localDL.Code != 200 || !bytes.Equal(localDL.Body.Bytes(), localBytes) {
+		t.Fatalf("local download failed: %d len=%d", localDL.Code, localDL.Body.Len())
+	}
+}
+
 func TestUpdatesCheckUploadAndReconcile(t *testing.T) {
 	st := openTestStore(t)
 	admin := seedAdminUser(t, st)

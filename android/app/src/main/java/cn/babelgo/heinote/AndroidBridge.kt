@@ -23,6 +23,7 @@ interface AndroidBridgeHost {
     fun onSetSystemBars(bgColorHex: String, isDark: Boolean)
     fun onOpenServerSwitcher()
     fun onOpenQrScanner()
+    fun onStartAppUpdate()
 }
 
 internal class PendingEvents {
@@ -143,6 +144,8 @@ class AndroidBridge(
     fun getInfo(): String = JSONObject()
         .put("appVersion", BuildConfig.VERSION_NAME)
         .put("versionCode", BuildConfig.VERSION_CODE)
+        .put("shellFingerprint", BuildConfig.SHELL_FINGERPRINT)
+        .put("supportsSelfUpdate", true)
         .put("sdkInt", Build.VERSION.SDK_INT)
         .put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
         .put("serverUrl", host.currentServerUrl())
@@ -163,6 +166,11 @@ class AndroidBridge(
     @JavascriptInterface
     fun openQrScanner() {
         mainHandler.post { host.onOpenQrScanner() }
+    }
+
+    @JavascriptInterface
+    fun startAppUpdate() {
+        mainHandler.post { host.onStartAppUpdate() }
     }
 
     @JavascriptInterface

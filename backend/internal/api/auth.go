@@ -94,6 +94,9 @@ func (rt *Router) handleVersion(w http.ResponseWriter, r *http.Request) error {
 		"buildId":   buildID,
 		"startedAt": rt.cfg.StartedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 	}
+	if fp := rt.resolveAndroidShellFingerprint(); fp != "" && rt.Site != nil && rt.Site.AndroidUpdateReady() {
+		resp["androidShellFingerprint"] = fp
+	}
 	if rt.Site != nil && rt.Site.DesktopUpdate != nil && rt.Site.DesktopUpdate.Enabled() && (rt.Chatnet == nil || rt.Chatnet.Resolve(r) == nil) {
 		if who := rt.sessionUser(r); who != nil && who.SiteRole == "admin" {
 			if st := rt.Site.DesktopUpdate.GetStatus(r.Context()); st != nil {

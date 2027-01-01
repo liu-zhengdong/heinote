@@ -10,6 +10,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeAndroidShellFingerprint } from "./android-shell-fingerprint.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BACKEND_DIR = join(ROOT, "backend");
@@ -59,6 +60,7 @@ async function runProd(binPath, meta) {
       APP_VERSION: process.env.APP_VERSION || meta.version,
       APP_REPOSITORY: process.env.APP_REPOSITORY || meta.repo,
       APP_CONTACT: process.env.APP_CONTACT || meta.contact,
+      HEINOTE_ANDROID_SHELL_FINGERPRINT: process.env.HEINOTE_ANDROID_SHELL_FINGERPRINT || computeAndroidShellFingerprint(ROOT),
     },
   });
   const forward = (sig) => {
@@ -86,6 +88,7 @@ async function runDev(binPath, meta) {
       APP_VERSION: process.env.APP_VERSION || meta.version,
       APP_REPOSITORY: process.env.APP_REPOSITORY || meta.repo,
       APP_CONTACT: process.env.APP_CONTACT || meta.contact,
+      HEINOTE_ANDROID_SHELL_FINGERPRINT: process.env.HEINOTE_ANDROID_SHELL_FINGERPRINT || computeAndroidShellFingerprint(ROOT),
       HEINOTE_EXIT_ON_STDIN_EOF: "1",
     },
   });

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __resetAndroidBridgeForTests, type HeiNoteAndroidNative } from "./android-bridge";
 import {
   __resetAppUpdateForTests,
   applyAppUpdate,
+  checkAndroidAppUpdateManual,
   checkForAppUpdate,
   dismissAppUpdate,
   getAppUpdateState,
@@ -59,6 +61,7 @@ describe("platform/app-update", () => {
 
   afterEach(() => {
     __resetAppUpdateForTests();
+    __resetAndroidBridgeForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -75,6 +78,9 @@ describe("platform/app-update", () => {
       desktopMode: null,
       desktopStaged: false,
       desktopState: "",
+      androidStage: "",
+      androidProgress: null,
+      androidError: "",
     });
 
     metaValues.set("heinote-version", "__HEINOTE_VERSION__");
@@ -455,5 +461,239 @@ describe("platform/app-update", () => {
       expect.objectContaining({ method: "POST" }),
     );
     expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("prompts Android APK update only when native shell fingerprint changes and version is newer, and streams native progress", async () => {
+    const startAppUpdate = vi.fn();
+    const bridge: HeiNoteAndroidNative = {
+      getInfo: () => JSON.stringify({
+        appVersion: "0.1.60",
+        versionCode: 1006099,
+        shellFingerprint: "aaaa1111bbbb2222",
+        supportsSelfUpdate: true,
+        sdkInt: 35,
+        deviceModel: "Pixel",
+        serverUrl: "https://notes.example.com",
+      }),
+      setSystemBars: vi.fn(),
+      openServerSwitcher: vi.fn(),
+      openQrScanner: vi.fn(),
+      startAppUpdate,
+      drainPendingEvents: () => "[]",
+      readSharedFileChunk: () => "",
+      releaseSharedFile: vi.fn(),
+      beginFileSave: vi.fn(),
+      writeFileChunk: vi.fn(),
+      finishFileSave: vi.fn(),
+    };
+    const win = window as Window & {
+      __heinoteAndroid?: HeiNoteAndroidNative;
+      __heinoteAndroidEvent?: (raw: string) => void;
+    };
+    win.__heinoteAndroid = bridge;
+
+    const validSha = "a".repeat(64);
+    let serverFp = "aaaa1111bbbb2222";
+    let serverVer = "0.1.68";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/version") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: serverVer,
+            buildId: "build-aaa111",
+            androidShellFingerprint: serverFp,
+          }),
+        };
+      }
+      if (url === "/api/android/manifest") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: serverVer,
+            shellFingerprint: serverFp,
+            sha256: validSha,
+            downloadUrl: "/api/android/download",
+          }),
+        };
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. Same shell fingerprint on newer web release -> zero manifest fetch & no APK prompt
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(false);
+    expect(getAppUpdateState().available).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/android/manifest", expect.anything());
+
+    // 2. Different fingerprint but older/equal server version -> no downgrade prompt
+    serverFp = "cccc3333dddd4444";
+    serverVer = "0.1.59";
+    metaValues.set("heinote-version", "0.1.59");
+    __resetAppUpdateForTests({ version: "0.1.59", buildId: "build-aaa111" });
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(false);
+    expect(getAppUpdateState().available).toBe(false);
+
+    // 3. Different fingerprint + newer server version -> verifies manifest & surfaces android update
+    serverVer = "0.1.68";
+    __resetAppUpdateForTests({ version: "0.1.68", buildId: "build-aaa111" });
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(true);
+    expect(getAppUpdateState()).toMatchObject({
+      available: true,
+      dismissed: false,
+      source: "android",
+      latestVersion: "0.1.68",
+    });
+
+    // Dismissing persists for the same version + fingerprint
+    dismissAppUpdate();
+    expect(getAppUpdateState().dismissed).toBe(true);
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(true);
+    expect(getAppUpdateState().dismissed).toBe(true);
+
+    // Applying invokes native startAppUpdate and tracks progress -> installing
+    const applyPromise = applyAppUpdate();
+    expect(startAppUpdate).toHaveBeenCalledTimes(1);
+    win.__heinoteAndroidEvent?.(JSON.stringify({ type: "app_update_state", stage: "downloading", progress: 45 }));
+    expect(getAppUpdateState()).toMatchObject({ androidStage: "downloading", androidProgress: 45 });
+    win.__heinoteAndroidEvent?.(JSON.stringify({ type: "app_update_state", stage: "installing", progress: 100 }));
+    await applyPromise;
+    expect(getAppUpdateState()).toMatchObject({ androidStage: "installing", androidProgress: 100 });
+  });
+
+  it("degrades gracefully for legacy APKs without shellFingerprint or startAppUpdate", async () => {
+    const legacyBridge: HeiNoteAndroidNative = {
+      getInfo: () => JSON.stringify({
+        appVersion: "0.1.50",
+        versionCode: 1005099,
+        sdkInt: 34,
+        deviceModel: "LegacyPhone",
+        serverUrl: "https://notes.example.com",
+      }),
+      setSystemBars: vi.fn(),
+      openServerSwitcher: vi.fn(),
+      openQrScanner: vi.fn(),
+      drainPendingEvents: () => "[]",
+      readSharedFileChunk: () => "",
+      releaseSharedFile: vi.fn(),
+      beginFileSave: vi.fn(),
+      writeFileChunk: vi.fn(),
+      finishFileSave: vi.fn(),
+    };
+    (window as Window & { __heinoteAndroid?: HeiNoteAndroidNative }).__heinoteAndroid = legacyBridge;
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/version") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: "0.1.68",
+            buildId: "build-aaa111",
+            androidShellFingerprint: "eeee5555ffff6666",
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          version: "0.1.68",
+          shellFingerprint: "eeee5555ffff6666",
+          sha256: "b".repeat(64),
+          downloadUrl: "/api/android/download",
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Automatic check stays quiet for legacy APK
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(false);
+    expect(getAppUpdateState().available).toBe(false);
+
+    // Manual check offers graceful fallback download URL
+    const manual = await checkAndroidAppUpdateManual();
+    expect(manual).toMatchObject({
+      status: "update_available",
+      latestVersion: "0.1.68",
+      supportsSelfUpdate: false,
+      downloadUrl: "/api/android/download",
+    });
+  });
+
+  it("does not let initial WebSocket server_version throttle cold-boot Android check, and keeps manual check isolated from web updates", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-02T10:00:00Z"));
+    const bridge: HeiNoteAndroidNative = {
+      getInfo: () => JSON.stringify({
+        appVersion: "0.1.60",
+        versionCode: 1006099,
+        shellFingerprint: "aaaa1111bbbb2222",
+        supportsSelfUpdate: true,
+        sdkInt: 35,
+        deviceModel: "Pixel",
+        serverUrl: "https://notes.example.com",
+      }),
+      setSystemBars: vi.fn(),
+      openServerSwitcher: vi.fn(),
+      openQrScanner: vi.fn(),
+      startAppUpdate: vi.fn(),
+      drainPendingEvents: () => "[]",
+      readSharedFileChunk: () => "",
+      releaseSharedFile: vi.fn(),
+      beginFileSave: vi.fn(),
+      writeFileChunk: vi.fn(),
+      finishFileSave: vi.fn(),
+    };
+    (window as Window & { __heinoteAndroid?: HeiNoteAndroidNative }).__heinoteAndroid = bridge;
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/version") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: "0.1.68",
+            buildId: "build-aaa111",
+            androidShellFingerprint: "cccc3333dddd4444",
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          version: "0.1.68",
+          shellFingerprint: "cccc3333dddd4444",
+          sha256: "c".repeat(64),
+          downloadUrl: "/api/android/download",
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // WS server_version arrives right after login and bumps lastCheckedAt
+    expect(reportServerVersion({ version: "0.1.68", buildId: "build-aaa111" })).toBe(false);
+    vi.advanceTimersByTime(5_000);
+
+    // Non-forced boot check still runs once to read androidShellFingerprint
+    await expect(checkForAppUpdate()).resolves.toBe(true);
+    expect(getAppUpdateState()).toMatchObject({ available: true, source: "android", latestVersion: "0.1.68" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/version", expect.anything());
+
+    // Subsequent non-forced check within 60s IS throttled normally
+    const callsAfterBoot = fetchMock.mock.calls.length;
+    vi.advanceTimersByTime(10_000);
+    await expect(checkForAppUpdate()).resolves.toBe(false);
+    expect(fetchMock.mock.calls.length).toBe(callsAfterBoot);
+
+    // Manual APK check must never clobber an active global web update
+    expect(reportServerVersion({ version: "0.1.69", buildId: "build-bbb222" })).toBe(true);
+    expect(getAppUpdateState().source).toBe("server");
+    const manual = await checkAndroidAppUpdateManual();
+    expect(manual.status).toBe("update_available");
+    expect(getAppUpdateState()).toMatchObject({ available: true, source: "server", latestVersion: "0.1.69" });
   });
 });

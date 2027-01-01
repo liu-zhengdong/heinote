@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
     private lateinit var serverStore: ServerStore
     private lateinit var shareInbox: ShareInbox
     private lateinit var bridge: AndroidBridge
+    private lateinit var appUpdater: AppUpdater
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
@@ -127,6 +128,11 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             if (granted.isNotEmpty()) req.grant(granted.toTypedArray()) else req.deny()
         }
 
+    private val unknownSourcesLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            appUpdater.onUnknownSourcesReturned()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureEdgeToEdge()
@@ -134,6 +140,13 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         serverStore = ServerStore(applicationContext)
         shareInbox = ShareInbox(applicationContext)
         bridge = AndroidBridge(applicationContext, this, shareInbox)
+        appUpdater = AppUpdater(
+            activity = this,
+            host = this,
+            emitEvent = bridge::emitEvent,
+            onRequestUnknownSources = { intent -> unknownSourcesLauncher.launch(intent) },
+        )
+        appUpdater.cleanupInstalledCacheOnBoot()
 
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.heinote_bg))
@@ -213,6 +226,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         pendingWebPermRequest?.deny()
         pendingWebPermRequest = null
         ioExecutor.shutdownNow()
+        appUpdater.shutdown()
         bridge.shutdown()
         rootContainer.removeView(webView)
         webView.destroy()
@@ -237,6 +251,10 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
     override fun onOpenQrScanner() {
         qrForServerSetup = false
         qrLauncher.launch(Intent(this, QrScannerActivity::class.java))
+    }
+
+    override fun onStartAppUpdate() {
+        appUpdater.startUpdate()
     }
 
     private fun configureEdgeToEdge() {

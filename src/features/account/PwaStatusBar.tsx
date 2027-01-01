@@ -9,7 +9,7 @@ import {
   subscribeAppUpdateState,
 } from "../../platform/app-update";
 import { useSession } from "./AuthGate";
-import { ChangelogModal, type ChangelogUpdateKind } from "./ChangelogModal";
+import { ChangelogModal, describeAppUpdateUi } from "./ChangelogModal";
 import { errorMessage } from "./api";
 import "../collaboration/collaboration.css";
 
@@ -35,37 +35,21 @@ export function PwaStatusBar() {
     void refresh().catch(() => undefined).finally(() => setReconnecting(false));
   };
 
+  const ui = describeAppUpdateUi(update);
+
   const refreshToUpdate = () => {
     if (updating) return;
     setUpdating(true);
     setUpdateError("");
-    void applyAppUpdate(saveNow).catch((reason) => {
-      setUpdateError(errorMessage(reason));
-      setUpdating(false);
-    });
+    void applyAppUpdate(saveNow)
+      .then(() => {
+        if (ui.unlocksOnResolve) setUpdating(false);
+      })
+      .catch((reason) => {
+        setUpdateError(errorMessage(reason));
+        setUpdating(false);
+      });
   };
-
-  const latest = update.latestVersion.replace(/^v/i, "");
-  const current = update.currentVersion.replace(/^v/i, "");
-  const updateKind: ChangelogUpdateKind = update.source === "desktop"
-    ? (update.desktopMode === "installer"
-      ? "desktop-installer"
-      : update.desktopStaged
-        ? "desktop-hot-staged"
-        : "desktop-hot")
-    : "reload";
-  const updateLabel = updateKind === "desktop-installer" && latest
-    ? `发现新版客户端 v${latest}`
-    : updateKind === "desktop-hot-staged" && latest
-      ? `新版本 v${latest} 已就绪`
-      : latest && latest !== current
-        ? `发现新版本 v${latest}`
-        : "发现新版本";
-  const pillBusyLabel = updateKind === "desktop-installer"
-    ? "安装中…"
-    : updateKind === "desktop-hot-staged" || updateKind === "desktop-hot"
-      ? "更新中…"
-      : "刷新中…";
 
   return (
     <>
@@ -86,14 +70,14 @@ export function PwaStatusBar() {
       {showUpdate ? (
         <div className="pwa-pill pwa-pill--update" role="status" aria-live="polite">
           <RefreshCw size={13} aria-hidden="true" className={updating ? "sync-indicator__spin" : undefined} />
-          <span className="pwa-pill__text">{updateLabel}</span>
+          <span className="pwa-pill__text">{ui.pillLabel}</span>
           <button
             type="button"
             className="pwa-pill__action"
             disabled={updating}
             onClick={() => { setUpdateError(""); setNotesOpen(true); }}
           >
-            {updating ? pillBusyLabel : "查看更新"}
+            {updating ? ui.pillBusyLabel : "查看更新"}
           </button>
           <button
             type="button"
@@ -109,11 +93,12 @@ export function PwaStatusBar() {
       <ChangelogModal
         open={notesOpen}
         mode="update"
-        currentVersion={update.currentVersion}
+        currentVersion={ui.currentVersion}
         targetVersion={update.latestVersion}
-        updateKind={updateKind}
+        updateKind={ui.updateKind}
         updating={updating}
-        actionError={updateError}
+        updatingLabel={ui.modalBusyLabel}
+        actionError={ui.actionError(updateError)}
         onClose={() => { setUpdateError(""); setNotesOpen(false); }}
         onLater={() => {
           setUpdateError("");

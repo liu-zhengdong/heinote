@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangelogRequestQuery, formatChangelogMeta, type ChangelogPayload } from "./ChangelogModal";
+import { buildChangelogRequestQuery, describeAppUpdateUi, formatChangelogMeta, type ChangelogPayload } from "./ChangelogModal";
 
 describe("features/account/ChangelogModal helpers", () => {
   it("always sends from in update mode when currentVersion is known, even if targetVersion is empty or equal", () => {
@@ -110,5 +110,47 @@ describe("features/account/ChangelogModal helpers", () => {
       subtitle: "当前版本 v0.1.124",
       summaryText: "75 个版本 · 显示最新 40 个，v0.1.85 – v0.1.124",
     });
+  });
+
+  it("maps Android APK update presentation cleanly and isolates androidError from web updates", () => {
+    const androidUi = describeAppUpdateUi({
+      available: true,
+      dismissed: false,
+      currentVersion: "0.1.160",
+      currentBuildId: "b1",
+      latestVersion: "0.1.161",
+      latestBuildId: "",
+      source: "android",
+      desktopMode: null,
+      desktopStaged: false,
+      desktopState: "",
+      androidStage: "downloading",
+      androidProgress: 60,
+      androidError: "权限未开启",
+    });
+    expect(androidUi.updateKind).toBe("android-apk");
+    expect(androidUi.unlocksOnResolve).toBe(true);
+    expect(androidUi.pillLabel).toBe("发现新版客户端 v0.1.161");
+    expect(androidUi.modalBusyLabel).toBe("下载中 60%");
+    expect(androidUi.actionError("")).toBe("权限未开启");
+
+    const webUi = describeAppUpdateUi({
+      available: true,
+      dismissed: false,
+      currentVersion: "0.1.160",
+      currentBuildId: "b1",
+      latestVersion: "0.1.161",
+      latestBuildId: "b2",
+      source: "server",
+      desktopMode: null,
+      desktopStaged: false,
+      desktopState: "",
+      androidStage: "error",
+      androidProgress: null,
+      androidError: "不应泄漏到网页更新",
+    });
+    expect(webUi.updateKind).toBe("reload");
+    expect(webUi.unlocksOnResolve).toBe(false);
+    expect(webUi.actionError("")).toBe("");
   });
 });

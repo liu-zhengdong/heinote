@@ -27,9 +27,27 @@ fun computeVersionCode(ver: String): Int {
     return major * 1_000_000 + minor * 10_000 + patch * 100 + preOrdinal
 }
 
+fun computeShellFingerprintFallback(): String {
+    val script = rootProject.file("../scripts/android-shell-fingerprint.mjs")
+    if (!script.exists()) return ""
+    return runCatching {
+        val proc = ProcessBuilder("node", script.absolutePath)
+            .directory(rootProject.projectDir.parentFile)
+            .redirectErrorStream(false)
+            .start()
+        val out = proc.inputStream.bufferedReader().readText().trim()
+        if (proc.waitFor() == 0 && Regex("^[0-9a-fA-F]{16}$").matches(out)) out.lowercase() else ""
+    }.getOrDefault("")
+}
+
 val appVersionName = (findProperty("heinoteVersionName") as String?)?.takeIf { it.isNotBlank() } ?: readHeiNoteVersion()
 val appVersionCode = (findProperty("heinoteVersionCode") as String?)?.toIntOrNull()
     ?: computeVersionCode(appVersionName)
+val appShellFingerprint = (findProperty("heinoteShellFingerprint") as String?)
+    ?.trim()
+    ?.takeIf { Regex("^[0-9a-fA-F]{8,64}$").matches(it) }
+    ?.lowercase()
+    ?: computeShellFingerprintFallback()
 val requireReleaseSigning = (findProperty("heinoteRequireReleaseSigning") as String?)?.equals("true", ignoreCase = true) == true
 
 android {
@@ -42,6 +60,7 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("String", "SHELL_FINGERPRINT", "\"$appShellFingerprint\"")
     }
 
     signingConfigs {

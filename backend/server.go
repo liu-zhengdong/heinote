@@ -92,6 +92,9 @@ type Config struct {
 	UpdateConfig            *UpdateConfig
 	CLIReleaseBaseURL       string
 	CLILocalBinDir          string
+	AndroidReleaseBaseURL   string
+	AndroidLocalDir         string
+	AndroidShellFingerprint string
 	OnboardingDocs          *OnboardingDocs
 	ChangelogReleases       []ChangelogRelease
 	CimdFetcher             CimdFetcher
@@ -192,6 +195,9 @@ func Start(cfg Config) (*Server, error) {
 		UpdateConfig:            cfg.UpdateConfig,
 		CLIReleaseBaseURL:       cfg.CLIReleaseBaseURL,
 		CLILocalBinDir:          cfg.CLILocalBinDir,
+		AndroidReleaseBaseURL:   cfg.AndroidReleaseBaseURL,
+		AndroidLocalDir:         cfg.AndroidLocalDir,
+		AndroidShellFingerprint: cfg.AndroidShellFingerprint,
 		OnboardingDocs:          cfg.OnboardingDocs,
 		ChangelogReleases:       cfg.ChangelogReleases,
 		CimdFetcher:             cfg.CimdFetcher,

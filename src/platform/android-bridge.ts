@@ -5,12 +5,23 @@ import type { SharedFilePayload, SharedPayload } from "./pwa";
 export interface AndroidHostInfo {
   appVersion: string;
   versionCode: number;
+  shellFingerprint?: string;
+  supportsSelfUpdate?: boolean;
   sdkInt: number;
   deviceModel: string;
   serverUrl: string;
   safeInsetTop?: number;
   safeInsetBottom?: number;
 }
+
+export type AndroidUpdateStage =
+  | ""
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "permission_required"
+  | "installing"
+  | "error";
 
 export interface AndroidSharedFileMeta {
   token: string;
@@ -23,7 +34,14 @@ export type AndroidNativeEvent =
   | { type: "qr_result"; value?: string; error?: string; cancelled?: boolean }
   | { type: "share"; text?: string; subject?: string; files?: AndroidSharedFileMeta[] }
   | { type: "file_save_result"; requestId: string; saved?: boolean; path?: string; error?: string }
-  | { type: "insets_changed"; top: number; bottom: number };
+  | { type: "insets_changed"; top: number; bottom: number }
+  | {
+      type: "app_update_state";
+      stage: Exclude<AndroidUpdateStage, "">;
+      version?: string;
+      progress?: number;
+      error?: string;
+    };
 
 export interface AndroidDownloadResult {
   saved: boolean;
@@ -36,6 +54,7 @@ export interface HeiNoteAndroidNative {
   setSystemBars(bgColorHex: string, isDark: boolean): void;
   openServerSwitcher(): void;
   openQrScanner(): void;
+  startAppUpdate?(): void;
   drainPendingEvents(): string;
   readSharedFileChunk(token: string, offset: number, length: number): string;
   releaseSharedFile(token: string): void;
@@ -124,6 +143,23 @@ export function openAndroidQrScanner(): boolean {
   ensureAndroidBridgeReady();
   try {
     bridge.openQrScanner();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function supportsAndroidSelfUpdate(): boolean {
+  const bridge = getNativeBridge();
+  return Boolean(bridge && typeof bridge.startAppUpdate === "function");
+}
+
+export function startAndroidAppUpdate(): boolean {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.startAppUpdate !== "function") return false;
+  ensureAndroidBridgeReady();
+  try {
+    bridge.startAppUpdate();
     return true;
   } catch {
     return false;

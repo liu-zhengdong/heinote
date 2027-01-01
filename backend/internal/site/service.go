@@ -45,11 +45,14 @@ type Deps struct {
 	ServeStatic  *bool
 	HTMLTemplate *string
 
-	OnboardingDocs    *OnboardingDocs
-	ChangelogReleases []ChangelogRelease
-	CLIReleaseBaseURL string
-	CLILocalBinDir    string
-	HTTPClient        *http.Client
+	OnboardingDocs          *OnboardingDocs
+	ChangelogReleases       []ChangelogRelease
+	CLIReleaseBaseURL       string
+	CLILocalBinDir          string
+	AndroidReleaseBaseURL   string
+	AndroidLocalDir         string
+	AndroidShellFingerprint func() string
+	HTTPClient              *http.Client
 
 	UpdateAPIBase    string
 	UpdateRunnerPath string
@@ -74,6 +77,7 @@ type Service struct {
 	deps              Deps
 	onboarding        *onboardingHandler
 	cli               *cliDistributor
+	android           *androidDistributor
 	updates           UpdateConfig
 	DesktopAuth       *DesktopAuthController
 	DesktopUpdate     DesktopUpdateBridge
@@ -107,6 +111,7 @@ func NewService(deps Deps) *Service {
 	svc := &Service{deps: deps}
 	svc.onboarding = newOnboardingHandler(deps.OnboardingDocs, deps.RepoRoot)
 	svc.cli = newCLIDistributor(deps)
+	svc.android = newAndroidDistributor(deps)
 
 	if deps.UpdateConfig != nil {
 		svc.updates = *deps.UpdateConfig
@@ -151,12 +156,17 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 	svc.onboarding.registerDocs(mux)
 	svc.registerChangelog(mux)
 	svc.cli.register(mux)
+	svc.android.register(mux)
 	svc.registerUpdateRoutes(mux)
 	svc.DesktopAuth.register(mux)
 	svc.desktopExport.register(mux)
 	svc.registerDesktopLocalFileRoutes(mux)
 	svc.publicSite.register(mux)
 	return svc
+}
+
+func (s *Service) AndroidUpdateReady() bool {
+	return s != nil && s.android != nil && s.android.ready()
 }
 
 func (s *Service) requireAdmin(r *http.Request) (store.Actor, error) {

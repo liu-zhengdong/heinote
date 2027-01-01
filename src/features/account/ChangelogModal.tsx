@@ -1,6 +1,9 @@
 import { LoaderCircle, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../../components/Modal";
+import { getAndroidHostInfo } from "../../platform/android-bridge";
+import { formatAndroidUpdateProgressLabel } from "../../platform/android-update";
+import type { AppUpdateState } from "../../platform/app-update";
 import { api, errorMessage } from "./api";
 import "./changelog.css";
 
@@ -108,7 +111,56 @@ export function formatChangelogMeta(options: {
   return { title, subtitle, summaryText };
 }
 
-export type ChangelogUpdateKind = "reload" | "desktop-hot-staged" | "desktop-hot" | "desktop-installer";
+export type ChangelogUpdateKind = "reload" | "desktop-hot-staged" | "desktop-hot" | "desktop-installer" | "android-apk";
+
+export function describeAppUpdateUi(update: AppUpdateState): {
+  updateKind: ChangelogUpdateKind;
+  currentVersion: string;
+  pillLabel: string;
+  pillBusyLabel: string;
+  modalBusyLabel?: string;
+  unlocksOnResolve: boolean;
+  actionError(localError: string): string;
+} {
+  const androidInfo = update.source === "android" ? getAndroidHostInfo() : null;
+  const latest = update.latestVersion.replace(/^v/i, "");
+  const currentVersion = update.source === "android" && androidInfo?.appVersion
+    ? androidInfo.appVersion.replace(/^v/i, "")
+    : update.currentVersion.replace(/^v/i, "");
+  const updateKind: ChangelogUpdateKind = update.source === "desktop"
+    ? (update.desktopMode === "installer"
+      ? "desktop-installer"
+      : update.desktopStaged
+        ? "desktop-hot-staged"
+        : "desktop-hot")
+    : update.source === "android"
+      ? "android-apk"
+      : "reload";
+  const pillLabel = (updateKind === "desktop-installer" || updateKind === "android-apk") && latest
+    ? `发现新版客户端 v${latest}`
+    : updateKind === "desktop-hot-staged" && latest
+      ? `新版本 v${latest} 已就绪`
+      : latest && latest !== currentVersion
+        ? `发现新版本 v${latest}`
+        : "发现新版本";
+  const androidBusy = formatAndroidUpdateProgressLabel(update.androidStage, update.androidProgress);
+  const pillBusyLabel = updateKind === "desktop-installer"
+    ? "安装中…"
+    : updateKind === "desktop-hot-staged" || updateKind === "desktop-hot"
+      ? "更新中…"
+      : updateKind === "android-apk"
+        ? androidBusy
+        : "刷新中…";
+  return {
+    updateKind,
+    currentVersion,
+    pillLabel,
+    pillBusyLabel,
+    modalBusyLabel: updateKind === "android-apk" ? androidBusy : undefined,
+    unlocksOnResolve: update.source === "android",
+    actionError: (localError: string) => localError || (update.source === "android" ? update.androidError : ""),
+  };
+}
 
 export function ChangelogModal({
   open,
@@ -117,6 +169,7 @@ export function ChangelogModal({
   targetVersion,
   updateKind = "reload",
   updating = false,
+  updatingLabel: updatingLabelOverride,
   actionError = "",
   onClose,
   onLater,
@@ -128,6 +181,7 @@ export function ChangelogModal({
   targetVersion?: string;
   updateKind?: ChangelogUpdateKind;
   updating?: boolean;
+  updatingLabel?: string;
   actionError?: string;
   onClose(): void;
   onLater?(): void;
@@ -201,21 +255,29 @@ export function ChangelogModal({
       ? "立即更新"
       : updateKind === "desktop-installer"
         ? "安装新版客户端"
-        : "刷新以更新";
-  const updatingLabel = updateKind === "desktop-hot-staged"
-    ? "正在切换版本…"
-    : updateKind === "desktop-hot"
-      ? "正在下载更新…"
-      : updateKind === "desktop-installer"
-        ? "正在下载并安装…"
-        : "刷新中…";
+        : updateKind === "android-apk"
+          ? "下载并安装"
+          : "刷新以更新";
+  const updatingLabel = updatingLabelOverride || (
+    updateKind === "desktop-hot-staged"
+      ? "正在切换版本…"
+      : updateKind === "desktop-hot"
+        ? "正在下载更新…"
+        : updateKind === "desktop-installer"
+          ? "正在下载并安装…"
+          : updateKind === "android-apk"
+            ? "正在下载安装包…"
+            : "刷新中…"
+  );
   const emptyUpdateText = updateKind === "desktop-hot-staged"
     ? "新版本已提前下载并校验完成，点击下方按钮立即重启生效（暂不更新也会在下次启动时自动生效）。"
     : updateKind === "desktop-hot"
       ? "点击下方按钮将自动下载并校验新版本，然后重启本地服务生效。"
       : updateKind === "desktop-installer"
         ? "此版本包含桌面启动器升级，点击下方按钮将在应用内自动下载校验安装包并静默覆装重启。"
-        : "新版本已准备就绪，刷新页面即可切换到最新版本。";
+        : updateKind === "android-apk"
+          ? "Android 原生客户端有新版本，点击下方按钮将从当前服务器下载安装包、校验完整性并拉起系统安装器。"
+          : "新版本已准备就绪，刷新页面即可切换到最新版本。";
 
   return (
     <Modal open={open} label={title} className="changelog-modal" onClose={updating ? () => {} : onClose}>

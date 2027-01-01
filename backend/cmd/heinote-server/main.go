@@ -19,8 +19,9 @@ import (
 )
 
 var (
-	Version    = "dev"
-	Repository = "https://github.com/liu-zhengdong/heinote"
+	Version                 = "dev"
+	Repository              = "https://github.com/liu-zhengdong/heinote"
+	AndroidShellFingerprint = ""
 )
 
 func envOr(key, fallback string) string {
@@ -198,6 +199,9 @@ func main() {
 		UpdateRunnerPath:        strings.TrimSpace(os.Getenv("HEINOTE_UPDATE_RUNNER_PATH")),
 		CLIReleaseBaseURL:       strings.TrimSpace(os.Getenv("HEINOTE_CLI_RELEASE_BASE_URL")),
 		CLILocalBinDir:          strings.TrimSpace(os.Getenv("HEINOTE_CLI_LOCAL_BIN_DIR")),
+		AndroidReleaseBaseURL:   strings.TrimSpace(os.Getenv("HEINOTE_ANDROID_RELEASE_BASE_URL")),
+		AndroidLocalDir:         strings.TrimSpace(os.Getenv("HEINOTE_ANDROID_LOCAL_DIR")),
+		AndroidShellFingerprint: envOr("HEINOTE_ANDROID_SHELL_FINGERPRINT", AndroidShellFingerprint),
 		BackupRetryDelays:       parseDurationListMs(os.Getenv("HEINOTE_BACKUP_RETRY_DELAYS")),
 		TypstDir:                strings.TrimSpace(os.Getenv("HEINOTE_TYPST_ASSETS_DIR")),
 		GitHub:                  ghCfg,

@@ -5,9 +5,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
+import java.io.BufferedReader
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ShellCoreTest {
     @Test
@@ -116,5 +124,94 @@ class ShellCoreTest {
         assertEquals(64, drained.size)
         assertEquals("ev-7", drained.first())
         assertEquals("ev-70", drained.last())
+    }
+
+    @Test
+    fun apkUpdateDownloaderEnforcesSameOriginSha256AndCacheReuse() {
+        val payload = ByteArray(40_000) { (it % 251).toByte() }
+        val goodSha = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+        val dlHits = AtomicInteger(0)
+        val redirectCrossOrigin = AtomicBoolean(false)
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread = Thread {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                sock.use { s ->
+                    val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                    val reqLine = reader.readLine().orEmpty()
+                    while (true) {
+                        val line = reader.readLine()
+                        if (line.isNullOrEmpty()) break
+                    }
+                    val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                    val out = s.getOutputStream()
+                    when (path) {
+                        "/api/android/manifest" -> {
+                            val body = """{"version":"0.2.0","tag":"v0.2.0","shellFingerprint":"0123456789abcdef","assetName":"HeiNote-v0.2.0-android.apk","sha256":"$goodSha","size":${payload.size}}""".toByteArray()
+                            out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.write(body)
+                        }
+                        "/api/android/download" -> {
+                            if (redirectCrossOrigin.get()) {
+                                out.write("HTTP/1.1 302 Found\r\nLocation: https://evil.example.com/malicious.apk\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            } else {
+                                dlHits.incrementAndGet()
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                out.write(payload)
+                            }
+                        }
+                        else -> out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    }
+                    out.flush()
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val origin = "http://127.0.0.1:${server.localPort}"
+        val dir = Files.createTempDirectory("heinote-apk-test").toFile()
+
+        try {
+            // Reject arbitrary paths & invalid origins
+            assertTrue(runCatching { ApkUpdateDownloader.trustedEndpoint(origin, "/evil.apk") }.exceptionOrNull() is SecurityException)
+            assertTrue(runCatching { ApkUpdateDownloader.trustedEndpoint("javascript:alert(1)", ApkUpdateDownloader.DOWNLOAD_PATH) }.exceptionOrNull() is SecurityException)
+
+            // API 26-compatible bounded stream reader enforces limits cleanly
+            assertEquals("hello", ApkUpdateDownloader.readBoundedBytes(ByteArrayInputStream("hello".toByteArray()), 8, true).toString(Charsets.UTF_8))
+            assertEquals("hel", ApkUpdateDownloader.readBoundedBytes(ByteArrayInputStream("hello".toByteArray()), 3, false).toString(Charsets.UTF_8))
+            assertTrue(runCatching { ApkUpdateDownloader.readBoundedBytes(ByteArrayInputStream("hello".toByteArray()), 3, true) }.exceptionOrNull() is IOException)
+
+            val manifest = ApkUpdateDownloader.fetchManifest(origin)
+            assertEquals("0.2.0", manifest.version)
+            assertEquals(goodSha, manifest.sha256)
+
+            var lastDownloaded = 0L
+            val apk1 = ApkUpdateDownloader.downloadAndVerify(origin, goodSha, dir, expectedSize = payload.size.toLong()) { dl, _ ->
+                lastDownloaded = dl
+            }
+            assertTrue(apk1.isFile)
+            assertEquals(payload.size.toLong(), lastDownloaded)
+            assertEquals(1, dlHits.get())
+            assertEquals(goodSha, ApkUpdateDownloader.sha256File(apk1))
+
+            // Second call reuses verified cached APK without hitting network again
+            val apk2 = ApkUpdateDownloader.downloadAndVerify(origin, goodSha, dir)
+            assertEquals(apk1.absolutePath, apk2.absolutePath)
+            assertEquals(1, dlHits.get())
+
+            // Mismatched SHA-256 deletes temp file and fails cleanly
+            apk1.delete()
+            val badSha = "0".repeat(64)
+            val badErr = runCatching { ApkUpdateDownloader.downloadAndVerify(origin, badSha, dir) }.exceptionOrNull()
+            assertTrue(badErr != null)
+            assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".tmp") || it.name == ApkUpdateDownloader.UPDATE_APK_NAME })
+
+            // Cross-origin redirect must be rejected with SecurityException
+            redirectCrossOrigin.set(true)
+            val redirErr = runCatching { ApkUpdateDownloader.downloadAndVerify(origin, goodSha, dir) }.exceptionOrNull()
+            assertTrue(redirErr is SecurityException)
+        } finally {
+            runCatching { server.close() }
+            serverThread.join(2000)
+            dir.deleteRecursively()
+        }
     }
 }
