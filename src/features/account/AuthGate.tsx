@@ -1,13 +1,11 @@
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Person } from "../../core/types";
-import { githubMessages, type GithubResult } from "../../core/github-auth";
-import { api, errorMessage } from "./api";
-import { validateHandleInput } from "./handle";
-import "./account.css";
 import { clearRecentlyRecovered } from "../../collaboration/recovery";
+import { setFileUploadLimits, type FileUploadLimits } from "../../core/files";
+import { githubMessages, type GithubResult } from "../../core/github-auth";
+import { setShareOriginInfo, type ShareOriginInfo } from "../../core/share-origin";
+import type { Person } from "../../core/types";
 import { clearPrefetchedSpaces, prefetchSpaces, prefetchWorkspaceShell } from "../../platform/http";
-import { clearRemoteMounts, saveRemoteMountGrant } from "../../platform/remote-mounts";
 import {
   clearCachedSpaces,
   clearOfflineSession,
@@ -16,16 +14,19 @@ import {
   readOfflineSession,
   writeOfflineSession,
 } from "../../platform/pwa";
+import { clearRemoteMounts } from "../../platform/remote-mounts";
 import { AgentAuthRequest } from "./AgentAuthRequest";
-import { setFileUploadLimits, type FileUploadLimits } from "../../core/files";
-import { setShareOriginInfo, type ShareOriginInfo } from "../../core/share-origin";
-import { OAuthAuthorize } from "./OAuthAuthorize";
+import { api, errorMessage } from "./api";
 import { GithubMark, GithubSignupChoice } from "./Github";
-import { PeerIdentityHandoff, PeerLoginBox, type PeerHandoffParams } from "./PeerIdentityHandoff";
-import { AndroidQrLoginActions, extractQrLoginCodeFromHash } from "./qr-login";
+import { validateHandleInput } from "./handle";
+import { OAuthAuthorize } from "./OAuthAuthorize";
+import { PeerIdentityHandoff, PeerLoginBox } from "./PeerIdentityHandoff";
+import { AndroidQrLoginActions } from "./qr-login";
+import { useAuthCallbacks } from "./useAuthCallbacks";
+import "./account.css";
 
 export type SessionUser = Person & { siteRole: "admin" | "user" };
-interface SessionResponse extends Partial<ShareOriginInfo> {
+export interface SessionResponse extends Partial<ShareOriginInfo> {
   user: SessionUser | null;
   hasPassword?: boolean;
   desktopSetup?: boolean;
@@ -90,161 +91,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const requestId = useRef(0);
   const identity = useRef<string | null>(null);
   const fieldId = useId();
-  const [githubOutcome, setGithubOutcome] = useState<GithubResult | null>(null);
-  const [signupTicket, setSignupTicket] = useState<string | null>(null);
-  const [authRequest, setAuthRequest] = useState<string | null>(null);
-  const [oauthRequest, setOauthRequest] = useState<string | null>(null);
-  const [peerHandoff, setPeerHandoff] = useState<PeerHandoffParams | null>(null);
-  const [peerNotice, setPeerNotice] = useState<string>("");
-  const [peerBusy, setPeerBusy] = useState(false);
-  const [mountPending, setMountPending] = useState<{ spaceName: string; linkToken: string; peerOrigin: string } | null>(null);
-  const [pendingMountGrant, setPendingMountGrant] = useState<Parameters<typeof saveRemoteMountGrant>[0] | null>(null);
-  const [mountSaving, setMountSaving] = useState(false);
-  const parsedQuery = useRef(false);
   const prefetchedShell = useRef(false);
 
   const warmWorkspace = useCallback(() => {
     if (prefetchedShell.current) return;
     prefetchedShell.current = true;
     prefetchWorkspaceShell();
-  }, []);
-
-  // AuthGate is the only consumer of the OAuth callback query. The ticket is
-  // kept in component state while the address bar is cleaned immediately.
-  useEffect(() => {
-    if (parsedQuery.current) return;
-    parsedQuery.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const request = params.get("auth_request");
-    if (/^[\w-]{8,40}$/.test(request ?? "")) setAuthRequest(request);
-    const oauthReq = params.get("oauth_request");
-    if (/^[\w-]{8,64}$/.test(oauthReq ?? "")) setOauthRequest(oauthReq);
-    if (params.get("peer_handoff") === "1") {
-      const aud = params.get("aud") ?? "";
-      const nonce = params.get("nonce") ?? "";
-      const returnTo = params.get("return_to") ?? "";
-      const handoffMode = params.get("mode") === "mount" ? "mount" : "login";
-      if (aud && nonce && returnTo) {
-        setPeerHandoff({ aud, nonce, returnTo, mode: handoffMode });
-      }
-    }
-    if (params.get("mount_callback") === "1") {
-      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-      const assertion = hashParams.get("assertion") ?? "";
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete("mount_callback");
-      cleanUrl.hash = "";
-      window.history.replaceState(null, "", cleanUrl);
-      if (assertion) {
-        setPeerBusy(true);
-        void api<{ status: "granted" | "pending"; redirectUrl?: string; spaceName?: string; linkToken?: string; peerOrigin?: string }>("/api/mount/complete", {
-          method: "POST",
-          body: JSON.stringify({ assertion }),
-        })
-          .then((reply) => {
-            if (reply?.status === "granted" && reply.redirectUrl) {
-              window.location.replace(reply.redirectUrl);
-              return;
-            }
-            if (reply?.status === "pending" && reply.linkToken) {
-              setMountPending({
-                spaceName: reply.spaceName || "共享空间",
-                linkToken: reply.linkToken,
-                peerOrigin: reply.peerOrigin || "",
-              });
-            }
-          })
-          .catch((reason) => {
-            setPeerNotice(errorMessage(reason));
-          })
-          .finally(() => setPeerBusy(false));
-      } else {
-        setPeerNotice("未收到跨实例挂载身份凭证，请重试。");
-      }
-    }
-    if (params.get("mount_complete") === "1") {
-      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-      const rawGrant = hashParams.get("grant") ?? "";
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete("mount_complete");
-      cleanUrl.hash = "";
-      window.history.replaceState(null, "", cleanUrl);
-      if (rawGrant) {
-        try {
-          const base64 = rawGrant.replace(/-/g, "+").replace(/_/g, "/");
-          const pad = base64.length % 4 ? "=".repeat(4 - (base64.length % 4)) : "";
-          const binary = window.atob(base64 + pad);
-          const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-          const decoded = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-          if (typeof decoded.remoteOrigin === "string" && typeof decoded.remoteSpaceId === "string" && typeof decoded.mountToken === "string") {
-            setPendingMountGrant({
-              remoteOrigin: decoded.remoteOrigin,
-              remoteSpaceId: decoded.remoteSpaceId,
-              remoteRootPageId: typeof decoded.remoteRootPageId === "string" ? decoded.remoteRootPageId : null,
-              spaceName: typeof decoded.spaceName === "string" ? decoded.spaceName : "远程共享空间",
-              spaceKind: decoded.spaceKind === "knowledge_base" || decoded.spaceKind === "database" ? decoded.spaceKind : "space",
-              remoteRole: decoded.remoteRole === "owner" || decoded.remoteRole === "admin" || decoded.remoteRole === "viewer" ? decoded.remoteRole : "editor",
-              remoteUserId: typeof decoded.remoteUserId === "string" ? decoded.remoteUserId : "",
-              mountToken: decoded.mountToken,
-              allowAgent: Boolean(decoded.allowAgent),
-            });
-          } else {
-            setPeerNotice("远程挂载凭证格式不完整，请重新挂载。");
-          }
-        } catch {
-          setPeerNotice("无法解析远程挂载凭证，请重新挂载。");
-        }
-      }
-    }
-    if (params.get("peer_callback") === "1") {
-      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-      const assertion = hashParams.get("assertion") ?? "";
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete("peer_callback");
-      cleanUrl.hash = "";
-      window.history.replaceState(null, "", cleanUrl);
-      if (assertion) {
-        setPeerBusy(true);
-        void api<{ user?: SessionUser; redirectTo?: string }>("/api/auth/peer/complete", {
-          method: "POST",
-          body: JSON.stringify({ assertion }),
-        })
-          .then((reply) => {
-            if (reply?.redirectTo && reply.redirectTo !== "/") {
-              window.location.replace(reply.redirectTo);
-              return;
-            }
-            if (reply?.user) {
-              ++requestId.current;
-              identity.current = reply.user.id;
-              writeOfflineSession(reply.user);
-              setOfflineSession(false);
-              prefetchSpaces(reply.user.id);
-              setSession((previous) => ({
-                user: reply.user!,
-                registrationOpen: previous?.registrationOpen ?? false,
-                githubEnabled: previous?.githubEnabled,
-              }));
-            }
-          })
-          .catch((reason) => {
-            setPeerNotice(errorMessage(reason));
-          })
-          .finally(() => setPeerBusy(false));
-      } else {
-        setPeerNotice("未收到跨实例身份凭证，请重试。");
-      }
-    }
-    const code = params.get("github");
-    if (code && Object.hasOwn(githubMessages, code)) setGithubOutcome(code as GithubResult);
-    const ticket = params.get("github_signup");
-    if (!code && ticket) setSignupTicket(ticket);
-    if (params.has("github") || params.has("github_signup")) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("github");
-      url.searchParams.delete("github_signup");
-      window.history.replaceState(null, "", url);
-    }
   }, []);
 
   const refresh = useCallback(async () => {
@@ -294,62 +146,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     finally { setLoading(false); }
   }, [refresh]);
 
-  const redeemQrCode = useCallback((code: string) => {
-    setPeerNotice("");
-    setPeerBusy(true);
-    void api<{ user?: SessionUser }>("/api/auth/qr/redeem", {
-      method: "POST",
-      body: JSON.stringify({ code }),
-    })
-      .then((reply) => {
-        if (!reply?.user) return;
-        const switchedAccount = Boolean(identity.current && identity.current !== reply.user.id);
-        writeOfflineSession(reply.user);
-        if (switchedAccount) {
-          window.location.replace("/");
-          return;
-        }
-        ++requestId.current;
-        identity.current = reply.user.id;
-        setOfflineSession(false);
-        setLoading(false);
-        prefetchSpaces(reply.user.id);
-        setSession((previous) => ({
-          ...previous,
-          user: reply.user!,
-          registrationOpen: previous?.registrationOpen ?? false,
-          githubEnabled: previous?.githubEnabled,
-        }));
-        void refresh().catch(() => undefined);
-      })
-      .catch((reason) => {
-        setPeerNotice(errorMessage(reason));
-      })
-      .finally(() => setPeerBusy(false));
-  }, [refresh]);
-
-  // Consume `#qr_login=<code>` both on cold load and on in-place hash navigation
-  // (e.g. Android WebView reloading same-origin with a fresh one-time QR fragment).
-  useEffect(() => {
-    const consumeHashQrLogin = () => {
-      const qrCode = extractQrLoginCodeFromHash(window.location.hash);
-      if (!qrCode) return;
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.hash = "";
-      window.history.replaceState(null, "", cleanUrl);
-      redeemQrCode(qrCode);
-    };
-    consumeHashQrLogin();
-    window.addEventListener("hashchange", consumeHashQrLogin);
-    return () => window.removeEventListener("hashchange", consumeHashQrLogin);
-  }, [redeemQrCode]);
+  const cb = useAuthCallbacks({
+    user: session?.user ?? null,
+    requestId,
+    identity,
+    setOfflineSession,
+    setLoading,
+    setSession,
+    refresh,
+  });
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!offlineSession) return;
-    const revalidate = () => {
-      void refresh().catch(() => undefined);
-    };
+    const revalidate = () => { void refresh().catch(() => undefined); };
     window.addEventListener("online", revalidate);
     return () => window.removeEventListener("online", revalidate);
   }, [offlineSession, refresh]);
@@ -398,31 +208,28 @@ export function AuthGate({ children }: { children: ReactNode }) {
     await clearPendingShare().catch(() => undefined);
     await import("../../platform/mirror").then((mirror) => mirror.clearUserMirror(userId)).catch(() => undefined);
     ++requestId.current;
-    // A new page clears the previous account's module-level write queues.
     window.location.reload();
   }, []);
 
-  const clearGithubOutcome = useCallback(() => setGithubOutcome(null), []);
   const value = useMemo<SessionContextValue>(() => ({
     user: session?.user ?? null,
     hasPassword: session?.hasPassword ?? true,
     desktopMode: Boolean(session?.desktopMode),
     localOrigin: session?.localOrigin ?? null,
     offlineSession,
-    githubOutcome,
-    clearGithubOutcome,
+    githubOutcome: cb.githubOutcome,
+    clearGithubOutcome: cb.clearGithubOutcome,
     refresh,
     logout,
-  }), [session?.user, session?.hasPassword, session?.desktopMode, session?.localOrigin, offlineSession, githubOutcome, clearGithubOutcome, refresh, logout]);
+  }), [session?.user, session?.hasPassword, session?.desktopMode, session?.localOrigin, offlineSession, cb.githubOutcome, cb.clearGithubOutcome, refresh, logout]);
+
   const registering = mode === "register" && Boolean(session?.registrationOpen);
+
   const submitDesktopSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
     const trimmed = displayName.trim();
-    if (!trimmed) {
-      setError("请输入你的姓名");
-      return;
-    }
+    if (!trimmed) { setError("请输入你的姓名"); return; }
     setBusy(true);
     setError("");
     try {
@@ -453,14 +260,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setBusy(false);
     }
   };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
     const checked = validateHandleInput(handle, registering);
-    if (checked.error) {
-      setError(checked.error);
-      return;
-    }
+    if (checked.error) { setError(checked.error); return; }
     if (checked.handle !== handle) setHandle(checked.handle);
     setBusy(true);
     setError("");
@@ -485,50 +290,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     finally { setBusy(false); }
   };
 
-  const leaveAuthRequest = useCallback(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("auth_request");
-    window.history.replaceState(null, "", url);
-    setAuthRequest(null);
-  }, []);
-
-  const leaveOAuthRequest = useCallback(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("oauth_request");
-    window.history.replaceState(null, "", url);
-    setOauthRequest(null);
-  }, []);
-
-  useEffect(() => {
-    if (!session?.user || !pendingMountGrant || mountSaving) return;
-    setMountSaving(true);
-    void saveRemoteMountGrant(pendingMountGrant)
-      .then((saved) => {
-        try { sessionStorage.setItem("heinote:pending_mount_space", saved.spaceId); } catch { /* ignore */ }
-        clearPrefetchedSpaces();
-        setPendingMountGrant(null);
-        window.location.replace("/");
-      })
-      .catch((reason) => {
-        setPeerNotice(errorMessage(reason));
-        setPendingMountGrant(null);
-      })
-      .finally(() => setMountSaving(false));
-  }, [mountSaving, pendingMountGrant, session?.user]);
-
-  const leavePeerHandoff = useCallback(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("peer_handoff");
-    url.searchParams.delete("mode");
-    url.searchParams.delete("aud");
-    url.searchParams.delete("nonce");
-    url.searchParams.delete("return_to");
-    window.history.replaceState(null, "", url);
-    setPeerHandoff(null);
-  }, []);
-
-  if (mountPending) {
-    const retryHref = `/m/${encodeURIComponent(mountPending.linkToken)}${mountPending.peerOrigin ? `?mount_from=${encodeURIComponent(mountPending.peerOrigin)}` : ""}`;
+  if (cb.mountPending) {
+    const retryHref = `/m/${encodeURIComponent(cb.mountPending.linkToken)}${cb.mountPending.peerOrigin ? `?mount_from=${encodeURIComponent(cb.mountPending.peerOrigin)}` : ""}`;
     return (
       <SessionContext.Provider value={value}>
         <main className="agent-auth">
@@ -536,10 +299,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <div className="agent-auth__brand"><img src="/brand/heinote-icon.png" width="16" height="16" alt="" />小黑笔记 · 跨实例挂载</div>
             <h3 className="agent-auth__title">已提交挂载申请，等待拥有者审批</h3>
             <p className="agent-auth__body">
-              你已申请挂载 <b>{mountPending.spaceName}</b>。空间拥有者批准后，点击下方按钮即可完成凭证签发并挂载到你的小黑笔记侧边栏。
+              你已申请挂载 <b>{cb.mountPending.spaceName}</b>。空间拥有者批准后，点击下方按钮即可完成凭证签发并挂载到你的小黑笔记侧边栏。
             </p>
             <div className="agent-auth__act">
-              {mountPending.peerOrigin ? <a className="btn" href={mountPending.peerOrigin}>返回我的小黑笔记</a> : null}
+              {cb.mountPending.peerOrigin ? <a className="btn" href={cb.mountPending.peerOrigin}>返回我的小黑笔记</a> : null}
               <a className="btn btn--primary" href={retryHref}>检查并完成挂载</a>
             </div>
           </section>
@@ -550,7 +313,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (session?.user) return (
     <SessionContext.Provider value={value}>
-      {mountSaving || pendingMountGrant ? (
+      {cb.mountSaving || cb.pendingMountGrant ? (
         <main className="agent-auth">
           <section className="agent-auth__card" aria-label="正在完成远程挂载">
             <div className="agent-auth__brand"><img src="/brand/heinote-icon.png" width="16" height="16" alt="" />小黑笔记</div>
@@ -558,16 +321,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <p className="agent-auth__body">正在写入挂载凭证并连接目标实例，请稍候。</p>
           </section>
         </main>
-      ) : peerHandoff ? <PeerIdentityHandoff params={peerHandoff} leave={leavePeerHandoff} />
-        : authRequest ? <AgentAuthRequest requestId={authRequest} leave={leaveAuthRequest} />
-        : oauthRequest ? <OAuthAuthorize requestId={oauthRequest} leave={leaveOAuthRequest} />
+      ) : cb.peerHandoff ? <PeerIdentityHandoff params={cb.peerHandoff} leave={cb.leavePeerHandoff} />
+        : cb.authRequest ? <AgentAuthRequest requestId={cb.authRequest} leave={cb.leaveAuthRequest} />
+        : cb.oauthRequest ? <OAuthAuthorize requestId={cb.oauthRequest} leave={cb.leaveOAuthRequest} />
         : children}
     </SessionContext.Provider>
   );
 
-  // The signup ticket confirms a new account, then updates the session directly
-  // when the response carries the user. onCreate resolves with an empty result
-  // so the choice keeps its busy state until this gate unmounts.
   const createWithTicket = async (ticket: string) => {
     try {
       const reply = await api<{ user?: SessionUser }>("/api/auth/github/signup", { method: "POST", body: JSON.stringify({ ticket }) });
@@ -591,7 +351,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return { message: errorMessage(reason), bad: status === 400 || status === 404 || status === 410 };
     }
   };
-  const signupMode = Boolean(signupTicket);
+  const signupMode = Boolean(cb.signupTicket);
   const desktopSetupMode = Boolean(!signupMode && session?.desktopSetup && !desktopSetupFallback);
 
   return (
@@ -599,15 +359,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <main className="account-gate">
         <section className="account-gate__card" aria-label={signupMode ? "GitHub 登录选择" : desktopSetupMode ? "首次使用小黑笔记" : registering ? "创建小黑笔记账号" : "登录小黑笔记"} aria-busy={loading || busy}>
           <div className="account-gate__brand"><span className="account-gate__mark"><img src="/brand/heinote-icon-64.png" width="34" height="34" alt="" /></span>小黑笔记</div>
-          <h1>{loading || peerBusy ? "正在连接" : signupMode ? "GitHub 登录" : desktopSetupMode ? "欢迎使用小黑笔记" : registering ? "创建账号" : "登录"}</h1>
-          {loading || peerBusy ? <p className="account-muted" role="status">{peerBusy ? "正在验证身份…" : "正在读取登录状态…"}</p> : !session ? (
+          <h1>{loading || cb.peerBusy ? "正在连接" : signupMode ? "GitHub 登录" : desktopSetupMode ? "欢迎使用小黑笔记" : registering ? "创建账号" : "登录"}</h1>
+          {loading || cb.peerBusy ? <p className="account-muted" role="status">{cb.peerBusy ? "正在验证身份…" : "正在读取登录状态…"}</p> : !session ? (
             <>
               <p className="account-error" role="alert">{error || "无法连接服务器"}</p>
               <button type="button" className="btn btn--primary account-gate__submit" onClick={() => void load()}>重试</button>
             </>
-          ) : signupMode && signupTicket ? (
-            <GithubSignupChoice ticket={signupTicket} enabled={Boolean(session.githubEnabled)}
-              onCreate={createWithTicket} onDismissed={() => setSignupTicket(null)} />
+          ) : signupMode && cb.signupTicket ? (
+            <GithubSignupChoice ticket={cb.signupTicket} enabled={Boolean(session.githubEnabled)}
+              onCreate={createWithTicket} onDismissed={() => cb.setSignupTicket(null)} />
           ) : desktopSetupMode ? (
             <>
               <p className="account-gate__subtitle">输入你的姓名即可开始使用。本机桌面端会自动免密登录，后续如需在手机或其他设备登录，可在账号设置中设置密码。</p>
@@ -625,8 +385,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
             </>
           ) : (
             <>
-            {githubOutcome ? <p className="account-notice" role={githubOutcome === "linked" ? "status" : "alert"}>{githubMessages[githubOutcome]}</p> : null}
-            {peerNotice ? <p className="account-error" role="alert">{peerNotice}</p> : null}
+            {cb.githubOutcome ? <p className="account-notice" role={cb.githubOutcome === "linked" ? "status" : "alert"}>{githubMessages[cb.githubOutcome]}</p> : null}
+            {cb.peerNotice ? <p className="account-error" role="alert">{cb.peerNotice}</p> : null}
             <form className="account-form" onSubmit={(event) => void submit(event)}>
               <label className="account-field">账号
                 <input name="handle" autoComplete="username" autoCapitalize="none" spellCheck={false} value={handle}
@@ -656,12 +416,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
               </button>
             </form>
             {session.githubEnabled ? (
-              <a className="btn account-gate__github" href={authRequest ? `/api/auth/github?auth_request=${encodeURIComponent(authRequest)}` : oauthRequest ? `/api/auth/github?oauth_request=${encodeURIComponent(oauthRequest)}` : "/api/auth/github"} aria-disabled={busy} tabIndex={busy ? -1 : undefined}
+              <a className="btn account-gate__github" href={cb.authRequest ? `/api/auth/github?auth_request=${encodeURIComponent(cb.authRequest)}` : cb.oauthRequest ? `/api/auth/github?oauth_request=${encodeURIComponent(cb.oauthRequest)}` : "/api/auth/github"} aria-disabled={busy} tabIndex={busy ? -1 : undefined}
                 onClick={(event) => { if (busy) event.preventDefault(); }}><GithubMark />使用 GitHub 登录</a>
             ) : null}
-            <PeerLoginBox authRequest={authRequest} oauthRequest={oauthRequest} disabled={busy} />
+            <PeerLoginBox authRequest={cb.authRequest} oauthRequest={cb.oauthRequest} disabled={busy} />
             {!registering ? (
-              <AndroidQrLoginActions disabled={busy} onRedeem={redeemQrCode} onNotice={setPeerNotice} />
+              <AndroidQrLoginActions disabled={busy} onRedeem={cb.redeemQrCode} onNotice={cb.setPeerNotice} />
             ) : null}
             </>
           )}
