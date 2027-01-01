@@ -1,0 +1,1 @@
+{"module":"backend/internal/db","lang":"go","nodes":[{"label":"migrate.go","path":"backend/internal/db/migrate.go","loc":613},{"label":"query.go","path":"backend/internal/db/query.go","loc":67},{"label":"schema.go","path":"backend/internal/db/schema.go","loc":460},{"label":"schema_features.go","path":"backend/internal/db/schema_features.go","loc":380}],"edges":null}

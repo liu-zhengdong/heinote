@@ -40,7 +40,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1072071
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 216492
+        },
+        "FTS5Search300Pages": {
+          "ns": 982951
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 77352
+        },
+        "OTTransformBatch100": {
+          "ns": 704033
+        },
+        "HTTPListPages300": {
+          "ns": 2311311
+        }
+      }
     },
     {
       "hash": "88a60c9",
@@ -81,7 +101,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1132909
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 256534
+        },
+        "FTS5Search300Pages": {
+          "ns": 1137664
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 109623
+        },
+        "OTTransformBatch100": {
+          "ns": 750012
+        },
+        "HTTPListPages300": {
+          "ns": 2253162
+        }
+      }
     },
     {
       "hash": "0e403b6",
@@ -122,7 +162,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 733298
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 204590
+        },
+        "FTS5Search300Pages": {
+          "ns": 948610
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45717
+        },
+        "OTTransformBatch100": {
+          "ns": 405298
+        },
+        "HTTPListPages300": {
+          "ns": 1837204
+        }
+      }
     },
     {
       "hash": "8e1bd22",
@@ -163,7 +223,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1077244
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 356289
+        },
+        "FTS5Search300Pages": {
+          "ns": 1570293
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 104902
+        },
+        "OTTransformBatch100": {
+          "ns": 612554
+        },
+        "HTTPListPages300": {
+          "ns": 3753507
+        }
+      }
     },
     {
       "hash": "257d584",
@@ -204,7 +284,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1077447
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 332641
+        },
+        "FTS5Search300Pages": {
+          "ns": 1589810
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 102338
+        },
+        "OTTransformBatch100": {
+          "ns": 587721
+        },
+        "HTTPListPages300": {
+          "ns": 2599562
+        }
+      }
     },
     {
       "hash": "1a5b502",
@@ -245,7 +345,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1048408
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 337523
+        },
+        "FTS5Search300Pages": {
+          "ns": 1545932
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 106703
+        },
+        "OTTransformBatch100": {
+          "ns": 619217
+        },
+        "HTTPListPages300": {
+          "ns": 2509651
+        }
+      }
     },
     {
       "hash": "c4bd72f",
@@ -286,7 +406,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 800712
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 266343
+        },
+        "FTS5Search300Pages": {
+          "ns": 1156331
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 67278
+        },
+        "OTTransformBatch100": {
+          "ns": 493701
+        },
+        "HTTPListPages300": {
+          "ns": 2261803
+        }
+      }
     },
     {
       "hash": "574c172",
@@ -327,7 +467,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 840076
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 246618
+        },
+        "FTS5Search300Pages": {
+          "ns": 1179480
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 69339
+        },
+        "OTTransformBatch100": {
+          "ns": 602731
+        },
+        "HTTPListPages300": {
+          "ns": 2437880
+        }
+      }
     },
     {
       "hash": "6a93ad1",
@@ -368,7 +528,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1321194
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 330828
+        },
+        "FTS5Search300Pages": {
+          "ns": 1514405
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 76513
+        },
+        "OTTransformBatch100": {
+          "ns": 697796
+        },
+        "HTTPListPages300": {
+          "ns": 2828500
+        }
+      }
     },
     {
       "hash": "ae2c559",
@@ -409,7 +589,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1105794
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 341677
+        },
+        "FTS5Search300Pages": {
+          "ns": 1607309
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 103175
+        },
+        "OTTransformBatch100": {
+          "ns": 609432
+        },
+        "HTTPListPages300": {
+          "ns": 2757178
+        }
+      }
     },
     {
       "hash": "1dbaa53",
@@ -450,7 +650,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1064558
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 329589
+        },
+        "FTS5Search300Pages": {
+          "ns": 1512232
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 106189
+        },
+        "OTTransformBatch100": {
+          "ns": 604376
+        },
+        "HTTPListPages300": {
+          "ns": 2483599
+        }
+      }
     },
     {
       "hash": "e3be566",
@@ -491,7 +711,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1092038
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 336871
+        },
+        "FTS5Search300Pages": {
+          "ns": 1602719
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 106300
+        },
+        "OTTransformBatch100": {
+          "ns": 624507
+        },
+        "HTTPListPages300": {
+          "ns": 2830152
+        }
+      }
     },
     {
       "hash": "85a4f11",
@@ -532,7 +772,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 614580
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 181716
+        },
+        "FTS5Search300Pages": {
+          "ns": 832890
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 49062
+        },
+        "OTTransformBatch100": {
+          "ns": 360879
+        },
+        "HTTPListPages300": {
+          "ns": 1610575
+        }
+      }
     },
     {
       "hash": "8aac11c",
@@ -573,7 +833,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 797762
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 253916
+        },
+        "FTS5Search300Pages": {
+          "ns": 1158602
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 68339
+        },
+        "OTTransformBatch100": {
+          "ns": 490833
+        },
+        "HTTPListPages300": {
+          "ns": 2109893
+        }
+      }
     },
     {
       "hash": "08da725",
@@ -614,7 +894,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 555918
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 171776
+        },
+        "FTS5Search300Pages": {
+          "ns": 760350
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45297
+        },
+        "OTTransformBatch100": {
+          "ns": 345735
+        },
+        "HTTPListPages300": {
+          "ns": 1519564
+        }
+      }
     },
     {
       "hash": "7bd20d6",
@@ -655,7 +955,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 843309
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 245969
+        },
+        "FTS5Search300Pages": {
+          "ns": 1170391
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 67801
+        },
+        "OTTransformBatch100": {
+          "ns": 483850
+        },
+        "HTTPListPages300": {
+          "ns": 1950129
+        }
+      }
     },
     {
       "hash": "3188d42",
@@ -696,7 +1016,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 587461
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 171951
+        },
+        "FTS5Search300Pages": {
+          "ns": 807963
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 48921
+        },
+        "OTTransformBatch100": {
+          "ns": 365820
+        },
+        "HTTPListPages300": {
+          "ns": 1491006
+        }
+      }
     },
     {
       "hash": "0d2c8ce",
@@ -737,7 +1077,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 574866
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 172772
+        },
+        "FTS5Search300Pages": {
+          "ns": 815026
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45241
+        },
+        "OTTransformBatch100": {
+          "ns": 351096
+        },
+        "HTTPListPages300": {
+          "ns": 1656181
+        }
+      }
     },
     {
       "hash": "455b990",
@@ -778,7 +1138,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1104205
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 343174
+        },
+        "FTS5Search300Pages": {
+          "ns": 1595124
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 105327
+        },
+        "OTTransformBatch100": {
+          "ns": 626315
+        },
+        "HTTPListPages300": {
+          "ns": 2804487
+        }
+      }
     },
     {
       "hash": "ffc6cfa",
@@ -819,7 +1199,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 755880
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 206859
+        },
+        "FTS5Search300Pages": {
+          "ns": 973678
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 46282
+        },
+        "OTTransformBatch100": {
+          "ns": 415389
+        },
+        "HTTPListPages300": {
+          "ns": 1870182
+        }
+      }
     },
     {
       "hash": "3075b96",
@@ -860,7 +1260,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1071135
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 351610
+        },
+        "FTS5Search300Pages": {
+          "ns": 1548481
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 105298
+        },
+        "OTTransformBatch100": {
+          "ns": 620969
+        },
+        "HTTPListPages300": {
+          "ns": 2830775
+        }
+      }
     },
     {
       "hash": "5173936",
@@ -901,7 +1321,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1219548
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 336764
+        },
+        "FTS5Search300Pages": {
+          "ns": 1585862
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 106491
+        },
+        "OTTransformBatch100": {
+          "ns": 627664
+        },
+        "HTTPListPages300": {
+          "ns": 2726006
+        }
+      }
     },
     {
       "hash": "d10ad5a",
@@ -942,7 +1382,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 726487
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 203098
+        },
+        "FTS5Search300Pages": {
+          "ns": 939402
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45159
+        },
+        "OTTransformBatch100": {
+          "ns": 396538
+        },
+        "HTTPListPages300": {
+          "ns": 1967584
+        }
+      }
     },
     {
       "hash": "a9bd67f",
@@ -983,7 +1443,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 732001
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 205902
+        },
+        "FTS5Search300Pages": {
+          "ns": 956714
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 46525
+        },
+        "OTTransformBatch100": {
+          "ns": 397904
+        },
+        "HTTPListPages300": {
+          "ns": 1787475
+        }
+      }
     },
     {
       "hash": "1025466",
@@ -1024,7 +1504,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1151762
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 327286
+        },
+        "FTS5Search300Pages": {
+          "ns": 1485167
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 103668
+        },
+        "OTTransformBatch100": {
+          "ns": 604764
+        },
+        "HTTPListPages300": {
+          "ns": 2423351
+        }
+      }
     },
     {
       "hash": "6943546",
@@ -1065,7 +1565,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 622541
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 184088
+        },
+        "FTS5Search300Pages": {
+          "ns": 856465
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 50368
+        },
+        "OTTransformBatch100": {
+          "ns": 379504
+        },
+        "HTTPListPages300": {
+          "ns": 1900061
+        }
+      }
     },
     {
       "hash": "28f74a9",
@@ -1106,7 +1626,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 626594
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 188402
+        },
+        "FTS5Search300Pages": {
+          "ns": 866672
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 50842
+        },
+        "OTTransformBatch100": {
+          "ns": 390213
+        },
+        "HTTPListPages300": {
+          "ns": 1943023
+        }
+      }
     },
     {
       "hash": "1da187b",
@@ -1147,7 +1687,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1136633
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 272075
+        },
+        "FTS5Search300Pages": {
+          "ns": 1217171
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 58533
+        },
+        "OTTransformBatch100": {
+          "ns": 572015
+        },
+        "HTTPListPages300": {
+          "ns": 2248365
+        }
+      }
     },
     {
       "hash": "40f5b5f",
@@ -1188,7 +1748,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 726221
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 205289
+        },
+        "FTS5Search300Pages": {
+          "ns": 935827
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45892
+        },
+        "OTTransformBatch100": {
+          "ns": 412022
+        },
+        "HTTPListPages300": {
+          "ns": 2095024
+        }
+      }
     },
     {
       "hash": "14b76c1",
@@ -1229,7 +1809,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 1072120
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 331155
+        },
+        "FTS5Search300Pages": {
+          "ns": 1495941
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 104364
+        },
+        "OTTransformBatch100": {
+          "ns": 613370
+        },
+        "HTTPListPages300": {
+          "ns": 2297394
+        }
+      }
     },
     {
       "hash": "b0d0d4d",
@@ -1270,7 +1870,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 632798
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 219591
+        },
+        "FTS5Search300Pages": {
+          "ns": 1197847
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 107508
+        },
+        "OTTransformBatch100": {
+          "ns": 619070
+        },
+        "HTTPListPages300": {
+          "ns": 2302374
+        }
+      }
     },
     {
       "hash": "6911159",
@@ -1311,7 +1931,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 740966
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 224216
+        },
+        "FTS5Search300Pages": {
+          "ns": 1187111
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 91751
+        },
+        "OTTransformBatch100": {
+          "ns": 625283
+        },
+        "HTTPListPages300": {
+          "ns": 2578396
+        }
+      }
     },
     {
       "hash": "a314f91",
@@ -1353,7 +1993,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 450799
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 140005
+        },
+        "FTS5Search300Pages": {
+          "ns": 776082
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 46789
+        },
+        "OTTransformBatch100": {
+          "ns": 428074
+        },
+        "HTTPListPages300": {
+          "ns": 1974729
+        }
+      }
     },
     {
       "hash": "394705d",
@@ -1395,7 +2055,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 616537
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 200284
+        },
+        "FTS5Search300Pages": {
+          "ns": 1039724
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 65382
+        },
+        "OTTransformBatch100": {
+          "ns": 711907
+        },
+        "HTTPListPages300": {
+          "ns": 2727071
+        }
+      }
     },
     {
       "hash": "5942f1f",
@@ -1437,7 +2117,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 358893
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 113863
+        },
+        "FTS5Search300Pages": {
+          "ns": 594057
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 45038
+        },
+        "OTTransformBatch100": {
+          "ns": 356827
+        },
+        "HTTPListPages300": {
+          "ns": 1592035
+        }
+      }
     },
     {
       "hash": "5526a4b",
@@ -1479,7 +2179,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 546918
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 172063
+        },
+        "FTS5Search300Pages": {
+          "ns": 891393
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 67195
+        },
+        "OTTransformBatch100": {
+          "ns": 517183
+        },
+        "HTTPListPages300": {
+          "ns": 2362452
+        }
+      }
     },
     {
       "hash": "31d29b1",
@@ -1521,7 +2241,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 642675
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 201142
+        },
+        "FTS5Search300Pages": {
+          "ns": 1041215
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 64761
+        },
+        "OTTransformBatch100": {
+          "ns": 653595
+        },
+        "HTTPListPages300": {
+          "ns": 2724262
+        }
+      }
     },
     {
       "hash": "27d3566",
@@ -1563,7 +2303,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 3199121
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4186976
+        },
+        "FTS5Search300Pages": {
+          "ns": 11257809
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 5250226
+        },
+        "OTTransformBatch100": {
+          "ns": 692691
+        },
+        "HTTPListPages300": {
+          "ns": 2740623
+        }
+      }
     },
     {
       "hash": "decfd97",
@@ -1605,7 +2365,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 3228150
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4108925
+        },
+        "FTS5Search300Pages": {
+          "ns": 10484224
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 5080432
+        },
+        "OTTransformBatch100": {
+          "ns": 657644
+        },
+        "HTTPListPages300": {
+          "ns": 2620054
+        }
+      }
     },
     {
       "hash": "1766e15",
@@ -1647,7 +2427,27 @@
           "samples": 3
         }
       },
-      "web": {}
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 3321242
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4064398
+        },
+        "FTS5Search300Pages": {
+          "ns": 9745353
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 5178486
+        },
+        "OTTransformBatch100": {
+          "ns": 691403
+        },
+        "HTTPListPages300": {
+          "ns": 2932309
+        }
+      }
     },
     {
       "hash": "40f02c2",
@@ -1687,6 +2487,88 @@
           "ns": 3239060,
           "bytes": 176901,
           "samples": 3
+        }
+      },
+      "web": {},
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 3008679
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4087860
+        },
+        "FTS5Search300Pages": {
+          "ns": 8555439
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 29253734
+        },
+        "OTTransformBatch100": {
+          "ns": 512503
+        },
+        "HTTPListPages300": {
+          "ns": 3239060
+        }
+      }
+    },
+    {
+      "hash": "5ccd7da",
+      "fullHash": "5ccd7da8c39bd8acadcb733f094fe8b43184489e",
+      "tag": "",
+      "ts": 1798772845,
+      "msg": "fix(copy,print): separate readable copy from Markdown, inline rich HTML indentation, and preserve print preview indents",
+      "env": "linux/x64 · CI",
+      "memEpoch": 2,
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 3586224,
+          "bytes": 325524,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4327135,
+          "bytes": 215295,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 11078224,
+          "bytes": 148254,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 29935427,
+          "bytes": 208812,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 687370,
+          "bytes": 1270557,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2802154,
+          "bytes": 177171,
+          "samples": 3
+        }
+      },
+      "go": {
+        "SQLiteListPages300": {
+          "ns": 3586224
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 4327135
+        },
+        "FTS5Search300Pages": {
+          "ns": 11078224
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 29935427
+        },
+        "OTTransformBatch100": {
+          "ns": 687370
+        },
+        "HTTPListPages300": {
+          "ns": 2802154
         }
       },
       "web": {}
