@@ -1,4 +1,4 @@
-#!/usr/bin/env npx tsx
+#!/usr/bin/env node
 /**
  * Isolated HeiNote fixture server for Chrome CDP web feel benchmarks.
  * Seeds 40 docs including 2 heavy 120-block documents against the Go backend,
@@ -114,12 +114,17 @@ async function main() {
 
   process.stdout.write(`READY:${JSON.stringify({ url: server.url, cookie, heavyIds })}\n`);
 
+  let closing = false;
   const shutdown = async () => {
+    if (closing) return;
+    closing = true;
     await server.close();
     process.exit(0);
   };
   process.once("SIGTERM", () => void shutdown());
   process.once("SIGINT", () => void shutdown());
+  process.stdin.resume();
+  process.stdin.once("end", () => void shutdown());
 }
 
 main().catch((err) => {

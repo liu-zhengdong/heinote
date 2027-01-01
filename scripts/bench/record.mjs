@@ -253,15 +253,19 @@ function readWebMetrics(file) {
   return Object.fromEntries(Object.entries(metrics).filter(([, v]) => Number.isFinite(v)));
 }
 
+const GO_BENCH_TIMEOUT_MS = 300_000;
+const WEB_BENCH_TIMEOUT_MS = 120_000;
+
 function runGoBenchToTemp(count, benchtime) {
   const tmpFile = path.join(os.tmpdir(), `heinote-go-bench-${Date.now()}.txt`);
   try {
     const res = spawnSync(
       process.execPath,
       [path.join(__dirname, "run.mjs"), "--count", String(count), "--benchtime", benchtime, "--save", tmpFile],
-      { windowsHide: true, cwd: REPO_ROOT, stdio: "inherit" },
+      { windowsHide: true, cwd: REPO_ROOT, stdio: "inherit", timeout: GO_BENCH_TIMEOUT_MS },
     );
-    if (res.status !== 0) throw res.error || new Error(`go benchmark exit ${res.status}`);
+    if (res.error) throw res.error;
+    if (res.status !== 0) throw new Error(`go benchmark exit ${res.status ?? res.signal}`);
     return goSummaryToMap(fs.readFileSync(tmpFile, "utf8"));
   } finally {
     fs.rmSync(tmpFile, { force: true });
@@ -274,9 +278,10 @@ function runWebBenchToTemp() {
     const res = spawnSync(
       process.execPath,
       [path.join(__dirname, "web_perf.mjs"), "--save", tmpFile],
-      { windowsHide: true, cwd: REPO_ROOT, stdio: "inherit" },
+      { windowsHide: true, cwd: REPO_ROOT, stdio: "inherit", timeout: WEB_BENCH_TIMEOUT_MS },
     );
-    if (res.status !== 0) throw res.error || new Error(`web benchmark exit ${res.status}`);
+    if (res.error) throw res.error;
+    if (res.status !== 0) throw new Error(`web benchmark exit ${res.status ?? res.signal}`);
     return readWebMetrics(tmpFile);
   } finally {
     fs.rmSync(tmpFile, { force: true });

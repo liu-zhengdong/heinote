@@ -65,19 +65,60 @@ const median = (vals) => {
   return s.length % 2 === 1 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
+const CDP_CMD_TIMEOUT_MS = 30_000;
+
+async function terminateChild(proc, graceMs = 2000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  const send = (sig) => {
+    try {
+      if (process.platform !== "win32" && proc.pid) process.kill(-proc.pid, sig);
+      else proc.kill(sig);
+    } catch {}
+  };
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      clearTimeout(hardTimer);
+      resolve();
+    };
+    proc.once("exit", finish);
+    proc.once("close", finish);
+    const killTimer = setTimeout(() => send("SIGKILL"), graceMs);
+    const hardTimer = setTimeout(finish, graceMs + 1000);
+    killTimer.unref?.();
+    hardTimer.unref?.();
+    send("SIGTERM");
+  });
+}
+
 class CDPClient {
   constructor(wsURL) {
     this.ws = new WebSocket(wsURL);
     this.seq = 1;
     this.pending = new Map();
+    this.closed = false;
+    const failAll = (err) => {
+      this.closed = true;
+      for (const { reject, timer } of this.pending.values()) {
+        clearTimeout(timer);
+        reject(err);
+      }
+      this.pending.clear();
+    };
     this.ready = new Promise((resolve, reject) => {
       this.ws.addEventListener("open", resolve, { once: true });
-      this.ws.addEventListener("error", reject, { once: true });
+      this.ws.addEventListener("error", (ev) => reject(ev?.error || new Error("CDP WebSocket error")), { once: true });
     });
+    this.ws.addEventListener("close", () => failAll(new Error("CDP WebSocket closed")));
+    this.ws.addEventListener("error", () => failAll(new Error("CDP WebSocket error")));
     this.ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(String(ev.data));
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
+        const { resolve, reject, timer } = this.pending.get(msg.id);
+        clearTimeout(timer);
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
         else resolve(msg.result);
@@ -86,9 +127,14 @@ class CDPClient {
   }
   async send(method, params = {}) {
     await this.ready;
+    if (this.closed) throw new Error(`CDP closed before ${method}`);
     const id = this.seq++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP timeout after ${CDP_CMD_TIMEOUT_MS}ms: ${method}`));
+      }, CDP_CMD_TIMEOUT_MS);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -129,7 +175,7 @@ async function launchChrome(chromeBin, profileDir) {
       `--user-data-dir=${profileDir}`,
       "about:blank",
     ],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" },
   );
 
   const wsURL = await new Promise((resolve, reject) => {
@@ -161,17 +207,20 @@ async function launchChrome(chromeBin, profileDir) {
 
 async function startFixtureServer() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "heinote-webperf-srv-"));
-  const tsxBin = process.platform === "win32" ? "npx.cmd" : "npx";
-  const proc = spawn(tsxBin, ["tsx", path.join(__dirname, "web_fixture_server.ts")], {
+  const proc = spawn(process.execPath, [path.join(__dirname, "web_fixture_server.ts")], {
     cwd: ROOT,
     env: { ...process.env, HEINOTE_BENCH_DATA_DIR: dataDir },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: process.platform !== "win32",
   });
 
   const info = await new Promise((resolve, reject) => {
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => reject(new Error(`Fixture server timeout:\n${stderr}`)), 25_000);
+    const timer = setTimeout(() => {
+      void terminateChild(proc);
+      reject(new Error(`Fixture server timeout:\n${stderr}`));
+    }, 25_000);
     proc.stdout.on("data", (chunk) => {
       stdout += chunk.toString("utf8");
       const m = stdout.match(/READY:(\{.*\})\n/);
@@ -189,8 +238,9 @@ async function startFixtureServer() {
 
   return {
     ...info,
-    close() {
-      try { proc.kill("SIGTERM"); } catch {}
+    async close() {
+      try { proc.stdin?.end(); } catch {}
+      await terminateChild(proc);
       try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
     },
   };
@@ -366,8 +416,8 @@ async function runBenchmark(opts) {
     if (opts.save) console.log(`\nSaved web snapshot -> ${opts.save}`);
   } finally {
     if (cdp) cdp.close();
-    if (chromeProc) try { chromeProc.kill("SIGTERM"); } catch {}
-    srv.close();
+    await terminateChild(chromeProc);
+    await srv.close();
     try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
   }
 }
