@@ -31,17 +31,14 @@ import {
   isPageOwnedByMe,
 } from "./sidebar-derived";
 import {
-  importLocalEntriesAction,
-  importMarkdownFilesAction,
   performDragOver,
   performDragStart,
   performDrop,
   performNavigateTree,
   performSelectRow,
   performStepOrder,
-  type DropIndicatorState,
 } from "./sidebar-drag";
-import { resolveCapturedDrop, type CapturedDrop } from "../../core/browser-drop";
+import { useSidebarDragDrop } from "./useSidebarDragDrop";
 import { SidebarFooter, SidebarHeader } from "./SidebarHeader";
 import { SidebarMenus, type SidebarConfirmDialog, type SidebarMenuOverlay } from "./SidebarMenus";
 import { SidebarRail } from "./SidebarRail";
@@ -94,7 +91,6 @@ export function Sidebar() {
   const viewsRef = useRef<HTMLDivElement | null>(null);
   const mdInputRef = useRef<HTMLInputElement | null>(null);
   const selectionAnchorRef = useRef<string | null>(null);
-  const draggingIdsRef = useRef<string[]>([]);
 
   const [menuOverlay, setMenuOverlay] = useState<SidebarMenuOverlay | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<SidebarConfirmDialog | null>(null);
@@ -102,13 +98,9 @@ export function Sidebar() {
   const [resizing, setResizing] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(readExpanded);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [rootDrop, setRootDrop] = useState(false);
-  const [externalFileDrop, setExternalFileDrop] = useState(false);
   const [multiSelectedIds, setMultiSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectionRegion, setSelectionRegion] = useState<"active" | "shelved">("active");
   const [mobileSelectMode, setMobileSelectMode] = useState(false);
-  const [draggingIds, setDraggingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [dropIndicator, setDropIndicator] = useState<DropIndicatorState | null>(null);
   const [scrollBucket, setScrollBucket] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(800);
 
@@ -337,34 +329,13 @@ export function Sidebar() {
     void setSidebarSort("manual").catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "无法保存排序，请重试。", "error"));
   }, [setSidebarSort, sidebarSort, toast, writable]);
 
-  const clearDrag = useCallback(() => {
-    draggingIdsRef.current = [];
-    setDraggingIds(new Set());
-    setDropIndicator(null);
-    setRootDrop(false);
-    setExternalFileDrop(false);
-  }, []);
-
-  const importMarkdownFiles = useCallback(
-    (files: File[], parentId: string | null) => importMarkdownFilesAction({
-      files, parentId, activeSpaceId, inRemote, writable, createPage, revealParent, refreshImports, afterNavigate, toast,
-    }),
-    [activeSpaceId, afterNavigate, createPage, inRemote, refreshImports, revealParent, toast, writable],
-  );
-
-  const importDroppedPayload = useCallback(
-    async (captured: CapturedDrop, parentId: string | null) => {
-      try {
-        const entries = await resolveCapturedDrop(captured);
-        await importLocalEntriesAction({
-          entries, parentId, activeSpaceId, inRemote, writable, createPage, revealParent, refreshImports, afterNavigate, toast,
-        });
-      } catch (error) {
-        toast(error instanceof Error ? error.message : "读取拖入的文件或文件夹失败", "error");
-      }
-    },
-    [activeSpaceId, afterNavigate, createPage, inRemote, refreshImports, revealParent, toast, writable],
-  );
+  const {
+    draggingIdsRef, draggingIds, setDraggingIds, dropIndicator, setDropIndicator,
+    rootDrop, setRootDrop, externalFileDrop, setExternalFileDrop,
+    clearDrag, importMarkdownFiles, importDroppedPayload,
+  } = useSidebarDragDrop({
+    activeSpaceId, inRemote, writable, createPage, revealParent, refreshImports, afterNavigate, toast,
+  });
 
   const focusTreeRow = useCallback((pageId: string) => {
     const focusNow = () => {
