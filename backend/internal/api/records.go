@@ -37,11 +37,14 @@ func (rt *Router) handleLocateRecord(w http.ResponseWriter, r *http.Request) err
 	if len(pageID) < 1 || len(pageID) > 256 {
 		return httpx.Fail(400, "输入格式无效。", "bad_request")
 	}
-	scope, spaceID, ok := rt.cfg.Store.LocatePage(who, pageID)
-	if !ok {
+	resolvedID, scope, spaceID, err := rt.cfg.Store.ResolvePageID(who, pageID)
+	if err != nil {
+		return err
+	}
+	if resolvedID == "" {
 		return httpx.Fail(404, "页面不存在。", "not_found")
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"scope": scope, "spaceId": spaceID})
+	httpx.WriteJSON(w, 200, map[string]any{"scope": scope, "spaceId": spaceID, "pageId": resolvedID})
 	return nil
 }
 

@@ -3,7 +3,7 @@ import { linkTypedAddress } from "../../core/autolink";
 import { createBlock, orderedBlocks } from "../../core/block-tree";
 import { clipboardFiles, isFilePaste } from "../../core/clipboard";
 import { embedFromUrl } from "../../core/embeds";
-import { createId } from "../../core/ids";
+import { createId, createPageId } from "../../core/ids";
 import {
   inlineFromText,
   inlinePlainText,
@@ -457,7 +457,7 @@ function runSlashKind(
   }
   if (target === "page") {
     const stripping: EditorTransaction = { mutations: [{ action: "put", block: { ...block, content: stripped } }] };
-    const wrapped = pageFromBlocks(applyEditorTransaction(tree, stripping), [block.id], createId("page"));
+    const wrapped = pageFromBlocks(applyEditorTransaction(tree, stripping), [block.id], createPageId());
     editor.execute({ mutations: [...stripping.mutations, ...(wrapped?.transaction?.mutations ?? [])] }, { id: block.id, start: slashFrom, force: true });
     return;
   }

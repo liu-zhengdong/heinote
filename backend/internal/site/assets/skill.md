@@ -92,6 +92,7 @@ heinote auth-request --name "<你的 Agent 名>" --access read
 - **全局选项**：`--compact`（或 `HEINOTE_COMPACT=1`）输出单行紧凑 JSON 省 token；`--quiet` / `-q` 静默 stderr 的 HTTP 状态日志；子命令前可用 `--instance <NAME>`、`--agent <KEY>`、`--url <URL>`、`--token <TOKEN>`、`--timeout <秒>` 临时覆盖环境。
 - **自省与一键诊断**：`heinote help --json`（或 `heinote help <cmd> --json`）返回全部命令与参数的机器可读 JSON Schema；`heinote <cmd> --help` 展示完整选项说明；`heinote doctor` 一键检查版本、连通性、鉴权、空间数与 Webhook 状态。
 - **自动重试**：只读 `GET` 与带确定性 `requestId` 的写命令遇到 502/503/504 或瞬时断连时自动短退避重试最多 2 次。
+- **页面短 ID 与前缀解析**：新建页面统一使用 8 位小写 Base36 ID（如 `k8f3m2p9`）；历史长 ID（36 位 UUID 等）可直接传入前 8 位及以上唯一前缀（如 `heinote get 217b669f`），多条命中时返回 409 歧义错误。
 - 写命令自动 GET 目标，注入当前 `generation`、`baseRevision`、`databaseRevision`。
 - `requestId` 默认为业务参数（不含服务端修订）的确定性摘要。同一命令重跑
   命中服务端幂等缓存：摘要相同时返回原结果；修订已前进时服务端返回 409

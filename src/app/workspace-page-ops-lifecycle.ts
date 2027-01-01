@@ -1,4 +1,4 @@
-import { createId } from "../core/ids";
+import { createId, createPageId } from "../core/ids";
 import { planDatabaseToDocument, planDocumentToDatabase, planGroupIntoDatabase } from "../features/database/page-convert";
 import type { PageVersion } from "../core/types";
 import {
@@ -363,8 +363,8 @@ export async function runGroupPagesIntoDatabase(
     document.state.roots,
     pageIds,
     {
-      database: () => createId("database"),
-      page: () => createId("page"),
+      database: () => createPageId(document.state.pages),
+      page: () => createPageId(document.state.pages),
       block: () => createId("block"),
       view: () => createId("view"),
       property: () => createId("property"),
@@ -408,7 +408,7 @@ export async function runConvertDocumentToDatabase(
     spacesRef.current,
     pageId,
     {
-      page: () => createId("page"),
+      page: () => createPageId(document.state.pages),
       block: () => createId("block"),
       view: () => createId("view"),
       property: () => createId("property"),

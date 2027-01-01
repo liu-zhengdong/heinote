@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { createId, uuid } from "../core/ids";
+import { createId, createPageId, uuid } from "../core/ids";
 import { BLOCK_ORDER_STEP, isLoadedPage, linesFor, newPage, orderedBlocks, pageLine, pageName, relinkContent } from "../core/block-tree";
 import { databaseRows, newDatabaseConfig, rowKey, rowOrderAfter } from "../features/database/database-model";
 import { markFresh } from "../features/database/fresh";
@@ -117,7 +117,7 @@ export function runCreatePage(
   const scope = parentId ? spaceOfPage(document.state.pages, parentId) : undefined;
   const targetSpace = scope ? spacesRef.current[scope] : undefined;
   if (scope && (!targetSpace || targetSpace.knowledgeBase?.archived || !["owner", "admin", "editor"].includes(targetSpace.role))) return null;
-  const id = createId(kind === "database" ? "database" : "page");
+  const id = createPageId(document.state.pages);
   const blank = blankPage(id, kind, parentId, platform.bootstrap.user.displayName);
   const siblings = siblingsUnder(document.state.pages, parentId);
   const ordered: NotePage = { ...blank, sidebar_order: nextSidebarOrder(siblings, Date.now()) };
@@ -251,8 +251,14 @@ export function runDuplicateNow(
       && (sourceSpace.knowledgeBase.homePageId === pageId || sourceSpace.knowledgeBase.archived || sourceSpace.role === "viewer")) return null;
   const now = new Date().toISOString();
   const author = platform.bootstrap.user.displayName;
-  const idByOriginal = new Map<string, string>([[pageId, createId(source.kind === "database" ? "database" : "page")]]);
-  for (const id of descendantPageIds(document.state.pages, pageId)) idByOriginal.set(id, createId("page"));
+  const takenIds = new Set<string>(Object.keys(document.state.pages));
+  const nextPageId = () => {
+    const id = createPageId(takenIds);
+    takenIds.add(id);
+    return id;
+  };
+  const idByOriginal = new Map<string, string>([[pageId, nextPageId()]]);
+  for (const id of descendantPageIds(document.state.pages, pageId)) idByOriginal.set(id, nextPageId());
 
   const mutations = buildDuplicateTreeWrites(document.state.pages, pageId, idByOriginal, options, now, author);
   const rootCopyId = idByOriginal.get(pageId)!;

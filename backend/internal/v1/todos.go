@@ -147,7 +147,7 @@ func (s *Service) handleCreateTodo(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
-		todoID := httpx.NewUUID()
+		todoID := st.NewUniquePageIDQ(tx, scope)
 		page := newNotePage(todoID, "todo", nil, actor.AsAuthor(), now, httpx.NewUUID())
 		page.Title, page.TitleContent, page.BlockTree = finalTitle, titleRuns, &detailTree
 		page.TodoOrder, page.Color, page.CompletedAt = floatPtrVal(order), color, completedAt

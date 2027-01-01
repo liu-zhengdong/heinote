@@ -154,7 +154,7 @@ func (s *Service) convertDocumentToDatabaseTx(b *collab.Batch, actor store.Actor
 			}
 		}
 		pid := pageID
-		rowPage := newNotePage(httpx.NewUUID(), "document", &pid, actor.User.ID, now, httpx.NewUUID())
+		rowPage := newNotePage(st.NewUniquePageIDQ(tx, found.Scope), "document", &pid, actor.User.ID, now, httpx.NewUUID())
 		rowPage.Title, rowPage.BlockTree = bodyTitle, preserved
 		rowPage.RowOrder, rowPage.SidebarOrder = floatPtrVal(nowMs), floatPtrVal(nowMs)
 		if err := s.SavePageTx(b, &actor, found.Scope, rowPage, "将原正文保留为数据库行"); err != nil {
@@ -391,14 +391,16 @@ func (s *Service) handleCreateDatabaseFromPages(w http.ResponseWriter, r *http.R
 			seen := map[string]bool{}
 			var unique []string
 			for _, pid := range pageIDs {
-				if seen[pid] {
-					continue
-				}
-				seen[pid] = true
-				if _, err := s.ActivePageQ(b.Tx, actor, pid, true); err != nil {
+				entry, err := s.ActivePageQ(b.Tx, actor, pid, true)
+				if err != nil {
 					return nil, err
 				}
-				unique = append(unique, pid)
+				cid := entry.Page.ID
+				if seen[cid] {
+					continue
+				}
+				seen[cid] = true
+				unique = append(unique, cid)
 			}
 			if inputParent != nil {
 				if _, err := s.ActivePageQ(b.Tx, actor, *inputParent, true); err != nil {
@@ -414,7 +416,7 @@ func (s *Service) handleCreateDatabaseFromPages(w http.ResponseWriter, r *http.R
 			if err != nil {
 				return Reply{}, err
 			}
-			now, nowMs, dbID := httpx.NowISO(), float64(time.Now().UnixMilli()), httpx.NewUUID()
+			now, nowMs, dbID := httpx.NowISO(), float64(time.Now().UnixMilli()), st.NewUniquePageIDQ(tx, destScope)
 			dbPage := newNotePage(dbID, "database", destParentID, actor.User.ID, now, httpx.NewUUID())
 			dbPage.Title, dbPage.SidebarOrder = title, floatPtrVal(nowMs)
 			dbCfg := newDatabaseConfig("table", httpx.NewUUID())

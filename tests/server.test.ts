@@ -916,9 +916,9 @@ test("lazy history pulls (?pages=) and /api/records/locate respect space isolati
   const kb = status(await alice.request("/api/knowledge-bases", { method: "POST", body: { requestId: "11111111-1111-4111-8111-111111111111", name: "Locate KB" } }), 201);
   const kbHome = kb.knowledgeBase.homePageId;
   const locatedPersonal = status(await alice.request(`/api/records/locate?page=${encodeURIComponent(p1.id)}`), 200);
-  assert.deepEqual(locatedPersonal, { scope: "personal", spaceId: "personal" });
+  assert.deepEqual(locatedPersonal, { scope: "personal", spaceId: "personal", pageId: p1.id });
   const locatedKb = status(await alice.request(`/api/records/locate?page=${encodeURIComponent(kbHome)}`), 200);
-  assert.deepEqual(locatedKb, { scope: kb.spaceId, spaceId: kb.spaceId });
+  assert.deepEqual(locatedKb, { scope: kb.spaceId, spaceId: kb.spaceId, pageId: kbHome });
   status(await bob.request(`/api/records/locate?page=${encodeURIComponent(kbHome)}`), 404);
 
   const root = await agentPage(alice, bearer.token, "Ancestor root", "Root");

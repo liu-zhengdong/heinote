@@ -180,4 +180,24 @@ describe("useAppRouting helpers", () => {
     await importLaunchedMarkdownFiles(deps, [{ getFile: async () => txtFile }]);
     expect(deps.toast).toHaveBeenCalledWith("仅支持打开 .md 或 .markdown 文件", "info");
   });
+
+  it("opens chat using the resolved canonical page ID after locating a legacy short prefix", async () => {
+    const fullId = "217b669f-4b9b-4c3a-8eaf-13958a502815";
+    const env = makeEnv("https://notes.example.com/?page=217b669f&chat=Msg_7");
+    const session = createRouteSession({ href: env.getHref(), origin: env.getOrigin() });
+    let currentSelected = "";
+    const deps = makeDeps({
+      getSelectedPageId: () => currentSelected,
+      openLocatedPage: vi.fn(async () => {
+        currentSelected = fullId;
+        return true;
+      }),
+    });
+
+    applyIncomingRoute(() => deps, session, "/?page=217b669f&chat=Msg_7", env);
+    await vi.waitFor(() => {
+      expect(deps.openChat).toHaveBeenCalledWith({ pageId: fullId, messageId: "Msg_7" });
+    });
+    expect(session.wantedPage).toBeNull();
+  });
 });

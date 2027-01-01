@@ -59,6 +59,7 @@ export interface RoutingDeps {
   sidebarView: WorkspacePreferences["sidebar_view"];
   activeSpace: SpaceSummary | null;
   getPages(): Record<string, NotePage>;
+  getSelectedPageId?: () => string;
   switchSpace(spaceId: string): void;
   createPage(parentId?: string | null, kind?: NotePage["kind"], options?: CreatePageOptions): string | null;
   selectPage(pageId: string): unknown;
@@ -145,7 +146,8 @@ export function tryOpenWantedPage(
         latest.setPreference("sidebar_view", "files");
       }
       if (session.wantedPage === wanted) session.wantedPage = null;
-      consumeWantedChat(latest, session, wanted, env);
+      const resolvedId = latest.getSelectedPageId?.() || wanted;
+      consumeWantedChat(latest, session, resolvedId, env);
     });
   }
 }
@@ -411,6 +413,7 @@ export function useAppRouting(): void {
   const deps: RoutingDeps = {
     loading, sidebarView: preferences.sidebar_view, activeSpace,
     getPages: () => store.getState().pages,
+    getSelectedPageId: () => selectedPageId,
     switchSpace, createPage, selectPage, openLocatedPage, setPreference, closeGraph,
     setAdminOpen, openChat, focusMemoComposer, setTodoNav, focusTodoComposer, setPendingMemoShare, selectImport, toast,
   };

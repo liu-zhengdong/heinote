@@ -59,6 +59,30 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 			}
 		})
 	}
+	// Resolve legacy short prefixes (>=8 chars) once at the route boundary so
+	// every page/database/memo/todo handler receives canonical page IDs.
+	handlePage := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
+		handle(pattern, func(w http.ResponseWriter, r *http.Request) error {
+			actor, err := svc.actor(r)
+			if err != nil {
+				return err
+			}
+			for _, key := range []string{"id", "rowId"} {
+				raw := r.PathValue(key)
+				if raw == "" {
+					continue
+				}
+				resolved, _, _, err := svc.deps.Store.ResolvePageID(actor, raw)
+				if err != nil {
+					return err
+				}
+				if resolved != "" && resolved != raw {
+					r.SetPathValue(key, resolved)
+				}
+			}
+			return fn(w, r)
+		})
+	}
 
 	// Spaces & Pages
 	handle("GET /api/v1/spaces", svc.handleListSpaces)
@@ -71,37 +95,37 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 	handle("POST /api/v1/pages/archive", svc.handleArchivePages)
 
 	// Single page read/write/export/versions/events/operations/copy/organize/slides
-	handle("GET /api/v1/pages/{id}", svc.handleGetPage)
-	handle("PATCH /api/v1/pages/{id}", svc.handlePatchPage)
-	handle("GET /api/v1/pages/{id}/markdown", svc.handleExportMarkdown)
-	handle("GET /api/v1/pages/{id}/raw", svc.handleExportRaw)
-	handle("POST /api/v1/pages/{id}/enable", svc.handleEnableAppPage)
-	handle("GET /api/v1/pages/{id}/versions", svc.handleListVersions)
-	handle("DELETE /api/v1/pages/{id}/versions/{versionId}", svc.handleDeleteVersion)
-	handle("GET /api/v1/pages/{id}/events", svc.handleListEvents)
-	handle("POST /api/v1/pages/{id}/checkpoint", svc.handleCheckpoint)
-	handle("POST /api/v1/pages/{id}/restore", svc.handleRestoreVersion)
-	handle("POST /api/v1/pages/{id}/operations", svc.handleSubmitOperations)
-	handle("POST /api/v1/pages/{id}/copy", svc.handleCopyPage)
-	handle("POST /api/v1/pages/{id}/move", svc.handleMovePage)
-	handle("POST /api/v1/pages/{id}/convert", svc.handleConvertPage)
-	handle("GET /api/v1/pages/{id}/slides", svc.handleGetSlides)
-	handle("POST /api/v1/pages/{id}/slides", svc.handleMutateSlides)
-	handle("GET /api/v1/pages/{id}/slides/pptx", svc.handleGetSlidesPPTX)
-	handle("GET /api/v1/pages/{id}/slides/{slideRef}/svg", svc.handleGetSlideSVG)
+	handlePage("GET /api/v1/pages/{id}", svc.handleGetPage)
+	handlePage("PATCH /api/v1/pages/{id}", svc.handlePatchPage)
+	handlePage("GET /api/v1/pages/{id}/markdown", svc.handleExportMarkdown)
+	handlePage("GET /api/v1/pages/{id}/raw", svc.handleExportRaw)
+	handlePage("POST /api/v1/pages/{id}/enable", svc.handleEnableAppPage)
+	handlePage("GET /api/v1/pages/{id}/versions", svc.handleListVersions)
+	handlePage("DELETE /api/v1/pages/{id}/versions/{versionId}", svc.handleDeleteVersion)
+	handlePage("GET /api/v1/pages/{id}/events", svc.handleListEvents)
+	handlePage("POST /api/v1/pages/{id}/checkpoint", svc.handleCheckpoint)
+	handlePage("POST /api/v1/pages/{id}/restore", svc.handleRestoreVersion)
+	handlePage("POST /api/v1/pages/{id}/operations", svc.handleSubmitOperations)
+	handlePage("POST /api/v1/pages/{id}/copy", svc.handleCopyPage)
+	handlePage("POST /api/v1/pages/{id}/move", svc.handleMovePage)
+	handlePage("POST /api/v1/pages/{id}/convert", svc.handleConvertPage)
+	handlePage("GET /api/v1/pages/{id}/slides", svc.handleGetSlides)
+	handlePage("POST /api/v1/pages/{id}/slides", svc.handleMutateSlides)
+	handlePage("GET /api/v1/pages/{id}/slides/pptx", svc.handleGetSlidesPPTX)
+	handlePage("GET /api/v1/pages/{id}/slides/{slideRef}/svg", svc.handleGetSlideSVG)
 
 	// Databases
 	handle("POST /api/v1/databases/from-pages", svc.handleCreateDatabaseFromPages)
 	handle("POST /api/v1/databases", svc.handleCreateDatabase)
-	handle("GET /api/v1/databases/{id}", svc.handleGetDatabase)
-	handle("POST /api/v1/databases/{id}/properties", svc.handleAddDatabaseProperty)
-	handle("PATCH /api/v1/databases/{id}/properties/{propertyId}", svc.handleUpdateDatabaseProperty)
-	handle("POST /api/v1/databases/{id}/views", svc.handleAddDatabaseView)
-	handle("PATCH /api/v1/databases/{id}/views/{viewId}", svc.handleUpdateDatabaseView)
-	handle("POST /api/v1/databases/{id}/rows", svc.HandleCreateDatabaseRow)
-	handle("PATCH /api/v1/databases/{id}/rows/{rowId}", svc.HandleUpdateDatabaseRow)
-	handle("DELETE /api/v1/databases/{id}/rows/{rowId}", svc.HandleDeleteDatabaseRow)
-	handle("POST /api/v1/databases/{id}/query", svc.handleQueryDatabase)
+	handlePage("GET /api/v1/databases/{id}", svc.handleGetDatabase)
+	handlePage("POST /api/v1/databases/{id}/properties", svc.handleAddDatabaseProperty)
+	handlePage("PATCH /api/v1/databases/{id}/properties/{propertyId}", svc.handleUpdateDatabaseProperty)
+	handlePage("POST /api/v1/databases/{id}/views", svc.handleAddDatabaseView)
+	handlePage("PATCH /api/v1/databases/{id}/views/{viewId}", svc.handleUpdateDatabaseView)
+	handlePage("POST /api/v1/databases/{id}/rows", svc.HandleCreateDatabaseRow)
+	handlePage("PATCH /api/v1/databases/{id}/rows/{rowId}", svc.HandleUpdateDatabaseRow)
+	handlePage("DELETE /api/v1/databases/{id}/rows/{rowId}", svc.HandleDeleteDatabaseRow)
+	handlePage("POST /api/v1/databases/{id}/query", svc.handleQueryDatabase)
 
 	// Memos
 	handle("GET /api/v1/memos/tags", svc.handleGetMemoTags)
@@ -110,18 +134,18 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 	handle("POST /api/v1/memos/tags/delete", svc.handleDeleteMemoTag)
 	handle("GET /api/v1/memos", svc.handleListMemos)
 	handle("POST /api/v1/memos", svc.handleCreateMemo)
-	handle("PATCH /api/v1/memos/{id}", svc.handleUpdateMemo)
-	handle("DELETE /api/v1/memos/{id}", svc.handleDeleteMemo)
-	handle("POST /api/v1/memos/{id}/restore", svc.handleRestoreMemo)
-	handle("POST /api/v1/memos/{id}/promote", svc.handlePromoteMemo)
+	handlePage("PATCH /api/v1/memos/{id}", svc.handleUpdateMemo)
+	handlePage("DELETE /api/v1/memos/{id}", svc.handleDeleteMemo)
+	handlePage("POST /api/v1/memos/{id}/restore", svc.handleRestoreMemo)
+	handlePage("POST /api/v1/memos/{id}/promote", svc.handlePromoteMemo)
 
 	// Todos
 	handle("GET /api/v1/todos", svc.handleListTodos)
 	handle("PUT /api/v1/todos/colors", svc.handlePutTodoColorLabels)
 	handle("POST /api/v1/todos", svc.handleCreateTodo)
-	handle("PATCH /api/v1/todos/{id}", svc.handleUpdateTodo)
-	handle("DELETE /api/v1/todos/{id}", svc.handleDeleteTodo)
-	handle("POST /api/v1/todos/{id}/restore", svc.handleRestoreTodo)
+	handlePage("PATCH /api/v1/todos/{id}", svc.handleUpdateTodo)
+	handlePage("DELETE /api/v1/todos/{id}", svc.handleDeleteTodo)
+	handlePage("POST /api/v1/todos/{id}/restore", svc.handleRestoreTodo)
 
 	return svc
 }

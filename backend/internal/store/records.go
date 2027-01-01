@@ -484,43 +484,11 @@ func (s *Store) pageTrashStateQ(q querier, scope, pageID string) (archived, purg
 }
 
 func (s *Store) LocatePage(actor Actor, pageID string) (scope, spaceID string, found bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	personal := "user:" + actor.User.ID
-	if s.ScopeAllowed(actor, "personal") {
-		if rec, _ := s.recordQ(s.DB, personal, "pages", pageID); rec != nil {
-			if _, purging := s.pageTrashStateQ(s.DB, personal, pageID); !purging {
-				return "personal", "personal", true
-			}
-		}
-	}
-	rows, err := s.DB.Query("SELECT space_id FROM members WHERE user_id=?", actor.User.ID)
-	if err != nil {
+	resolvedID, sc, sp, err := s.ResolvePageID(actor, pageID)
+	if err != nil || resolvedID == "" {
 		return "", "", false
 	}
-	var spaceIDs []string
-	for rows.Next() {
-		var sid string
-		if rows.Scan(&sid) == nil {
-			spaceIDs = append(spaceIDs, sid)
-		}
-	}
-	rows.Close()
-	for _, sid := range spaceIDs {
-		if !s.ScopeAllowed(actor, sid) {
-			continue
-		}
-		if rec, _ := s.recordQ(s.DB, sid, "pages", pageID); rec != nil {
-			if _, purging := s.pageTrashStateQ(s.DB, sid, pageID); !purging {
-				nav := "personal"
-				if s.KnowledgeBaseQ(s.DB, sid) != nil {
-					nav = sid
-				}
-				return sid, nav, true
-			}
-		}
-	}
-	return "", "", false
+	return sc, sp, true
 }
 
 func (s *Store) blocksOfQ(q querier, scope, pageID string) ([]RecordRow, error) {

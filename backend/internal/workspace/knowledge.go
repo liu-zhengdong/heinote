@@ -228,7 +228,7 @@ func (s *Service) createKnowledge(b *collab.Batch, a store.Actor, id string, in 
 	if err := s.teamCapacity(b.Tx, uid, "请联系站点管理员调整创建上限。"); err != nil {
 		return err
 	}
-	home, block, now := httpx.NewUUID(), httpx.NewUUID(), httpx.NowISO()
+	home, block, now := s.Store.NewUniquePageIDQ(b.Tx, id), httpx.NewUUID(), httpx.NowISO()
 	if _, err := b.Tx.Exec("INSERT INTO spaces(id,name,owner_id) VALUES(?,?,?)", id, *in.Name, uid); err != nil {
 		return err
 	}

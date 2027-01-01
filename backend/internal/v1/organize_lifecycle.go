@@ -23,7 +23,7 @@ func (s *Service) loadWritableLifecyclePageQ(q store.Querier, actor store.Actor,
 	if err != nil {
 		return nil, err
 	}
-	_, purging := s.deps.Store.PageTrashStateQ(q, entry.Scope, pageID)
+	_, purging := s.deps.Store.PageTrashStateQ(q, entry.Scope, entry.Page.ID)
 	if entry.Page.Kind == "memo" || entry.Page.Kind == "todo" || purging {
 		return nil, httpx.Fail(404, "页面不存在。", "not_found")
 	}
@@ -38,16 +38,17 @@ func (s *Service) resolveLifecycleTargetsQ(q store.Querier, actor store.Actor, p
 	var unique []string
 	loaded := make(map[string]*LoadedPage)
 	for _, pid := range pageIDs {
-		if seen[pid] {
-			continue
-		}
-		seen[pid] = true
 		entry, err := s.loadWritableLifecyclePageQ(q, actor, pid)
 		if err != nil {
 			return nil, err
 		}
-		unique = append(unique, pid)
-		loaded[pid] = entry
+		cid := entry.Page.ID
+		if seen[cid] {
+			continue
+		}
+		seen[cid] = true
+		unique = append(unique, cid)
+		loaded[cid] = entry
 	}
 	allPages, err := s.ProjectPagesQ(q, actor, "")
 	if err != nil {
@@ -426,15 +427,24 @@ func (s *Service) handleMovePage(w http.ResponseWriter, r *http.Request) error {
 			if _, err := s.ActivePageQ(b.Tx, actor, pageID, true); err != nil {
 				return nil, err
 			}
-			if input.ParentID != nil && *input.ParentID != "" {
-				if _, err := s.ActivePageQ(b.Tx, actor, *input.ParentID, true); err != nil {
-					return nil, err
+			var targetParent *string
+			if input.ParentID != nil {
+				if *input.ParentID != "" {
+					p, err := s.ActivePageQ(b.Tx, actor, *input.ParentID, true)
+					if err != nil {
+						return nil, err
+					}
+					pid := p.Page.ID
+					targetParent = &pid
+				} else {
+					empty := ""
+					targetParent = &empty
 				}
 			}
-			return pageID, nil
+			return targetParent, nil
 		},
-		func(b *collab.Batch, _ any) (Reply, error) {
-			res, err := s.MovePageTreeTx(b, actor, pageID, input.ParentID, input.SidebarOrder)
+		func(b *collab.Batch, target any) (Reply, error) {
+			res, err := s.MovePageTreeTx(b, actor, pageID, target.(*string), input.SidebarOrder)
 			if err != nil {
 				return Reply{}, err
 			}

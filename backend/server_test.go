@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"regexp"
 	"testing"
 	"time"
 
@@ -223,5 +224,115 @@ func TestPhase0EndToEndFlow(t *testing.T) {
 	})
 	if code != 403 || m["code"] != "read_only" {
 		t.Fatalf("expected 403 read_only for viewer, got %d %v", code, m)
+	}
+}
+
+func TestShortPageIDAndLegacyPrefixEndToEnd(t *testing.T) {
+	srv, err := backend.Start(backend.Config{
+		DataDir:          t.TempDir(),
+		Host:             "127.0.0.1",
+		Port:             0,
+		AppVersion:       "0.1.158-go",
+		RegistrationOpen: true,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Close(ctx)
+	}()
+
+	alice := newTestClient(t, srv.URL)
+	code, m, _ := alice.do(t, "POST", "/api/auth/register", map[string]any{
+		"handle": "alice", "displayName": "Alice", "password": "alice-password-1234",
+	})
+	if code != 201 {
+		t.Fatalf("register: %d %v", code, m)
+	}
+
+	// 1. Creating a page via /api/v1/pages returns an 8-char lowercase Base36 ID.
+	shortRe := regexp.MustCompile(`^[0-9a-z]{8}$`)
+	code, created, raw := alice.do(t, "POST", "/api/v1/pages", map[string]any{
+		"title": "短 ID 新页", "text": "hello",
+	})
+	if code != 201 {
+		t.Fatalf("create page: %d %s", code, raw)
+	}
+	newID, _ := created["id"].(string)
+	if !shortRe.MatchString(newID) {
+		t.Fatalf("expected 8-char lowercase base36 page id, got %q", newID)
+	}
+
+	// 2. Seed a legacy 36-char UUID page and two colliding-prefix UUID pages.
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	legacyID := "217b669f-4b9b-4c3a-8eaf-13958a502815"
+	for _, pid := range []string{
+		legacyID,
+		"abcd1234-1111-4444-8888-000000000001",
+		"abcd1234-2222-4444-8888-000000000002",
+	} {
+		code, m, _ = alice.do(t, "POST", "/api/records/personal/pages/"+pid, map[string]any{
+			"action": "put",
+			"value": map[string]any{
+				"id": pid, "title_content": []any{map[string]any{"text": "Legacy " + pid[:8]}},
+				"icon": "", "kind": "document", "created_at": now, "updated_at": now,
+				"created_by": "alice", "updated_by": "alice",
+			},
+		})
+		if code != 200 {
+			t.Fatalf("seed legacy page %s: %d %v", pid, code, m)
+		}
+	}
+
+	// 3. /api/records/locate resolves 8-char prefix and returns canonical pageId.
+	code, loc, raw := alice.do(t, "GET", "/api/records/locate?page=217b669f", nil)
+	if code != 200 || loc["pageId"] != legacyID || loc["scope"] != "personal" {
+		t.Fatalf("locate legacy prefix: %d %s", code, raw)
+	}
+
+	// 4. /api/v1/pages/{prefix} GET, PATCH, child creation (parentId=prefix), and page chat all resolve to canonical UUID.
+	code, got, raw := alice.do(t, "GET", "/api/v1/pages/217b669f", nil)
+	if code != 200 || got["id"] != legacyID {
+		t.Fatalf("GET page by prefix: %d %s", code, raw)
+	}
+	code, patched, raw := alice.do(t, "PATCH", "/api/v1/pages/217b669f", map[string]any{
+		"title": "Updated Legacy", "baseRevision": got["revision"],
+	})
+	if code != 200 || patched["id"] != legacyID || patched["title"] != "Updated Legacy" {
+		t.Fatalf("PATCH page by prefix: %d %s", code, raw)
+	}
+
+	code, child, raw := alice.do(t, "POST", "/api/v1/pages", map[string]any{
+		"title": "子页面", "parentId": "217b669f", "text": "child",
+	})
+	if code != 201 {
+		t.Fatalf("create child under prefix parent: %d %s", code, raw)
+	}
+	childPage, _ := child["page"].(map[string]any)
+	if childPage["parent_id"] != legacyID {
+		t.Fatalf("expected canonical parent_id %q, got %v", legacyID, childPage["parent_id"])
+	}
+
+	code, msg, raw := alice.do(t, "POST", "/api/v1/pages/217b669f/messages", map[string]any{
+		"body": "hello via short prefix",
+	})
+	if code != 201 || msg["pageId"] != legacyID {
+		t.Fatalf("POST chat by prefix: %d %s", code, raw)
+	}
+	code, list, raw := alice.do(t, "GET", "/api/v1/pages/217b669f/messages", nil)
+	if code != 200 || list["pageId"] != legacyID {
+		t.Fatalf("GET chat by prefix: %d %s", code, raw)
+	}
+
+	// 5. Ambiguous 8-char prefix returns 409 ambiguous_page_id on both locate and v1 endpoints.
+	code, errBody, _ := alice.do(t, "GET", "/api/records/locate?page=abcd1234", nil)
+	if code != 409 || errBody["code"] != "ambiguous_page_id" {
+		t.Fatalf("locate ambiguous expected 409, got %d %v", code, errBody)
+	}
+	code, errBody, _ = alice.do(t, "GET", "/api/v1/pages/abcd1234", nil)
+	if code != 409 || errBody["code"] != "ambiguous_page_id" {
+		t.Fatalf("v1 ambiguous expected 409, got %d %v", code, errBody)
 	}
 }

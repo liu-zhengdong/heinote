@@ -286,8 +286,26 @@ func (s *Service) pagePlanesQ(q store.Querier, actor store.Actor, pageID string,
 	return planes, nil
 }
 
+func (s *Service) resolvePageIDQ(q store.Querier, actor store.Actor, rawID string) (string, error) {
+	if rawID == "" {
+		return "", nil
+	}
+	resolved, _, _, err := s.deps.Store.ResolvePageIDQ(q, actor, rawID)
+	if err != nil {
+		return "", err
+	}
+	if resolved != "" {
+		return resolved, nil
+	}
+	return rawID, nil
+}
+
 // LoadPageQ projects a single page (and optionally its versions) and resolves its scope.
 func (s *Service) LoadPageQ(q store.Querier, actor store.Actor, pageID string, includeVersions bool) (*LoadedPage, error) {
+	var err error
+	if pageID, err = s.resolvePageIDQ(q, actor, pageID); err != nil {
+		return nil, err
+	}
 	planes, err := s.pagePlanesQ(q, actor, pageID, includeVersions)
 	if err != nil {
 		return nil, err
@@ -373,15 +391,16 @@ func (s *Service) PageDTOQ(q store.Querier, actor store.Actor, pageID string) (*
 	if err != nil {
 		return nil, err
 	}
-	rev, err := s.PageRevisionQ(q, found.Scope, pageID)
+	canonicalID := found.Page.ID
+	rev, err := s.PageRevisionQ(q, found.Scope, canonicalID)
 	if err != nil {
 		return nil, err
 	}
-	meta, err := collab.PageCursor(q, found.Scope, pageID)
+	meta, err := collab.PageCursor(q, found.Scope, canonicalID)
 	if err != nil {
 		return nil, err
 	}
-	archived, _ := s.deps.Store.PageTrashStateQ(q, found.Scope, pageID)
+	archived, _ := s.deps.Store.PageTrashStateQ(q, found.Scope, canonicalID)
 	var blocks []*core.Block
 	if found.Page.BlockTree != nil {
 		blocks = make([]*core.Block, 0, len(found.Page.BlockTree.ByID))

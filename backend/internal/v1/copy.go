@@ -298,8 +298,14 @@ func (s *Service) handleCopyPage(w http.ResponseWriter, r *http.Request) error {
 			auth := target.(*copyAuth)
 			inPersonal := strings.HasPrefix(auth.targetScope, "user:")
 			idMap := make(map[string]string, len(auth.pages))
+			usedIDs := make(map[string]bool, len(auth.pages))
 			for _, p := range auth.pages {
-				idMap[p.ID] = httpx.NewUUID()
+				newID := s.deps.Store.NewUniquePageIDQ(tx, auth.targetScope)
+				for usedIDs[newID] {
+					newID = s.deps.Store.NewUniquePageIDQ(tx, auth.targetScope)
+				}
+				usedIDs[newID] = true
+				idMap[p.ID] = newID
 			}
 			pathsBySrc := make(map[string]string)
 			copyFile := func(f *core.StoredFile) (*core.StoredFile, error) {

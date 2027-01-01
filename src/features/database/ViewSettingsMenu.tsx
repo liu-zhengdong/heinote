@@ -16,7 +16,7 @@ import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { ImeInput } from "../../components/ImeInput";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
-import { createId } from "../../core/ids";
+import { createId, createPageId } from "../../core/ids";
 import { imeComposing } from "../../core/keyboard";
 import { canConvertDatabaseToDocument } from "../../core/page-tree";
 import type { DatabaseConfig, DatabaseProperty, DatabaseView as View, DatabaseViewKind } from "../../core/types";
@@ -98,7 +98,7 @@ export function ViewSettingsMenu({
     onSwitchMenu(null);
     if (!platform || !document) return;
     const done = databaseToBlocks(document.state.pages, databaseId, as, activeView, {
-      page: (kind) => createId(kind),
+      page: () => createPageId(document.state.pages),
       block: () => createId("block"),
       property: () => createId("property"),
       view: () => createId("view"),

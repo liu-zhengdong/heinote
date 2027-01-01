@@ -210,7 +210,7 @@ func configToRowMap(cfg core.DatabaseConfig) store.Row {
 
 func (s *Service) createDBPageTx(b *collab.Batch, actor store.Actor, scope, kind string, parentID *string, title string, text *string, extra store.Row, markdown *string) (string, error) {
 	now := httpx.NowISO()
-	pageID := httpx.NewUUID()
+	pageID := s.deps.Store.NewUniquePageIDQ(b.Tx, scope)
 	firstBlockID := httpx.NewUUID()
 	page := newNotePage(pageID, kind, parentID, actor.AsAuthor(), now, firstBlockID)
 	page.Title = title
@@ -443,6 +443,7 @@ func (s *Service) handleCreateDatabase(w http.ResponseWriter, r *http.Request) e
 				if err != nil {
 					return nil, err
 				}
+				parentID = parent.Page.ID
 			}
 			scope := ""
 			if parent != nil {

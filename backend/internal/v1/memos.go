@@ -96,7 +96,7 @@ func (s *Service) handleCreateMemo(w http.ResponseWriter, r *http.Request) error
 			}
 		}
 		now := httpx.NowISO()
-		memoID := httpx.NewUUID()
+		memoID := st.NewUniquePageIDQ(tx, scope)
 		var pPtr *string
 		if parentID != "" {
 			pPtr = &parentID

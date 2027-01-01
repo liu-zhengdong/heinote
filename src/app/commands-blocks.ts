@@ -1,4 +1,4 @@
-import { createId } from "../core/ids";
+import { createId, createPageId } from "../core/ids";
 import { bodyBlock, createBlock, lineLink, orderedBlocks, withLineLink } from "../core/block-tree";
 import type { Block } from "../core/types";
 import { markdownToBlockTree } from "../features/editor/adapters";
@@ -170,7 +170,7 @@ async function handleGroupBlocks(opened: OpenedHost, input: Parameters<NonNullab
   const page = documentPage(h, input.page_id);
   const { tree } = composed(h, page);
   const ids = blockIds(tree, input.block_ids);
-  const result = pageFromBlocks(tree, ids, createId("page"));
+  const result = pageFromBlocks(tree, ids, createPageId(pagesOf(h)));
   if (!result) refuse("bad_request", "Those paragraphs cannot become a block.");
   return change(h, () => {
     if (result.transaction) writeTree(h, page, result.transaction);

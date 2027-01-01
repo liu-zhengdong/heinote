@@ -1,5 +1,29 @@
+const PAGE_ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+const PAGE_ID_LENGTH = 8;
+/** Largest multiple of 36 strictly below 256 (36 * 7 = 252) for unbiased rejection sampling. */
+const PAGE_ID_MAX_UNBIASED_BYTE = 252;
+
 export function createId(prefix: string): string {
   return `${prefix}_${uuid().replaceAll("-", "").slice(0, 16)}`;
+}
+
+/** An 8-character lowercase Base36 page ID (36^8 ≈ 2.82 trillion). */
+export function createPageId(existing?: Readonly<Record<string, unknown>> | ReadonlySet<string>): string {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    let out = "";
+    while (out.length < PAGE_ID_LENGTH) {
+      const bytes = randomBytes(16) ?? fallbackBytes();
+      for (let index = 0; index < bytes.length && out.length < PAGE_ID_LENGTH; index += 1) {
+        const byte = bytes[index]!;
+        if (byte >= PAGE_ID_MAX_UNBIASED_BYTE) continue;
+        out += PAGE_ID_ALPHABET[byte % 36];
+      }
+    }
+    if (!existing) return out;
+    const taken = existing instanceof Set ? existing.has(out) : Object.prototype.hasOwnProperty.call(existing, out);
+    if (!taken) return out;
+  }
+  return createPageId();
 }
 
 /** A random UUID. The browser only offers `crypto.randomUUID` in a secure

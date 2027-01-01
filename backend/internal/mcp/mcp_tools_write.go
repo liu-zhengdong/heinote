@@ -188,6 +188,7 @@ func execToolEditPage(s *Service, who store.Actor, args map[string]any) (any, er
 		if err != nil {
 			return err
 		}
+		pageID = lp.Page.ID
 		pageKind, scope = lp.Page.Kind, lp.Scope
 		currentRev = pageRevisionQ(s.deps.Store, s.deps.Store.DB, lp.Scope, pageID)
 		return nil
@@ -350,6 +351,7 @@ func execToolSaveDatabaseRow(s *Service, who store.Actor, args map[string]any) (
 			if err != nil {
 				return err
 			}
+			rowID = lp.Page.ID
 			rowRev = pageRevisionQ(s.deps.Store, s.deps.Store.DB, lp.Scope, rowID)
 			return nil
 		})

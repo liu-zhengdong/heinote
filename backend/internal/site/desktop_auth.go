@@ -291,7 +291,7 @@ func ImportDesktopMarkdownToPersonal(st *store.Store, owner store.User, input De
 	}
 	title, tree := core.PrepareMarkdownPage(fileName, normalizedMD, httpx.NewUUID, inline, nil)
 	nowISO := httpx.NowISO()
-	pageID := httpx.NewUUID()
+	pageID := httpx.NewPageID()
 	page := core.NotePage{
 		ID: pageID, Title: title, Kind: "document",
 		CreatedAt: nowISO, UpdatedAt: nowISO, CreatedBy: owner.ID, UpdatedBy: owner.ID,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type Set
 import type { ToastTone } from "../../components/Toast";
 import type { Rendered } from "../../core/block-layout";
 import { createBlock, descendantsOf, lineLink, orderedBlocks, pageLine, pageName } from "../../core/block-tree";
-import { createId } from "../../core/ids";
+import { createId, createPageId } from "../../core/ids";
 import { inTrash, spaceOfPage } from "../../core/page-tree";
 import { tableFromCells } from "../../core/simple-table";
 import type { Block, BlockMutation, BlockTree, NotePage, StoredFile } from "../../core/types";
@@ -104,7 +104,7 @@ function buildDatabaseConversion(
   const table = tops[0].kind === "table" ? tops[0] : undefined;
   const stamp = { now: new Date().toISOString(), author: platform.bootstrap.user.displayName };
   const ids: ConversionIds = {
-    page: (kind) => createId(kind),
+    page: () => createPageId(),
     block: () => createId("block"),
     property: () => createId("property"),
     view: () => createId("view"),
@@ -256,7 +256,7 @@ function usePasteAndFrameOps(params: Pick<
   }, [blocksRef]);
 
   const makeBlock = useCallback((ids: readonly string[], ranges?: BlockTextRange[]): string | null => {
-    const result = pageFromBlocks(tree, ids, createId("page"));
+    const result = pageFromBlocks(tree, ids, createPageId());
     if (!result) return null;
     if (result.transaction) {
       if (ranges?.length) pendingTextSelection.current = { ranges, forceIds: [] };

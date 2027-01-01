@@ -139,16 +139,35 @@ func Register(mux *http.ServeMux, deps Deps) *Service {
 	handle("GET /api/tokens/{id}/webhook/deliveries", svc.Webhooks.handleTokenWebhookDeliveries(svc.actor))
 	handle("POST /api/tokens/{id}/webhook/deliveries/{deliveryId}/retry", svc.Webhooks.handleTokenWebhookRetry(svc.actor))
 
+	handlePage := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
+		handle(pattern, func(w http.ResponseWriter, r *http.Request) error {
+			who, err := svc.actor(r)
+			if err != nil {
+				return err
+			}
+			if raw := r.PathValue("id"); raw != "" {
+				resolved, _, _, err := svc.deps.Store.ResolvePageID(who, raw)
+				if err != nil {
+					return err
+				}
+				if resolved != "" && resolved != raw {
+					r.SetPathValue("id", resolved)
+				}
+			}
+			return fn(w, r)
+		})
+	}
+
 	// Page Chat (Workspace / Agent)
 	handle("GET /api/v1/agents", svc.chat.handleListAgents)
 	handle("GET /api/v1/chat/unread", svc.chat.handleUnread)
-	handle("GET /api/v1/pages/{id}/chat/quotes", svc.chat.handleListQuotes)
-	handle("POST /api/v1/pages/{id}/chat/read", svc.chat.handleMarkRead)
-	handle("GET /api/v1/pages/{id}/messages", svc.chat.handleListMessages)
-	handle("POST /api/v1/pages/{id}/messages", svc.chat.handlePostMessage)
-	handle("PATCH /api/v1/pages/{id}/messages/{messageId}", svc.chat.handleUpdateMessage)
-	handle("DELETE /api/v1/pages/{id}/messages/{messageId}", svc.chat.handleDeleteMessage)
-	handle("POST /api/v1/pages/{id}/messages/{messageId}/reactions", svc.chat.handleToggleReaction)
+	handlePage("GET /api/v1/pages/{id}/chat/quotes", svc.chat.handleListQuotes)
+	handlePage("POST /api/v1/pages/{id}/chat/read", svc.chat.handleMarkRead)
+	handlePage("GET /api/v1/pages/{id}/messages", svc.chat.handleListMessages)
+	handlePage("POST /api/v1/pages/{id}/messages", svc.chat.handlePostMessage)
+	handlePage("PATCH /api/v1/pages/{id}/messages/{messageId}", svc.chat.handleUpdateMessage)
+	handlePage("DELETE /api/v1/pages/{id}/messages/{messageId}", svc.chat.handleDeleteMessage)
+	handlePage("POST /api/v1/pages/{id}/messages/{messageId}/reactions", svc.chat.handleToggleReaction)
 
 	// Page Chat (Public Share)
 	handle("GET /api/public/{token}/messages/search", svc.chat.handlePublicSearch)

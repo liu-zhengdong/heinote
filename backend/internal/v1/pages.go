@@ -180,6 +180,14 @@ func (s *Service) ListPages(actor store.Actor, opts ListPagesOptions) (any, erro
 			kbArchivedCache[scope] = archived
 			return archived
 		}
+		filterParentID := opts.ParentID
+		if opts.HasParentFilter && filterParentID != "" && filterParentID != "top" {
+			resolved, rErr := s.resolvePageIDQ(q, actor, filterParentID)
+			if rErr != nil {
+				return rErr
+			}
+			filterParentID = resolved
+		}
 		for _, p := range pages {
 			if p.Kind == "memo" || p.Kind == "todo" || isPurging(p.ID) {
 				continue
@@ -197,11 +205,11 @@ func (s *Service) ListPages(actor store.Actor, opts ListPagesOptions) (any, erro
 				}
 			}
 			if opts.HasParentFilter {
-				if opts.ParentID == "top" {
+				if filterParentID == "top" {
 					if p.ParentID != nil && *p.ParentID != "" {
 						continue
 					}
-				} else if p.ParentID == nil || *p.ParentID != opts.ParentID {
+				} else if p.ParentID == nil || *p.ParentID != filterParentID {
 					continue
 				}
 			}
@@ -547,13 +555,14 @@ func (s *Service) createDocumentPageTx(b *collab.Batch, actor store.Actor, raw m
 	}
 
 	var effectiveParent *string
-	if parentID != "" {
-		effectiveParent = &parentID
+	if parent != nil {
+		pid := parent.Page.ID
+		effectiveParent = &pid
 	} else if kb != nil {
 		hp := kb.HomePageID
 		effectiveParent = &hp
 	}
-	page := newNotePage(httpx.NewUUID(), kind, effectiveParent, actor.User.ID, httpx.NowISO(), httpx.NewUUID())
+	page := newNotePage(st.NewUniquePageIDQ(tx, scope), kind, effectiveParent, actor.User.ID, httpx.NowISO(), httpx.NewUUID())
 	page.Title = title
 	if err := s.applyPageAppearanceQ(tx, actor, scope, page, raw); err != nil {
 		return nil, "", "", err

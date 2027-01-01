@@ -82,4 +82,9 @@ func (s *Service) Stop() {
 }
 func (s *Service) ImportActive() bool     { return s.imports.active.Load() }
 func (s *Service) ImportCommitting() bool { return s.imports.committing.Load() }
-func newID(prefix string) string          { return prefix + "_" + httpx.NewUUID() }
+func newID(prefix string) string {
+	if prefix == "page" {
+		return httpx.NewPageID()
+	}
+	return prefix + "_" + httpx.NewUUID()
+}

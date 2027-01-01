@@ -211,6 +211,34 @@ func NewUUID() string {
 	return uuid.NewString()
 }
 
+const (
+	pageIDAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+	pageIDLength   = 8
+	// Largest multiple of 36 strictly below 256 (36*7 = 252) for rejection sampling.
+	pageIDMaxUnbiasedByte = 252
+)
+
+// NewPageID returns an 8-character lowercase Base36 page ID (36^8 ≈ 2.82 trillion).
+func NewPageID() string {
+	var out [pageIDLength]byte
+	var buf [16]byte
+	filled := 0
+	for filled < pageIDLength {
+		_, _ = rand.Read(buf[:])
+		for _, b := range buf {
+			if b >= pageIDMaxUnbiasedByte {
+				continue
+			}
+			out[filled] = pageIDAlphabet[b%36]
+			filled++
+			if filled == pageIDLength {
+				break
+			}
+		}
+	}
+	return string(out[:])
+}
+
 // NowISO returns current UTC timestamp in JS Date.toISOString() millisecond format.
 func NowISO() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000Z")

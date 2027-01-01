@@ -465,6 +465,7 @@ func execToolReadPage(s *Service, who store.Actor, args map[string]any) (any, er
 		if err != nil {
 			return err
 		}
+		pageID = lp.Page.ID
 		rev := pageRevisionQ(s.deps.Store, s.deps.Store.DB, lp.Scope, pageID)
 		loaded = &v1LoadedInfo{page: lp.Page, scope: lp.Scope, revision: rev}
 		return nil

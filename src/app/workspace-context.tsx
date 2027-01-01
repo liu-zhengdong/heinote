@@ -409,7 +409,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             throw reason;
           });
         const locatePromise = initialUrlPage && remembered.pages[remembered.spaceId] !== initialUrlPage
-          ? request<{ scope: string; spaceId: string }>(`/api/records/locate?page=${encodeURIComponent(initialUrlPage)}`).catch(() => null)
+          ? request<{ scope: string; spaceId: string; pageId?: string }>(`/api/records/locate?page=${encodeURIComponent(initialUrlPage)}`).catch(() => null)
           : Promise.resolve(null);
         const [initialSpaces, located] = await Promise.all([spacesPromise, locatePromise])
           .catch(async (reason: unknown) => { await client.close(); throw reason; });
@@ -424,7 +424,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const storedLayouts = readTabLayouts(client.bootstrap.user.id);
         const savedInitialLayout = storedLayouts.spaces[initialSpaceId];
         const savedInitialActive = savedInitialLayout ? activePageOfLayout(savedInitialLayout) : "";
-        const seedPageId = initialUrlPage ?? (
+        const seedPageId = (located?.pageId || initialUrlPage) ?? (
           savedInitialActive
           || remembered.pages[initialSpaceId]
           || catalog[initialSpaceId]?.knowledgeBase?.homePageId
@@ -803,19 +803,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const candidate = wanted.startsWith("#") ? wanted.slice(1) : wanted;
     if (!candidate) return false;
     if (document.state.pages[candidate]) { selectPage(candidate); return true; }
-    const located = await request<{ scope: string; spaceId: string }>(
+    const located = await request<{ scope: string; spaceId: string; pageId?: string }>(
       `/api/records/locate?page=${encodeURIComponent(candidate)}`,
     ).catch(() => null);
     if (!located) return false;
     if (located.spaceId !== "personal" && !isNavigableSpace(spacesRef.current[located.spaceId])) return false;
+    const resolvedId = located.pageId || candidate;
     setEmptySpaceId(located.spaceId);
-    await document.activateSpace(located.spaceId, { seedPageId: candidate });
-    if (!document.state.pages[candidate]) {
+    await document.activateSpace(located.spaceId, { seedPageId: resolvedId });
+    if (!document.state.pages[resolvedId]) {
       await document.refreshScope(located.scope);
       await Promise.resolve();
     }
-    if (!document.state.pages[candidate]) return false;
-    selectPage(candidate);
+    if (!document.state.pages[resolvedId]) return false;
+    selectPage(resolvedId);
     return true;
   }, [document, platform, selectPage]);
 
