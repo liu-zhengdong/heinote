@@ -1,17 +1,12 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func cmdSearch(c *Client, rawArgs []string) {
@@ -154,41 +149,33 @@ func uploadPageImage(c *Client, targetScope, filePath, flagName string) (map[str
 	return stored, nil
 }
 
+func checkExclusiveAppearanceFlags(a *parsedArgs, allowClear bool, valFlag, fileFlag, clearFlag string) error {
+	count := 0
+	if a.has(valFlag) {
+		count++
+	}
+	if a.has(fileFlag) {
+		count++
+	}
+	if allowClear && a.flag(clearFlag) {
+		count++
+	}
+	if count > 1 {
+		if allowClear {
+			return fmt.Errorf("--%s、--%s 与 --%s 只能提供一个。", valFlag, fileFlag, clearFlag)
+		}
+		return fmt.Errorf("--%s 与 --%s 只能提供一个。", valFlag, fileFlag)
+	}
+	return nil
+}
+
 func validatePageAppearanceFlags(a *parsedArgs, allowClear bool) error {
-	iconCount := 0
-	if a.has("icon") {
-		iconCount++
+	if err := checkExclusiveAppearanceFlags(a, allowClear, "icon", "icon-file", "clear-icon"); err != nil {
+		return err
 	}
-	if a.has("icon-file") {
-		iconCount++
+	if err := checkExclusiveAppearanceFlags(a, allowClear, "cover", "cover-file", "clear-cover"); err != nil {
+		return err
 	}
-	if allowClear && a.flag("clear-icon") {
-		iconCount++
-	}
-	if iconCount > 1 {
-		if allowClear {
-			return fmt.Errorf("--icon、--icon-file 与 --clear-icon 只能提供一个。")
-		}
-		return fmt.Errorf("--icon 与 --icon-file 只能提供一个。")
-	}
-
-	coverCount := 0
-	if a.has("cover") {
-		coverCount++
-	}
-	if a.has("cover-file") {
-		coverCount++
-	}
-	if allowClear && a.flag("clear-cover") {
-		coverCount++
-	}
-	if coverCount > 1 {
-		if allowClear {
-			return fmt.Errorf("--cover、--cover-file 与 --clear-cover 只能提供一个。")
-		}
-		return fmt.Errorf("--cover 与 --cover-file 只能提供一个。")
-	}
-
 	if a.has("cover") {
 		v := a.str("cover")
 		if v != "" && !isValidCoverPreset(v) {
@@ -718,258 +705,5 @@ func cmdRestore(c *Client, rawArgs []string) {
 		body["baseRevision"] = pageState(c, id)["revision"]
 	}
 	st, payload := c.request("POST", "/api/v1/pages/"+id+"/restore", body)
-	emit(st, payload)
-}
-
-func cmdEnable(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, ridSpecs(true))
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	id := a.requirePos(0, "id")
-	page := pageState(c, id)
-	mutate(c, "POST", "/api/v1/pages/"+id+"/enable", map[string]any{"baseRevision": page["revision"]}, []any{"enable", id}, a.str("request-id"), a.flag("force"))
-}
-
-func cmdGetApp(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{{name: "out"}})
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	id := a.requirePos(0, "id")
-	page := pageState(c, id)
-	inner, _ := page["page"].(map[string]any)
-	if kind, _ := inner["kind"].(string); kind != "app" {
-		die("目标页面不是应用页面。", 2)
-	}
-	appMap, _ := inner["app"].(map[string]any)
-	source, hasDraft := appMap["draft"].(string)
-	from := "draft"
-	if !hasDraft {
-		var hasEnabled bool
-		source, hasEnabled = appMap["enabled"].(string)
-		from = "enabled"
-		if !hasEnabled {
-			die("应用页面还没有源码（draft 与 enabled 都为空）。", 2)
-		}
-	}
-	if outPath := a.str("out"); outPath != "" {
-		target := expandHome(outPath)
-		if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
-			die(fmt.Sprintf("写入文件失败: %v", err), 2)
-		}
-		emit(200, map[string]any{"saved": outPath, "bytes": len(source), "from": from})
-		return
-	}
-	fmt.Print(source)
-}
-
-func parseDBBindings(databasesArg string, dbSpecs []string) any {
-	if databasesArg != "" && len(dbSpecs) > 0 {
-		die("--databases 与 --db 不能同时指定。", 2)
-	}
-	if databasesArg != "" {
-		parsed := readJSON(databasesArg)
-		if _, ok := parsed.([]any); !ok {
-			die("--databases 需要 JSON 数组。", 2)
-		}
-		return parsed
-	}
-	bindings := make([]any, 0, len(dbSpecs))
-	for _, raw := range dbSpecs {
-		dbID, mode, hasSep := strings.Cut(raw, ":")
-		dbID = strings.TrimSpace(dbID)
-		if dbID == "" {
-			die(fmt.Sprintf("无效的 --db 参数: %s", raw), 2)
-		}
-		if !hasSep {
-			mode = "rw"
-		} else {
-			mode = strings.ToLower(strings.TrimSpace(mode))
-			if mode == "" {
-				mode = "rw"
-			}
-		}
-		if mode != "r" && mode != "w" && mode != "rw" && mode != "wr" {
-			die(fmt.Sprintf("无效的数据源权限模式 %s（支持 r / w / rw）: %s", mode, raw), 2)
-		}
-		bindings = append(bindings, map[string]any{
-			"id":    dbID,
-			"read":  strings.Contains(mode, "r"),
-			"write": strings.Contains(mode, "w"),
-		})
-	}
-	return bindings
-}
-
-func cmdSetApp(c *Client, rawArgs []string) {
-	specs := append([]flagSpec{
-		{name: "file"},
-		{name: "databases"},
-		{name: "db", multi: true},
-		{name: "draft-only", isBool: true},
-	}, ridSpecs(true)...)
-	a, err := parseFlags(rawArgs, specs)
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	id := a.requirePos(0, "id")
-	if !a.has("file") && !a.has("databases") && len(a.list("db")) == 0 {
-		die("set-app 至少需要 --file、--databases 或 --db 之一。", 2)
-	}
-	page := pageState(c, id)
-	inner, _ := page["page"].(map[string]any)
-	if kind, _ := inner["kind"].(string); kind != "app" {
-		die("目标页面不是应用页面（create-page --kind app 创建）。", 2)
-	}
-	appPatch := map[string]any{}
-	var source string
-	hasSource := false
-	if a.has("file") {
-		fArg := a.str("file")
-		if fArg == "-" {
-			source = readValue("-")
-		} else {
-			fp := expandHome(fArg)
-			if !isFile(fp) {
-				die(fmt.Sprintf("文件不存在: %s", fArg), 2)
-			}
-			b, err := os.ReadFile(fp)
-			if err != nil {
-				die(fmt.Sprintf("读取文件失败: %v", err), 2)
-			}
-			source = string(b)
-		}
-		appPatch["draft"] = source
-		hasSource = true
-		if rep := analyzeAppHTML(source, a.has("databases") || len(a.list("db")) > 0); len(rep.Errors) > 0 {
-			fmt.Fprintf(os.Stderr, "警告: 静态检查发现 %d 项可能被小黑笔记沙箱拦截的问题（首项: %s）。建议先运行 `heinote app-check` 验证。\n", len(rep.Errors), rep.Errors[0].Message)
-		}
-	}
-	if a.has("databases") || len(a.list("db")) > 0 {
-		appPatch["databases"] = parseDBBindings(a.str("databases"), a.list("db"))
-	}
-	st, payload := c.request("PATCH", "/api/v1/pages/"+id, map[string]any{"baseRevision": page["revision"], "app": appPatch})
-	emit(st, payload)
-	if !hasSource || a.flag("draft-only") {
-		return
-	}
-	current := pageState(c, id)
-	sum := sha256.Sum256([]byte(source))
-	mutate(c, "POST", "/api/v1/pages/"+id+"/enable",
-		map[string]any{"baseRevision": current["revision"]},
-		[]any{"enable", id, hex.EncodeToString(sum[:])[:16]},
-		a.str("request-id"), a.flag("force"))
-}
-
-func cmdUpload(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{
-		{name: "scope"},
-		{name: "page"},
-		{name: "path"},
-		{name: "name"},
-		{name: "type"},
-	})
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	file := a.requirePos(0, "file")
-	if a.str("page") != "" && a.str("scope") != "" {
-		die("--scope 与 --page 不能同时指定。", 2)
-	}
-	scope := "personal"
-	if a.str("page") != "" {
-		scope = scopeOfPage(c, a.str("page"))
-	} else if a.str("scope") != "" {
-		scope = a.str("scope")
-	}
-	st, payload := uploadFile(c, scope, file, a.str("path"), a.str("name"), a.str("type"))
-	emit(st, payload)
-}
-
-func cmdDownload(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{
-		{name: "scope"},
-		{name: "path"},
-		{name: "out"},
-	})
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	scope := a.strDefault("scope", "personal")
-	remotePath := a.requireFlag("path")
-	endpoint := fmt.Sprintf("%s/api/v1/files/%s?path=%s", c.URL, url.PathEscape(scope), url.QueryEscape(remotePath))
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		die(fmt.Sprintf("构造下载请求失败: %v", err), 2)
-	}
-	c.applyAuthHeaders(req.Header)
-	req.Header.Set("User-Agent", "heinote-cli/"+Version)
-
-	httpClient := &http.Client{Timeout: 600 * time.Second}
-	res, err := httpClient.Do(req)
-	if err != nil {
-		die(fmt.Sprintf("无法连接 %s: %v", c.URL, err), 2)
-	}
-	defer res.Body.Close()
-	c.observeServerVersion(res.Header)
-	logStatus("# GET /api/v1/files/%s -> %d", scope, res.StatusCode)
-	if res.StatusCode != 200 {
-		data, _ := io.ReadAll(res.Body)
-		emit(res.StatusCode, decodePayload(data))
-		return
-	}
-	if outPath := a.str("out"); outPath != "" {
-		target := expandHome(outPath)
-		f, err := os.Create(target)
-		if err != nil {
-			die(fmt.Sprintf("创建文件失败: %v", err), 2)
-		}
-		written, copyErr := io.Copy(f, res.Body)
-		closeErr := f.Close()
-		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(target)
-			die(fmt.Sprintf("写入文件失败: %v", copyErr), 2)
-		}
-		emit(200, map[string]any{"saved": target, "bytes": written})
-		return
-	}
-	_, _ = io.Copy(os.Stdout, res.Body)
-}
-
-func cmdFiles(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{
-		{name: "scope"},
-		{name: "sort"},
-		{name: "category"},
-		{name: "q"},
-		{name: "limit"},
-		{name: "offset"},
-	})
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	scope := a.strDefault("scope", "personal")
-	q := url.Values{}
-	if v := a.str("sort"); v != "" {
-		q.Set("sort", v)
-	}
-	if v := a.str("category"); v != "" {
-		q.Set("category", v)
-	}
-	if v := a.str("q"); v != "" {
-		q.Set("q", v)
-	}
-	if v, ok := a.intOpt("limit"); ok {
-		q.Set("limit", strconv.Itoa(v))
-	}
-	if v, ok := a.intOpt("offset"); ok {
-		q.Set("offset", strconv.Itoa(v))
-	}
-	path := fmt.Sprintf("/api/v1/files/%s/list", url.PathEscape(scope))
-	if encoded := q.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	st, payload := c.request("GET", path, nil)
 	emit(st, payload)
 }

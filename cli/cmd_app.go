@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -543,4 +545,145 @@ func cmdAppDev(c *Client, rawArgs []string) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	<-sigCh
+}
+
+func cmdEnable(c *Client, rawArgs []string) {
+	a, err := parseFlags(rawArgs, ridSpecs(true))
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	id := a.requirePos(0, "id")
+	page := pageState(c, id)
+	mutate(c, "POST", "/api/v1/pages/"+id+"/enable", map[string]any{"baseRevision": page["revision"]}, []any{"enable", id}, a.str("request-id"), a.flag("force"))
+}
+
+func cmdGetApp(c *Client, rawArgs []string) {
+	a, err := parseFlags(rawArgs, []flagSpec{{name: "out"}})
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	id := a.requirePos(0, "id")
+	page := pageState(c, id)
+	inner, _ := page["page"].(map[string]any)
+	if kind, _ := inner["kind"].(string); kind != "app" {
+		die("目标页面不是应用页面。", 2)
+	}
+	appMap, _ := inner["app"].(map[string]any)
+	source, hasDraft := appMap["draft"].(string)
+	from := "draft"
+	if !hasDraft {
+		var hasEnabled bool
+		source, hasEnabled = appMap["enabled"].(string)
+		from = "enabled"
+		if !hasEnabled {
+			die("应用页面还没有源码（draft 与 enabled 都为空）。", 2)
+		}
+	}
+	if outPath := a.str("out"); outPath != "" {
+		target := expandHome(outPath)
+		if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
+			die(fmt.Sprintf("写入文件失败: %v", err), 2)
+		}
+		emit(200, map[string]any{"saved": outPath, "bytes": len(source), "from": from})
+		return
+	}
+	fmt.Print(source)
+}
+
+func parseDBBindings(databasesArg string, dbSpecs []string) any {
+	if databasesArg != "" && len(dbSpecs) > 0 {
+		die("--databases 与 --db 不能同时指定。", 2)
+	}
+	if databasesArg != "" {
+		parsed := readJSON(databasesArg)
+		if _, ok := parsed.([]any); !ok {
+			die("--databases 需要 JSON 数组。", 2)
+		}
+		return parsed
+	}
+	bindings := make([]any, 0, len(dbSpecs))
+	for _, raw := range dbSpecs {
+		dbID, mode, hasSep := strings.Cut(raw, ":")
+		dbID = strings.TrimSpace(dbID)
+		if dbID == "" {
+			die(fmt.Sprintf("无效的 --db 参数: %s", raw), 2)
+		}
+		if !hasSep {
+			mode = "rw"
+		} else {
+			mode = strings.ToLower(strings.TrimSpace(mode))
+			if mode == "" {
+				mode = "rw"
+			}
+		}
+		if mode != "r" && mode != "w" && mode != "rw" && mode != "wr" {
+			die(fmt.Sprintf("无效的数据源权限模式 %s（支持 r / w / rw）: %s", mode, raw), 2)
+		}
+		bindings = append(bindings, map[string]any{
+			"id":    dbID,
+			"read":  strings.Contains(mode, "r"),
+			"write": strings.Contains(mode, "w"),
+		})
+	}
+	return bindings
+}
+
+func cmdSetApp(c *Client, rawArgs []string) {
+	specs := append([]flagSpec{
+		{name: "file"},
+		{name: "databases"},
+		{name: "db", multi: true},
+		{name: "draft-only", isBool: true},
+	}, ridSpecs(true)...)
+	a, err := parseFlags(rawArgs, specs)
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	id := a.requirePos(0, "id")
+	if !a.has("file") && !a.has("databases") && len(a.list("db")) == 0 {
+		die("set-app 至少需要 --file、--databases 或 --db 之一。", 2)
+	}
+	page := pageState(c, id)
+	inner, _ := page["page"].(map[string]any)
+	if kind, _ := inner["kind"].(string); kind != "app" {
+		die("目标页面不是应用页面（create-page --kind app 创建）。", 2)
+	}
+	appPatch := map[string]any{}
+	var source string
+	hasSource := false
+	if a.has("file") {
+		fArg := a.str("file")
+		if fArg == "-" {
+			source = readValue("-")
+		} else {
+			fp := expandHome(fArg)
+			if !isFile(fp) {
+				die(fmt.Sprintf("文件不存在: %s", fArg), 2)
+			}
+			b, err := os.ReadFile(fp)
+			if err != nil {
+				die(fmt.Sprintf("读取文件失败: %v", err), 2)
+			}
+			source = string(b)
+		}
+		appPatch["draft"] = source
+		hasSource = true
+		if rep := analyzeAppHTML(source, a.has("databases") || len(a.list("db")) > 0); len(rep.Errors) > 0 {
+			fmt.Fprintf(os.Stderr, "警告: 静态检查发现 %d 项可能被小黑笔记沙箱拦截的问题（首项: %s）。建议先运行 `heinote app-check` 验证。\n", len(rep.Errors), rep.Errors[0].Message)
+		}
+	}
+	if a.has("databases") || len(a.list("db")) > 0 {
+		appPatch["databases"] = parseDBBindings(a.str("databases"), a.list("db"))
+	}
+	st, payload := c.request("PATCH", "/api/v1/pages/"+id, map[string]any{"baseRevision": page["revision"], "app": appPatch})
+	emit(st, payload)
+	if !hasSource || a.flag("draft-only") {
+		return
+	}
+	current := pageState(c, id)
+	sum := sha256.Sum256([]byte(source))
+	mutate(c, "POST", "/api/v1/pages/"+id+"/enable",
+		map[string]any{"baseRevision": current["revision"]},
+		[]any{"enable", id, hex.EncodeToString(sum[:])[:16]},
+		a.str("request-id"), a.flag("force"))
 }

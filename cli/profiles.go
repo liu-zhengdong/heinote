@@ -296,113 +296,81 @@ func sharedInstanceToken(pc *ProfilesConfig, instanceName string) (string, strin
 	return "", ""
 }
 
-func resolveClientTarget(
+func resolveTargetURL(
 	legacyCfg map[string]string,
 	pc *ProfilesConfig,
-	flagURL, flagToken, flagInstance, flagAgent string,
+	flagURL, flagInstance, envURL, envInstance string,
 	discoverDesktop func() (string, string, bool),
-) (resolvedTarget, error) {
-	ensureProfilesMaps(pc)
-	out := resolvedTarget{}
-
-	envURL := strings.TrimSpace(os.Getenv("HEINOTE_URL"))
-	envToken := strings.TrimSpace(os.Getenv("HEINOTE_TOKEN"))
-	envInstance := strings.TrimSpace(os.Getenv("HEINOTE_INSTANCE"))
-	envAgent := strings.TrimSpace(os.Getenv("HEINOTE_AGENT"))
-
-	explicitInstanceOrURL := false
-	explicitAgent := false
-
+) (targetURL, urlSource, instanceName string, explicit bool, err error) {
+	matchInstance := func(u string) string {
+		if matched, ok := findInstanceByURL(pc, u); ok {
+			return matched
+		}
+		return ""
+	}
 	switch {
 	case strings.TrimSpace(flagURL) != "":
-		explicitInstanceOrURL = true
-		out.URL = normalizeOrigin(flagURL)
-		out.URLSource = "flag"
-		if matched, ok := findInstanceByURL(pc, out.URL); ok {
-			out.InstanceName = matched
-		}
+		u := normalizeOrigin(flagURL)
+		return u, "flag", matchInstance(u), true, nil
 	case strings.TrimSpace(flagInstance) != "":
-		explicitInstanceOrURL = true
 		name := strings.TrimSpace(flagInstance)
 		entry, ok := pc.Instances[name]
 		if !ok || strings.TrimSpace(entry.URL) == "" {
-			return out, fmt.Errorf("未找到名为 %q 的实例配置。运行 `heinote instance list` 查看已保存实例。", name)
+			return "", "", "", true, fmt.Errorf("未找到名为 %q 的实例配置。运行 `heinote instance list` 查看已保存实例。", name)
 		}
-		out.InstanceName = name
-		out.URL = normalizeOrigin(entry.URL)
-		out.URLSource = "instance_flag"
+		return normalizeOrigin(entry.URL), "instance_flag", name, true, nil
 	case envURL != "":
-		explicitInstanceOrURL = true
-		out.URL = normalizeOrigin(envURL)
-		out.URLSource = "env"
-		if matched, ok := findInstanceByURL(pc, out.URL); ok {
-			out.InstanceName = matched
-		}
+		u := normalizeOrigin(envURL)
+		return u, "env", matchInstance(u), true, nil
 	case envInstance != "":
-		explicitInstanceOrURL = true
 		entry, ok := pc.Instances[envInstance]
 		if !ok || strings.TrimSpace(entry.URL) == "" {
-			return out, fmt.Errorf("环境变量 HEINOTE_INSTANCE=%q 未在配置中找到。运行 `heinote instance list` 查看。", envInstance)
+			return "", "", "", true, fmt.Errorf("环境变量 HEINOTE_INSTANCE=%q 未在配置中找到。运行 `heinote instance list` 查看。", envInstance)
 		}
-		out.InstanceName = envInstance
-		out.URL = normalizeOrigin(entry.URL)
-		out.URLSource = "instance_env"
+		return normalizeOrigin(entry.URL), "instance_env", envInstance, true, nil
 	case pc.DefaultInstance != "" && strings.TrimSpace(pc.Instances[pc.DefaultInstance].URL) != "":
-		out.InstanceName = pc.DefaultInstance
-		out.URL = normalizeOrigin(pc.Instances[pc.DefaultInstance].URL)
-		out.URLSource = "profile"
+		return normalizeOrigin(pc.Instances[pc.DefaultInstance].URL), "profile", pc.DefaultInstance, false, nil
 	case strings.TrimSpace(legacyCfg["HEINOTE_URL"]) != "":
-		out.URL = normalizeOrigin(legacyCfg["HEINOTE_URL"])
-		out.URLSource = "config"
-		if matched, ok := findInstanceByURL(pc, out.URL); ok {
-			out.InstanceName = matched
-		}
+		u := normalizeOrigin(legacyCfg["HEINOTE_URL"])
+		return u, "config", matchInstance(u), false, nil
 	default:
 		if discoverDesktop != nil {
 			if u, _, ok := discoverDesktop(); ok {
-				out.URL = normalizeOrigin(u)
-				out.URLSource = "desktop_runtime"
-				if matched, ok := findInstanceByURL(pc, out.URL); ok {
-					out.InstanceName = matched
-				}
+				nu := normalizeOrigin(u)
+				return nu, "desktop_runtime", matchInstance(nu), false, nil
 			}
 		}
-		if out.URL == "" {
-			out.URL = defaultURL
-			out.URLSource = "default"
-			if matched, ok := findInstanceByURL(pc, out.URL); ok {
-				out.InstanceName = matched
-			}
-		}
+		return defaultURL, "default", matchInstance(defaultURL), false, nil
 	}
+}
 
+func resolveTargetAgent(pc *ProfilesConfig, instanceName, flagAgent, envAgent string) (agentName, source string, explicit bool) {
 	switch {
 	case strings.TrimSpace(flagAgent) != "":
-		explicitAgent = true
-		out.AgentName = strings.TrimSpace(flagAgent)
-		out.AgentSource = "flag"
+		return strings.TrimSpace(flagAgent), "flag", true
 	case envAgent != "":
-		explicitAgent = true
-		out.AgentName = envAgent
-		out.AgentSource = "env"
+		return envAgent, "env", true
 	case pc.DefaultAgent != "":
-		out.AgentName = pc.DefaultAgent
-		out.AgentSource = "profile"
+		return pc.DefaultAgent, "profile", false
 	default:
-		if out.InstanceName != "" {
-			if creds := pc.Credentials[out.InstanceName]; len(creds) == 1 {
+		if instanceName != "" {
+			if creds := pc.Credentials[instanceName]; len(creds) == 1 {
 				for agentKey := range creds {
-					out.AgentName = agentKey
-					out.AgentSource = "instance_only"
+					return agentKey, "instance_only", false
 				}
 			}
 		}
-		if out.AgentName == "" {
-			out.AgentName = "default"
-			out.AgentSource = "default"
-		}
+		return "default", "default", false
 	}
+}
 
+func resolveTargetToken(
+	legacyCfg map[string]string,
+	pc *ProfilesConfig,
+	out *resolvedTarget,
+	flagToken, envToken string,
+	explicitInstanceOrURL, explicitAgent bool,
+) {
 	// Token resolution: explicit flag/env > dedicated (instance, agent) token > instance device token > shared instance token (when bound profileId exists) > legacy env.
 	boundProfileID := ""
 	if out.InstanceName != "" && out.AgentName != "" {
@@ -445,7 +413,37 @@ func resolveClientTarget(
 		out.ProfileID = boundProfileID
 		out.ProfileSource = "profile"
 	}
+}
 
+func resolveClientTarget(
+	legacyCfg map[string]string,
+	pc *ProfilesConfig,
+	flagURL, flagToken, flagInstance, flagAgent string,
+	discoverDesktop func() (string, string, bool),
+) (resolvedTarget, error) {
+	ensureProfilesMaps(pc)
+	out := resolvedTarget{}
+
+	envURL := strings.TrimSpace(os.Getenv("HEINOTE_URL"))
+	envToken := strings.TrimSpace(os.Getenv("HEINOTE_TOKEN"))
+	envInstance := strings.TrimSpace(os.Getenv("HEINOTE_INSTANCE"))
+	envAgent := strings.TrimSpace(os.Getenv("HEINOTE_AGENT"))
+
+	targetURL, urlSource, instanceName, explicitInstanceOrURL, err := resolveTargetURL(
+		legacyCfg, pc, flagURL, flagInstance, envURL, envInstance, discoverDesktop,
+	)
+	if err != nil {
+		return out, err
+	}
+	out.URL = targetURL
+	out.URLSource = urlSource
+	out.InstanceName = instanceName
+
+	agentName, agentSource, explicitAgent := resolveTargetAgent(pc, out.InstanceName, flagAgent, envAgent)
+	out.AgentName = agentName
+	out.AgentSource = agentSource
+
+	resolveTargetToken(legacyCfg, pc, &out, flagToken, envToken, explicitInstanceOrURL, explicitAgent)
 	return out, nil
 }
 
@@ -489,6 +487,27 @@ func saveInstanceDeviceToken(instanceKey, instanceURL, token string) (string, er
 	return instanceKey, nil
 }
 
+func mergeAgentProfile(dst *AgentProfile, src *AgentProfile) {
+	if src == nil {
+		return
+	}
+	if src.Name != "" {
+		dst.Name = src.Name
+	}
+	if src.DisplayName != "" {
+		dst.DisplayName = src.DisplayName
+	}
+	if src.Avatar != "" {
+		dst.Avatar = src.Avatar
+	}
+	if src.AvatarFile != "" {
+		dst.AvatarFile = src.AvatarFile
+	}
+	if src.Access != "" {
+		dst.Access = src.Access
+	}
+}
+
 func saveAgentProfileBinding(instanceKey, instanceURL, agentKey, profileID string, profile *AgentProfile, setDefault bool) (string, error) {
 	pc, err := loadProfilesConfig()
 	if err != nil {
@@ -503,23 +522,7 @@ func saveAgentProfileBinding(instanceKey, instanceURL, agentKey, profileID strin
 		pc.DefaultInstance = instanceKey
 	}
 	prev := pc.Agents[agentKey]
-	if profile != nil {
-		if profile.Name != "" {
-			prev.Name = profile.Name
-		}
-		if profile.DisplayName != "" {
-			prev.DisplayName = profile.DisplayName
-		}
-		if profile.Avatar != "" {
-			prev.Avatar = profile.Avatar
-		}
-		if profile.AvatarFile != "" {
-			prev.AvatarFile = profile.AvatarFile
-		}
-		if profile.Access != "" {
-			prev.Access = profile.Access
-		}
-	}
+	mergeAgentProfile(&prev, profile)
 	if prev.Name == "" {
 		prev.Name = agentKey
 	}
@@ -545,21 +548,7 @@ func saveProfileCredential(instanceKey, instanceURL, agentKey string, profile *A
 		return "", "", err
 	}
 	normURL := normalizeOrigin(instanceURL)
-	if instanceKey == "" {
-		if matched, ok := findInstanceByURL(pc, normURL); ok {
-			instanceKey = matched
-		} else {
-			base := deriveInstanceName(normURL)
-			instanceKey = base
-			for suffix := 2; ; suffix++ {
-				existing, exists := pc.Instances[instanceKey]
-				if !exists || normalizeOrigin(existing.URL) == normURL {
-					break
-				}
-				instanceKey = fmt.Sprintf("%s-%d", base, suffix)
-			}
-		}
-	}
+	instanceKey = resolveOrCreateInstanceKey(pc, instanceKey, normURL)
 	if agentKey == "" {
 		if pc.DefaultAgent != "" {
 			agentKey = pc.DefaultAgent
@@ -575,21 +564,7 @@ func saveProfileCredential(instanceKey, instanceURL, agentKey string, profile *A
 	}
 	if profile != nil {
 		prev := pc.Agents[agentKey]
-		if profile.Name != "" {
-			prev.Name = profile.Name
-		}
-		if profile.DisplayName != "" {
-			prev.DisplayName = profile.DisplayName
-		}
-		if profile.Avatar != "" {
-			prev.Avatar = profile.Avatar
-		}
-		if profile.AvatarFile != "" {
-			prev.AvatarFile = profile.AvatarFile
-		}
-		if profile.Access != "" {
-			prev.Access = profile.Access
-		}
+		mergeAgentProfile(&prev, profile)
 		pc.Agents[agentKey] = prev
 	}
 	if pc.DefaultAgent == "" {
@@ -633,288 +608,4 @@ func encodeAvatarDataURL(rawPath string) (string, error) {
 		return "", fmt.Errorf("头像文件必须为 PNG、JPEG 或 WebP 图片")
 	}
 	return "data:" + contentType + ";base64," + base64.StdEncoding.EncodeToString(bytes), nil
-}
-
-func cmdInstance(_ *Client, rawArgs []string) {
-	action := "list"
-	rest := rawArgs
-	if len(rawArgs) > 0 && !strings.HasPrefix(rawArgs[0], "-") {
-		action = rawArgs[0]
-		rest = rawArgs[1:]
-	}
-	pc, err := loadProfilesConfig()
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	switch action {
-	case "list", "ls":
-		keys := make([]string, 0, len(pc.Instances))
-		for k := range pc.Instances {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		items := make([]map[string]any, 0, len(keys))
-		for _, k := range keys {
-			agentKeys := make([]string, 0, len(pc.Credentials[k]))
-			for ak, cred := range pc.Credentials[k] {
-				if strings.TrimSpace(cred.Token) != "" {
-					agentKeys = append(agentKeys, ak)
-				}
-			}
-			sort.Strings(agentKeys)
-			items = append(items, map[string]any{
-				"name":           k,
-				"url":            pc.Instances[k].URL,
-				"isDefault":      k == pc.DefaultInstance,
-				"hasDeviceToken": strings.TrimSpace(pc.Instances[k].Token) != "",
-				"agents":         agentKeys,
-			})
-		}
-		emit(200, map[string]any{
-			"defaultInstance": pc.DefaultInstance,
-			"instances":       items,
-			"configFile":      profilesConfigPath(),
-		})
-	case "add", "set":
-		a, err := parseFlags(rest, []flagSpec{
-			{name: "url", required: true},
-			{name: "default", isBool: true},
-		})
-		if err != nil {
-			die(err.Error(), 2)
-		}
-		name := validateProfileKey("实例", a.requirePos(0, "name"))
-		normURL := normalizeOrigin(a.requireFlag("url"))
-		if !strings.HasPrefix(normURL, "http://") && !strings.HasPrefix(normURL, "https://") {
-			die("实例地址必须以 http:// 或 https:// 开头", 2)
-		}
-		entry := pc.Instances[name]
-		entry.URL = normURL
-		pc.Instances[name] = entry
-		if a.flag("default") || pc.DefaultInstance == "" {
-			pc.DefaultInstance = name
-		}
-		if err := saveProfilesConfig(pc); err != nil {
-			die(err.Error(), 2)
-		}
-		emit(200, map[string]any{
-			"saved":           name,
-			"url":             normURL,
-			"defaultInstance": pc.DefaultInstance,
-			"configFile":      profilesConfigPath(),
-		})
-	case "use":
-		a, err := parseFlags(rest, nil)
-		if err != nil {
-			die(err.Error(), 2)
-		}
-		name := a.requirePos(0, "name")
-		if _, ok := pc.Instances[name]; !ok {
-			die(fmt.Sprintf("实例 %q 不存在", name), 2)
-		}
-		pc.DefaultInstance = name
-		if err := saveProfilesConfig(pc); err != nil {
-			die(err.Error(), 2)
-		}
-		emit(200, map[string]any{"defaultInstance": name, "url": pc.Instances[name].URL})
-	case "remove", "rm", "delete":
-		a, err := parseFlags(rest, nil)
-		if err != nil {
-			die(err.Error(), 2)
-		}
-		name := a.requirePos(0, "name")
-		if _, ok := pc.Instances[name]; !ok {
-			die(fmt.Sprintf("实例 %q 不存在", name), 2)
-		}
-		delete(pc.Instances, name)
-		delete(pc.Credentials, name)
-		if pc.DefaultInstance == name {
-			pc.DefaultInstance = ""
-			for k := range pc.Instances {
-				if pc.DefaultInstance == "" || k < pc.DefaultInstance {
-					pc.DefaultInstance = k
-				}
-			}
-		}
-		if err := saveProfilesConfig(pc); err != nil {
-			die(err.Error(), 2)
-		}
-		emit(200, map[string]any{"removed": name, "defaultInstance": pc.DefaultInstance})
-	default:
-		die(fmt.Sprintf("未知 instance 子操作: %s（支持 list / add / use / remove）", action), 2)
-	}
-}
-
-func cmdAgent(_ *Client, rawArgs []string) {
-	action := "list"
-	rest := rawArgs
-	if len(rawArgs) > 0 && !strings.HasPrefix(rawArgs[0], "-") {
-		action = rawArgs[0]
-		rest = rawArgs[1:]
-	}
-	pc, err := loadProfilesConfig()
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	switch action {
-	case "scan":
-		cmdAgentScan(rest)
-		return
-	case "serve", "start", "run":
-		cmdAgentServe(rest)
-		return
-	case "status":
-		cmdAgentStatus(rest)
-		return
-	case "rescan":
-		cmdAgentRescan(rest)
-		return
-	case "cancel":
-		cmdAgentCancel(rest)
-		return
-	case "list", "ls":
-		keys := make([]string, 0, len(pc.Agents))
-		for k := range pc.Agents {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		items := make([]map[string]any, 0, len(keys))
-		for _, k := range keys {
-			p := pc.Agents[k]
-			var insts []string
-			for instName, agentMap := range pc.Credentials {
-				if strings.TrimSpace(agentMap[k].Token) != "" {
-					insts = append(insts, instName)
-				}
-			}
-			sort.Strings(insts)
-			items = append(items, map[string]any{
-				"key":         k,
-				"name":        p.Name,
-				"displayName": p.DisplayName,
-				"avatar":      p.Avatar,
-				"avatarFile":  p.AvatarFile,
-				"access":      p.Access,
-				"profileIds":  p.ProfileIDs,
-				"isDefault":   k == pc.DefaultAgent,
-				"instances":   insts,
-			})
-		}
-		emit(200, map[string]any{
-			"defaultAgent": pc.DefaultAgent,
-			"agents":       items,
-			"configFile":   profilesConfigPath(),
-		})
-	case "set", "add":
-		a, err := parseFlags(rest, []flagSpec{
-			{name: "name"},
-			{name: "display-name"},
-			{name: "avatar"},
-			{name: "avatar-file"},
-			{name: "access", choices: []string{"read", "write"}},
-			{name: "default", isBool: true},
-		})
-		if err != nil {
-			die(err.Error(), 2)
-		}
-		key := validateProfileKey("Agent", a.requirePos(0, "key"))
-		a.checkChoice("access", "read", "write")
-		p := pc.Agents[key]
-		if a.has("name") {
-			p.Name = strings.TrimSpace(a.str("name"))
-		}
-		if p.Name == "" {
-			p.Name = key
-		}
-		if a.has("display-name") {
-			p.DisplayName = strings.TrimSpace(a.str("display-name"))
-		}
-		if a.has("avatar") {
-			p.Avatar = strings.TrimSpace(a.str("avatar"))
-		}
-		if a.has("avatar-file") {
-			p.AvatarFile = strings.TrimSpace(a.str("avatar-file"))
-			if p.AvatarFile != "" {
-				if _, err := encodeAvatarDataURL(p.AvatarFile); err != nil {
-					die(err.Error(), 2)
-				}
-			}
-		}
-		if a.has("access") {
-			p.Access = strings.TrimSpace(a.str("access"))
-		}
-		pc.Agents[key] = p
-		if a.flag("default") || pc.DefaultAgent == "" {
-			pc.DefaultAgent = key
-		}
-		if err := saveProfilesConfig(pc); err != nil {
-			die(err.Error(), 2)
-		}
-		emit(200, map[string]any{
-			"saved":        key,
-			"profile":      p,
-			"defaultAgent": pc.DefaultAgent,
-			"configFile":   profilesConfigPath(),
-		})
-	case "use":
-		a, err := parseFlags(rest, nil)
-		if err != nil {
-			die(err.Error(), 2)
-		}
-		key := a.requirePos(0, "key")
-		if _, ok := pc.Agents[key]; !ok {
-			die(fmt.Sprintf("Agent 档案 %q 不存在", key), 2)
-		}
-		pc.DefaultAgent = key
-		if err := saveProfilesConfig(pc); err != nil {
-			die(err.Error(), 2)
-		}
-		emit(200, map[string]any{"defaultAgent": key, "profile": pc.Agents[key]})
-	case "remove", "rm", "delete":
-		removeAgentProfile(pc, rest)
-	default:
-		die(fmt.Sprintf("未知 agent 子操作: %s（支持 list / set / use / remove）", action), 2)
-	}
-}
-
-func removeAgentProfile(pc *ProfilesConfig, rest []string) {
-	a, err := parseFlags(rest, nil)
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	key := a.requirePos(0, "key")
-	delete(pc.Agents, key)
-	for instKey, agentMap := range pc.Credentials {
-		delete(agentMap, key)
-		if len(agentMap) == 0 {
-			delete(pc.Credentials, instKey)
-		}
-	}
-	if pc.DefaultAgent == key {
-		pc.DefaultAgent = ""
-		for k := range pc.Agents {
-			if pc.DefaultAgent == "" || k < pc.DefaultAgent {
-				pc.DefaultAgent = k
-			}
-		}
-	}
-	if err := saveProfilesConfig(pc); err != nil {
-		die(err.Error(), 2)
-	}
-	emit(200, map[string]any{"removed": key, "defaultAgent": pc.DefaultAgent})
-}
-
-func cmdAgents(c *Client, rawArgs []string) {
-	a, err := parseFlags(rawArgs, []flagSpec{
-		{name: "space"},
-	})
-	if err != nil {
-		die(err.Error(), 2)
-	}
-	path := "/api/v1/agents"
-	if sp := strings.TrimSpace(a.str("space")); sp != "" {
-		path += "?space=" + url.QueryEscape(sp)
-	}
-	st, payload := c.request("GET", path, nil)
-	emit(st, payload)
 }
