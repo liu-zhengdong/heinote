@@ -7,6 +7,35 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
+/**
+ * Strip legacy .woff / .ttf fallbacks from KaTeX CSS so Vite only bundles the
+ * modern .woff2 fonts (~250 KB vs ~1.05 MB total), and drop non-Latin subsets
+ * from Noto Sans Mono (~278 KB saved of incompressible woff2; CJK uses OS fonts).
+ */
+function stripUnusedFontAssets(): Plugin {
+  const katexCssRe = /[/\\]katex(?:\.min)?\.css(?:$|\?)/;
+  const legacyFontSrcRe =
+    /,?\s*url\([^)]*KaTeX_[^)]*\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g;
+  const monoFontCssRe = /[/\\]@fontsource-variable[/\\]noto-sans-mono[/\\][^/\\]+\.css(?:$|\?)/;
+  const nonLatinMonoFaceRe =
+    /\/\*\s*noto-sans-mono-(?:cyrillic-ext|cyrillic|greek-ext|greek|vietnamese|latin-ext)-[^*]*\*\/\s*@font-face\s*\{[^}]*\}\s*/g;
+  return {
+    name: "heinote-strip-unused-font-assets",
+    enforce: "pre",
+    transform(code, id) {
+      if (katexCssRe.test(id)) {
+        const next = code.replace(legacyFontSrcRe, "");
+        return next === code ? null : { code: next, map: null };
+      }
+      if (monoFontCssRe.test(id)) {
+        const next = code.replace(nonLatinMonoFaceRe, "");
+        return next === code ? null : { code: next, map: null };
+      }
+      return null;
+    },
+  };
+}
+
 function browserSchema(): Plugin {
   const root = dirname(fileURLToPath(import.meta.url));
   const realSchema = resolve(root, "schema-dsl.ts");
@@ -147,7 +176,7 @@ const devBackend = process.env.HEINOTE_DEV_BACKEND;
 
 export default defineConfig({
   base: "/",
-  plugins: [browserSchema(), react(), heinotePwaSw()],
+  plugins: [stripUnusedFontAssets(), browserSchema(), react(), heinotePwaSw()],
   ...(devBackend
     ? {
         server: {

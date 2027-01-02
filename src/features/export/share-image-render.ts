@@ -9,9 +9,9 @@ import { mathReady, whenMathReady } from "../editor/math-render";
 export const SHARE_CARD_EXPORT_CSS = `
   .share-canvas, .share-canvas * { box-sizing: border-box; }
   .share-canvas {
-    --font-sans: "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", "Helvetica Neue", Helvetica, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
     --font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
-    --font-mono: "Noto Sans Mono Variable", "Noto Sans Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", ui-monospace, monospace;
+    --font-mono: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, -apple-system, "PingFang SC", "Noto Sans SC", "DengXian", monospace;
     position: relative;
     color: var(--ink);
     background: var(--canvas);

@@ -52,9 +52,6 @@ try {
   chmodSync(outBin, 0o755);
 
   cpSync(join(root, "dist"), join(staging, "dist"), { recursive: true });
-  if (existsSync(join(root, "public"))) {
-    cpSync(join(root, "public"), join(staging, "public"), { recursive: true });
-  }
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   writeFileSync(join(staging, "package.json"), JSON.stringify({
     name: pkg.name,
@@ -67,7 +64,7 @@ try {
     version,
     arch: `linux-${goarch}`,
     ...(androidShellFingerprint ? { androidShellFingerprint } : {}),
-    files: ["heinote-server", "dist", "public", "package.json", "runtime-manifest.json"],
+    files: ["heinote-server", "dist", "package.json", "runtime-manifest.json"],
   }, null, 2));
 
   const out = join(root, "release");

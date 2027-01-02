@@ -62,10 +62,9 @@ createRoot(document.getElementById("root")!).render(
   </StrictMode>,
 );
 
-/* Load Noto Sans SC Variable and Noto Sans Mono Variable asynchronously after
-   first paint so initial CSS stays render-unblocked (UC-56), then all
-   platforms — Windows and macOS alike — render CJK and monospace consistently
-   with continuous 100–900 weights instead of platform fallbacks. */
+/* Load Noto Sans Mono Variable (Latin subset) asynchronously after first paint
+   so initial CSS stays render-unblocked; body CJK uses native OS fonts
+   (PingFang SC on macOS, Segoe UI + Noto Sans SC / DengXian on Windows). */
 queueMicrotask(() => {
   void import("./styles/noto-sans");
   void registerPwaServiceWorker();

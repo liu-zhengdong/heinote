@@ -248,7 +248,7 @@ async function buildMacInstaller({ target, tag, version, appBundleDir, outDir })
       "-volname", "HeiNote",
       "-srcfolder", dmgStage,
       "-ov",
-      "-format", "UDZO",
+      "-format", "ULMO",
       dmgPath,
     ]);
     const sha = writeSha256(dmgPath);
@@ -341,7 +341,8 @@ async function buildWindowsInstaller({ target, tag, version, appBundleDir, outDi
 
 const WEB_BUNDLE = "heinote-desktop-web";
 const versionPattern = /^[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?$/;
-const webFiles = ["dist", "public", "changelog.json"];
+// Vite copies `public/` into `dist/` during build; omit `public/` to avoid duplicating brand assets.
+const webFiles = ["dist", "changelog.json"];
 
 // A web-only hot update must explicitly declare compatibility with older
 // launchers. By default the release needs its matching embedded Go backend.

@@ -288,7 +288,6 @@ test("style guard: Web CSS stacks forbid Microsoft YaHei, calibrate font fallbac
   assert.deepEqual(yaheiViolations, [], `Web CSS must not fall back to Microsoft YaHei: ${yaheiViolations.join(", ")}`);
 
   const tokensCss = readFileSync(join(SRC_ROOT, "styles/content-tokens.css"), "utf8");
-  assert.match(tokensCss, /@font-face\s*\{[^}]*font-family:\s*"Noto Sans SC Fallback"[^}]*size-adjust:/s);
   assert.match(tokensCss, /@font-face\s*\{[^}]*font-family:\s*"Noto Sans Mono Fallback"[^}]*size-adjust:/s);
 
   const chatCss = readFileSync(join(SRC_ROOT, "features/chat/page-chat-messages.css"), "utf8");

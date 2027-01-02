@@ -23,9 +23,11 @@ async function main() {
     alpha: 1,
   };
 
+  const pngOpts = { compressionLevel: 9, palette: true, quality: 95, effort: 10 };
+
   await sharp(sourcePath)
     .resize(192, 192, { fit: "contain" })
-    .png()
+    .png(pngOpts)
     .toFile(resolve(brandDir, "heinote-icon-192.png"));
 
   for (const size of [192, 512]) {
@@ -45,7 +47,7 @@ async function main() {
       },
     })
       .composite([{ input: resized, left: pad, top: pad }])
-      .png()
+      .png(pngOpts)
       .toFile(resolve(brandDir, `heinote-icon-maskable-${size}.png`));
   }
 
