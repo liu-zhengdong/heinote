@@ -4,15 +4,26 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sync"
 
 	"github.com/liu-zhengdong/heinote/backend"
 )
 
+type desktopStorageState struct {
+	mu               sync.Mutex
+	phase            string
+	target           string
+	copiedBytes      int64
+	totalBytes       int64
+	copiedFiles      int
+	totalFiles       int
+	lastErr          string
+	lastWarn         string
+	lastMigratedFrom string
+}
+
 func (a *DesktopApp) currentDataDir() string {
-	a.mu.Lock()
-	cfg := a.cfg
-	a.mu.Unlock()
-	return ResolveDataDir(a.baseDir, cfg)
+	return ResolveDataDir(a.baseDir, a.configSnapshot())
 }
 
 func (a *DesktopApp) openCurrentDataDir() error {
@@ -24,19 +35,19 @@ func (a *DesktopApp) openCurrentDataDir() error {
 }
 
 func (a *DesktopApp) desktopStorageStatus() DesktopStorageStatus {
-	a.mu.Lock()
-	cfg := a.cfg
-	migrating := a.migrating
-	phase := a.migrationPhase
-	targetDir := a.migrationTarget
-	copiedBytes := a.migrationCopiedBytes
-	totalBytes := a.migrationTotalBytes
-	copiedFiles := a.migrationCopiedFiles
-	totalFiles := a.migrationTotalFiles
-	lastErr := a.lastMigrationErr
-	lastWarn := a.lastMigrationWarn
-	lastFrom := a.lastMigratedFrom
-	a.mu.Unlock()
+	cfg := a.configSnapshot()
+	migrating := a.currentOp() == opMigrating
+	a.storage.mu.Lock()
+	phase := a.storage.phase
+	targetDir := a.storage.target
+	copiedBytes := a.storage.copiedBytes
+	totalBytes := a.storage.totalBytes
+	copiedFiles := a.storage.copiedFiles
+	totalFiles := a.storage.totalFiles
+	lastErr := a.storage.lastErr
+	lastWarn := a.storage.lastWarn
+	lastFrom := a.storage.lastMigratedFrom
+	a.storage.mu.Unlock()
 
 	curDir := ResolveDataDir(a.baseDir, cfg)
 	defDir := dataDirPath(a.baseDir)
@@ -82,30 +93,26 @@ func (a *DesktopApp) desktopStorageStatus() DesktopStorageStatus {
 }
 
 func (a *DesktopApp) triggerStorageMigrateFromUI(rawTarget string) (DesktopStorageStatus, int, error) {
-	a.mu.Lock()
-	cfg := a.cfg
+	cfg := a.configSnapshot()
 	curDir := ResolveDataDir(a.baseDir, cfg)
-	a.mu.Unlock()
 	inspect := ValidateTargetDataDir(curDir, rawTarget)
 	if !inspect.Valid {
 		return DesktopStorageStatus{}, 400, backend.DesktopError(400, inspect.Reason, "invalid_storage_target")
 	}
 	srcBytes, srcFiles, _ := ComputeDirSize(curDir)
-	a.mu.Lock()
-	if a.updating || a.migrating || a.starting || cfg != a.cfg {
-		a.mu.Unlock()
+	if _, _, ok := a.tryBeginOp(opMigrating, &cfg); !ok {
 		return DesktopStorageStatus{}, 409, backend.DesktopError(409, "桌面端正在迁移数据或执行更新，请稍后再试。", "conflict")
 	}
-	a.migrating = true
-	a.migrationPhase = "stopping"
-	a.migrationTarget = inspect.ResolvedDir
-	a.migrationCopiedBytes = 0
-	a.migrationTotalBytes = srcBytes
-	a.migrationCopiedFiles = 0
-	a.migrationTotalFiles = srcFiles
-	a.lastMigrationErr = ""
-	a.lastMigrationWarn = ""
-	a.mu.Unlock()
+	a.storage.mu.Lock()
+	a.storage.phase = "stopping"
+	a.storage.target = inspect.ResolvedDir
+	a.storage.copiedBytes = 0
+	a.storage.totalBytes = srcBytes
+	a.storage.copiedFiles = 0
+	a.storage.totalFiles = srcFiles
+	a.storage.lastErr = ""
+	a.storage.lastWarn = ""
+	a.storage.mu.Unlock()
 
 	status := a.desktopStorageStatus()
 	// Server.Close drains the accepting request before copying any data.
@@ -114,12 +121,13 @@ func (a *DesktopApp) triggerStorageMigrateFromUI(rawTarget string) (DesktopStora
 }
 
 func (a *DesktopApp) setMigrationPhase(phase string) {
-	a.mu.Lock()
-	a.migrationPhase = phase
-	a.mu.Unlock()
+	a.storage.mu.Lock()
+	a.storage.phase = phase
+	a.storage.mu.Unlock()
 }
 
 func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir string) {
+	srv := a.srv()
 	setTrayStatus := func(title string) {
 		if a.mStatus != nil {
 			a.onUIThread(func() {
@@ -130,41 +138,41 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 	}
 	finishErr := func(errMsg string) {
 		a.appendUpdateLog("storage migration %s -> %s failed: %s", oldDir, targetDir, errMsg)
-		a.mu.Lock()
-		a.migrating = false
-		a.migrationPhase = ""
-		a.migrationTarget = ""
-		a.lastMigrationErr = errMsg
-		a.mu.Unlock()
+		a.storage.mu.Lock()
+		a.storage.phase = ""
+		a.storage.target = ""
+		a.storage.lastErr = errMsg
+		a.storage.mu.Unlock()
+		a.endOp(opMigrating)
 		a.refreshMenu()
 	}
 
 	setTrayStatus("状态：正在迁移数据目录…")
 	a.setMigrationPhase("stopping")
-	if err := a.server.Stop(); err != nil {
+	if err := srv.Stop(); err != nil {
 		finishErr(fmt.Sprintf("关闭数据库失败: %v", err))
 		return
 	}
 
 	// Re-measure quiescent source directory after clean SQLite shutdown.
 	srcBytes, srcFiles, _ := ComputeDirSize(oldDir)
-	a.mu.Lock()
-	a.migrationTotalBytes = srcBytes
-	a.migrationTotalFiles = srcFiles
-	a.migrationCopiedBytes = 0
-	a.migrationCopiedFiles = 0
-	a.mu.Unlock()
+	a.storage.mu.Lock()
+	a.storage.totalBytes = srcBytes
+	a.storage.totalFiles = srcFiles
+	a.storage.copiedBytes = 0
+	a.storage.copiedFiles = 0
+	a.storage.mu.Unlock()
 
 	a.setMigrationPhase("copying")
 	stats, createdRoot, copyErr := CopyDataDir(oldDir, targetDir, func(copiedBytes int64, copiedFiles int) {
-		a.mu.Lock()
-		a.migrationCopiedBytes = copiedBytes
-		a.migrationCopiedFiles = copiedFiles
-		a.mu.Unlock()
+		a.storage.mu.Lock()
+		a.storage.copiedBytes = copiedBytes
+		a.storage.copiedFiles = copiedFiles
+		a.storage.mu.Unlock()
 	})
 	if copyErr != nil {
 		cleanupFailedTarget(targetDir, createdRoot)
-		_, _ = a.server.Start(prevCfg)
+		_, _ = srv.Start(prevCfg)
 		finishErr(copyErr.Error())
 		return
 	}
@@ -172,7 +180,7 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 	a.setMigrationPhase("verifying")
 	if verifyErr := VerifyCopiedDataDir(oldDir, targetDir, stats); verifyErr != nil {
 		cleanupFailedTarget(targetDir, createdRoot)
-		_, _ = a.server.Start(prevCfg)
+		_, _ = srv.Start(prevCfg)
 		finishErr(verifyErr.Error())
 		return
 	}
@@ -186,16 +194,16 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 	}
 	if saveErr := SaveConfig(a.baseDir, nextCfg); saveErr != nil {
 		cleanupFailedTarget(targetDir, createdRoot)
-		_, _ = a.server.Start(prevCfg)
+		_, _ = srv.Start(prevCfg)
 		finishErr(fmt.Sprintf("写入桌面配置失败: %v", saveErr))
 		return
 	}
 
-	if _, startErr := a.server.Start(nextCfg); startErr != nil {
+	if _, startErr := srv.Start(nextCfg); startErr != nil {
 		// Automatic rollback: restore old config, drop partial target, restart old server.
 		_ = SaveConfig(a.baseDir, prevCfg)
 		cleanupFailedTarget(targetDir, createdRoot)
-		if _, rbErr := a.server.Start(prevCfg); rbErr != nil {
+		if _, rbErr := srv.Start(prevCfg); rbErr != nil {
 			finishErr(fmt.Sprintf("新目录启动失败 (%v)，回滚启动也失败 (%v)", startErr, rbErr))
 			return
 		}
@@ -204,9 +212,7 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 	}
 
 	// New data directory is live and healthy! Persist in memory before cleanup.
-	a.mu.Lock()
-	a.cfg = nextCfg
-	a.mu.Unlock()
+	a.setConfig(nextCfg)
 
 	a.setMigrationPhase("cleaning")
 	warnMsg := ""
@@ -218,13 +224,13 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 	}
 
 	a.appendUpdateLog("migrated data directory from %s to %s (%d files, %d bytes)", oldDir, targetDir, stats.Files, stats.Bytes)
-	a.mu.Lock()
-	a.migrating = false
-	a.migrationPhase = ""
-	a.migrationTarget = ""
-	a.lastMigrationErr = ""
-	a.lastMigrationWarn = warnMsg
-	a.lastMigratedFrom = oldDir
-	a.mu.Unlock()
+	a.storage.mu.Lock()
+	a.storage.phase = ""
+	a.storage.target = ""
+	a.storage.lastErr = ""
+	a.storage.lastWarn = warnMsg
+	a.storage.lastMigratedFrom = oldDir
+	a.storage.mu.Unlock()
+	a.endOp(opMigrating)
 	a.refreshMenu()
 }

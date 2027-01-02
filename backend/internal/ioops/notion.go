@@ -35,7 +35,7 @@ func (b *builder) notion(entries []entry) error {
 		return err
 	}
 	if b.job.ParentID != "" && b.job.Title != "" {
-		b.report["title"] = b.job.Title
+		b.setReport("title", b.job.Title)
 	}
 	v := notionVault{vault, map[string]string{}, map[string]string{}}
 	// Build the tree once. A sibling file "X [id].md" can itself hold the

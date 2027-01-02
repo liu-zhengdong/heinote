@@ -113,8 +113,8 @@ func ensureServeClientToken(ctx context.Context, c *Client, deviceName string, n
 	}
 	agentKey := ""
 	deviceLevel := true
-	if globalAgent != "" {
-		agentKey = validateProfileKey("Agent", globalAgent)
+	if ag := globalAgentOverride(); ag != "" {
+		agentKey = validateProfileKey("Agent", ag)
 		deviceLevel = false
 	}
 	reqName := strings.TrimSpace(deviceName)

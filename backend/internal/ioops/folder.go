@@ -298,7 +298,7 @@ func (b *builder) folder(entries []entry) error {
 		warnings = append(warnings, fmt.Sprintf("已跳过 %d 个非文本或二进制文件，未导入为空页面。", binary))
 	}
 	if large+binary > 0 {
-		b.report["skippedFiles"] = large + binary
+		b.setReport("skippedFiles", large+binary)
 	}
 	for _, page := range b.pages {
 		if page.ParentID == b.job.ParentID {
@@ -306,6 +306,11 @@ func (b *builder) folder(entries []entry) error {
 		}
 	}
 	b.job.Title = title
-	b.report["rootPageId"], b.report["title"], b.report["topLevelPageIds"], b.report["warnings"] = parent, title, top, warnings
+	b.setReportFields(row{
+		"rootPageId":      parent,
+		"title":           title,
+		"topLevelPageIds": top,
+		"warnings":        warnings,
+	})
 	return nil
 }

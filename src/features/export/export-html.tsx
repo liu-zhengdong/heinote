@@ -34,7 +34,18 @@ import { OFFLINE_RUNTIME_JS } from "./offline-runtime";
    fullscreen, and image lightbox. Works directly via file:// or any static
    HTTP server, and degrades cleanly even with JavaScript disabled. */
 
-export const EXPORT_CSS = [contentTokensCss, contentRichCss, exportReaderCss].join("\n");
+function withSystemDarkFallback(css: string): string {
+  const match = css.match(/:root\[data-theme="dark"\]\s*\{[\s\S]*?\}/);
+  if (!match) return css;
+  const mediaBlock = `@media (prefers-color-scheme: dark) {\n${match[0].replace(':root[data-theme="dark"]', ':root:not([data-theme="light"])')}\n}`;
+  return `${css}\n${mediaBlock}`;
+}
+
+export const EXPORT_CSS = [
+  withSystemDarkFallback(contentTokensCss),
+  contentRichCss,
+  withSystemDarkFallback(exportReaderCss),
+].join("\n");
 const SEARCH_TEXT_BUDGET = 20_000;
 
 export interface OfflineHtmlOptions {

@@ -25,6 +25,24 @@ type builder struct {
 	files     []stagedFile
 }
 
+func (b *builder) setReport(key string, value any) {
+	b.report[key] = value
+}
+
+func (b *builder) setReportFields(fields row) {
+	for k, v := range fields {
+		b.report[k] = v
+	}
+}
+
+func (b *builder) appendReportString(key, value string, limit int) {
+	items, _ := b.report[key].([]string)
+	if limit > 0 && len(items) >= limit {
+		return
+	}
+	b.report[key] = append(items, value)
+}
+
 func blockRow(block core.Block) row { return core.StoredBlockRecord(block) }
 func treeRows(tree core.BlockTree) []row {
 	blocks := make([]row, 0, len(tree.ByID))

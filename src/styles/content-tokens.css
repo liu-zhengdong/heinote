@@ -1,6 +1,6 @@
-/* Single source of truth for content-level design tokens shared between the
-   live app (`index.css`) and static HTML exports (`export-html.tsx`). Dark
-   theme overrides live in `index.css` under `:root[data-theme="dark"]`. */
+/* Single source of truth for content-level design tokens (light and dark)
+   shared between the live app (`index.css`) and static HTML exports
+   (`export-html.tsx`). App-chrome tokens live in `index.css`. */
 /* Metric-calibrated fallback faces derived from the bundled Noto Sans SC/Mono
    OpenType tables (`hhea`/`OS/2` + latin average advance width) so system
    fallbacks match line height and wrap points before variable fonts swap in. */
@@ -131,4 +131,85 @@
   --r-sm: 4px;
   --r-md: 6px;
   --r-lg: 10px;
+}
+
+:root[data-theme="dark"] {
+  --doc-body-weight: 400;
+  --ink-strong: #ffffff;
+  --ink: #dcdad6;
+  --ink-2: #bcbab6;
+  --ink-3: #ada9a3;
+  --ink-4: #7d7a75;
+
+  --paper: #191919;
+  --surface: var(--paper);
+  --fill: rgba(255, 255, 255, 0.04);
+  --fill-hover: rgba(255, 255, 255, 0.065);
+  --fill-active: rgba(255, 255, 255, 0.09);
+  --fill-strong: rgba(255, 255, 255, 0.14);
+  --hairline: rgba(255, 255, 255, 0.094);
+  --hairline-strong: rgba(255, 255, 255, 0.18);
+
+  --blue: #2383e2;
+  --blue-press: #4a9eea;
+  --blue-ink: #ffffff;
+  --blue-tint: rgba(35, 131, 226, 0.18);
+  --danger: #ff7369;
+  --danger-tint: rgba(255, 115, 105, 0.16);
+  --green: #4dab9a;
+  --yellow: #ffdc49;
+  --code-bg: rgba(135, 131, 120, 0.15);
+  --code-ink: #ff7369;
+  --callout-bg: rgba(255, 255, 255, 0.055);
+
+  --syntax-comment: #7f8c98;
+  --syntax-punctuation: #a3a9b3;
+  --syntax-keyword: #c678dd;
+  --syntax-string: #98c379;
+  --syntax-number: #d19a66;
+  --syntax-title: #61afef;
+  --syntax-variable: #e5c07b;
+  --syntax-operator: #56b6c2;
+
+  --tag-default-bg: rgba(90, 90, 90, 0.35);
+  --tag-default-ink: rgba(255, 255, 255, 0.81);
+  --tag-default-dot: rgb(155, 155, 155);
+  --tag-gray-bg: rgba(90, 90, 90, 0.6);
+  --tag-gray-ink: rgba(255, 255, 255, 0.85);
+  --tag-brown-bg: rgba(96, 59, 44, 0.6);
+  --tag-brown-ink: rgba(255, 255, 255, 0.85);
+  --tag-orange-bg: rgba(133, 76, 29, 0.6);
+  --tag-orange-ink: rgba(255, 255, 255, 0.85);
+  --tag-yellow-bg: rgba(137, 99, 42, 0.6);
+  --tag-yellow-ink: rgba(255, 255, 255, 0.85);
+  --tag-green-bg: rgba(43, 89, 63, 0.6);
+  --tag-green-ink: rgba(255, 255, 255, 0.85);
+  --tag-blue-bg: rgba(40, 69, 108, 0.6);
+  --tag-blue-ink: rgba(255, 255, 255, 0.85);
+  --tag-purple-bg: rgba(73, 47, 100, 0.6);
+  --tag-purple-ink: rgba(255, 255, 255, 0.85);
+  --tag-pink-bg: rgba(105, 49, 76, 0.6);
+  --tag-pink-ink: rgba(255, 255, 255, 0.85);
+  --tag-red-bg: rgba(110, 54, 48, 0.6);
+  --tag-red-ink: rgba(255, 255, 255, 0.85);
+  --today: #ff7369;
+
+  --text-gray: #9b9b9b;
+  --bg-gray: #2f2f2f;
+  --text-brown: #ba856f;
+  --bg-brown: #4a3228;
+  --text-orange: #c77d48;
+  --bg-orange: #5c3b23;
+  --text-yellow: #ca9849;
+  --bg-yellow: #564328;
+  --text-green: #529e72;
+  --bg-green: #243d30;
+  --text-blue: #5e87c9;
+  --bg-blue: #143a4e;
+  --text-purple: #9d68d3;
+  --bg-purple: #3c2d49;
+  --text-pink: #d15796;
+  --bg-pink: #4e2c3c;
+  --text-red: #df5452;
+  --bg-red: #522e2a;
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { COLOR_NAMES } from "../../../schema";
 import type { Block, BlockKind, InlineRun, Mention, NotePage, StoredFile } from "../../core/types";
 import { databaseCsv, pageMarkdown, buildExport } from "./export";
+import { EXPORT_CSS } from "./export-html";
 import { formatPageMarkdown, formatPageMarkdownSync } from "./page-markdown";
 import type { ExportSource } from "./export-model";
 import { exportPages } from "./export-model";
@@ -713,5 +714,12 @@ describe("exportPages + buildExport", () => {
     expect(entries.get("数据库项目/架构文档.md")).toContain("# 架构文档");
     // Child page under a source file lands in a non-colliding subdirectory (`stevedb/` instead of `stevedb.sql/`).
     expect(entries.get("数据库项目/stevedb/迁移备注.md")).toContain("附注");
+  });
+
+  it("mirrors dark content and shell tokens into prefers-color-scheme for zero-JS offline HTML", () => {
+    expect(EXPORT_CSS).toContain(':root[data-theme="dark"]');
+    expect(EXPORT_CSS).toContain("@media (prefers-color-scheme: dark)");
+    expect(EXPORT_CSS).toMatch(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[\s\S]*?--ink:\s*#dcdad6;/);
+    expect(EXPORT_CSS).toMatch(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[\s\S]*?--sidebar:\s*#202020;/);
   });
 });

@@ -5,9 +5,36 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+type desktopWindowState struct {
+	mu           sync.Mutex
+	main         *application.WebviewWindow
+	loaded       bool
+	loadedOrigin string
+}
+
+func (a *DesktopApp) setMainWindow(win *application.WebviewWindow) {
+	a.win.mu.Lock()
+	a.win.main = win
+	a.win.mu.Unlock()
+}
+
+func (a *DesktopApp) windowLoadSnapshot() (*application.WebviewWindow, bool, string) {
+	a.win.mu.Lock()
+	defer a.win.mu.Unlock()
+	return a.win.main, a.win.loaded, a.win.loadedOrigin
+}
+
+func (a *DesktopApp) resetWindowLoaded() {
+	a.win.mu.Lock()
+	a.win.loaded = false
+	a.win.loadedOrigin = ""
+	a.win.mu.Unlock()
+}
 
 const startupSplashHTML = `<!doctype html>
 <html lang="zh-CN">
@@ -501,9 +528,9 @@ func (a *DesktopApp) handleWebviewRawMessage(win application.Window, message str
 		return
 	}
 
-	a.mu.Lock()
-	mainWin := a.mainWindow
-	a.mu.Unlock()
+	a.win.mu.Lock()
+	mainWin := a.win.main
+	a.win.mu.Unlock()
 	if mainWin == nil {
 		return
 	}
@@ -533,9 +560,9 @@ func (a *DesktopApp) handleWebviewRawMessage(win application.Window, message str
 }
 
 func (a *DesktopApp) applyWindowTheme(theme string) {
-	a.mu.Lock()
-	win := a.mainWindow
-	a.mu.Unlock()
+	a.win.mu.Lock()
+	win := a.win.main
+	a.win.mu.Unlock()
 	if win == nil {
 		return
 	}
@@ -565,9 +592,9 @@ func (a *DesktopApp) pushWindowStateUI(win *application.WebviewWindow) {
 }
 
 func (a *DesktopApp) syncWindowStateToWebview() {
-	a.mu.Lock()
-	win := a.mainWindow
-	a.mu.Unlock()
+	a.win.mu.Lock()
+	win := a.win.main
+	a.win.mu.Unlock()
 	if win == nil {
 		return
 	}
@@ -577,17 +604,17 @@ func (a *DesktopApp) syncWindowStateToWebview() {
 }
 
 func (a *DesktopApp) isLocalAppOrigin(rawOrigin string) bool {
-	a.mu.Lock()
-	urls := a.urls
-	loadedOrigin := a.loadedOrigin
-	a.mu.Unlock()
+	urls := a.activeURLsSnapshot()
+	a.win.mu.Lock()
+	loadedOrigin := a.win.loadedOrigin
+	a.win.mu.Unlock()
 	return originMatchesAny(rawOrigin, urls.LocalURL, urls.ShareURL, urls.OpenURL, loadedOrigin)
 }
 
 func (a *DesktopApp) showAndFocusWindow() {
-	a.mu.Lock()
-	win := a.mainWindow
-	a.mu.Unlock()
+	a.win.mu.Lock()
+	win := a.win.main
+	a.win.mu.Unlock()
 	if win == nil {
 		return
 	}
@@ -603,11 +630,11 @@ func (a *DesktopApp) showAndFocusWindow() {
 }
 
 func (a *DesktopApp) navigateMainWindow(targetURL, origin string) {
-	a.mu.Lock()
-	win := a.mainWindow
-	a.loadedOrigin = origin
-	a.windowLoaded = true
-	a.mu.Unlock()
+	a.win.mu.Lock()
+	win := a.win.main
+	a.win.loadedOrigin = origin
+	a.win.loaded = true
+	a.win.mu.Unlock()
 	if win == nil {
 		return
 	}

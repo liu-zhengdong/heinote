@@ -245,11 +245,18 @@ func (b *builder) oneNote(src string) error {
 			top = append(top, p.ID)
 		}
 	}
-	b.report["rootPageId"], b.report["title"], b.report["topLevelPageIds"] = n.root, n.title, top
-	b.report["links"], b.report["unresolved"], b.report["warnings"] = n.links.resolved, n.links.unresolved, n.warnings
-	b.report["canvasPages"], b.report["documentPages"] = n.canvas, n.documents
+	b.setReportFields(row{
+		"rootPageId":      n.root,
+		"title":           n.title,
+		"topLevelPageIds": top,
+		"links":           n.links.resolved,
+		"unresolved":      n.links.unresolved,
+		"warnings":        n.warnings,
+		"canvasPages":     n.canvas,
+		"documentPages":   n.documents,
+	})
 	if n.skipped > 0 {
-		b.report["skippedSections"] = n.skipped
+		b.setReport("skippedSections", n.skipped)
 	}
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +29,83 @@ var (
 	globalTimeoutSec = 60
 	currentCmdUsage  string
 )
+
+func enableGlobalCompact()        { globalCompact = true }
+func enableGlobalQuiet()          { globalQuiet = true }
+func globalAgentOverride() string { return globalAgent }
+func globalURLOverride() string   { return globalURL }
+
+// consumeLeadingGlobalFlags strips global options placed before the subcommand.
+func consumeLeadingGlobalFlags(args []string) []string {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		switch {
+		case a == "--compact":
+			globalCompact = true
+			i++
+		case a == "--quiet" || a == "-q":
+			globalQuiet = true
+			i++
+		case a == "--instance":
+			if i+1 >= len(args) {
+				die("全局选项 --instance 缺少参数值", 2)
+			}
+			globalInstance = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--instance="):
+			globalInstance = a[len("--instance="):]
+			i++
+		case a == "--agent":
+			if i+1 >= len(args) {
+				die("全局选项 --agent 缺少参数值", 2)
+			}
+			globalAgent = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--agent="):
+			globalAgent = a[len("--agent="):]
+			i++
+		case a == "--url":
+			if i+1 >= len(args) {
+				die("全局选项 --url 缺少参数值", 2)
+			}
+			globalURL = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--url="):
+			globalURL = a[len("--url="):]
+			i++
+		case a == "--token":
+			if i+1 >= len(args) {
+				die("全局选项 --token 缺少参数值", 2)
+			}
+			globalToken = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--token="):
+			globalToken = a[len("--token="):]
+			i++
+		case a == "--timeout":
+			if i+1 >= len(args) {
+				die("全局选项 --timeout 缺少参数值", 2)
+			}
+			sec, err := strconv.Atoi(args[i+1])
+			if err != nil || sec <= 0 {
+				die("全局选项 --timeout 需要正整数秒数", 2)
+			}
+			globalTimeoutSec = sec
+			i += 2
+		case strings.HasPrefix(a, "--timeout="):
+			sec, err := strconv.Atoi(a[len("--timeout="):])
+			if err != nil || sec <= 0 {
+				die("全局选项 --timeout 需要正整数秒数", 2)
+			}
+			globalTimeoutSec = sec
+			i++
+		default:
+			return args[i:]
+		}
+	}
+	return nil
+}
 
 func envFilePath() string {
 	if override := strings.TrimSpace(os.Getenv("HEINOTE_CONFIG_DIR")); override != "" {

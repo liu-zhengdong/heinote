@@ -10,9 +10,23 @@
     "maxDupLines": 108,
     "maxHardFindings": 0,
     "maxDebtMarkers": 21,
-    "maxLayerViolations": 0
+    "maxLayerViolations": 0,
+    "maxSharedStateSpread": 13,
+    "newStateMaxFiles": 3
   },
   "files": {
+    "src/app/workspace.css": 829,
+    "src/features/account/settings.css": 959,
+    "src/features/admin/admin.css": 2199,
+    "src/features/canvas/canvas.css": 1486,
+    "src/features/chat/page-chat.css": 1643,
+    "src/features/database/database.css": 4456,
+    "src/features/editor/editor.css": 4305,
+    "src/features/editor/slides/slides.css": 865,
+    "src/features/memos/memos.css": 1266,
+    "src/features/sidebar/sidebar.css": 1490,
+    "src/features/todos/todos.css": 1505,
+    "src/styles/index.css": 1059,
     "tools/onenote-wasm/src/lib.rs": 1724
   },
   "funcs": {
@@ -74,18 +88,18 @@
     "src/features/chat/usePageChat.ts::useWorkspacePageChat": 245,
     "src/features/database/ColumnsPanel.tsx::ColumnsPanel": 183,
     "src/features/database/DatabaseMenus.tsx::DatabaseMenus": 424,
-    "src/features/database/DatabaseToolbar.tsx::DatabaseToolbar": 291,
+    "src/features/database/DatabaseToolbar.tsx::DatabaseToolbar": 268,
     "src/features/database/DatabaseView.tsx::DatabaseView": 393,
     "src/features/database/ImageProperty.tsx::ImageProperty": 342,
     "src/features/database/MultiSelect.tsx::OptionPicker": 287,
-    "src/features/database/PropertyMenu.tsx::PropertyMenu": 402,
+    "src/features/database/PropertyMenu.tsx::PropertyMenu": 345,
     "src/features/database/RelationPicker.tsx::RelationPicker": 173,
     "src/features/database/SidePeek.tsx::SidePeek": 286,
     "src/features/database/StatusOptions.tsx::StatusOptionsMenu": 180,
     "src/features/database/ViewSettingsMenu.tsx::ViewSettingsMenu": 198,
     "src/features/database/properties.tsx::PropertyEditor": 207,
-    "src/features/database/views/ListLayout.tsx::ListLayout": 182,
-    "src/features/database/views/TableLayout.tsx::TableLayout": 505,
+    "src/features/database/views/ListLayout.tsx::ListLayout": 179,
+    "src/features/database/views/TableLayout.tsx::TableLayout": 503,
     "src/features/database/views/TableLayout.tsx::useMemo()": 182,
     "src/features/editor/BlockMenu.tsx::BlockMenu": 198,
     "src/features/editor/BlockRow.tsx::BlockRow": 208,
@@ -165,6 +179,11 @@
     "src/platform/client.ts::createPlatformClient": 452,
     "src/platform/records.ts::project": 191,
     "tools/onenote-wasm/src/lib.rs::convert_rich_text": 166
+  },
+  "sharedStates": {
+    "backend/internal/collab::CollabHub.clients": 4,
+    "backend/internal/collab::CollabHub.mu": 4,
+    "backend/internal/store::Store.mu": 4
   },
   "custom": {
     "agentsMdKB": {

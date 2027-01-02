@@ -6,22 +6,37 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 )
 
+type desktopUpdateState struct {
+	mu              sync.Mutex
+	stageMu         sync.Mutex
+	pendingUpdate   *UpdateCheckResult
+	stagedUpdate    *PendingAppRecord
+	checkingUpdate  bool
+	preDownloading  bool
+	lastUpdateErr   string
+	updateNote      string
+	updateNoteTime  time.Time
+	cliSyncMu       sync.Mutex
+	cliSyncInFlight map[string]bool
+}
+
 func (a *DesktopApp) setTemporaryUpdateNote(msg string, duration time.Duration) {
-	a.mu.Lock()
-	a.updateNote = msg
-	a.updateNoteTime = time.Now().Add(duration)
-	a.mu.Unlock()
+	a.upd.mu.Lock()
+	a.upd.updateNote = msg
+	a.upd.updateNoteTime = time.Now().Add(duration)
+	a.upd.mu.Unlock()
 	a.refreshUpdateMenuItem()
 	go func() {
 		time.Sleep(duration)
-		a.mu.Lock()
-		if time.Now().After(a.updateNoteTime) {
-			a.updateNote = ""
+		a.upd.mu.Lock()
+		if time.Now().After(a.upd.updateNoteTime) {
+			a.upd.updateNote = ""
 		}
-		a.mu.Unlock()
+		a.upd.mu.Unlock()
 		a.refreshUpdateMenuItem()
 	}()
 }
@@ -38,22 +53,21 @@ func (a *DesktopApp) setUpdateMenu(title string, disabled bool) {
 }
 
 func (a *DesktopApp) stagedUpdateDir() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.stagedUpdate == nil {
+	a.upd.mu.Lock()
+	defer a.upd.mu.Unlock()
+	if a.upd.stagedUpdate == nil {
 		return ""
 	}
-	return a.stagedUpdate.AppDir
+	return a.upd.stagedUpdate.AppDir
 }
 
 func (a *DesktopApp) desktopUpdateStatus() DesktopUpdateStatus {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	curVer := a.currentAppVersion()
+	updating := a.currentOp() == opUpdating
 
-	curVer := a.activeApp.Version
-	if curVer == "" {
-		curVer = normalizeVersion(Version)
-	}
+	a.upd.mu.Lock()
+	defer a.upd.mu.Unlock()
+
 	status := DesktopUpdateStatus{
 		Managed:         true,
 		CurrentVersion:  curVer,
@@ -61,15 +75,15 @@ func (a *DesktopApp) desktopUpdateStatus() DesktopUpdateStatus {
 		State:           "idle",
 	}
 
-	if a.stagedUpdate != nil && IsNewerVersion(a.stagedUpdate.Version, curVer) {
+	if a.upd.stagedUpdate != nil && IsNewerVersion(a.upd.stagedUpdate.Version, curVer) {
 		status.Available = true
-		status.LatestVersion = a.stagedUpdate.Version
+		status.LatestVersion = a.upd.stagedUpdate.Version
 		status.Mode = "hot_update"
 		status.Staged = true
-	} else if a.pendingUpdate != nil && a.pendingUpdate.HasUpdate && IsNewerVersion(a.pendingUpdate.LatestVersion, curVer) {
+	} else if a.upd.pendingUpdate != nil && a.upd.pendingUpdate.HasUpdate && IsNewerVersion(a.upd.pendingUpdate.LatestVersion, curVer) {
 		status.Available = true
-		status.LatestVersion = a.pendingUpdate.LatestVersion
-		if a.pendingUpdate.NeedsInstallerOnly {
+		status.LatestVersion = a.upd.pendingUpdate.LatestVersion
+		if a.upd.pendingUpdate.NeedsInstallerOnly {
 			status.Mode = "installer"
 		} else {
 			status.Mode = "hot_update"
@@ -77,33 +91,34 @@ func (a *DesktopApp) desktopUpdateStatus() DesktopUpdateStatus {
 	}
 
 	switch {
-	case a.updating:
+	case updating:
 		status.State = "applying"
-	case a.lastUpdateErr != "":
+	case a.upd.lastUpdateErr != "":
 		status.State = "error"
-		status.Error = a.lastUpdateErr
+		status.Error = a.upd.lastUpdateErr
 	case status.Staged:
 		status.State = "ready"
 	case status.Available && status.Mode == "installer":
 		status.State = "installer_required"
-	case a.preDownloading:
+	case a.upd.preDownloading:
 		status.State = "downloading"
 	case status.Available:
 		status.State = "ready"
-	case a.checkingUpdate:
+	case a.upd.checkingUpdate:
 		status.State = "checking"
 	}
 	return status
 }
 
 func (a *DesktopApp) triggerCheckFromUI() DesktopUpdateStatus {
-	a.mu.Lock()
-	busy := a.updating || a.checkingUpdate || a.preDownloading
+	updating := a.currentOp() == opUpdating
+	a.upd.mu.Lock()
+	busy := updating || a.upd.checkingUpdate || a.upd.preDownloading
 	if !busy {
-		a.checkingUpdate = true
-		a.lastUpdateErr = ""
+		a.upd.checkingUpdate = true
+		a.upd.lastUpdateErr = ""
 	}
-	a.mu.Unlock()
+	a.upd.mu.Unlock()
 	if !busy {
 		go a.checkUpdateSilent()
 	}
@@ -111,31 +126,28 @@ func (a *DesktopApp) triggerCheckFromUI() DesktopUpdateStatus {
 }
 
 func (a *DesktopApp) triggerApplyFromUI() (DesktopUpdateStatus, int) {
-	a.mu.Lock()
-	if a.updating || a.migrating || a.starting {
-		a.mu.Unlock()
+	cfg, active, ok := a.tryBeginOp(opUpdating, nil)
+	if !ok {
 		return a.desktopUpdateStatus(), http.StatusConflict
 	}
-	pending := a.pendingUpdate
-	cfg := a.cfg
-	curVer := a.activeApp.Version
-	a.updating = true
-	a.updateNote = ""
-	a.lastUpdateErr = ""
-	a.mu.Unlock()
+	a.upd.mu.Lock()
+	pending := a.upd.pendingUpdate
+	a.upd.updateNote = ""
+	a.upd.lastUpdateErr = ""
+	a.upd.mu.Unlock()
 
 	status := a.desktopUpdateStatus()
-	go a.executeUpdate(cfg, curVer, pending)
+	go a.executeUpdate(cfg, active.Version, pending)
 	return status, http.StatusAccepted
 }
 
 func (a *DesktopApp) markInstallerRequired(check UpdateCheckResult, minLauncherVersion string) UpdateCheckResult {
 	check.NeedsInstallerOnly = true
-	a.mu.Lock()
+	a.upd.mu.Lock()
 	cp := check
-	a.pendingUpdate = &cp
-	a.stagedUpdate = nil
-	a.mu.Unlock()
+	a.upd.pendingUpdate = &cp
+	a.upd.stagedUpdate = nil
+	a.upd.mu.Unlock()
 	ClearPendingAppRecord(a.baseDir)
 	if minLauncherVersion != "" {
 		if err := SaveInstallerRequiredRecord(a.baseDir, InstallerRequiredRecord{
@@ -150,36 +162,36 @@ func (a *DesktopApp) markInstallerRequired(check UpdateCheckResult, minLauncherV
 }
 
 func (a *DesktopApp) preDownloadHotUpdate(cfg Config, check UpdateCheckResult) {
-	a.stageMu.Lock()
-	defer a.stageMu.Unlock()
+	a.upd.stageMu.Lock()
+	defer a.upd.stageMu.Unlock()
 
-	a.mu.Lock()
-	curVer := a.activeApp.Version
+	curVer := a.activeAppSnapshot().Version
+	a.upd.mu.Lock()
 	if !IsNewerVersion(check.LatestVersion, curVer) {
-		a.mu.Unlock()
+		a.upd.mu.Unlock()
 		return
 	}
-	if a.pendingUpdate != nil && a.pendingUpdate.HasUpdate && a.pendingUpdate.NeedsInstallerOnly &&
-		CompareSemver(a.pendingUpdate.LatestVersion, check.LatestVersion) == 0 {
-		a.mu.Unlock()
+	if a.upd.pendingUpdate != nil && a.upd.pendingUpdate.HasUpdate && a.upd.pendingUpdate.NeedsInstallerOnly &&
+		CompareSemver(a.upd.pendingUpdate.LatestVersion, check.LatestVersion) == 0 {
+		a.upd.mu.Unlock()
 		return
 	}
 	if IsInstallerRequiredForVersion(a.baseDir, check.LatestVersion, Version) {
-		a.mu.Unlock()
+		a.upd.mu.Unlock()
 		return
 	}
-	if a.stagedUpdate != nil && CompareSemver(a.stagedUpdate.Version, check.LatestVersion) == 0 {
-		if _, ok := IsStagedAppReady(a.stagedUpdate.AppDir, check.LatestVersion, Version); ok {
-			a.mu.Unlock()
+	if a.upd.stagedUpdate != nil && CompareSemver(a.upd.stagedUpdate.Version, check.LatestVersion) == 0 {
+		if _, ok := IsStagedAppReady(a.upd.stagedUpdate.AppDir, check.LatestVersion, Version); ok {
+			a.upd.mu.Unlock()
 			return
 		}
 	}
-	a.preDownloading = true
-	a.mu.Unlock()
+	a.upd.preDownloading = true
+	a.upd.mu.Unlock()
 	defer func() {
-		a.mu.Lock()
-		a.preDownloading = false
-		a.mu.Unlock()
+		a.upd.mu.Lock()
+		a.upd.preDownloading = false
+		a.upd.mu.Unlock()
 		a.refreshUpdateMenuItem()
 	}()
 
@@ -208,10 +220,10 @@ func (a *DesktopApp) preDownloadHotUpdate(cfg Config, check UpdateCheckResult) {
 	} else {
 		a.appendUpdateLog("pre-downloaded host CLI v%s into %s", rec.Version, filepath.Join(stagedDir, "cli"))
 	}
-	a.mu.Lock()
-	a.stagedUpdate = &rec
-	a.lastUpdateErr = ""
-	a.mu.Unlock()
+	a.upd.mu.Lock()
+	a.upd.stagedUpdate = &rec
+	a.upd.lastUpdateErr = ""
+	a.upd.mu.Unlock()
 	a.appendUpdateLog("pre-downloaded hot update v%s to %s (ready for one-click or next launch)", rec.Version, stagedDir)
 }
 
@@ -229,20 +241,20 @@ func (a *DesktopApp) ensureHostCLICached(cfg Config, appDir, version string) {
 
 	targetDir := ResolveHostCLITargetDir(a.baseDir, appDir, dataDir, ver)
 	key := ver + "|" + targetDir
-	a.cliSyncMu.Lock()
-	if a.cliSyncInFlight == nil {
-		a.cliSyncInFlight = make(map[string]bool)
+	a.upd.cliSyncMu.Lock()
+	if a.upd.cliSyncInFlight == nil {
+		a.upd.cliSyncInFlight = make(map[string]bool)
 	}
-	if a.cliSyncInFlight[key] {
-		a.cliSyncMu.Unlock()
+	if a.upd.cliSyncInFlight[key] {
+		a.upd.cliSyncMu.Unlock()
 		return
 	}
-	a.cliSyncInFlight[key] = true
-	a.cliSyncMu.Unlock()
+	a.upd.cliSyncInFlight[key] = true
+	a.upd.cliSyncMu.Unlock()
 	defer func() {
-		a.cliSyncMu.Lock()
-		delete(a.cliSyncInFlight, key)
-		a.cliSyncMu.Unlock()
+		a.upd.cliSyncMu.Lock()
+		delete(a.upd.cliSyncInFlight, key)
+		a.upd.cliSyncMu.Unlock()
 	}()
 
 	client := NewUpdateHTTPClient(90*time.Second, cfg.ProxyURL)
@@ -254,26 +266,27 @@ func (a *DesktopApp) ensureHostCLICached(cfg Config, appDir, version string) {
 }
 
 func (a *DesktopApp) checkUpdateSilent() {
-	a.mu.Lock()
-	if a.updating {
-		a.checkingUpdate = false
-		a.mu.Unlock()
+	if a.currentOp() == opUpdating {
+		a.upd.mu.Lock()
+		a.upd.checkingUpdate = false
+		a.upd.mu.Unlock()
 		return
 	}
-	a.checkingUpdate = true
-	cfg := a.cfg
-	curVer := a.activeApp.Version
+	cfg := a.configSnapshot()
+	curVer := a.activeAppSnapshot().Version
+	a.upd.mu.Lock()
+	a.upd.checkingUpdate = true
 	var cachedPending *UpdateCheckResult
-	if a.pendingUpdate != nil {
-		cp := *a.pendingUpdate
+	if a.upd.pendingUpdate != nil {
+		cp := *a.upd.pendingUpdate
 		cachedPending = &cp
 	}
-	a.mu.Unlock()
+	a.upd.mu.Unlock()
 
 	defer func() {
-		a.mu.Lock()
-		a.checkingUpdate = false
-		a.mu.Unlock()
+		a.upd.mu.Lock()
+		a.upd.checkingUpdate = false
+		a.upd.mu.Unlock()
 		a.refreshUpdateMenuItem()
 	}()
 
@@ -284,20 +297,20 @@ func (a *DesktopApp) checkUpdateSilent() {
 		return
 	}
 	syncInstallerRequirement(a.baseDir, Version, &res, cachedPending)
-	a.mu.Lock()
+	a.upd.mu.Lock()
 	if res.HasUpdate {
 		cp := res
-		a.pendingUpdate = &cp
-		if a.stagedUpdate != nil && CompareSemver(a.stagedUpdate.Version, res.LatestVersion) != 0 {
-			a.stagedUpdate = nil
+		a.upd.pendingUpdate = &cp
+		if a.upd.stagedUpdate != nil && CompareSemver(a.upd.stagedUpdate.Version, res.LatestVersion) != 0 {
+			a.upd.stagedUpdate = nil
 		}
 	} else {
-		a.pendingUpdate = nil
-		a.stagedUpdate = nil
+		a.upd.pendingUpdate = nil
+		a.upd.stagedUpdate = nil
 		ClearPendingAppRecord(a.baseDir)
 	}
-	a.lastUpdateErr = ""
-	a.mu.Unlock()
+	a.upd.lastUpdateErr = ""
+	a.upd.mu.Unlock()
 	a.refreshUpdateMenuItem()
 
 	if res.HasUpdate && !res.NeedsInstallerOnly {
@@ -306,27 +319,22 @@ func (a *DesktopApp) checkUpdateSilent() {
 }
 
 func (a *DesktopApp) handleUpdateClick() {
-	a.mu.Lock()
-	if a.updating || a.migrating || a.starting {
-		a.mu.Unlock()
+	cfg, active, ok := a.tryBeginOp(opUpdating, nil)
+	if !ok {
 		return
 	}
-	pending := a.pendingUpdate
-	cfg := a.cfg
-	curVer := a.activeApp.Version
-	a.updating = true
-	a.updateNote = ""
-	a.lastUpdateErr = ""
-	a.mu.Unlock()
+	a.upd.mu.Lock()
+	pending := a.upd.pendingUpdate
+	a.upd.updateNote = ""
+	a.upd.lastUpdateErr = ""
+	a.upd.mu.Unlock()
 
-	a.executeUpdate(cfg, curVer, pending)
+	a.executeUpdate(cfg, active.Version, pending)
 }
 
 func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateCheckResult) {
 	defer func() {
-		a.mu.Lock()
-		a.updating = false
-		a.mu.Unlock()
+		a.endOp(opUpdating)
 		a.refreshMenu()
 	}()
 
@@ -335,9 +343,9 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 	check, err := RefreshPendingUpdate(client, cfg.UpdateAPIBase, DefaultUpdateRepo, curVer, pending)
 	if err != nil {
 		if pending == nil || !pending.HasUpdate {
-			a.mu.Lock()
-			a.lastUpdateErr = err.Error()
-			a.mu.Unlock()
+			a.upd.mu.Lock()
+			a.upd.lastUpdateErr = err.Error()
+			a.upd.mu.Unlock()
 			a.appendUpdateLog("check failed: %v", err)
 			a.setTemporaryUpdateNote("检查更新失败（请查看运行日志）", 4*time.Second)
 			return
@@ -345,16 +353,16 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 		a.appendUpdateLog("refresh check before update failed (using cached v%s): %v", check.LatestVersion, err)
 	} else {
 		syncInstallerRequirement(a.baseDir, Version, &check, pending)
-		a.mu.Lock()
+		a.upd.mu.Lock()
 		if check.HasUpdate {
 			cp := check
-			a.pendingUpdate = &cp
+			a.upd.pendingUpdate = &cp
 		} else {
-			a.pendingUpdate = nil
-			a.stagedUpdate = nil
+			a.upd.pendingUpdate = nil
+			a.upd.stagedUpdate = nil
 			ClearPendingAppRecord(a.baseDir)
 		}
-		a.mu.Unlock()
+		a.upd.mu.Unlock()
 	}
 	if !check.HasUpdate {
 		a.setTemporaryUpdateNote(fmt.Sprintf("已是最新版本 (v%s)", curVer), 3*time.Second)
@@ -368,15 +376,15 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 	// Reuse an already pre-downloaded & verified hot update when available;
 	// otherwise download & stage under stageMu to avoid colliding with background pre-download.
 	a.setUpdateMenu(fmt.Sprintf("正在下载更新 v%s…", check.LatestVersion), true)
-	a.stageMu.Lock()
+	a.upd.stageMu.Lock()
 	nextAppDir := ""
-	a.mu.Lock()
-	if a.stagedUpdate != nil && CompareSemver(a.stagedUpdate.Version, check.LatestVersion) == 0 {
-		if _, ok := IsStagedAppReady(a.stagedUpdate.AppDir, check.LatestVersion, Version); ok {
-			nextAppDir = a.stagedUpdate.AppDir
+	a.upd.mu.Lock()
+	if a.upd.stagedUpdate != nil && CompareSemver(a.upd.stagedUpdate.Version, check.LatestVersion) == 0 {
+		if _, ok := IsStagedAppReady(a.upd.stagedUpdate.AppDir, check.LatestVersion, Version); ok {
+			nextAppDir = a.upd.stagedUpdate.AppDir
 		}
 	}
-	a.mu.Unlock()
+	a.upd.mu.Unlock()
 
 	var stagedManifest DesktopAppManifest
 	if nextAppDir == "" {
@@ -387,7 +395,7 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 	} else {
 		err = nil
 	}
-	a.stageMu.Unlock()
+	a.upd.stageMu.Unlock()
 
 	if err != nil {
 		if errors.Is(err, ErrLauncherUpdateRequired) {
@@ -396,9 +404,9 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 			a.runLauncherInstallerUpdate(cfg, check)
 			return
 		}
-		a.mu.Lock()
-		a.lastUpdateErr = err.Error()
-		a.mu.Unlock()
+		a.upd.mu.Lock()
+		a.upd.lastUpdateErr = err.Error()
+		a.upd.mu.Unlock()
 		a.appendUpdateLog("stage v%s failed: %v", check.LatestVersion, err)
 		a.setTemporaryUpdateNote("更新下载或校验失败（请查看日志）", 5*time.Second)
 		return
@@ -406,13 +414,14 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 
 	// Switch runtime with automatic rollback on health failure.
 	a.setUpdateMenu(fmt.Sprintf("正在切换到 v%s…", check.LatestVersion), true)
-	prevDir := a.server.AppDir()
+	srv := a.srv()
+	prevDir := srv.AppDir()
 	prevVer := curVer
-	if _, err := a.server.SwitchAppAndRestart(cfg, nextAppDir, check.LatestVersion); err != nil {
-		a.mu.Lock()
-		a.lastUpdateErr = err.Error()
-		a.stagedUpdate = nil
-		a.mu.Unlock()
+	if _, err := srv.SwitchAppAndRestart(cfg, nextAppDir, check.LatestVersion); err != nil {
+		a.upd.mu.Lock()
+		a.upd.lastUpdateErr = err.Error()
+		a.upd.stagedUpdate = nil
+		a.upd.mu.Unlock()
 		ClearPendingAppRecord(a.baseDir)
 		a.appendUpdateLog("switch to v%s failed: %v", check.LatestVersion, err)
 		a.setTemporaryUpdateNote(err.Error(), 5*time.Second)
@@ -430,12 +439,12 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 	ClearPendingAppRecord(a.baseDir)
 	PruneOldUpdateVersions(a.baseDir, nextAppDir, prevDir)
 
-	a.mu.Lock()
-	a.activeApp = ActiveApp{Version: check.LatestVersion, AppDir: nextAppDir, Source: "hot_update"}
-	a.pendingUpdate = nil
-	a.stagedUpdate = nil
-	a.lastUpdateErr = ""
-	a.mu.Unlock()
+	a.setActiveApp(ActiveApp{Version: check.LatestVersion, AppDir: nextAppDir, Source: "hot_update"})
+	a.upd.mu.Lock()
+	a.upd.pendingUpdate = nil
+	a.upd.stagedUpdate = nil
+	a.upd.lastUpdateErr = ""
+	a.upd.mu.Unlock()
 	go a.ensureHostCLICached(cfg, nextAppDir, check.LatestVersion)
 	a.appendUpdateLog("updated hot app from v%s to v%s", prevVer, check.LatestVersion)
 	a.setTemporaryUpdateNote(fmt.Sprintf("已更新到 v%s", check.LatestVersion), 4*time.Second)
@@ -458,10 +467,10 @@ func (a *DesktopApp) runLauncherInstallerUpdate(cfg Config, check UpdateCheckRes
 		refreshClient := NewUpdateHTTPClient(30*time.Second, cfg.ProxyURL)
 		if refreshed, err := RefreshPendingUpdate(refreshClient, cfg.UpdateAPIBase, DefaultUpdateRepo, a.currentAppVersion(), &check); err == nil && refreshed.HasUpdate && refreshed.HasInstallerAsset() {
 			check = refreshed
-			a.mu.Lock()
+			a.upd.mu.Lock()
 			cp := check
-			a.pendingUpdate = &cp
-			a.mu.Unlock()
+			a.upd.pendingUpdate = &cp
+			a.upd.mu.Unlock()
 		}
 	}
 
@@ -475,15 +484,15 @@ func (a *DesktopApp) runLauncherInstallerUpdate(cfg Config, check UpdateCheckRes
 	downloadClient := NewUpdateHTTPClient(10*time.Minute, cfg.ProxyURL)
 	installerPath, err := DownloadInstallerUpdate(downloadClient, a.baseDir, check)
 	if err != nil {
-		a.mu.Lock()
-		a.lastUpdateErr = err.Error()
-		a.mu.Unlock()
+		a.upd.mu.Lock()
+		a.upd.lastUpdateErr = err.Error()
+		a.upd.mu.Unlock()
 		a.appendUpdateLog("download installer v%s failed: %v", check.LatestVersion, err)
 		openFallback(fmt.Sprintf("下载新版客户端 v%s 失败，已打开下载页", check.LatestVersion))
 		return
 	}
 
-	if err := a.server.backupSQLite(check.LatestVersion); err != nil {
+	if err := a.srv().backupSQLite(check.LatestVersion); err != nil {
 		a.appendUpdateLog("pre-installer sqlite backup warning: %v", err)
 	}
 
@@ -511,17 +520,16 @@ func (a *DesktopApp) refreshUpdateMenuItem() {
 	if a.mUpdate == nil {
 		return
 	}
-	a.mu.Lock()
-	updating := a.updating
-	note := a.updateNote
-	pending := a.pendingUpdate
-	staged := a.stagedUpdate
-	curVer := a.activeApp.Version
-	a.mu.Unlock()
-
-	if updating {
+	if a.currentOp() == opUpdating {
 		return
 	}
+	curVer := a.activeAppSnapshot().Version
+	a.upd.mu.Lock()
+	note := a.upd.updateNote
+	pending := a.upd.pendingUpdate
+	staged := a.upd.stagedUpdate
+	a.upd.mu.Unlock()
+
 	var label string
 	switch {
 	case note != "":

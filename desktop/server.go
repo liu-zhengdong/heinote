@@ -61,13 +61,6 @@ type ServerManager struct {
 	lastErr   string
 }
 
-func (a *DesktopApp) initServer(bundledDir string) {
-	a.bundledAppDir = bundledDir
-	a.activeApp = ResolveActiveApp(a.baseDir, bundledDir, Version)
-	a.localFiles = NewLocalFilesManager(a.baseDir)
-	a.server = &ServerManager{app: a, appDir: a.activeApp.AppDir, open: backend.Start}
-}
-
 func (m *ServerManager) Status() (bool, int, string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

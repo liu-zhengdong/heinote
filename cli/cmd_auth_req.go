@@ -342,7 +342,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	}
 	targetURL := c.URL
 	if instanceKey != "" {
-		if entry, ok := pc.Instances[instanceKey]; ok && strings.TrimSpace(entry.URL) != "" && globalURL == "" {
+		if entry, ok := pc.Instances[instanceKey]; ok && strings.TrimSpace(entry.URL) != "" && globalURLOverride() == "" {
 			targetURL = normalizeOrigin(entry.URL)
 		}
 	}
@@ -355,8 +355,8 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	if !deviceLevel {
 		if agentKey != "" {
 			agentKey = validateProfileKey("Agent", agentKey)
-		} else if globalAgent != "" {
-			agentKey = validateProfileKey("Agent", globalAgent)
+		} else if ag := globalAgentOverride(); ag != "" {
+			agentKey = validateProfileKey("Agent", ag)
 		} else if c.AgentName != "" && c.AgentName != "default" {
 			agentKey = c.AgentName
 		}

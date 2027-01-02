@@ -130,7 +130,7 @@ func (b *builder) obsidian(entries []entry) error {
 			page.Fields["row_order"] = n.order
 		}
 	}
-	v.report["links"] = links
+	v.setReport("links", links)
 	return v.finish()
 }
 

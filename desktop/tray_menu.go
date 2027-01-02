@@ -69,7 +69,7 @@ func (a *DesktopApp) setupMainWindow() {
 	win.OnWindowEvent(events.Common.WindowRestore, syncState)
 	win.OnWindowEvent(events.Common.WindowFullscreen, syncState)
 	win.OnWindowEvent(events.Common.WindowUnFullscreen, syncState)
-	a.mainWindow = win
+	a.setMainWindow(win)
 }
 
 func (a *DesktopApp) setupAppEventsAndMenu() {
@@ -140,7 +140,7 @@ func (a *DesktopApp) setupSystemTrayMenu() {
 	a.mCopyShare.SetEnabled(false)
 
 	nicMenu := menu.AddSubmenu("对外分享地址")
-	a.mNICAuto = nicMenu.AddCheckbox("自动推荐最佳内网 IP", a.cfg.PreferredIP == "").OnClick(func(_ *application.Context) {
+	a.mNICAuto = nicMenu.AddCheckbox("自动推荐最佳内网 IP", a.configSnapshot().PreferredIP == "").OnClick(func(_ *application.Context) {
 		go a.selectPreferredIP("")
 	})
 	a.mNICSlots = make([]*application.MenuItem, maxNICMenuSlots)
@@ -148,9 +148,9 @@ func (a *DesktopApp) setupSystemTrayMenu() {
 	for i := 0; i < maxNICMenuSlots; i++ {
 		idx := i
 		slot := nicMenu.AddCheckbox("...", false).OnClick(func(_ *application.Context) {
-			a.mu.Lock()
+			a.nicMu.Lock()
 			ip := a.mNICValues[idx]
-			a.mu.Unlock()
+			a.nicMu.Unlock()
 			if ip != "" {
 				go a.selectPreferredIP(ip)
 			}
@@ -202,18 +202,10 @@ func (a *DesktopApp) setupSystemTrayMenu() {
 }
 
 func (a *DesktopApp) selectPreferredIP(ip string) {
-	a.mu.Lock()
-	if a.migrating || a.updating || a.starting || (a.cfg.PreferredIP == ip && a.cfg.PublicURL == "") {
-		a.mu.Unlock()
+	cfg, ok := a.updatePreferredIP(ip)
+	if !ok {
 		return
 	}
-	a.cfg.PreferredIP = ip
-	if ip != "" {
-		// Pinning a NIC takes precedence over any stale custom PublicURL.
-		a.cfg.PublicURL = ""
-	}
-	cfg := a.cfg
-	a.mu.Unlock()
 
 	_ = SaveConfig(a.baseDir, cfg)
 	// Restart server so PUBLIC_URL injected into backend immediately matches the pinned NIC.
@@ -221,20 +213,10 @@ func (a *DesktopApp) selectPreferredIP(ip string) {
 }
 
 func (a *DesktopApp) refreshMenu() {
-	running, port, lastErr := a.server.Status()
+	running, port, lastErr := a.srv().Status()
 	addrs := DetectLANAddresses()
 
-	a.mu.Lock()
-	a.addrs = addrs
-	cfg := a.cfg
-	curVer := a.activeApp.Version
-	var urls ActiveURLs
-	if running && port > 0 {
-		urls = ResolveActiveURLs(cfg, port, addrs)
-	}
-	a.urls = urls
-	pending := a.pendingOpenWindow || len(a.pendingOpenFiles) > 0 || len(a.pendingOpenURLs) > 0
-	a.mu.Unlock()
+	cfg, curVer, urls, pending := a.updateNetworkState(addrs, running, port)
 
 	if running && pending {
 		a.openPending()
@@ -262,6 +244,7 @@ func (a *DesktopApp) refreshMenu() {
 		hidden  bool
 	}
 	nicSnapshots := make([]nicMenuSlotSnapshot, maxNICMenuSlots)
+	a.nicMu.Lock()
 	for i := 0; i < maxNICMenuSlots; i++ {
 		if i < len(addrs) {
 			entry := addrs[i]
@@ -271,21 +254,18 @@ func (a *DesktopApp) refreshMenu() {
 			} else if entry.Virtual {
 				label += " · 虚拟网卡"
 			}
-			a.mu.Lock()
 			a.mNICValues[i] = entry.Address
-			a.mu.Unlock()
 			nicSnapshots[i] = nicMenuSlotSnapshot{
 				label:   label,
 				checked: cfg.PreferredIP == entry.Address,
 				hidden:  false,
 			}
 		} else {
-			a.mu.Lock()
 			a.mNICValues[i] = ""
-			a.mu.Unlock()
 			nicSnapshots[i] = nicMenuSlotSnapshot{hidden: true}
 		}
 	}
+	a.nicMu.Unlock()
 
 	a.onUIThread(func() {
 		if running && port > 0 {
@@ -341,9 +321,7 @@ func (a *DesktopApp) refreshMenu() {
 }
 
 func (a *DesktopApp) copyAgentURL() {
-	a.mu.Lock()
-	localURL := a.urls.LocalURL
-	a.mu.Unlock()
+	localURL := a.activeURLsSnapshot().LocalURL
 	if localURL == "" {
 		return
 	}
@@ -360,9 +338,7 @@ func (a *DesktopApp) copyAgentURL() {
 }
 
 func (a *DesktopApp) copyShareURL() {
-	a.mu.Lock()
-	shareURL := a.urls.ShareURL
-	a.mu.Unlock()
+	shareURL := a.activeURLsSnapshot().ShareURL
 	if shareURL == "" {
 		return
 	}

@@ -11,12 +11,22 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/liu-zhengdong/heinote/backend"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const (
 	maxNICMenuSlots               = 8
 	backgroundUpdateCheckInterval = 10 * time.Minute
+)
+
+type desktopOp uint8
+
+const (
+	opIdle desktopOp = iota
+	opStarting
+	opMigrating
+	opUpdating
 )
 
 type DesktopApp struct {
@@ -27,10 +37,9 @@ type DesktopApp struct {
 	pendingOpenFiles  []string
 	pendingOpenURLs   []string
 	pendingOpenWindow bool
-	starting          bool
 
 	mu               sync.Mutex
-	stageMu          sync.Mutex
+	op               desktopOp
 	cfg              Config
 	activeApp        ActiveApp
 	addrs            []LANAddress
@@ -39,38 +48,18 @@ type DesktopApp struct {
 	localFiles       *LocalFilesManager
 	instance         *SingleInstance
 	wailsApp         *application.App
-	mainWindow       *application.WebviewWindow
 	tray             *application.SystemTray
 	trayMenu         *application.Menu
 	nicSubmenu       *application.Menu
-	windowLoaded     bool
-	loadedOrigin     string
 	readyOnce        sync.Once
 	runtimeReadyOnce sync.Once
 	quitting         atomic.Bool
 	stopCh           chan struct{}
 	stopOnce         sync.Once
-	pendingUpdate    *UpdateCheckResult
-	stagedUpdate     *PendingAppRecord
-	checkingUpdate   bool
-	preDownloading   bool
-	updating         bool
-	lastUpdateErr    string
-	updateNote       string
-	updateNoteTime   time.Time
-	cliSyncMu        sync.Mutex
-	cliSyncInFlight  map[string]bool
 
-	migrating            bool
-	migrationPhase       string
-	migrationTarget      string
-	migrationCopiedBytes int64
-	migrationTotalBytes  int64
-	migrationCopiedFiles int
-	migrationTotalFiles  int
-	lastMigrationErr     string
-	lastMigrationWarn    string
-	lastMigratedFrom     string
+	win     desktopWindowState
+	upd     desktopUpdateState
+	storage desktopStorageState
 
 	// Menu items
 	mOpen      *application.MenuItem
@@ -79,10 +68,104 @@ type DesktopApp struct {
 	mCopyShare *application.MenuItem
 	mNICAuto   *application.MenuItem
 	mNICSlots  []*application.MenuItem
+	nicMu      sync.Mutex
 	mNICValues []string
 	mAutoStart *application.MenuItem
 	mUpdate    *application.MenuItem
 	mRestart   *application.MenuItem
+}
+
+func (a *DesktopApp) initServer(bundledDir string) {
+	a.bundledAppDir = bundledDir
+	a.activeApp = ResolveActiveApp(a.baseDir, bundledDir, Version)
+	a.localFiles = NewLocalFilesManager(a.baseDir)
+	a.server = &ServerManager{app: a, appDir: a.activeApp.AppDir, open: backend.Start}
+}
+
+func (a *DesktopApp) srv() *ServerManager { return a.server }
+
+func (a *DesktopApp) configSnapshot() Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg
+}
+
+func (a *DesktopApp) setConfig(cfg Config) {
+	a.mu.Lock()
+	a.cfg = cfg
+	a.mu.Unlock()
+}
+
+func (a *DesktopApp) updatePreferredIP(ip string) (Config, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.op != opIdle || (a.cfg.PreferredIP == ip && a.cfg.PublicURL == "") {
+		return Config{}, false
+	}
+	a.cfg.PreferredIP = ip
+	if ip != "" {
+		// Pinning a NIC takes precedence over any stale custom PublicURL.
+		a.cfg.PublicURL = ""
+	}
+	return a.cfg, true
+}
+
+func (a *DesktopApp) activeAppSnapshot() ActiveApp {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.activeApp
+}
+
+func (a *DesktopApp) setActiveApp(app ActiveApp) {
+	a.mu.Lock()
+	a.activeApp = app
+	a.mu.Unlock()
+}
+
+func (a *DesktopApp) activeURLsSnapshot() ActiveURLs {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.urls
+}
+
+func (a *DesktopApp) updateNetworkState(addrs []LANAddress, running bool, port int) (Config, string, ActiveURLs, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.addrs = addrs
+	var urls ActiveURLs
+	if running && port > 0 {
+		urls = ResolveActiveURLs(a.cfg, port, addrs)
+	}
+	a.urls = urls
+	pending := a.pendingOpenWindow || len(a.pendingOpenFiles) > 0 || len(a.pendingOpenURLs) > 0
+	return a.cfg, a.activeApp.Version, urls, pending
+}
+
+func (a *DesktopApp) currentOp() desktopOp {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.op
+}
+
+func (a *DesktopApp) tryBeginOp(next desktopOp, expectCfg *Config) (Config, ActiveApp, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.op != opIdle {
+		return Config{}, ActiveApp{}, false
+	}
+	if expectCfg != nil && a.cfg != *expectCfg {
+		return Config{}, ActiveApp{}, false
+	}
+	a.op = next
+	return a.cfg, a.activeApp, true
+}
+
+func (a *DesktopApp) endOp(expected desktopOp) {
+	a.mu.Lock()
+	if a.op == expected {
+		a.op = opIdle
+	}
+	a.mu.Unlock()
 }
 
 func main() {
@@ -297,21 +380,17 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 	if openAfterStart {
 		a.pendingOpenWindow = true
 	}
-	if a.starting || a.migrating || a.updating {
+	if a.op != opIdle {
 		a.mu.Unlock()
 		return
 	}
-	a.starting = true
+	a.op = opStarting
 	cfg := a.cfg
 	active := a.activeApp
 	bundledDir := a.bundledAppDir
 	a.mu.Unlock()
 
-	defer func() {
-		a.mu.Lock()
-		a.starting = false
-		a.mu.Unlock()
-	}()
+	defer a.endOp(opStarting)
 
 	_, err := a.server.Start(cfg)
 	if err != nil && active.Source == "hot_update" {
@@ -378,14 +457,11 @@ func (a *DesktopApp) openPending() {
 }
 
 func (a *DesktopApp) restartServer() {
-	a.mu.Lock()
-	if a.starting || a.migrating || a.updating {
-		a.mu.Unlock()
+	cfg, _, ok := a.tryBeginOp(opStarting, nil)
+	if !ok {
 		return
 	}
-	a.starting = true
-	a.mu.Unlock()
-	defer func() { a.mu.Lock(); a.starting = false; a.mu.Unlock() }()
+	defer a.endOp(opStarting)
 	a.onUIThread(func() {
 		if a.mStatus != nil {
 			a.mStatus.SetLabel("状态：正在重启…")
@@ -395,28 +471,18 @@ func (a *DesktopApp) restartServer() {
 		}
 		a.flushTrayMenusUI()
 	})
-	a.mu.Lock()
-	cfg := a.cfg
-	prevOrigin := a.loadedOrigin
-	win := a.mainWindow
-	wasLoaded := a.windowLoaded
-	a.mu.Unlock()
+	win, wasLoaded, prevOrigin := a.windowLoadSnapshot()
 	_, err := a.server.Restart(cfg)
 	a.refreshMenu()
 	if err != nil || !wasLoaded {
 		return
 	}
-	a.mu.Lock()
-	nextOrigin := a.urls.OpenURL
-	a.mu.Unlock()
+	nextOrigin := a.activeURLsSnapshot().OpenURL
 	if nextOrigin != "" && nextOrigin != prevOrigin {
 		if win != nil && win.IsVisible() {
 			a.openWindowPath("")
 		} else {
-			a.mu.Lock()
-			a.windowLoaded = false
-			a.loadedOrigin = ""
-			a.mu.Unlock()
+			a.resetWindowLoaded()
 		}
 	}
 }
@@ -481,14 +547,11 @@ func (a *DesktopApp) openWindowPath(nextPath string) {
 		return
 	}
 
-	a.mu.Lock()
-	origin := a.urls.OpenURL
+	origin := a.activeURLsSnapshot().OpenURL
 	if origin == "" {
 		origin = FormatHTTPOrigin("127.0.0.1", port)
 	}
-	loaded := a.windowLoaded
-	loadedOrigin := a.loadedOrigin
-	a.mu.Unlock()
+	_, loaded, loadedOrigin := a.windowLoadSnapshot()
 
 	if loaded && loadedOrigin == origin {
 		if nextPath == "" {

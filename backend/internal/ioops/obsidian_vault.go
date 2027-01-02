@@ -58,9 +58,11 @@ func newVault(b *builder, entries []entry, title string) (*noteVault, error) {
 	if v.root == "" {
 		v.root = v.addPage("", title, "").ID
 	}
-	b.report["rootPageId"] = v.root
-	b.report["title"] = title
-	b.report["links"] = 0
+	b.setReportFields(row{
+		"rootPageId": v.root,
+		"title":      title,
+		"links":      0,
+	})
 	return v, nil
 }
 
@@ -83,7 +85,7 @@ func (v *noteVault) finish() error {
 			top = append(top, p.ID)
 		}
 	}
-	v.report["topLevelPageIds"] = top
+	v.setReport("topLevelPageIds", top)
 	return v.err
 }
 
@@ -119,15 +121,11 @@ func (v *noteVault) file(p string) *core.StoredFile {
 }
 
 func (v *noteVault) warn(message string) {
-	warnings, _ := v.report["warnings"].([]string)
-	v.report["warnings"] = append(warnings, message)
+	v.appendReportString("warnings", message, 0)
 }
 
 func (v *noteVault) missing(target string) {
-	unresolved, _ := v.report["unresolved"].([]string)
-	if len(unresolved) < 50 {
-		v.report["unresolved"] = append(unresolved, target)
-	}
+	v.appendReportString("unresolved", target, 50)
 }
 
 func (v *noteVault) readNote(p string, done int) (string, error) {

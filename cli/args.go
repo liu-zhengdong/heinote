@@ -181,7 +181,7 @@ func parseFlagsWithUsage(args []string, specs []flagSpec, usage string) (*parsed
 		if arg == "-q" {
 			res.bools["quiet"] = true
 			res.present["quiet"] = true
-			globalQuiet = true
+			enableGlobalQuiet()
 			continue
 		}
 		if !strings.HasPrefix(arg, "--") || arg == "-" {
@@ -234,10 +234,10 @@ func parseFlagsWithUsage(args []string, specs []flagSpec, usage string) (*parsed
 			}
 			res.bools[name] = b
 			if name == "compact" && b {
-				globalCompact = true
+				enableGlobalCompact()
 			}
 			if name == "quiet" && b {
-				globalQuiet = true
+				enableGlobalQuiet()
 			}
 			continue
 		}
