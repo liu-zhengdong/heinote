@@ -32,6 +32,7 @@ import {
   type DatabaseMenuState,
 } from "./database-editing";
 import {
+  calcKinds,
   changePropertyType,
   changeViewKind,
   columnWraps,
@@ -51,6 +52,7 @@ import {
   VIEW_KIND_MENU_LABELS,
   viewFilters,
   viewKindLabel,
+  withCalc,
   withColumnWrap,
   withFilters,
   withSorts,
@@ -233,6 +235,11 @@ export function DatabaseMenus({
           icon={menuProperty ? menuProperty.icon : config.title_icon}
           sort={sorts.find((sort) => sort.property_id === menuColumn)?.direction}
           wrap={menuColumn === TITLE_COLUMN || menuProperty?.type === "text" ? columnWraps(view, menuColumn) : undefined}
+          calc={view.kind === "table" && !view.minimal && calcKinds(menuColumn, menuProperty).length ? {
+            kind: view.calcs?.[menuColumn] ?? "",
+            kinds: calcKinds(menuColumn, menuProperty),
+            onChange: (kind) => onSaveView(withCalc(view, menuColumn, kind)),
+          } : undefined}
           statusEditing={menuProperty?.type === "status" ? buildStatusEditing(editCtx, menuProperty.id) : undefined}
           selectEditing={menuProperty && (menuProperty.type === "select" || menuProperty.type === "multi_select") ? buildSelectEditing(editCtx, menuProperty.id) : undefined}
           relation={menuProperty?.type === "relation" ? buildRelationEditing(editCtx, menuProperty) : undefined}

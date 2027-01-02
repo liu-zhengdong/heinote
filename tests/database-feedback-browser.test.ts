@@ -159,12 +159,25 @@ test("inline select/multi_select Enter-to-create, sub-items tree, and formula ed
   await firstRow.getByRole("button", { name: "展开子项", exact: true }).click();
   await expect(table.locator('tbody tr[data-sub-depth="1"]')).toHaveCount(1);
 
-  // 6. Table footer calculation is always accessible on editable tables even when calcs starts empty.
+  // 6. Idle tables render zero footer row and no bottom + New row; New lives in
+  // the toolbar, and footer calculations appear on demand via column menu.
+  await expect(table.locator("tfoot")).toHaveCount(0);
+  await expect(page.locator(".db__add-row")).toHaveCount(0);
+  await table.locator('thead th[data-column="prop_price"] button.db__th').click();
+  await page.getByRole("menuitem", { name: /列尾统计/ }).click();
+  await page.locator('.menu[role="menu"][aria-label="列尾统计"]').getByRole("menuitem", { name: "求和", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(table.locator("tfoot")).toContainText("25");
   const priceCalc = table.locator("tfoot").getByRole("combobox", { name: "Calculation for 单价", exact: true });
   await priceCalc.click();
-  await page.getByRole("option", { name: "求和", exact: true }).click();
-  await expect(table.locator("tfoot")).toContainText("25");
-  await priceCalc.click();
   await page.getByRole("option", { name: "不统计", exact: true }).click();
-  await expect(table.locator("tfoot")).toHaveClass(/is-idle/);
+  await expect(table.locator("tfoot")).toHaveCount(0);
+
+  // 7. Toolbar primary New button adds a row directly into the table.
+  const rowsBefore = await table.locator("tbody tr").count();
+  await page.locator(".db__new-btn").first().click();
+  await page.keyboard.type("新增测试行");
+  await page.keyboard.press("Enter");
+  await expect(table.locator("tbody tr")).toHaveCount(rowsBefore + 1);
+  await expect(table.locator("tbody")).toContainText("新增测试行");
 });

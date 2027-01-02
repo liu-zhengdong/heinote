@@ -146,7 +146,7 @@ test("ITEM-89 E2E: U1 on Instance A mounts U2's Database from Instance B, edits 
     await expect(pageB.locator('.img-thumb img[alt="column.png"]').first()).toHaveJSProperty("naturalWidth", 1);
 
     // 6. Member adds a new row inside Captain's Database right from Instance A's UI!
-    const newRowBtn = pageA.getByRole("button", { name: /^New(\s+row)?$/i }).first();
+    const newRowBtn = pageA.locator(".db__new-btn").first();
     await expect(newRowBtn).toBeVisible();
     await newRowBtn.click();
 

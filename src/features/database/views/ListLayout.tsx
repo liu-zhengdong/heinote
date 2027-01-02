@@ -201,9 +201,6 @@ export function ListLayout({
           {folded.has(group.key) ? null : group.rows.map((row) => listRow(row, group))}
         </Fragment>
       )) : rows.map((row) => listRow(row, groups[0]))}
-      <button type="button" className="db__add-row" onClick={() => onAddInline()}>
-        <Plus size={15} />New
-      </button>
     </div>
   );
 }

@@ -291,7 +291,7 @@ test("all context menus and adjacent action menus share unified Chinese terminol
   await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "数据库", exact: true }).click();
   await expect(page.locator(".dbv--page")).toBeVisible();
 
-  await page.locator(".db__add-row").click();
+  await page.locator(".db__new-btn").first().click();
   await page.keyboard.press("Escape");
   const dbRow = page.locator("tr[data-page-id]").first();
   await expect(dbRow).toBeVisible();
@@ -340,6 +340,7 @@ test("all context menus and adjacent action menus share unified Chinese terminol
     "更改类型",
     "升序排列",
     "降序排列",
+    "列尾统计",
     "在左侧插入列",
     "在右侧插入列",
     "复制属性",
@@ -350,10 +351,10 @@ test("all context menus and adjacent action menus share unified Chinese terminol
   await expect(page.locator('.menu[role="menu"][aria-label="更改类型"]').getByRole("menuitem", { name: "复选框", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Also check Name column header exposes "文本换行" in Chinese
+  // Also check Name column header exposes "文本换行" and "列尾统计" in Chinese
   await page.locator("th[data-column='name'] button.db__th").click();
   await expect(propMenu).toBeVisible();
-  expect(await menuLabels(propMenu)).toEqual(["升序排列", "降序排列", "文本换行", "在右侧插入列"]);
+  expect(await menuLabels(propMenu)).toEqual(["升序排列", "降序排列", "文本换行", "列尾统计", "在右侧插入列"]);
   await page.keyboard.press("Escape");
 
   // 9. Mobile 390x844 BottomSheet PageActions menu check + zero overflow

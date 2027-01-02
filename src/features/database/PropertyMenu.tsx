@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowLeftRight, ArrowLeftToLine, ArrowRightToLine, ArrowUp, ChevronRight, Copy, Repeat, SlidersHorizontal, TextWrap, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowLeftRight, ArrowLeftToLine, ArrowRightToLine, ArrowUp, ChevronRight, Copy, Repeat, Sigma, SlidersHorizontal, TextWrap, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ImeInput } from "../../components/ImeInput";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
@@ -7,7 +7,7 @@ import { Select } from "../../components/Select";
 import { imeComposing } from "../../core/keyboard";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DatabaseProperty, PropertyType } from "../../core/types";
-import { PROPERTY_TYPE_MENU_LABELS, PROPERTY_TYPES, sortable, TITLE_COLUMN } from "./database-model";
+import { CALC_LABELS, PROPERTY_TYPE_MENU_LABELS, PROPERTY_TYPES, sortable, TITLE_COLUMN } from "./database-model";
 import { PropertyIcon, TitleIcon, TypeIcon } from "./properties";
 import { PropertyIconPicker } from "./PropertyIconPicker";
 import { FormulaEditor, type FormulaEditing } from "./FormulaEditor";
@@ -44,6 +44,74 @@ export interface RelationEditing {
   onBacklinkName(name: string): void;
 }
 
+interface PropertyCalcEditing {
+  kind: string;
+  kinds: readonly string[];
+  onChange(kind: string | null): void;
+}
+
+type SidePanel = "icon" | "status" | "options" | "type" | "relation" | "formula" | "calc";
+
+function SubmenuTrigger({
+  buttonRef,
+  icon,
+  label,
+  hint,
+  active,
+  popup = "menu",
+  onToggle,
+}: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  icon: ReactNode;
+  label: string;
+  hint?: ReactNode;
+  active: boolean;
+  popup?: "menu" | "dialog";
+  onToggle(): void;
+}) {
+  return (
+    <button
+      type="button"
+      ref={buttonRef}
+      data-menu-item
+      role="menuitem"
+      aria-haspopup={popup}
+      aria-expanded={active}
+      className={`menu__item ${active ? "is-active" : ""}`}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onToggle}
+    >
+      <span className="menu__icon">{icon}</span>
+      <span className="menu__copy"><span className="menu__label">{label}</span></span>
+      <span className={`menu__hint ${hint ? "prop-menu__type" : ""}`}>
+        {hint}
+        <ChevronRight size={14} />
+      </span>
+    </button>
+  );
+}
+
+function CalcSubmenu({
+  anchor,
+  calc,
+  onClose,
+}: {
+  anchor: AnchorRect;
+  calc: PropertyCalcEditing;
+  onClose(): void;
+}) {
+  return (
+    <Popover open anchor={anchor} placement="right-start" label="列尾统计" group={GROUP} mobileSheet={{ title: "列尾统计" }} onDismiss={onClose}>
+      <MenuList label="列尾统计" autoFocus>
+        {calc.kind ? <MenuItem label="不统计" onSelect={() => { calc.onChange(null); onClose(); }} /> : null}
+        {calc.kinds.map((item) => (
+          <MenuItem key={item} label={CALC_LABELS[item] ?? item} selected={calc.kind === item} onSelect={() => { calc.onChange(item); onClose(); }} />
+        ))}
+      </MenuList>
+    </Popover>
+  );
+}
+
 export function PropertyMenu({
   anchor,
   databaseId,
@@ -53,6 +121,7 @@ export function PropertyMenu({
   icon,
   sort,
   wrap,
+  calc,
   statusEditing,
   selectEditing,
   relation,
@@ -81,6 +150,8 @@ export function PropertyMenu({
   /** Whether the column's words wrap in this view — the row-name column's
    *  and a Text column's; absent for a column with no words to wrap. */
   wrap?: boolean;
+  /** Table footer calculation for this column; absent outside editable tables. */
+  calc?: PropertyCalcEditing;
   /** A Status's options, edited; absent for every other column. */
   statusEditing?: StatusEditing;
   /** A Select's or Multi-select's options, edited; absent otherwise. */
@@ -109,9 +180,11 @@ export function PropertyMenu({
   const optionsRef = useRef<HTMLButtonElement | null>(null);
   const relationRef = useRef<HTMLButtonElement | null>(null);
   const formulaRef = useRef<HTMLButtonElement | null>(null);
+  const calcRef = useRef<HTMLButtonElement | null>(null);
   // One thing opens beside the menu at a time: the mark's picker, the
-  // optioned types' options, formula editor, or the types.
-  const [side, setSide] = useState<"icon" | "status" | "options" | "type" | "relation" | "formula" | null>(null);
+  // optioned types' options, formula editor, footer calculation, or the types.
+  const [side, setSide] = useState<SidePanel | null>(null);
+  const toggleSide = (next: SidePanel) => setSide((open) => (open === next ? null : next));
   const column = property?.id ?? TITLE_COLUMN;
   const typeOpen = side === "type";
 
@@ -171,55 +244,13 @@ export function PropertyMenu({
           </div>
           <MenuList label="属性操作">
             {property?.type === "status" && statusEditing ? (
-              <button
-                type="button"
-                ref={statusRef}
-                data-menu-item
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={side === "status"}
-                className={`menu__item ${side === "status" ? "is-active" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setSide((open) => (open === "status" ? null : "status"))}
-              >
-                <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
-                <span className="menu__hint"><ChevronRight size={14} /></span>
-              </button>
+              <SubmenuTrigger buttonRef={statusRef} icon={<SlidersHorizontal size={16} />} label="编辑属性" active={side === "status"} onToggle={() => toggleSide("status")} />
             ) : null}
             {(property?.type === "select" || property?.type === "multi_select") && selectEditing ? (
-              <button
-                type="button"
-                ref={optionsRef}
-                data-menu-item
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={side === "options"}
-                className={`menu__item ${side === "options" ? "is-active" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setSide((open) => (open === "options" ? null : "options"))}
-              >
-                <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
-                <span className="menu__hint"><ChevronRight size={14} /></span>
-              </button>
+              <SubmenuTrigger buttonRef={optionsRef} icon={<SlidersHorizontal size={16} />} label="编辑属性" active={side === "options"} onToggle={() => toggleSide("options")} />
             ) : null}
             {property?.type === "formula" && formulaEditing ? (
-              <button
-                type="button"
-                ref={formulaRef}
-                data-menu-item
-                role="menuitem"
-                aria-haspopup="dialog"
-                aria-expanded={side === "formula"}
-                className={`menu__item ${side === "formula" ? "is-active" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setSide((open) => (open === "formula" ? null : "formula"))}
-              >
-                <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">编辑公式</span></span>
-                <span className="menu__hint"><ChevronRight size={14} /></span>
-              </button>
+              <SubmenuTrigger buttonRef={formulaRef} icon={<SlidersHorizontal size={16} />} label="编辑公式" active={side === "formula"} popup="dialog" onToggle={() => toggleSide("formula")} />
             ) : null}
             {relation ? (
               /* A mirror's pairing lives on the forward property — it has
@@ -232,54 +263,30 @@ export function PropertyMenu({
                   <span className="menu__copy"><span className="menu__label">来自 {relation.targetName}</span></span>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  ref={relationRef}
-                  data-menu-item
-                  role="menuitem"
-                  aria-haspopup="menu"
-                  aria-expanded={side === "relation"}
-                  className={`menu__item ${side === "relation" ? "is-active" : ""}`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setSide((open) => (open === "relation" ? null : "relation"))}
-                >
-                  <span className="menu__icon"><SlidersHorizontal size={16} /></span>
-                  <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
-                  <span className="menu__hint"><ChevronRight size={14} /></span>
-                </button>
+                <SubmenuTrigger buttonRef={relationRef} icon={<SlidersHorizontal size={16} />} label="编辑属性" active={side === "relation"} onToggle={() => toggleSide("relation")} />
               )
             ) : null}
             {property && !relation?.mirror ? (
-              <button
-                type="button"
-                ref={typeRef}
-                data-menu-item
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={typeOpen}
-                className={`menu__item ${typeOpen ? "is-active" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setSide((open) => (open === "type" ? null : "type"))}
-              >
-                <span className="menu__icon"><Repeat size={16} /></span>
-                <span className="menu__copy"><span className="menu__label">更改类型</span></span>
-                <span className="menu__hint prop-menu__type">
-                  {PROPERTY_TYPE_MENU_LABELS[property.type]}
-                  <ChevronRight size={14} />
-                </span>
-              </button>
+              <SubmenuTrigger buttonRef={typeRef} icon={<Repeat size={16} />} label="更改类型" hint={PROPERTY_TYPE_MENU_LABELS[property.type]} active={typeOpen} onToggle={() => toggleSide("type")} />
             ) : null}
             {property ? <MenuDivider /> : null}
             {/* Pictures have no order to sort by. */}
-            {!property || sortable(property) ? (
+            {!property || sortable(property) || calc ? (
               <>
-                <MenuItem icon={<ArrowUp size={16} />} label="升序排列" selected={sort === "asc"} onSelect={() => sortBy("asc")} />
-                <MenuItem icon={<ArrowDown size={16} />} label="降序排列" selected={sort === "desc"} onSelect={() => sortBy("desc")} />
-                {/* Notion's "Wrap text": on until it is turned off. The menu
-                    stays open, so the column can be seen change. */}
-                {wrap === undefined ? null : (
-                  <MenuItem icon={<TextWrap size={16} />} label="文本换行" selected={wrap} onSelect={() => onWrap(!wrap)} />
-                )}
+                {!property || sortable(property) ? (
+                  <>
+                    <MenuItem icon={<ArrowUp size={16} />} label="升序排列" selected={sort === "asc"} onSelect={() => sortBy("asc")} />
+                    <MenuItem icon={<ArrowDown size={16} />} label="降序排列" selected={sort === "desc"} onSelect={() => sortBy("desc")} />
+                    {/* Notion's "Wrap text": on until it is turned off. The menu
+                        stays open, so the column can be seen change. */}
+                    {wrap === undefined ? null : (
+                      <MenuItem icon={<TextWrap size={16} />} label="文本换行" selected={wrap} onSelect={() => onWrap(!wrap)} />
+                    )}
+                  </>
+                ) : null}
+                {calc ? (
+                  <SubmenuTrigger buttonRef={calcRef} icon={<Sigma size={16} />} label="列尾统计" hint={calc.kind ? (CALC_LABELS[calc.kind] ?? calc.kind) : undefined} active={side === "calc"} onToggle={() => toggleSide("calc")} />
+                ) : null}
                 <MenuDivider />
               </>
             ) : null}
@@ -409,6 +416,10 @@ export function PropertyMenu({
             ) : null}
           </div>
         </Popover>
+      ) : null}
+
+      {side === "calc" && calc && calcRef.current ? (
+        <CalcSubmenu anchor={rectOf(calcRef.current)} calc={calc} onClose={() => setSide(null)} />
       ) : null}
 
       {property ? (

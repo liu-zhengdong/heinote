@@ -667,8 +667,8 @@ export function TableLayout({
           </tr>
         </thead>
         {body}
-        {(view.calcs && Object.keys(view.calcs).length) || (!readOnly && !minimal) ? (
-          <tfoot className={view.calcs && Object.keys(view.calcs).length ? undefined : "is-idle"}>
+        {view.calcs && Object.keys(view.calcs).length ? (
+          <tfoot>
             <tr>
               {/* The footer counts what the rows show — filter and search
                   applied — under the column it belongs to. */}
@@ -681,11 +681,6 @@ export function TableLayout({
           </tfoot>
         ) : null}
       </table>
-      {readOnly ? null : (
-        <button type="button" className="db__add-row" onClick={() => onAddInline()}>
-          <Plus size={15} />New
-        </button>
-      )}
     </div>
   );
 }

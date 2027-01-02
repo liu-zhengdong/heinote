@@ -473,6 +473,7 @@ export function DatabaseView({
         canToggleWide={inlineWide.canToggle}
         inlineWide={inlineWide.active}
         onToggleInlineWide={inlineWide.toggle}
+        onAddRow={() => addRow({}, view.kind === "table" || view.kind === "list" ? (mobile ? "peek" : "cell") : view.kind === "gallery" ? "card" : "peek")}
       />
 
       {layout}

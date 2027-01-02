@@ -194,6 +194,17 @@ test("UC-22: new property types, relation, views and linked view render and are 
   // Footer calcs: the sum of 5+3+2, unique tag names, linked ids.
   await expect(table.locator("tfoot .db__calc-val").first()).toBeVisible();
   await expect(table.locator("tfoot")).toContainText("10");
+  const footGeom = await table.locator("tfoot td.db__name").evaluate((footTd) => {
+    const calc = footTd.querySelector(".db__calc")!;
+    const footR = footTd.getBoundingClientRect();
+    const calcR = calc.getBoundingClientRect();
+    return {
+      footBorderRight: getComputedStyle(footTd).borderRightColor,
+      calcVerticalDrift: Math.abs((calcR.top - footR.top) - (footR.bottom - calcR.bottom)),
+    };
+  });
+  expect(footGeom.footBorderRight).toBe("rgba(0, 0, 0, 0)");
+  expect(footGeom.calcVerticalDrift).toBeLessThanOrEqual(3);
   await mkdir(evidence, { recursive: true });
   // The whole table, every column: size the window to its laid-out width.
   const tableWidth = await table.evaluate((element) => element.scrollWidth);
@@ -278,26 +289,22 @@ test("UC-22: new property types, relation, views and linked view render and are 
   const firstGroupRow = table.locator("tr.grp-row").first();
   await firstGroupRow.hover();
   await expect(firstGroupRow.locator(".grp-h__add")).toHaveCSS("opacity", "1");
+  // Grouped view without calcs renders zero idle footer row.
+  await expect(table.locator("tfoot")).toHaveCount(0);
   const groupGeom = await firstGroupRow.evaluate((tr) => {
     const td = tr.querySelector("td.db__name")!;
     const chev = tr.querySelector(".grp-h__chev")!;
     const count = tr.querySelector(".grp-h__count")!;
     const add = tr.querySelector(".grp-h__add")!;
-    const footTd = tr.closest("table")!.querySelector("tfoot td.db__name")!;
-    const calc = footTd.querySelector(".db__calc")!;
     const tdR = td.getBoundingClientRect();
     const chevR = chev.getBoundingClientRect();
     const countR = count.getBoundingClientRect();
     const addR = add.getBoundingClientRect();
-    const footR = footTd.getBoundingClientRect();
-    const calcR = calc.getBoundingClientRect();
     return {
       chevLeft: chevR.left - tdR.left,
       addAfterCount: addR.left - countR.right,
       addRightGap: tdR.right - addR.right,
       groupBorderRight: getComputedStyle(td).borderRightColor,
-      footBorderRight: getComputedStyle(footTd).borderRightColor,
-      calcVerticalDrift: Math.abs((calcR.top - footR.top) - (footR.bottom - calcR.bottom)),
     };
   });
   expect(groupGeom.chevLeft).toBeGreaterThanOrEqual(6);
@@ -305,8 +312,6 @@ test("UC-22: new property types, relation, views and linked view render and are 
   expect(groupGeom.addAfterCount).toBeLessThanOrEqual(20);
   expect(groupGeom.addRightGap).toBeGreaterThanOrEqual(8);
   expect(groupGeom.groupBorderRight).toBe("rgba(0, 0, 0, 0)");
-  expect(groupGeom.footBorderRight).toBe("rgba(0, 0, 0, 0)");
-  expect(groupGeom.calcVerticalDrift).toBeLessThanOrEqual(3);
   await shot(page, join(evidence, "uc22-grouped-view@2x.png"), page.locator(".dbv").first());
   // Multi/select remove × stays hidden at rest and appears when hovering its cell.
   const multiCell = table.locator("tbody tr:not(.grp-row) .db__multi-cell").filter({ has: page.locator(".db__multi-remove") }).first();

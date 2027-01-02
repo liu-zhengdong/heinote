@@ -59,87 +59,23 @@ export interface DatabaseToolbarProps {
   canToggleWide?: boolean;
   inlineWide?: boolean;
   onToggleInlineWide?(): void;
+  onAddRow(): void;
 }
 
-/** Header toolbar for a database view: view switcher/tabs strip, Filter/Sort/
- *  Group/Columns chips, mobile feed/table toggle, inline search box (with
- *  Cmd/Ctrl+F binding on page databases), and the settings trigger. */
-export function DatabaseToolbar({
-  databaseId,
-  variant,
-  title,
-  pinnedViewId,
+function DatabaseViewTabs({
   config,
   view,
   readOnly,
-  mobile,
-  minimal,
-  mobileGrid,
-  onToggleMobileGrid,
-  menu,
-  onOpenMenu,
   onOpenView,
-  onOpenFullPage,
-  rootRef,
-  query,
-  onQueryChange,
-  searchOpen,
-  onSearchOpenChange,
-  filterableCount,
-  filters,
-  sorts,
-  sortLabel,
-  sortTitle,
-  groupableCount,
-  groupedBy,
-  propertyCount,
-  hiddenColumns,
-  canToggleWide = false,
-  inlineWide = false,
-  onToggleInlineWide,
-}: DatabaseToolbarProps) {
-  const searchRef = useRef<HTMLInputElement | null>(null);
+  onOpenMenu,
+}: {
+  config: DatabaseConfig;
+  view: View;
+  readOnly: boolean;
+  onOpenView(viewId: string): void;
+  onOpenMenu(next: DatabaseMenuState): void;
+}) {
   const tabsRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (variant !== "page") return;
-    const focusDbSearch = () => {
-      onSearchOpenChange(true);
-      window.setTimeout(() => {
-        searchRef.current?.focus({ preventScroll: true });
-        searchRef.current?.select();
-      }, 60);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || imeComposing(event)) return;
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== "f") return;
-      if (!isActiveFindHost(rootRef.current, searchRef.current)) return;
-      event.preventDefault();
-      focusDbSearch();
-    };
-    const onOpenEvent = (event: Event) => {
-      const detail = event instanceof CustomEvent ? (event.detail as PageFindOpenDetail | undefined) : undefined;
-      if (!rootRef.current?.isConnected) return;
-      if (detail?.pageId) {
-        if (detail.pageId !== databaseId) return;
-        const inPeek = Boolean(rootRef.current.closest(".side-peek.is-shown"));
-        if (detail.inPeek !== undefined && detail.inPeek !== inPeek) return;
-        const pane = rootRef.current.closest(".workspace-pane");
-        if (pane && !pane.classList.contains("is-focused") && !inPeek) return;
-      } else if (!isActiveFindHost(rootRef.current, searchRef.current)) {
-        return;
-      }
-      focusDbSearch();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener(PAGE_FIND_EVENT, onOpenEvent);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener(PAGE_FIND_EVENT, onOpenEvent);
-    };
-  }, [databaseId, variant, rootRef, onSearchOpenChange]);
-
   const viewId = view.id;
   useEffect(() => {
     // Scroll the strip by hand rather than `scrollIntoView`, which would also
@@ -154,9 +90,7 @@ export function DatabaseToolbar({
     else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth + 8;
   }, [viewId, config.views.length]);
 
-  /* The tabs — the narrow database's one switch, or the strip — only once
-     there is a second view: one view needs no tab to say which it is. */
-  const tabs = config.views.length > 1 ? (
+  return (
     <>
       <button
         type="button"
@@ -209,6 +143,92 @@ export function DatabaseToolbar({
         </Tooltip>
       </div>
     </>
+  );
+}
+
+/** Header toolbar for a database view: view switcher/tabs strip, Filter/Sort/
+ *  Group/Columns chips, mobile feed/table toggle, inline search box (with
+ *  Cmd/Ctrl+F binding on page databases), and the settings trigger. */
+export function DatabaseToolbar({
+  databaseId,
+  variant,
+  title,
+  pinnedViewId,
+  config,
+  view,
+  readOnly,
+  mobile,
+  minimal,
+  mobileGrid,
+  onToggleMobileGrid,
+  menu,
+  onOpenMenu,
+  onOpenView,
+  onOpenFullPage,
+  rootRef,
+  query,
+  onQueryChange,
+  searchOpen,
+  onSearchOpenChange,
+  filterableCount,
+  filters,
+  sorts,
+  sortLabel,
+  sortTitle,
+  groupableCount,
+  groupedBy,
+  propertyCount,
+  hiddenColumns,
+  canToggleWide = false,
+  inlineWide = false,
+  onToggleInlineWide,
+  onAddRow,
+}: DatabaseToolbarProps) {
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (variant !== "page") return;
+    const focusDbSearch = () => {
+      onSearchOpenChange(true);
+      window.setTimeout(() => {
+        searchRef.current?.focus({ preventScroll: true });
+        searchRef.current?.select();
+      }, 60);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || imeComposing(event)) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "f") return;
+      if (!isActiveFindHost(rootRef.current, searchRef.current)) return;
+      event.preventDefault();
+      focusDbSearch();
+    };
+    const onOpenEvent = (event: Event) => {
+      const detail = event instanceof CustomEvent ? (event.detail as PageFindOpenDetail | undefined) : undefined;
+      if (!rootRef.current?.isConnected) return;
+      if (detail?.pageId) {
+        if (detail.pageId !== databaseId) return;
+        const inPeek = Boolean(rootRef.current.closest(".side-peek.is-shown"));
+        if (detail.inPeek !== undefined && detail.inPeek !== inPeek) return;
+        const pane = rootRef.current.closest(".workspace-pane");
+        if (pane && !pane.classList.contains("is-focused") && !inPeek) return;
+      } else if (!isActiveFindHost(rootRef.current, searchRef.current)) {
+        return;
+      }
+      focusDbSearch();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener(PAGE_FIND_EVENT, onOpenEvent);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(PAGE_FIND_EVENT, onOpenEvent);
+    };
+  }, [databaseId, variant, rootRef, onSearchOpenChange]);
+
+  /* The tabs — the narrow database's one switch, or the strip — only once
+     there is a second view: one view needs no tab to say which it is. */
+  const tabs = config.views.length > 1 ? (
+    <DatabaseViewTabs config={config} view={view} readOnly={readOnly} onOpenView={onOpenView} onOpenMenu={onOpenMenu} />
   ) : null;
 
   // The tools stay in sight while one of them is in use — a filter hiding
@@ -218,11 +238,10 @@ export function DatabaseToolbar({
   return (
     <>
       {/* One row: an inline database's name — on its own page, whose name is
-          the page's, its views — then its tools: Filter, Sort, Search and ···,
-          which holds the rest of the view and of the database. In a document
-          the tools come when the pointer does, and stay while one is in use.
-          A second view brings the tabs, under the name. A row is added where
-          the rows are (+ New), never from up here. */}
+          the page's, its views — then its tools: Filter, Sort, Search, ···,
+          and the primary New button. In a document the tools come when the
+          pointer does, and stay while one is in use. A second view brings the
+          tabs, under the name. */}
       <div className={`db__toolbar ${toolsHeld ? "is-held" : ""}`}>
         {title ? <div className="db__title">{title}</div> : pinnedViewId ? (
           // A linked view has one view, named where the tabs would stand —
@@ -366,6 +385,17 @@ export function DatabaseToolbar({
                 <MoreHorizontal size={16} />
               </button>
             </Tooltip>
+          )}
+          {readOnly ? null : (
+            <button
+              type="button"
+              className="db__new-btn"
+              aria-label="新建"
+              onClick={onAddRow}
+            >
+              <Plus size={14} />
+              <span className="db__new-btn-label">新建</span>
+            </button>
           )}
         </div>
       </div>

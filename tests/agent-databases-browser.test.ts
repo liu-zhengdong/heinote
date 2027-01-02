@@ -237,6 +237,7 @@ test("UC-14: agent-built database renders, filters and sorts like HTTP, and edit
   await row(page, third.id).getByRole("combobox", { name: "状态" }).click();
   await page.getByRole("listbox", { name: "状态" }).getByRole("option", { name: "In progress", exact: true }).click();
   await expect(row(page, third.id).getByRole("combobox", { name: "状态" })).toContainText("In progress");
+  await row(page, first.id).hover();
   await row(page, first.id).locator(".db__open").click();
   await expect(page.locator(".side-peek")).toBeVisible();
   const paragraph = page.locator(".side-peek .block__editable[contenteditable='true']").first();
