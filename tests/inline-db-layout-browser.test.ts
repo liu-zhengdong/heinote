@@ -326,3 +326,185 @@ test("inline database Plan B: flush by default, symmetric wide toggle, default-w
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("inline database height cap: caps tall tables with sticky header, toggles expand/cap with persistence, keeps short tables uncapped, and reveals new row", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "inline-db-height-"));
+  const server = await startServer({ dataDir: directory, host: "127.0.0.1", port: 0 });
+  try {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    expect((await page.request.post(`${server.url}/api/auth/register`, {
+      data: { handle: "inlineheight", displayName: "inlineheight", password },
+    })).status()).toBe(201);
+    expect((await page.request.post(`${server.url}/api/auth/login`, {
+      data: { handle: "inlineheight", password },
+    })).status()).toBe(200);
+
+    const docRes = await page.request.post(`${server.url}/api/v1/pages`, {
+      data: {
+        title: "内嵌长表限高验收",
+        markdown: ["## 长表", "", "## 短表", "", "## 下方正文结论", "", "这里是要快速翻到的正文内容。"].join("\n"),
+      },
+    });
+    expect(docRes.status()).toBe(201);
+    const docId = (await docRes.json()).id as string;
+
+    const tallDbRes = await page.request.post(`${server.url}/api/v1/databases`, {
+      data: {
+        requestId: "inline-tall-db",
+        parentId: docId,
+        title: "30 行实验台账",
+        database: {
+          title_name: "实验项",
+          properties: [{ id: "score", name: "分值", type: "number" }],
+          views: [{ id: "v_tall", name: "全部", kind: "table" }],
+        },
+      },
+    });
+    expect(tallDbRes.status()).toBe(201);
+    const tallDb = await tallDbRes.json();
+    const tallDbId = tallDb.id as string;
+    let tallRev = tallDb.revision as string;
+    for (let i = 1; i <= 30; i += 1) {
+      const r = await page.request.post(`${server.url}/api/v1/databases/${tallDbId}/rows`, {
+        data: { requestId: `tall-r-${i}`, baseRevision: tallRev, title: `实验记录 #${String(i).padStart(2, "0")}`, properties: { score: String(i) } },
+      });
+      expect(r.status()).toBe(201);
+      tallRev = (await r.json()).databaseRevision ?? tallRev;
+    }
+
+    const shortDbRes = await page.request.post(`${server.url}/api/v1/databases`, {
+      data: {
+        requestId: "inline-short-db",
+        parentId: docId,
+        title: "3 行速览",
+        database: {
+          title_name: "事项",
+          properties: [{ id: "note", name: "备注", type: "text" }],
+          views: [{ id: "v_short", name: "全部", kind: "table" }],
+        },
+      },
+    });
+    expect(shortDbRes.status()).toBe(201);
+    const shortDb = await shortDbRes.json();
+    const shortDbId = shortDb.id as string;
+    let shortRev = shortDb.revision as string;
+    for (let i = 1; i <= 3; i += 1) {
+      const r = await page.request.post(`${server.url}/api/v1/databases/${shortDbId}/rows`, {
+        data: { requestId: `short-r-${i}`, baseRevision: shortRev, title: `短项 ${i}`, properties: { note: "正常" } },
+      });
+      expect(r.status()).toBe(201);
+      shortRev = (await r.json()).databaseRevision ?? shortRev;
+    }
+
+    const detail = await (await page.request.get(`${server.url}/api/v1/pages/${docId}`)).json();
+    const blocks = Object.values(detail.page.block_tree.by_id as Record<string, { id: string; order: number }>).sort((a, b) => a.order - b.order);
+    const hTall = blocks.find((b) => JSON.stringify(b).includes("长表"))!;
+    const hShort = blocks.find((b) => JSON.stringify(b).includes("短表"))!;
+    expect((await page.request.post(`${server.url}/api/v1/pages/${docId}/operations`, {
+      data: {
+        requestId: "insert-height-slots",
+        epoch: detail.collaboration.epoch,
+        baseSeq: detail.collaboration.seq,
+        baseRevision: detail.revision,
+        operations: [
+          { type: "insert_block", afterId: hTall.id, text: "" },
+          { type: "insert_block", afterId: hShort.id, text: "" },
+        ],
+      },
+    })).status()).toBe(200);
+
+    const after = await (await page.request.get(`${server.url}/api/v1/pages/${docId}`)).json();
+    const afterBlocks = Object.values(after.page.block_tree.by_id as Record<string, { id: string; order: number }>).sort((a, b) => a.order - b.order);
+    const tallSlot = afterBlocks[afterBlocks.findIndex((b) => b.id === hTall.id) + 1]!.id;
+    const shortSlot = afterBlocks[afterBlocks.findIndex((b) => b.id === hShort.id) + 1]!.id;
+    expect((await page.request.post(`${server.url}/api/v1/pages/${docId}/operations`, {
+      data: {
+        requestId: "embed-height-dbs",
+        epoch: after.collaboration.epoch,
+        baseSeq: after.collaboration.seq,
+        baseRevision: after.revision,
+        operations: [
+          { type: "insert_page_link", blockId: tallSlot, index: "start", pageId: tallDbId, expanded: true },
+          { type: "insert_page_link", blockId: shortSlot, index: "start", pageId: shortDbId, expanded: true },
+        ],
+      },
+    })).status()).toBe(200);
+
+    await page.goto(server.url);
+    await page.locator(".tree-row__main", { hasText: "内嵌长表限高验收" }).first().click();
+
+    const tallInline = page.locator(`.dbv-inline[data-page-id="${tallDbId}"]`);
+    const shortInline = page.locator(`.dbv-inline[data-page-id="${shortDbId}"]`);
+    const tallWrap = tallInline.locator(".db__table-wrap");
+    const tallToggle = tallInline.locator("[data-inline-tall-toggle]");
+
+    await expect(tallInline.locator("tbody tr")).toHaveCount(30);
+    await expect(shortInline.locator("tbody tr")).toHaveCount(3);
+
+    // Short table stays uncapped with no toggle button.
+    await expect(shortInline.locator(".dbv--inline-capped")).toHaveCount(0);
+    await expect(shortInline.locator("[data-inline-tall-toggle]")).toHaveCount(0);
+
+    // Tall table is capped to <= 420px and exposes Expand toggle.
+    await expect(tallInline.locator(".dbv--inline-capped")).toHaveCount(1);
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "false");
+    const cappedMetrics = await tallWrap.evaluate((el) => ({
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    }));
+    expect(cappedMetrics.clientHeight).toBeLessThanOrEqual(422);
+    expect(cappedMetrics.scrollHeight).toBeGreaterThan(cappedMetrics.clientHeight + 200);
+    await maybeShot(page, "inline-height-capped.png");
+
+    // Scrolling inside capped table keeps thead sticky at the wrap's top edge.
+    await tallWrap.evaluate((el) => { el.scrollTop = 320; });
+    const stickyMetrics = await tallWrap.evaluate((el) => {
+      const wrapR = el.getBoundingClientRect();
+      const thR = el.querySelector("thead th")!.getBoundingClientRect();
+      const nameThZ = getComputedStyle(el.querySelector("thead th.db__name")!).zIndex;
+      return { delta: Math.abs(thR.top - wrapR.top), scrollTop: el.scrollTop, nameThZ: Number(nameThZ) };
+    });
+    expect(stickyMetrics.scrollTop).toBeGreaterThan(200);
+    expect(stickyMetrics.delta).toBeLessThanOrEqual(1.5);
+    expect(stickyMetrics.nameThZ).toBeGreaterThanOrEqual(6);
+    await maybeShot(page, "inline-height-scrolled.png");
+
+    // Clicking toolbar New inside capped table reveals & focuses the new row inside the wrap.
+    await tallWrap.evaluate((el) => { el.scrollTop = 0; });
+    await tallInline.hover();
+    await tallInline.locator(".db__new-btn").click();
+    const newRowFocus = await tallWrap.evaluate((wrap) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return null;
+      const wr = wrap.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      return { cls: el.className, top: er.top, bottom: er.bottom, wrapTop: wr.top, wrapBottom: wr.bottom, vh: window.innerHeight };
+    });
+    expect(newRowFocus).not.toBeNull();
+    expect(newRowFocus!.cls).toContain("title-field");
+    expect(newRowFocus!.top).toBeGreaterThanOrEqual(newRowFocus!.wrapTop + 26);
+    expect(newRowFocus!.bottom).toBeLessThanOrEqual(Math.min(newRowFocus!.wrapBottom + 2, newRowFocus!.vh));
+    await page.keyboard.type("限高表内新建项");
+    await page.keyboard.press("Enter");
+    await expect(tallInline.locator("tbody tr")).toHaveCount(31);
+
+    // Toggle to full height -> persists across reload -> toggle back to capped.
+    await tallInline.hover();
+    await tallToggle.click();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "true");
+    const expandedHeight = await tallWrap.evaluate((el) => el.clientHeight);
+    expect(expandedHeight).toBeGreaterThan(800);
+
+    await page.reload();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "true");
+    expect(await tallWrap.evaluate((el) => el.clientHeight)).toBeGreaterThan(800);
+
+    await tallToggle.click();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "false");
+    expect(await tallWrap.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(422);
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

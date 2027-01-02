@@ -7,6 +7,7 @@ import {
   Eye,
   Filter,
   FoldHorizontal,
+  FoldVertical,
   Layers,
   List,
   MoreHorizontal,
@@ -14,6 +15,7 @@ import {
   Search,
   Table2,
   UnfoldHorizontal,
+  UnfoldVertical,
 } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { isActiveFindHost, type PageFindOpenDetail } from "../../components/PageFindBar";
@@ -24,6 +26,7 @@ import { rectOf } from "../../hooks/useAnchoredPosition";
 import { PAGE_FIND_EVENT } from "../../core/landing";
 import type { DatabaseMenuState } from "./database-editing";
 import { propertyName, viewKindLabel } from "./database-model";
+import type { InlineHeightController, InlineWideController } from "./inline-wide";
 import { ViewIcon } from "./view-icons";
 
 export interface DatabaseToolbarProps {
@@ -56,9 +59,8 @@ export interface DatabaseToolbarProps {
   groupedBy: DatabaseProperty | undefined;
   propertyCount: number;
   hiddenColumns: number;
-  canToggleWide?: boolean;
-  inlineWide?: boolean;
-  onToggleInlineWide?(): void;
+  inlineWide?: InlineWideController;
+  inlineTall?: InlineHeightController;
   onAddRow(): void;
 }
 
@@ -179,9 +181,8 @@ export function DatabaseToolbar({
   groupedBy,
   propertyCount,
   hiddenColumns,
-  canToggleWide = false,
-  inlineWide = false,
-  onToggleInlineWide,
+  inlineWide,
+  inlineTall,
   onAddRow,
 }: DatabaseToolbarProps) {
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -233,7 +234,7 @@ export function DatabaseToolbar({
 
   // The tools stay in sight while one of them is in use — a filter hiding
   // rows, groups or columns taken away included.
-  const toolsHeld = filters > 0 || sorts.length > 0 || Boolean(groupedBy) || hiddenColumns > 0 || searchOpen || Boolean(query) || menu !== null || inlineWide;
+  const toolsHeld = filters > 0 || sorts.length > 0 || Boolean(groupedBy) || hiddenColumns > 0 || searchOpen || Boolean(query) || menu !== null || Boolean(inlineWide?.active) || Boolean(inlineTall?.active);
 
   return (
     <>
@@ -350,18 +351,33 @@ export function DatabaseToolbar({
               <Search size={16} />
             </button>
           </Tooltip>
-          {variant === "inline" && canToggleWide && onToggleInlineWide ? (
-            <Tooltip label={inlineWide ? "收齐正文" : "展宽显示"}>
+          {variant === "inline" && inlineWide?.canToggle ? (
+            <Tooltip label={inlineWide.active ? "收齐正文" : "展宽显示"}>
               <button
                 type="button"
-                className={`db__tool ${inlineWide ? "is-on" : ""}`}
+                className={`db__tool ${inlineWide.active ? "is-on" : ""}`}
                 data-inline-wide-toggle=""
-                aria-label={inlineWide ? "收齐正文" : "展宽"}
-                aria-pressed={inlineWide}
-                onClick={onToggleInlineWide}
+                aria-label={inlineWide.active ? "收齐正文" : "展宽"}
+                aria-pressed={inlineWide.active}
+                onClick={inlineWide.toggle}
               >
-                {inlineWide ? <FoldHorizontal size={15} /> : <UnfoldHorizontal size={15} />}
-                <span className="db__tool-label">{inlineWide ? "收齐正文" : "展宽"}</span>
+                {inlineWide.active ? <FoldHorizontal size={15} /> : <UnfoldHorizontal size={15} />}
+                <span className="db__tool-label">{inlineWide.active ? "收齐正文" : "展宽"}</span>
+              </button>
+            </Tooltip>
+          ) : null}
+          {variant === "inline" && inlineTall?.canToggle ? (
+            <Tooltip label={inlineTall.active ? "限高滚动" : "铺开全部高度"}>
+              <button
+                type="button"
+                className={`db__tool ${inlineTall.active ? "is-on" : ""}`}
+                data-inline-tall-toggle=""
+                aria-label={inlineTall.active ? "限高" : "铺开"}
+                aria-pressed={inlineTall.active}
+                onClick={inlineTall.toggle}
+              >
+                {inlineTall.active ? <FoldVertical size={15} /> : <UnfoldVertical size={15} />}
+                <span className="db__tool-label">{inlineTall.active ? "限高" : "铺开"}</span>
               </button>
             </Tooltip>
           ) : null}

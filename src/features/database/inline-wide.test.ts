@@ -3,9 +3,12 @@ import type { DatabaseProperty, DatabaseView } from "../../core/types";
 import { TITLE_COLUMN } from "./database-model";
 import {
   doesInlineViewBenefitFromWide,
+  INLINE_TALL_STORAGE_KEY,
   INLINE_WIDE_MAX_ENTRIES,
   INLINE_WIDE_STORAGE_KEY,
+  isInlineDatabaseTall,
   isInlineDatabaseWide,
+  setInlineDatabaseTall,
   setInlineDatabaseWide,
 } from "./inline-wide";
 
@@ -51,6 +54,17 @@ describe("inline-wide storage", () => {
     setInlineDatabaseWide("db-new", true);
     expect(isInlineDatabaseWide("db-5")).toBe(true);
     expect(isInlineDatabaseWide("db-6")).toBe(false);
+  });
+
+  it("persists per-database tall preference independently from wide state", () => {
+    expect(isInlineDatabaseTall("db-1")).toBe(false);
+    setInlineDatabaseTall("db-1", true);
+    expect(isInlineDatabaseTall("db-1")).toBe(true);
+    expect(isInlineDatabaseWide("db-1")).toBe(false);
+
+    setInlineDatabaseTall("db-1", false);
+    expect(isInlineDatabaseTall("db-1")).toBe(false);
+    expect(map.get(INLINE_TALL_STORAGE_KEY)).toBeUndefined();
   });
 });
 

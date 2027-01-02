@@ -57,7 +57,7 @@ import {
 import { DatabaseMenus } from "./DatabaseMenus";
 import { DatabaseToolbar } from "./DatabaseToolbar";
 import { useHomedImages } from "./ImageProperty";
-import { useInlineDatabaseWidth } from "./inline-wide";
+import { useInlineDatabaseLayout } from "./inline-wide";
 import { PropertyIcon, TitleIcon } from "./properties";
 import { provideIcons } from "./property-icon-store";
 import * as columnIcons from "./property-icons";
@@ -217,7 +217,7 @@ export function DatabaseView({
     if (columnGone) setMenu(null);
   }, [columnGone]);
 
-  const inlineWide = useInlineDatabaseWidth({
+  const { wide: inlineWide, tall: inlineTall } = useInlineDatabaseLayout({
     enabled: variant === "inline",
     databaseId,
     rootRef,
@@ -226,6 +226,7 @@ export function DatabaseView({
     minimal: view?.kind === "table" && Boolean(view.minimal),
     readOnly,
     mobile,
+    mobileGrid,
     boardLaneCount: view?.kind === "board" ? (boardProperty(view, properties)?.options?.length ?? 0) : 0,
     rowCount: rows.length,
   });
@@ -265,7 +266,7 @@ export function DatabaseView({
      until the table is approached, so at rest the page reads as words and a
      table. It stays up while anything in it is in use — a menu, a search — or
      while a filter hides rows, which nothing else on screen would say. */
-  const quiet = minimal && variant === "inline" && !menu && !searchOpen && !query && !filters && !inlineWide.active;
+  const quiet = minimal && variant === "inline" && !menu && !searchOpen && !query && !filters && !inlineWide.active && !inlineTall.active;
 
   const author = platform?.bootstrap.user.displayName ?? "";
   const currentPages = () => document?.state.pages ?? {};
@@ -443,7 +444,7 @@ export function DatabaseView({
   return (
     <div
       ref={rootRef}
-      className={`dbv dbv--${variant} ${readOnly ? "dbv--readonly" : ""} ${minimal ? "dbv--minimal" : ""} ${quiet ? "dbv--quiet" : ""}`}
+      className={`dbv dbv--${variant} ${readOnly ? "dbv--readonly" : ""} ${minimal ? "dbv--minimal" : ""} ${quiet ? "dbv--quiet" : ""} ${inlineTall.active ? "dbv--inline-tall" : ""} ${inlineTall.capped ? "dbv--inline-capped" : ""}`}
       onContextMenu={rowMenu}
     >
       {/* The others on this database: their caret in a name being typed
@@ -479,9 +480,8 @@ export function DatabaseView({
         groupedBy={groupedBy}
         propertyCount={properties.length}
         hiddenColumns={hiddenColumns}
-        canToggleWide={inlineWide.canToggle}
-        inlineWide={inlineWide.active}
-        onToggleInlineWide={inlineWide.toggle}
+        inlineWide={inlineWide}
+        inlineTall={inlineTall}
         onAddRow={() => addRow({}, view.kind === "table" || view.kind === "list" ? (mobile ? "peek" : "cell") : view.kind === "gallery" ? "card" : "peek")}
       />
 

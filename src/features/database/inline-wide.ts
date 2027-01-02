@@ -8,15 +8,19 @@ import { measureSymmetricBreakout } from "../../shared/symmetric-breakout";
 import { COLUMN_WIDTH, columnWidth as savedColumnWidth, TITLE_COLUMN } from "./database-model";
 
 export const INLINE_WIDE_STORAGE_KEY = "heinote.inlineDb.wide";
+export const INLINE_TALL_STORAGE_KEY = "heinote.inlineDb.tall";
 export const INLINE_WIDE_MAX_ENTRIES = 128;
+export const INLINE_MAX_HEIGHT_PX = 420;
+const INLINE_MAX_HEIGHT_VH = 0.56;
+const INLINE_SCROLL_SELECTOR = ":scope > .db__table-wrap, :scope > .db-list, :scope > .db-gallery, :scope > .board, :scope > .db-cal, :scope > .db-feed";
 
 /** Visible width of `.db__add-property > button` (36px), avoiding spurious wide
  *  toggles on narrow tables that only overflow because of the 180px filler column. */
 const ADD_PROPERTY_BUTTON_WIDTH = 36;
 
-function readIds(): string[] {
+function readStoredIds(key: string): string[] {
   try {
-    const raw = window.localStorage.getItem(INLINE_WIDE_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -33,24 +37,36 @@ function readIds(): string[] {
   }
 }
 
-function writeIds(ids: readonly string[]): void {
+function writeStoredIds(key: string, ids: readonly string[]): void {
   try {
-    if (ids.length === 0) window.localStorage.removeItem(INLINE_WIDE_STORAGE_KEY);
-    else window.localStorage.setItem(INLINE_WIDE_STORAGE_KEY, JSON.stringify(ids.slice(-INLINE_WIDE_MAX_ENTRIES)));
+    if (ids.length === 0) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(ids.slice(-INLINE_WIDE_MAX_ENTRIES)));
   } catch {
     // Ignore storage quota or private-mode restrictions; in-memory state still works.
   }
 }
 
+function setStoredId(key: string, databaseId: string, active: boolean): void {
+  if (!databaseId) return;
+  const rest = readStoredIds(key).filter((id) => id !== databaseId);
+  if (active) rest.push(databaseId);
+  writeStoredIds(key, rest.slice(-INLINE_WIDE_MAX_ENTRIES));
+}
+
 export function isInlineDatabaseWide(databaseId: string): boolean {
-  return Boolean(databaseId) && readIds().includes(databaseId);
+  return Boolean(databaseId) && readStoredIds(INLINE_WIDE_STORAGE_KEY).includes(databaseId);
 }
 
 export function setInlineDatabaseWide(databaseId: string, wide: boolean): void {
-  if (!databaseId) return;
-  const rest = readIds().filter((id) => id !== databaseId);
-  if (wide) rest.push(databaseId);
-  writeIds(rest.slice(-INLINE_WIDE_MAX_ENTRIES));
+  setStoredId(INLINE_WIDE_STORAGE_KEY, databaseId, wide);
+}
+
+export function isInlineDatabaseTall(databaseId: string): boolean {
+  return Boolean(databaseId) && readStoredIds(INLINE_TALL_STORAGE_KEY).includes(databaseId);
+}
+
+export function setInlineDatabaseTall(databaseId: string, tall: boolean): void {
+  setStoredId(INLINE_TALL_STORAGE_KEY, databaseId, tall);
 }
 
 /** Whether an inline database view overflows or benefits from expanding beyond
@@ -187,4 +203,87 @@ export function useInlineDatabaseWidth({
       setWideOverride({ id: databaseId, wide: next });
     },
   };
+}
+
+export interface InlineHeightController {
+  canToggle: boolean;
+  active: boolean;
+  capped: boolean;
+  toggle(): void;
+}
+
+/** Caps tall inline databases inside documents to a scrollable viewport with
+ *  sticky headers by default, exposing an on-demand Expand/Cap toggle stored
+ *  per database in device-local storage. */
+export function useInlineDatabaseHeight(
+  enabled: boolean,
+  databaseId: string,
+  rootRef: RefObject<HTMLDivElement | null>,
+  viewKey: string | undefined,
+  rowCount: number,
+  mobileGrid: boolean,
+): InlineHeightController {
+  const [tallOverride, setTallOverride] = useState<{ id: string; tall: boolean } | null>(null);
+  const tallPref = enabled
+    ? (tallOverride?.id === databaseId ? tallOverride.tall : isInlineDatabaseTall(databaseId))
+    : false;
+  const [canToggle, setCanToggle] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!enabled || !viewKey) return;
+    const rootEl = rootRef.current;
+    const scrollEl = rootEl?.querySelector<HTMLElement>(INLINE_SCROLL_SELECTOR);
+    if (!scrollEl) {
+      setCanToggle(false);
+      return;
+    }
+
+    const update = () => {
+      const capPx = Math.min(INLINE_MAX_HEIGHT_PX, Math.round(window.innerHeight * INLINE_MAX_HEIGHT_VH));
+      const overflows = tallPref
+        ? scrollEl.scrollHeight > capPx + 8
+        : scrollEl.scrollHeight > scrollEl.clientHeight + 2;
+      setCanToggle((prev) => (prev === overflows ? prev : overflows));
+    };
+
+    update();
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(update);
+      observer.observe(scrollEl);
+      if (scrollEl.firstElementChild instanceof HTMLElement) observer.observe(scrollEl.firstElementChild);
+    }
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [enabled, rootRef, viewKey, rowCount, mobileGrid, tallPref]);
+
+  const active = enabled && canToggle && tallPref;
+  return {
+    canToggle: enabled && canToggle,
+    active,
+    capped: enabled && canToggle && !tallPref,
+    toggle: () => {
+      const next = !tallPref;
+      setInlineDatabaseTall(databaseId, next);
+      setTallOverride({ id: databaseId, tall: next });
+    },
+  };
+}
+
+/** Combined inline database width + height controllers sharing the same host
+ *  database metadata so callers wire one layout hook instead of two. */
+export function useInlineDatabaseLayout(options: Parameters<typeof useInlineDatabaseWidth>[0] & { mobileGrid: boolean }) {
+  const wide = useInlineDatabaseWidth(options);
+  const tall = useInlineDatabaseHeight(
+    options.enabled,
+    options.databaseId,
+    options.rootRef,
+    options.view ? `${options.view.id}:${options.view.kind}` : undefined,
+    options.rowCount,
+    options.mobileGrid,
+  );
+  return { wide, tall };
 }
