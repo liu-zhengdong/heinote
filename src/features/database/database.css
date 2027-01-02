@@ -1543,6 +1543,10 @@ button.db__th:hover,
   overscroll-behavior-y: auto;
 }
 
+.dbv--inline:not(.dbv--inline-tall) > .db__table-wrap {
+  padding-bottom: 0;
+}
+
 .dbv--inline.dbv--inline-capped > :is(.db__table-wrap, .db-list, .db-gallery, .board, .db-cal, .db-feed) {
   border-bottom: 1px solid var(--hairline-strong);
 }

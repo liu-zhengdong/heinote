@@ -357,7 +357,7 @@ test("inline database height cap: caps tall tables with sticky header, toggles e
         database: {
           title_name: "实验项",
           properties: [{ id: "score", name: "分值", type: "number" }],
-          views: [{ id: "v_tall", name: "全部", kind: "table" }],
+          views: [{ id: "v_tall", name: "全部", kind: "table", calcs: { score: "sum" } }],
         },
       },
     });
@@ -457,17 +457,19 @@ test("inline database height cap: caps tall tables with sticky header, toggles e
     expect(cappedMetrics.scrollHeight).toBeGreaterThan(cappedMetrics.clientHeight + 200);
     await maybeShot(page, "inline-height-capped.png");
 
-    // Scrolling inside capped table keeps thead sticky at the wrap's top edge.
+    // Scrolling inside capped table keeps thead sticky at top and tfoot flush at bottom (zero 4px bleed).
     await tallWrap.evaluate((el) => { el.scrollTop = 320; });
     const stickyMetrics = await tallWrap.evaluate((el) => {
       const wrapR = el.getBoundingClientRect();
       const thR = el.querySelector("thead th")!.getBoundingClientRect();
       const nameThZ = getComputedStyle(el.querySelector("thead th.db__name")!).zIndex;
-      return { delta: Math.abs(thR.top - wrapR.top), scrollTop: el.scrollTop, nameThZ: Number(nameThZ) };
+      const bottomHit = document.elementFromPoint(wrapR.left + 80, wrapR.bottom - 2)?.closest("tfoot, tbody")?.tagName ?? "";
+      return { delta: Math.abs(thR.top - wrapR.top), scrollTop: el.scrollTop, nameThZ: Number(nameThZ), bottomHit };
     });
     expect(stickyMetrics.scrollTop).toBeGreaterThan(200);
     expect(stickyMetrics.delta).toBeLessThanOrEqual(1.5);
     expect(stickyMetrics.nameThZ).toBeGreaterThanOrEqual(6);
+    expect(stickyMetrics.bottomHit).toBe("TFOOT");
     await maybeShot(page, "inline-height-scrolled.png");
 
     // Clicking toolbar New inside capped table reveals & focuses the new row inside the wrap.
@@ -503,6 +505,26 @@ test("inline database height cap: caps tall tables with sticky header, toggles e
     await tallToggle.click();
     await expect(tallToggle).toHaveAttribute("aria-pressed", "false");
     expect(await tallWrap.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(422);
+
+    // Crossing the 560px desktop<->mobile fold (and phone portrait<->landscape rotation)
+    // must rebind measurement to the active scroll container and preserve toggle + expanded state.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(tallInline.locator(".db-feed")).toBeVisible();
+    await expect(tallToggle).toBeVisible();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "false");
+    await tallToggle.click();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "true");
+    expect(await tallInline.locator(".db-feed").evaluate((el) => el.clientHeight)).toBeGreaterThan(800);
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(tallWrap).toBeVisible();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "true");
+    expect(await tallWrap.evaluate((el) => el.clientHeight)).toBeGreaterThan(800);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(tallInline.locator(".db-feed")).toBeVisible();
+    await expect(tallToggle).toHaveAttribute("aria-pressed", "true");
+    expect(await tallInline.locator(".db-feed").evaluate((el) => el.clientHeight)).toBeGreaterThan(800);
   } finally {
     await server.close();
     await rm(directory, { recursive: true, force: true });

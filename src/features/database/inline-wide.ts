@@ -219,9 +219,8 @@ export function useInlineDatabaseHeight(
   enabled: boolean,
   databaseId: string,
   rootRef: RefObject<HTMLDivElement | null>,
-  viewKey: string | undefined,
+  layoutKey: string | undefined,
   rowCount: number,
-  mobileGrid: boolean,
 ): InlineHeightController {
   const [tallOverride, setTallOverride] = useState<{ id: string; tall: boolean } | null>(null);
   const tallPref = enabled
@@ -230,7 +229,7 @@ export function useInlineDatabaseHeight(
   const [canToggle, setCanToggle] = useState(false);
 
   useLayoutEffect(() => {
-    if (!enabled || !viewKey) return;
+    if (!enabled || !layoutKey) return;
     const rootEl = rootRef.current;
     const scrollEl = rootEl?.querySelector<HTMLElement>(INLINE_SCROLL_SELECTOR);
     if (!scrollEl) {
@@ -258,7 +257,7 @@ export function useInlineDatabaseHeight(
       observer?.disconnect();
       window.removeEventListener("resize", update);
     };
-  }, [enabled, rootRef, viewKey, rowCount, mobileGrid, tallPref]);
+  }, [enabled, rootRef, layoutKey, rowCount, tallPref]);
 
   const active = enabled && canToggle && tallPref;
   return {
@@ -277,13 +276,9 @@ export function useInlineDatabaseHeight(
  *  database metadata so callers wire one layout hook instead of two. */
 export function useInlineDatabaseLayout(options: Parameters<typeof useInlineDatabaseWidth>[0] & { mobileGrid: boolean }) {
   const wide = useInlineDatabaseWidth(options);
-  const tall = useInlineDatabaseHeight(
-    options.enabled,
-    options.databaseId,
-    options.rootRef,
-    options.view ? `${options.view.id}:${options.view.kind}` : undefined,
-    options.rowCount,
-    options.mobileGrid,
-  );
+  const layoutKey = options.view
+    ? `${options.view.id}:${options.view.kind}:${options.minimal ? 1 : 0}:${options.mobile ? 1 : 0}:${options.mobileGrid ? 1 : 0}`
+    : undefined;
+  const tall = useInlineDatabaseHeight(options.enabled, options.databaseId, options.rootRef, layoutKey, options.rowCount);
   return { wide, tall };
 }
