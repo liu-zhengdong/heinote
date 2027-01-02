@@ -1,39 +1,31 @@
 import { Calendar, ChevronDown, ChevronRight, Copy, ListTodo } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useUi } from "../../workspace/ui-context";
 import { useWorkspace } from "../../workspace/workspace-context";
 import { useWorkspaceState } from "../../workspace/workspace-store";
 import { ReadingWidthHandles } from "../../components/ReadingWidthHandles";
-import { copyText } from "../../core/clipboard";
 import { readTodoDraftColorPref, writeTodoDraftColorPref } from "../../core/local-prefs";
 import { inTrash } from "../../core/page-tree";
 import {
   formatTodoDayFull,
   formatTodoDayLabel,
-  formatTodosDayMarkdown,
   localDateKey,
-  normalizeLinkedPageIds,
 } from "../../core/todos";
-import type { BlockTree, ColorName, InlineContent, StoredFile } from "../../core/types";
+import type { ColorName } from "../../core/types";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useFold } from "../../hooks/useFold";
-import { refuseFiles } from "../editor/file-store";
 import {
   listTodos,
-  restoreTodo,
-  trashTodo,
-  updateTodo,
-  updateTodoColorLabels,
-  uploadTodoFile,
   type TodoCounts,
   type TodoDaySummary,
   type TodoDto,
 } from "./todo-api";
-import { appendFilesToTodoTree, useTodoPageOptions } from "./todo-helpers";
+import { useTodoPageOptions } from "./todo-helpers";
 import { TodoComposer } from "./TodoComposer";
 import { TodoFilterPills, TodoMobileNavSheet } from "./TodoFilterBar";
 import { PagePickerPopover, TimeBackfillPopover, TodoColorPopover } from "./TodoPopovers";
 import { TodoRow } from "./TodoRow";
+import { useTodoActions } from "./useTodoActions";
 import "./todos.css";
 
 export function TodoWorkspace() {
@@ -215,137 +207,10 @@ export function TodoWorkspace() {
     return newId;
   }, [createPage, saveNow, updatePage]);
 
-  const handleLinkPageToTodo = useCallback(async (todo: TodoDto, pageId: string) => {
-    const nextIds = normalizeLinkedPageIds([...todo.linkedPageIds, pageId]);
-    if (nextIds.length === todo.linkedPageIds.length) return;
-    try {
-      const updated = await updateTodo(todo.id, { linkedPageIds: nextIds });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "关联页面失败", "error");
-    }
-  }, [bumpTodoRefresh, toast]);
-
-  const handleCreateLinkedPageForTodo = useCallback(async (todo: TodoDto, customTitle?: string, shouldOpenPeek = true) => {
-    const title = (customTitle ?? todo.title).trim() || "Untitled";
-    try {
-      const newId = await createDocumentAndSave(title);
-      if (!newId) {
-        toast("无法新建关联页面", "error");
-        return;
-      }
-      const nextIds = normalizeLinkedPageIds([...todo.linkedPageIds, newId]);
-      const updated = await updateTodo(todo.id, { linkedPageIds: nextIds });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-      if (shouldOpenPeek) openPeek(newId);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "新建关联页面失败", "error");
-    }
-  }, [bumpTodoRefresh, createDocumentAndSave, openPeek, toast]);
-
-  const handleToggleComplete = async (todo: TodoDto) => {
-    const wasCompleted = todo.completed;
-    const prevCompletedAt = todo.completedAt;
-    try {
-      const updated = await updateTodo(todo.id, wasCompleted ? { completed: false, completedAt: null } : { completed: true });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-      toast(wasCompleted ? "已撤回为未完成" : "已完成，已归档至完成日志", "success", {
-        action: {
-          label: "撤销",
-          onClick: () => {
-            void updateTodo(todo.id, wasCompleted ? { completed: true, completedAt: prevCompletedAt } : { completed: false, completedAt: null })
-              .then((reverted) => {
-                setTodos((cur) => cur.map((item) => (item.id === todo.id ? reverted : item)));
-                bumpTodoRefresh();
-              })
-              .catch(() => undefined);
-          },
-        },
-      });
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "更新状态失败", "error");
-    }
-  };
-
-  const handleSaveTitle = async (todo: TodoDto, nextTitleContent: InlineContent) => {
-    try {
-      const updated = await updateTodo(todo.id, { titleContent: nextTitleContent });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "保存标题失败", "error");
-    }
-  };
-
-  const handleSaveDetail = useCallback(async (todo: TodoDto, nextTree: BlockTree) => {
-    try {
-      const updated = await updateTodo(todo.id, { blockTree: nextTree });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "保存备注失败", "error");
-    }
-  }, [bumpTodoRefresh, toast]);
-
-  const handleAttachFilesToTodo = useCallback(async (todo: TodoDto, files: File[], baseTree?: BlockTree) => {
-    if (!files.length) return;
-    const refusal = refuseFiles(files);
-    if (refusal) {
-      toast(refusal, "error");
-      return;
-    }
-    try {
-      const uploaded: StoredFile[] = [];
-      for (const file of files) {
-        uploaded.push(await uploadTodoFile(file));
-      }
-      const nextTree = appendFilesToTodoTree(baseTree ?? todo.blockTree, uploaded);
-      const updated = await updateTodo(todo.id, { blockTree: nextTree });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "上传附件失败", "error");
-    }
-  }, [bumpTodoRefresh, toast]);
-
-  const handleTogglePin = async (todo: TodoDto) => {
-    try {
-      const updated = await updateTodo(todo.id, { pinned: !todo.pinned });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "置顶操作失败", "error");
-    }
-  };
-
-  const handleSetTodoColor = async (todo: TodoDto, nextColor: ColorName | null) => {
-    try {
-      const updated = await updateTodo(todo.id, { color: nextColor });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "设置颜色失败", "error");
-    }
-  };
-
-  const handleSaveColorLabel = async (color: ColorName, rawLabel: string) => {
-    const trimmed = rawLabel.trim();
-    const prev = colorLabels;
-    const optimistic = { ...prev };
-    if (trimmed) optimistic[color] = trimmed;
-    else delete optimistic[color];
-    setColorLabels(optimistic);
-    try {
-      const res = await updateTodoColorLabels({ [color]: trimmed || null });
-      setColorLabels(res.colorLabels ?? {});
-    } catch (error) {
-      setColorLabels(prev);
-      toast(error instanceof Error ? error.message : "更新颜色名称失败", "error");
-    }
-  };
+  const actions = useTodoActions({
+    todos, activeTodos, colorLabels, tzOffset, todoNav, draggingIdRef,
+    setTodos, setColorLabels, createDocumentAndSave, openPeek, bumpTodoRefresh, toast,
+  });
 
   const handleToggleColorFilter = (target: "all" | "none" | ColorName) => {
     const nextFilter = colorFilter === target ? "all" : target;
@@ -353,115 +218,6 @@ export function TodoWorkspace() {
     setDraftColor(nextFilter !== "all" && nextFilter !== "none" ? nextFilter : null);
     setRowColorPicker(null);
     setCloseComposerPopoversNonce((n) => n + 1);
-  };
-
-  const handleUnlinkPage = async (todo: TodoDto, pageId: string) => {
-    try {
-      const updated = await updateTodo(todo.id, {
-        linkedPageIds: todo.linkedPageIds.filter((id) => id !== pageId),
-      });
-      setTodos((cur) => cur.map((item) => (item.id === todo.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "取消关联失败", "error");
-    }
-  };
-
-  const handleTrash = async (todo: TodoDto) => {
-    try {
-      await trashTodo(todo.id);
-      setTodos((cur) => cur.filter((item) => item.id !== todo.id));
-      bumpTodoRefresh();
-      toast("已移入回收站", "success", {
-        action: {
-          label: "撤销",
-          onClick: () => {
-            void restoreTodo(todo.id)
-              .then(() => {
-                bumpTodoRefresh();
-              })
-              .catch(() => undefined);
-          },
-        },
-      });
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "删除待办失败", "error");
-    }
-  };
-
-  const handleSaveBackfill = async (todoId: string, completedAtIso: string) => {
-    try {
-      const updated = await updateTodo(todoId, { completed: true, completedAt: completedAtIso });
-      setTodos((cur) => cur.map((item) => (item.id === todoId ? updated : item)));
-      bumpTodoRefresh();
-      toast("已更新完成时间", "success");
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "更新时间失败", "error");
-    }
-  };
-
-  const handleUncompleteFromPopover = async (todoId: string) => {
-    try {
-      const updated = await updateTodo(todoId, { completed: false, completedAt: null });
-      setTodos((cur) => cur.map((item) => (item.id === todoId ? updated : item)));
-      bumpTodoRefresh();
-      toast("已移回待办清单", "success");
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "操作失败", "error");
-    }
-  };
-
-  const handleDropOnRow = async (targetTodoId: string, position: "before" | "after") => {
-    const draggedId = draggingIdRef.current;
-    draggingIdRef.current = null;
-    if (!draggedId || draggedId === targetTodoId) return;
-    const dragged = activeTodos.find((t) => t.id === draggedId);
-    const target = activeTodos.find((t) => t.id === targetTodoId);
-    if (!dragged || !target || dragged.pinned !== target.pinned) return;
-
-    const sameGroup = activeTodos.filter((t) => t.pinned === dragged.pinned && t.id !== dragged.id);
-    const targetIdx = sameGroup.findIndex((t) => t.id === target.id);
-    if (targetIdx < 0) return;
-    const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
-    const prev = insertIdx > 0 ? sameGroup[insertIdx - 1] : null;
-    const next = insertIdx < sameGroup.length ? sameGroup[insertIdx] : null;
-    let nextOrder: number;
-    if (prev && next) nextOrder = (prev.order + next.order) / 2;
-    else if (prev) nextOrder = prev.order + 1024;
-    else if (next) nextOrder = next.order - 1024;
-    else nextOrder = 0;
-
-    try {
-      const updated = await updateTodo(dragged.id, { order: nextOrder });
-      setTodos((cur) => cur.map((item) => (item.id === dragged.id ? updated : item)));
-      bumpTodoRefresh();
-    } catch {
-      /* Preserve server state on order error. */
-    }
-  };
-
-  const handleCopyDayMarkdown = async () => {
-    if (todoNav.kind !== "day") return;
-    const md = formatTodosDayMarkdown(
-      todoNav.date,
-      todos.map((item) => ({
-        title: item.title,
-        titleContent: item.titleContent,
-        createdAt: item.createdAt,
-        completedAt: item.completedAt ?? item.createdAt,
-        linkedPages: item.linkedPages,
-        note: item.note,
-        noteMarkdown: item.noteMarkdown,
-      })),
-      new Date(),
-      tzOffset,
-    );
-    try {
-      await copyText(md);
-      toast("已复制日报 Markdown", "success");
-    } catch {
-      toast("复制失败，请手动选中复制", "error");
-    }
   };
 
   const pickerRowTodo = rowPicker ? todos.find((item) => item.id === rowPicker.todoId) ?? null : null;
@@ -490,13 +246,13 @@ export function TodoWorkspace() {
       onToggleExpand={(id) => setExpandedId((cur) => (cur === id ? null : id))}
       onExpandRow={(id) => setExpandedId(id)}
       onStartEditTitle={setEditingTitleId}
-      onSaveTitle={handleSaveTitle}
-      onSaveDetail={handleSaveDetail}
-      onAttachFilesToTodo={handleAttachFilesToTodo}
-      onToggleComplete={handleToggleComplete}
-      onTogglePin={handleTogglePin}
-      onTrash={handleTrash}
-      onUnlinkPage={handleUnlinkPage}
+      onSaveTitle={actions.handleSaveTitle}
+      onSaveDetail={actions.handleSaveDetail}
+      onAttachFilesToTodo={actions.handleAttachFilesToTodo}
+      onToggleComplete={actions.handleToggleComplete}
+      onTogglePin={actions.handleTogglePin}
+      onTrash={actions.handleTrash}
+      onUnlinkPage={actions.handleUnlinkPage}
       onOpenPage={(ref) => {
         if (ref.status === "deleted") return;
         if (ref.status === "trashed") {
@@ -526,13 +282,13 @@ export function TodoWorkspace() {
         setRowColorPicker((cur) => (cur?.todoId === todoId ? null : { todoId, anchor }));
       }}
       onOpenTimePopover={(targetTodo, anchor) => setTimeTarget({ todo: targetTodo, anchor })}
-      onCreateLinkedPage={(targetTodo) => handleCreateLinkedPageForTodo(targetTodo)}
+      onCreateLinkedPage={(targetTodo) => actions.handleCreateLinkedPageForTodo(targetTodo)}
       onDragStartRow={(id) => { draggingIdRef.current = id; }}
-      onDropOnRow={(targetId, pos) => void handleDropOnRow(targetId, pos)}
+      onDropOnRow={(targetId, pos) => void actions.handleDropOnRow(targetId, pos)}
       pageOptions={pageOptions}
       activeSpaceId={activeSpaceId}
-      onLinkPageFromInline={handleLinkPageToTodo}
-      onCreateAndLinkFromInline={(targetTodo, title) => handleCreateLinkedPageForTodo(targetTodo, title, false)}
+      onLinkPageFromInline={actions.handleLinkPageToTodo}
+      onCreateAndLinkFromInline={(targetTodo, title) => actions.handleCreateLinkedPageForTodo(targetTodo, title, false)}
     />
   );
 
@@ -601,7 +357,7 @@ export function TodoWorkspace() {
                 pageOptions={pageOptions}
                 activeSpaceId={activeSpaceId}
                 onChangeDraftColor={setDraftColor}
-                onSaveColorLabel={handleSaveColorLabel}
+                onSaveColorLabel={actions.handleSaveColorLabel}
                 onCreated={(created) => setTodos((current) => [created, ...current])}
                 onCreateDocument={createDocumentAndSave}
                 onOpenPeek={openPeek}
@@ -644,65 +400,17 @@ export function TodoWorkspace() {
                 </section>
               ) : null}
             </>
-          ) : todoNav.kind === "day" ? (
-            <>
-              <header className="todo-header">
-                <div className="todo-header__copy">
-                  <h1 className="todo-header__title">{formatTodoDayFull(todoNav.date)}</h1>
-                  <span className="todo-header__sub">完成 {todos.length} 项</span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn--sm todo-header__action"
-                  disabled={!todos.length}
-                  onClick={() => void handleCopyDayMarkdown()}
-                >
-                  <Copy size={13} aria-hidden="true" />
-                  <span>复制日报 Markdown</span>
-                </button>
-                {todoWidthHandles}
-              </header>
-              {todos.length ? (
-                <div className="todo-list todo-list--done" role="list" aria-label="当日已完成待办">
-                  {todos.map((todo) => renderRow(todo, false))}
-                </div>
-              ) : (
-                <div className="todo-empty">这一天还没有完成记录。</div>
-              )}
-            </>
           ) : (
-            <>
-              <header className="todo-header">
-                <div className="todo-header__copy">
-                  <h1 className="todo-header__title">全部已完成</h1>
-                  <span className="todo-header__sub">共 {counts.completed} 项</span>
-                </div>
-                {todoWidthHandles}
-              </header>
-              {groupedDoneTodos.length ? (
-                <div className="todo-all-done">
-                  {groupedDoneTodos.map((group) => (
-                    <section key={group.date} className="todo-day-group">
-                      <div className="todo-day-group__head">
-                        <button
-                          type="button"
-                          className="todo-day-group__title"
-                          onClick={() => setTodoNav({ kind: "day", date: group.date })}
-                        >
-                          {group.label}
-                        </button>
-                        <span className="todo-day-group__count">{group.items.length}</span>
-                      </div>
-                      <div className="todo-list todo-list--done" role="list">
-                        {group.items.map((todo) => renderRow(todo, false))}
-                      </div>
-                    </section>
-                  ))}
-                </div>
-              ) : (
-                <div className="todo-empty">还没有已完成的待办记录。</div>
-              )}
-            </>
+            <TodoHistorySection
+              todoNav={todoNav}
+              todos={todos}
+              completedCount={counts.completed}
+              groupedDoneTodos={groupedDoneTodos}
+              widthHandles={todoWidthHandles}
+              renderRow={renderRow}
+              onCopyDayMarkdown={() => void actions.handleCopyDayMarkdown()}
+              onOpenDay={(date) => setTodoNav({ kind: "day", date })}
+            />
           )}
         </div>
       </div>
@@ -717,18 +425,10 @@ export function TodoWorkspace() {
         existingRefs={pickerRowTodo ? pickerRowTodo.linkedPages : undefined}
         defaultNewTitle={pickerRowTodo ? pickerRowTodo.title : ""}
         onChange={(nextIds) => {
-          if (!pickerRowTodo) return;
-          void updateTodo(pickerRowTodo.id, { linkedPageIds: nextIds })
-            .then((updated) => {
-              setTodos((cur) => cur.map((item) => (item.id === updated.id ? updated : item)));
-              bumpTodoRefresh();
-            })
-            .catch((err) => {
-              toast(err instanceof Error ? err.message : "更新关联页面失败", "error");
-            });
+          if (pickerRowTodo) void actions.patchTodo(pickerRowTodo.id, { linkedPageIds: nextIds }, "更新关联页面失败");
         }}
         onCreateAndLink={async (title) => {
-          if (pickerRowTodo) await handleCreateLinkedPageForTodo(pickerRowTodo, title);
+          if (pickerRowTodo) await actions.handleCreateLinkedPageForTodo(pickerRowTodo, title);
         }}
         onClose={() => setRowPicker(null)}
       />
@@ -740,9 +440,9 @@ export function TodoWorkspace() {
         selectedColor={colorPickerRowTodo ? colorPickerRowTodo.color : null}
         colorLabels={colorLabels}
         onSelectColor={(nextColor) => {
-          if (colorPickerRowTodo) void handleSetTodoColor(colorPickerRowTodo, nextColor);
+          if (colorPickerRowTodo) void actions.handleSetTodoColor(colorPickerRowTodo, nextColor);
         }}
-        onSaveLabel={handleSaveColorLabel}
+        onSaveLabel={actions.handleSaveColorLabel}
         onClose={() => setRowColorPicker(null)}
       />
 
@@ -750,8 +450,8 @@ export function TodoWorkspace() {
         todo={timeTarget?.todo ?? null}
         anchor={timeTarget?.anchor ?? null}
         popGroup={timeTarget ? `todo-time-${timeTarget.todo.id}` : "todo-time"}
-        onSave={handleSaveBackfill}
-        onUncomplete={handleUncompleteFromPopover}
+        onSave={actions.handleSaveBackfill}
+        onUncomplete={actions.handleUncompleteFromPopover}
         onClose={() => setTimeTarget(null)}
       />
 
@@ -764,5 +464,82 @@ export function TodoWorkspace() {
         onClose={() => setMobileNavOpen(false)}
       />
     </main>
+  );
+}
+
+function TodoHistorySection({
+  todoNav, todos, completedCount, groupedDoneTodos, widthHandles, renderRow, onCopyDayMarkdown, onOpenDay,
+}: {
+  todoNav: { kind: "day"; date: string } | { kind: "all-done" };
+  todos: TodoDto[];
+  completedCount: number;
+  groupedDoneTodos: Array<{ date: string; label: string; items: TodoDto[] }>;
+  widthHandles: ReactNode;
+  renderRow(todo: TodoDto, canDrag: boolean): ReactNode;
+  onCopyDayMarkdown(): void;
+  onOpenDay(date: string): void;
+}) {
+  if (todoNav.kind === "day") {
+    return (
+      <>
+        <header className="todo-header">
+          <div className="todo-header__copy">
+            <h1 className="todo-header__title">{formatTodoDayFull(todoNav.date)}</h1>
+            <span className="todo-header__sub">完成 {todos.length} 项</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn--sm todo-header__action"
+            disabled={!todos.length}
+            onClick={onCopyDayMarkdown}
+          >
+            <Copy size={13} aria-hidden="true" />
+            <span>复制日报 Markdown</span>
+          </button>
+          {widthHandles}
+        </header>
+        {todos.length ? (
+          <div className="todo-list todo-list--done" role="list" aria-label="当日已完成待办">
+            {todos.map((todo) => renderRow(todo, false))}
+          </div>
+        ) : (
+          <div className="todo-empty">这一天还没有完成记录。</div>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      <header className="todo-header">
+        <div className="todo-header__copy">
+          <h1 className="todo-header__title">全部已完成</h1>
+          <span className="todo-header__sub">共 {completedCount} 项</span>
+        </div>
+        {widthHandles}
+      </header>
+      {groupedDoneTodos.length ? (
+        <div className="todo-all-done">
+          {groupedDoneTodos.map((group) => (
+            <section key={group.date} className="todo-day-group">
+              <div className="todo-day-group__head">
+                <button
+                  type="button"
+                  className="todo-day-group__title"
+                  onClick={() => onOpenDay(group.date)}
+                >
+                  {group.label}
+                </button>
+                <span className="todo-day-group__count">{group.items.length}</span>
+              </div>
+              <div className="todo-list todo-list--done" role="list">
+                {group.items.map((todo) => renderRow(todo, false))}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div className="todo-empty">还没有已完成的待办记录。</div>
+      )}
+    </>
   );
 }

@@ -1,14 +1,14 @@
 import { Paperclip } from "lucide-react";
 import { useMemo, type CSSProperties } from "react";
 import { lineLink } from "../../core/block-tree";
-import { alignOf, colorOf, isPhantom, resolvedTableWidths, spanAnchorAt, tableGrid } from "../../core/simple-table";
+import { tableGrid } from "../../core/simple-table";
 import type { NotePage, StoredFile } from "../../core/types";
 import { codeLanguage, PLAIN_TEXT } from "../editor/code-highlight";
 import { MathView } from "../editor/math-render";
 import { MermaidDiagram } from "../editor/MermaidDiagram";
 import { PlantUmlDiagram } from "../editor/PlantUmlDiagram";
 import { pageCover, pageFont, pageIcon } from "../editor/page-decoration";
-import { ReaderCode, ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "../share/reader";
+import { ReaderCode, ReaderInline, ReaderPageIcon, ReaderSimpleTable, titleOf, type ReaderContext } from "../share/reader";
 import type { ShareFlowItem, ShareImageMode, ShareImageTheme } from "./share-image-layout";
 
 export interface ShareImageCardProps {
@@ -152,62 +152,7 @@ function ShareItemBody({ item, context }: { item: ShareFlowItem; context: Reader
 
       const grid = tableGrid(block.table);
       const slice = item.tableSlice;
-      const pcts = slice?.columnWidthsPct ?? (() => {
-        const widths = resolvedTableWidths(grid);
-        const totalW = widths.reduce((sum, w) => sum + w, 0) || 1;
-        return widths.map((w) => Number(((w / totalW) * 100).toFixed(2)));
-      })();
-      const rowIndices = slice?.rowIndices ?? grid.rows.map((_, i) => i);
-
-      return (
-        <div
-          className="public-reader__table"
-          data-compact={slice?.compact ? "true" : undefined}
-        >
-          <table>
-            <colgroup>
-              {grid.columns.map((column, colIndex) => (
-                <col key={column.id} style={{ width: `${pcts[colIndex]}%` }} />
-              ))}
-            </colgroup>
-            <tbody>
-              {rowIndices.map((rowIndex) => {
-                const row = grid.rows[rowIndex];
-                if (!row) return null;
-                return (
-                  <tr key={`${row.id}:${rowIndex}`}>
-                    {grid.columns.map((column, columnIndex) => {
-                      if (isPhantom(grid, rowIndex, columnIndex)) return null;
-                      const anchored = spanAnchorAt(grid, rowIndex, columnIndex);
-                      const align = alignOf(grid, rowIndex, columnIndex);
-                      const fill = colorOf(grid, rowIndex, columnIndex);
-                      const isHead = (rowIndex === 0 && grid.header_row) || (columnIndex === 0 && grid.header_column);
-                      const Cell = isHead ? "th" : "td";
-                      const style: CSSProperties | undefined = (align.h || align.v || fill)
-                        ? {
-                            ...(align.h ? { textAlign: align.h } : {}),
-                            ...(align.v ? { verticalAlign: align.v === "middle" ? "middle" : align.v } : {}),
-                            ...(fill ? { backgroundColor: `var(--bg-${fill})` } : {}),
-                          }
-                        : undefined;
-                      return (
-                        <Cell
-                          key={column.id}
-                          colSpan={anchored && anchored.span.columns > 1 ? anchored.span.columns : undefined}
-                          rowSpan={anchored && anchored.span.rows > 1 ? anchored.span.rows : undefined}
-                          style={style}
-                        >
-                          <ReaderInline content={row.cells[column.id] ?? []} context={context} />
-                        </Cell>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      );
+      return <ReaderSimpleTable grid={grid} context={context} slice={slice ?? {}} />;
     }
     case "embed": {
       const embed = block.embed;

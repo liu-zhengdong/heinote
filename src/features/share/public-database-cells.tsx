@@ -19,6 +19,7 @@ import {
   type ViewGroup,
 } from "../database/database-model";
 import { formatDay, formatMoment, OptionTag, PropertyLink, TableTextCell } from "../database/properties";
+import { renderSharedPropertyChip } from "../database/views/shared";
 
 /** What the public database view needs of the reader that hosts it: its
  *  pages for relation names, the link a page opens under, and where a file
@@ -214,21 +215,6 @@ export function PublicRowChips({ row, properties, exclude, limit, context }: {
         if (property.type === "status" || property.type === "select") {
           return <OptionTag key={property.id} property={property} value={value} />;
         }
-        if (property.type === "multi_select") {
-          return (
-            <span key={property.id} className="db-chip db-chip--multi">
-              {multiValues(value).map((name) => <OptionTag key={name} property={property} value={name} />)}
-            </span>
-          );
-        }
-        if (property.type === "checkbox") {
-          return (
-            <span key={property.id} className={`db-chip db-chip--check ${value === "true" ? "is-checked" : ""}`} aria-label={value === "true" ? "Checked" : "Unchecked"}>
-              <span className={`checkbox ${value === "true" ? "is-checked" : ""}`}>{value === "true" ? <Check size={11} strokeWidth={3} /> : null}</span>
-              {propertyName(property)}
-            </span>
-          );
-        }
         if (property.type === "relation") {
           return (
             <span key={property.id} className="db-chip db-chip--relation">
@@ -236,16 +222,7 @@ export function PublicRowChips({ row, properties, exclude, limit, context }: {
             </span>
           );
         }
-        if (property.type === "url" || property.type === "email" || property.type === "phone") {
-          return <span key={property.id} className="db-chip"><PropertyLink property={property} value={value} /></span>;
-        }
-        if (property.type === "created_time" || property.type === "last_edited_time") {
-          return <span key={property.id} className="db-chip">{formatMoment(value)}</span>;
-        }
-        if (property.type === "created_by" || property.type === "last_edited_by" || property.type === "person") {
-          return <span key={property.id} className="db-chip"><Avatar name={value} size={16} />{value}</span>;
-        }
-        return <span key={property.id} className="db-chip">{property.type === "date" ? formatDay(value) : value}</span>;
+        return renderSharedPropertyChip(property, value);
       })}
     </span>
   );

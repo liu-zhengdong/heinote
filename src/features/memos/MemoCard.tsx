@@ -79,23 +79,16 @@ export function MemoCard({
   onToggleLongExpanded,
   onExpandLong,
   onToggleTodoBlock,
-  onStartEditComment,
-  onChangeEditingCommentTree,
-  onCommitEditComment,
-  onCancelEditComment,
-  onEditCommentShortcut,
-  onEditCommentVoiceComplete,
-  onRemoveComment,
-  onSubmitComment,
-  onSetActiveRecorder,
-  onSetUploadingAudio,
-  onBodyPointerDown,
-  shouldIgnoreBodyClick,
-  onToggleTag,
-  onFollowLink,
-  onPreviewImage,
-  toast,
+  ...commentHandlers
 }: MemoCardProps) {
+  const {
+    onSetActiveRecorder,
+    onBodyPointerDown,
+    shouldIgnoreBodyClick,
+    onToggleTag,
+    onFollowLink,
+    onPreviewImage,
+  } = commentHandlers;
   const blockCount = orderedBlocks(memo.blockTree).length;
   const isLong = blockCount > 6 || memo.text.length > 260;
 
@@ -303,22 +296,7 @@ export function MemoCard({
           flashCommentId={flashCommentId}
           keyOf={keyOf}
           onCollapse={onCloseComments}
-          onStartEditComment={onStartEditComment}
-          onChangeEditingCommentTree={onChangeEditingCommentTree}
-          onCommitEditComment={onCommitEditComment}
-          onCancelEditComment={onCancelEditComment}
-          onEditCommentShortcut={onEditCommentShortcut}
-          onEditCommentVoiceComplete={onEditCommentVoiceComplete}
-          onRemoveComment={onRemoveComment}
-          onSubmitComment={onSubmitComment}
-          onSetActiveRecorder={onSetActiveRecorder}
-          onSetUploadingAudio={onSetUploadingAudio}
-          onBodyPointerDown={onBodyPointerDown}
-          shouldIgnoreBodyClick={shouldIgnoreBodyClick}
-          onToggleTag={onToggleTag}
-          onFollowLink={onFollowLink}
-          onPreviewImage={onPreviewImage}
-          toast={toast}
+          {...commentHandlers}
         />
       ) : null}
     </article>

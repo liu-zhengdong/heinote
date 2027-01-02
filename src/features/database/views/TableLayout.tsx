@@ -45,6 +45,7 @@ import {
   RowGrip,
   RowName,
   RowPageMark,
+  useDatabaseRowDrag,
   type LayoutProps,
   type RowRenaming,
 } from "./shared";
@@ -348,73 +349,7 @@ export function TableLayout({
     return next;
   });
 
-  /* A row being dragged and the gap it hovers over. Neither is state: the
-     body below is memoised (redrawing every cell for every hovered row is
-     what the memo is there to prevent), so the drag is tracked in refs and
-     the drop line is drawn by marking the hovered <tr> itself — a DOM mark
-     the next render does not disturb, cleared when the drag ends. */
-  const rowDrag = useRef<string | null>(null);
-  const rowSpot = useRef<{
-    el: HTMLElement;
-    rowId: string | null;
-    place: "before" | "after";
-    seed?: { propertyId: string; value: string };
-  } | null>(null);
-  const clearRowSpot = () => {
-    rowSpot.current?.el.classList.remove("is-rdrop-before", "is-rdrop-after");
-    rowSpot.current = null;
-  };
-  /* The value a row dropped in `group` should take from the property the
-     view groups by — its seed, or "" for the no-value group; undefined on a
-     flat view, where nothing is seeded. */
-  const seedOf = (group: ViewGroup | undefined): { propertyId: string; value: string } | undefined =>
-    groupedBy && group ? { propertyId: groupedBy.id, value: group.seed ?? "" } : undefined;
-  const markRowSpot = (el: HTMLElement, row: NotePage, group: ViewGroup | undefined, event: ReactDragEvent<HTMLElement>) => {
-    const place: "before" | "after" = event.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2 ? "before" : "after";
-    if (rowSpot.current?.rowId === row.id && rowSpot.current.place === place) return;
-    clearRowSpot();
-    el.classList.add(place === "before" ? "is-rdrop-before" : "is-rdrop-after");
-    rowSpot.current = { el, rowId: row.id, place, seed: seedOf(group) };
-  };
-  /* A group header takes a drop as "into the group, after its last row" —
-     the one way into an empty group, which has no row to land beside. */
-  const markGroupSpot = (el: HTMLElement, group: ViewGroup) => {
-    clearRowSpot();
-    el.classList.add("is-rdrop-after");
-    const last = group.rows[group.rows.length - 1];
-    rowSpot.current = { el, rowId: last ? last.id : null, place: "after", seed: seedOf(group) };
-  };
-  const rowOver = (row: NotePage, group: ViewGroup | undefined) => (event: ReactDragEvent<HTMLElement>) => {
-    if (!rowDrag.current || rowDrag.current === row.id) return;
-    event.preventDefault();
-    markRowSpot(event.currentTarget, row, group, event);
-  };
-  const headOver = (group: ViewGroup) => (event: ReactDragEvent<HTMLElement>) => {
-    if (!rowDrag.current) return;
-    event.preventDefault();
-    markGroupSpot(event.currentTarget, group);
-  };
-  const rowOut = () => {
-    if (rowDrag.current) clearRowSpot();
-  };
-  const rowDrop = (event: ReactDragEvent<HTMLElement>) => {
-    if (!rowDrag.current) return;
-    event.preventDefault();
-    const spot = rowSpot.current;
-    onReorderRow(rowDrag.current, spot?.rowId ?? null, spot?.place ?? "after", spot?.seed);
-    clearRowSpot();
-    rowDrag.current = null;
-  };
-  /* A row stepped by its focused grip: one place — before or after its
-     immediate neighbour — in the group it belongs to, or in the whole
-     list ungrouped. A row at the edge steps nowhere. */
-  const stepRow = (row: NotePage, group: ViewGroup | undefined, step: -1 | 1) => {
-    const sequence = groupedBy && group ? group.rows : rows;
-    const at = sequence.findIndex((item) => item.id === row.id);
-    const neighbour = sequence[at + step];
-    if (at < 0 || !neighbour) return;
-    onReorderRow(row.id, neighbour.id, step < 0 ? "before" : "after", seedOf(group));
-  };
+  const { rowDrag, clearRowSpot, rowOver, headOver, rowOut, rowDrop, stepRow } = useDatabaseRowDrag(rows, groupedBy, onReorderRow);
 
   /* The rows, kept while only a width changes: a drag redraws the columns,
      never every cell. Grouped, each group opens with its header — chevron,

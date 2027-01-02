@@ -1,9 +1,7 @@
 import { ChevronRight, Plus } from "lucide-react";
 import {
   Fragment,
-  useRef,
   useState,
-  type DragEvent as ReactDragEvent,
 } from "react";
 import { Avatar } from "../../../components/Avatar";
 import type { DatabaseProperty, NotePage } from "../../../core/types";
@@ -16,6 +14,7 @@ import {
   RowGrip,
   RowName,
   RowPageMark,
+  useDatabaseRowDrag,
   type LayoutProps,
   type RowRenaming,
 } from "./shared";
@@ -59,62 +58,7 @@ export function ListLayout({
     return next;
   });
 
-  /* The table's own drag, row for row: the dragged row and the gap it
-     hovers over live in refs, the drop line is a class the hovered row is
-     marked with — nothing here is memoised, but rows still skip a render
-     for every hovered line this way. */
-  const rowDrag = useRef<string | null>(null);
-  const rowSpot = useRef<{
-    el: HTMLElement;
-    rowId: string | null;
-    place: "before" | "after";
-    seed?: { propertyId: string; value: string };
-  } | null>(null);
-  const clearRowSpot = () => {
-    rowSpot.current?.el.classList.remove("is-rdrop-before", "is-rdrop-after");
-    rowSpot.current = null;
-  };
-  const seedOf = (group: ViewGroup | undefined): { propertyId: string; value: string } | undefined =>
-    groupedBy && group ? { propertyId: groupedBy.id, value: group.seed ?? "" } : undefined;
-  const markRowSpot = (el: HTMLElement, row: NotePage, group: ViewGroup | undefined, event: ReactDragEvent<HTMLElement>) => {
-    const place: "before" | "after" = event.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2 ? "before" : "after";
-    if (rowSpot.current?.rowId === row.id && rowSpot.current.place === place) return;
-    clearRowSpot();
-    el.classList.add(place === "before" ? "is-rdrop-before" : "is-rdrop-after");
-    rowSpot.current = { el, rowId: row.id, place, seed: seedOf(group) };
-  };
-  const markGroupSpot = (el: HTMLElement, group: ViewGroup) => {
-    clearRowSpot();
-    el.classList.add("is-rdrop-after");
-    const last = group.rows[group.rows.length - 1];
-    rowSpot.current = { el, rowId: last ? last.id : null, place: "after", seed: seedOf(group) };
-  };
-  const rowOver = (row: NotePage, group: ViewGroup | undefined) => (event: ReactDragEvent<HTMLElement>) => {
-    if (!rowDrag.current || rowDrag.current === row.id) return;
-    event.preventDefault();
-    markRowSpot(event.currentTarget, row, group, event);
-  };
-  const headOver = (group: ViewGroup) => (event: ReactDragEvent<HTMLElement>) => {
-    if (!rowDrag.current) return;
-    event.preventDefault();
-    markGroupSpot(event.currentTarget, group);
-  };
-  const rowOut = () => { if (rowDrag.current) clearRowSpot(); };
-  const rowDrop = (event: ReactDragEvent<HTMLElement>) => {
-    if (!rowDrag.current) return;
-    event.preventDefault();
-    const spot = rowSpot.current;
-    onReorderRow(rowDrag.current, spot?.rowId ?? null, spot?.place ?? "after", spot?.seed);
-    clearRowSpot();
-    rowDrag.current = null;
-  };
-  const stepRow = (row: NotePage, group: ViewGroup | undefined, step: -1 | 1) => {
-    const sequence = groupedBy && group ? group.rows : rows;
-    const at = sequence.findIndex((item) => item.id === row.id);
-    const neighbour = sequence[at + step];
-    if (at < 0 || !neighbour) return;
-    onReorderRow(row.id, neighbour.id, step < 0 ? "before" : "after", seedOf(group));
-  };
+  const { rowDrag, clearRowSpot, rowOver, headOver, rowOut, rowDrop, stepRow } = useDatabaseRowDrag(rows, groupedBy, onReorderRow);
 
   const listRow = (row: NotePage, group: ViewGroup | undefined) => (
     <div

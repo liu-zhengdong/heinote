@@ -7,6 +7,7 @@ import {
   Pencil,
 } from "lucide-react";
 import {
+  useRef,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -29,6 +30,7 @@ import {
   relationIds,
   rowImages,
   type CardPreview,
+  type ViewGroup,
 } from "../database-model";
 import { formatDay, formatMoment, OptionTag, PropertyLink } from "../properties";
 import { CardImage, ImageStrip } from "../ImageProperty";
@@ -39,6 +41,115 @@ import { pageCover } from "../../editor/page-decoration";
 import { CoverImage } from "../../editor/CoverImage";
 import { PageIconMark } from "../../editor/PageIcon";
 import { useWorkspaceState } from "../../../workspace/workspace-store";
+
+/** Shared read-only chip renderer for non-image/non-relation property types,
+ *  used by both workspace `RowChips` and public/offline `PublicRowChips`. */
+export function renderSharedPropertyChip(property: DatabaseProperty, value: string): ReactNode {
+  if (property.type === "multi_select") {
+    return (
+      <span key={property.id} className="db-chip db-chip--multi">
+        {multiValues(value).map((name) => <OptionTag key={name} property={property} value={name} />)}
+      </span>
+    );
+  }
+  if (property.type === "checkbox") {
+    return (
+      <span key={property.id} className={`db-chip db-chip--check ${value === "true" ? "is-checked" : ""}`} aria-label={value === "true" ? "Checked" : "Unchecked"}>
+        <span className={`checkbox ${value === "true" ? "is-checked" : ""}`}>{value === "true" ? <Check size={11} strokeWidth={3} /> : null}</span>
+        {propertyName(property)}
+      </span>
+    );
+  }
+  if (property.type === "url" || property.type === "email" || property.type === "phone") {
+    return (
+      <span key={property.id} className="db-chip">
+        <PropertyLink property={property} value={value} />
+      </span>
+    );
+  }
+  if (property.type === "created_time" || property.type === "last_edited_time") {
+    return <span key={property.id} className="db-chip">{formatMoment(value)}</span>;
+  }
+  if (property.type === "created_by" || property.type === "last_edited_by" || property.type === "person") {
+    return <span key={property.id} className="db-chip"><Avatar name={value} size={16} />{value}</span>;
+  }
+  return (
+    <span key={property.id} className="db-chip">
+      {property.type === "date" ? formatDay(value) : value}
+    </span>
+  );
+}
+
+/** Shared ref-driven row drag/drop and keyboard step controller for Table and
+ *  List layouts (avoids re-rendering every cell while hovering drop targets). */
+export function useDatabaseRowDrag(
+  rows: NotePage[],
+  groupedBy: DatabaseProperty | undefined,
+  onReorderRow: (
+    rowId: string,
+    targetRowId: string | null,
+    place: "before" | "after",
+    seed?: { propertyId: string; value: string },
+  ) => void,
+) {
+  const rowDrag = useRef<string | null>(null);
+  const rowSpot = useRef<{
+    el: HTMLElement;
+    rowId: string | null;
+    place: "before" | "after";
+    seed?: { propertyId: string; value: string };
+  } | null>(null);
+
+  const clearRowSpot = () => {
+    rowSpot.current?.el.classList.remove("is-rdrop-before", "is-rdrop-after");
+    rowSpot.current = null;
+  };
+  const seedOf = (group: ViewGroup | undefined): { propertyId: string; value: string } | undefined =>
+    groupedBy && group ? { propertyId: groupedBy.id, value: group.seed ?? "" } : undefined;
+  const markRowSpot = (el: HTMLElement, row: NotePage, group: ViewGroup | undefined, event: ReactDragEvent<HTMLElement>) => {
+    const place: "before" | "after" = event.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2 ? "before" : "after";
+    if (rowSpot.current?.rowId === row.id && rowSpot.current.place === place) return;
+    clearRowSpot();
+    el.classList.add(place === "before" ? "is-rdrop-before" : "is-rdrop-after");
+    rowSpot.current = { el, rowId: row.id, place, seed: seedOf(group) };
+  };
+  const markGroupSpot = (el: HTMLElement, group: ViewGroup) => {
+    clearRowSpot();
+    el.classList.add("is-rdrop-after");
+    const last = group.rows[group.rows.length - 1];
+    rowSpot.current = { el, rowId: last ? last.id : null, place: "after", seed: seedOf(group) };
+  };
+  const rowOver = (row: NotePage, group: ViewGroup | undefined) => (event: ReactDragEvent<HTMLElement>) => {
+    if (!rowDrag.current || rowDrag.current === row.id) return;
+    event.preventDefault();
+    markRowSpot(event.currentTarget, row, group, event);
+  };
+  const headOver = (group: ViewGroup) => (event: ReactDragEvent<HTMLElement>) => {
+    if (!rowDrag.current) return;
+    event.preventDefault();
+    markGroupSpot(event.currentTarget, group);
+  };
+  const rowOut = () => {
+    if (rowDrag.current) clearRowSpot();
+  };
+  const rowDrop = (event: ReactDragEvent<HTMLElement>) => {
+    if (!rowDrag.current) return;
+    event.preventDefault();
+    const spot = rowSpot.current;
+    onReorderRow(rowDrag.current, spot?.rowId ?? null, spot?.place ?? "after", spot?.seed);
+    clearRowSpot();
+    rowDrag.current = null;
+  };
+  const stepRow = (row: NotePage, group: ViewGroup | undefined, step: -1 | 1) => {
+    const sequence = groupedBy && group ? group.rows : rows;
+    const at = sequence.findIndex((item) => item.id === row.id);
+    const neighbour = sequence[at + step];
+    if (at < 0 || !neighbour) return;
+    onReorderRow(row.id, neighbour.id, step < 0 ? "before" : "after", seedOf(group));
+  };
+
+  return { rowDrag, clearRowSpot, seedOf, rowOver, headOver, rowOut, rowDrop, stepRow };
+}
 
 /** A row's set values, small, for the layouts that cannot give every property
  *  a column. Only what was actually set: a list where every row repeats "Not
@@ -68,25 +179,6 @@ export function RowChips({
         if (property.type === "image") return <ImageStrip key={property.id} row={row} property={property} />;
         if (property.type === "status") return <OptionTag key={property.id} property={property} value={propertyValue(row, property)} />;
         if (property.type === "select") return <OptionTag key={property.id} property={property} value={value} />;
-        // A multi-select is its pills; only as many as the chip limit gives.
-        if (property.type === "multi_select") {
-          return (
-            <span key={property.id} className="db-chip db-chip--multi">
-              {multiValues(value).map((name) => <OptionTag key={name} property={property} value={name} />)}
-            </span>
-          );
-        }
-        // Checked or not, the box is what a checkbox says on a card.
-        if (property.type === "checkbox") {
-          return (
-            <span key={property.id} className={`db-chip db-chip--check ${value === "true" ? "is-checked" : ""}`} aria-label={value === "true" ? "Checked" : "Unchecked"}>
-              <span className={`checkbox ${value === "true" ? "is-checked" : ""}`}>{value === "true" ? <Check size={11} strokeWidth={3} /> : null}</span>
-              {propertyName(property)}
-            </span>
-          );
-        }
-        // A relation chip names its pages, up to three; a page that cannot
-        // be shown draws as the cell's ghost.
         if (property.type === "relation") {
           return (
             <span key={property.id} className="db-chip db-chip--relation">
@@ -104,31 +196,7 @@ export function RowChips({
             </span>
           );
         }
-        // A url/email/phone chip is the link it names, clickable — stopped
-        // before it opens the row the chip sits on.
-        if (property.type === "url" || property.type === "email" || property.type === "phone") {
-          return (
-            <span key={property.id} className="db-chip">
-              <PropertyLink property={property} value={value} />
-            </span>
-          );
-        }
-        // A meta chip reads the row's own record, formatted as the column is.
-        if (property.type === "created_time" || property.type === "last_edited_time") {
-          return <span key={property.id} className="db-chip">{formatMoment(propertyValue(row, property))}</span>;
-        }
-        if (property.type === "created_by" || property.type === "last_edited_by") {
-          const who = propertyValue(row, property);
-          return <span key={property.id} className="db-chip"><Avatar name={who} size={16} />{who}</span>;
-        }
-        if (property.type === "person") {
-          return <span key={property.id} className="db-chip"><Avatar name={value} size={16} />{value}</span>;
-        }
-        return (
-          <span key={property.id} className="db-chip">
-            {property.type === "date" ? formatDay(value) : value}
-          </span>
-        );
+        return renderSharedPropertyChip(property, value);
       })}
     </span>
   );
