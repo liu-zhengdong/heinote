@@ -378,6 +378,72 @@
         "idleLongTasks": 0
       },
       "webAttempted": true
+    },
+    {
+      "hash": "3504db5",
+      "fullHash": "3504db53fc27c673a7d90ae604443d063369719c",
+      "tag": "v0.1.165",
+      "ts": 1798891473,
+      "msg": "chore(release): v0.1.165",
+      "env": "linux/x64 · CI",
+      "go": {
+        "OTTransformBatch100": {
+          "ns": 615987,
+          "bytes": 515204,
+          "allocs": 5700
+        },
+        "OTDiffRichText": {
+          "ns": 23307,
+          "bytes": 16000,
+          "allocs": 103
+        },
+        "SQLiteListPages300": {
+          "ns": 582183,
+          "bytes": 83336,
+          "allocs": 29
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 571453,
+          "bytes": 101880,
+          "allocs": 62
+        },
+        "FTS5Search300Pages": {
+          "ns": 2373535,
+          "bytes": 50216,
+          "allocs": 1240
+        },
+        "SearchPages300": {
+          "ns": 7372112,
+          "bytes": 1747861,
+          "allocs": 25580
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 2313466,
+          "bytes": 589840,
+          "allocs": 11232
+        },
+        "HTTPListPages300": {
+          "ns": 1361978,
+          "bytes": 254786,
+          "allocs": 219
+        },
+        "HTTPLoadPageBlocks200": {
+          "ns": 1280987,
+          "bytes": 235872,
+          "allocs": 257
+        },
+        "HTTPCollabSnapshot200Blocks": {
+          "ns": 3635898,
+          "bytes": 1074433,
+          "allocs": 14279
+        },
+        "HTTPSearch300Pages": {
+          "ns": 9001782,
+          "bytes": 2508760,
+          "allocs": 27571
+        }
+      },
+      "web": {}
     }
   ],
   "legacyRecords": [
