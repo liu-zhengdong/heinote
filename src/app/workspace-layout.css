@@ -1,0 +1,585 @@
+/* ============================================================================
+   Shell
+   ========================================================================== */
+
+/* Desktop uses a dual-track floating island layout: the left verb rail stays
+   pinned at `--sidebar-rail`, the directory pane sits beside it at the width
+   its reader chose, and the document pane rests as a crisp paper island on
+   the warm grey tray. Collapsing hides only the middle directory pane while
+   the rail stays stationary. */
+.app-shell {
+  /* Where the page pane begins. A fixed-position panel is placed against the
+     viewport but still INHERITS from here, which is how the side panels know
+     not to cover the navigator. */
+  --pane-left: calc(var(--sidebar-rail) + var(--sidebar-w));
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--sidebar-rail) var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--sidebar);
+  transition: grid-template-columns var(--t-base) var(--e-out);
+}
+
+.app-shell--railed {
+  --pane-left: var(--sidebar-rail);
+  grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
+}
+
+.app-shell--admin {
+  --pane-left: var(--sidebar-rail);
+  grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
+}
+
+.app-shell--admin .app-main {
+  display: none;
+}
+
+.app-shell--mobile {
+  --pane-left: 0px;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--paper);
+}
+
+.app-shell--mobile .app-main {
+  grid-area: 1 / 1;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.app-shell--mobile .page-surface {
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-padding-top: 8px;
+  scroll-padding-bottom: calc(96px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+.app-shell--mobile :is(.doc, .db) {
+  padding-bottom: calc(96px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+/* The seam follows the pointer, not an easing curve. */
+.app-shell.is-resizing {
+  transition: none;
+}
+
+.app-main {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  grid-area: 1 / 3;
+  margin: 8px 8px 8px 0;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow: var(--shadow-island);
+  overflow: hidden;
+}
+
+.app-main--tabbed {
+  flex-direction: row;
+  margin: 0 8px 8px 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.app-main--feed {
+  flex-direction: row;
+}
+
+.workspace-pane {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.pane-island {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: row;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow: var(--shadow-island);
+  overflow: hidden;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.pane-island__body {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.workspace-pane:not(.is-focused) .pane-island {
+  opacity: 0.97;
+}
+
+.app-shell--fullscreen .app-main,
+.app-main:has(.app-surface--fullscreen) {
+  z-index: var(--z-panel);
+}
+
+.workspace-pane--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-panel);
+  flex: none;
+  margin: 0;
+  background: var(--paper);
+}
+
+.workspace-pane--fullscreen .tabbar {
+  display: none;
+}
+
+.workspace-pane--fullscreen .pane-island {
+  border-radius: 0;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.workspace-pane--fullscreen.is-app .topbar {
+  display: none;
+}
+
+.workspace-pane--fullscreen.is-canvas .topbar {
+  display: none;
+}
+
+.page-surface--canvas {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.app-shell--mobile .workspace-pane,
+.app-shell--mobile .pane-island {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.split-seam {
+  position: relative;
+  width: 8px;
+  flex: none;
+  cursor: col-resize;
+  user-select: none;
+}
+
+.split-seam::after {
+  position: absolute;
+  top: 44px;
+  bottom: 16px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  content: "";
+  transition: background var(--t-fast) var(--e-out);
+}
+
+.split-seam:hover::after,
+.split-seam.is-dragging::after {
+  background: var(--blue);
+}
+
+.split-drop-zone {
+  position: absolute;
+  z-index: 30;
+  top: 44px;
+  right: 12px;
+  bottom: 12px;
+  width: 34%;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--blue);
+  border-radius: var(--r-lg);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.pane-focus-pill {
+  display: inline-flex;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pane-focus-pill.is-focused {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.app-shell--railed .app-main {
+  grid-area: 1 / 2;
+}
+
+.app-workspace {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+/* The page sits in flex below `.topbar` and scrolls independently inside `.app-main`. */
+.page-surface {
+  --column: var(--reading-preview, var(--reading-width, var(--column-default)));
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  background: var(--paper);
+  container: page / inline-size;
+  scroll-padding-top: 8px;
+}
+
+.empty-page {
+  display: grid;
+  height: 100%;
+  gap: 4px;
+  place-content: center;
+  place-items: center;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.empty-page h1 {
+  margin: 10px 0 14px;
+  color: var(--ink-2);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+/* ============================================================================
+   Top bar
+   ========================================================================== */
+
+/* The page bar matches Notion's 44px height and stays pinned above `.page-surface` via flex flow. */
+.topbar {
+  position: relative;
+  display: flex;
+  height: var(--topbar-h);
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 0 12px;
+  background: var(--paper);
+}
+
+.topbar--mobile {
+  height: auto;
+  min-height: calc(44px + var(--safe-top, env(safe-area-inset-top, 0px)));
+  justify-content: space-between;
+  padding: max(4px, var(--safe-top, env(safe-area-inset-top, 0px))) 10px 4px 12px;
+}
+
+.topbar--mobile .icon-btn {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.topbar__space-badge {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.topbar__space-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.topbar__space-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__back {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--blue);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.topbar__back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__done {
+  min-height: 36px;
+  padding: 0 10px;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.topbar__share.is-on {
+  background-color: var(--fill-active);
+  color: var(--ink);
+}
+
+.topbar__nav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  margin-right: 4px;
+}
+
+.topbar__nav-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.topbar__crumbs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 1px;
+  overflow: hidden;
+}
+
+/* `display: contents` on a keyed wrapper leaves the separator and the crumb as
+   independent flex items, which is what lets a long trail shrink one crumb at
+   a time instead of shrinking the whole group. */
+.crumb__slot {
+  display: contents;
+}
+
+.crumb {
+  display: flex;
+  min-width: 0;
+  max-width: 220px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 20px;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+/* The page you are on gets the room; its ancestors give theirs up first. */
+.crumb.is-current {
+  flex: 0 1 auto;
+}
+
+.crumb:not(.is-current) {
+  flex: 0 1 auto;
+  min-width: 34px;
+}
+
+.crumb__icon {
+  flex: none;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.crumb:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.crumb.is-current {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.crumb__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb__sep {
+  flex: none;
+  padding: 0 1px;
+  color: var(--ink-4);
+  font-size: 13px;
+}
+
+.topbar__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+/* A favourite is starred in Notion's yellow — the one place a colour means
+   "you chose this", and it is not the accent. */
+.topbar__star.is-on {
+  color: var(--yellow);
+}
+
+/* Saving is a state, not news. At rest it is nothing at all; in flight it is
+   one dot breathing; failing it holds amber and says why on hover. The words
+   "Saving…" cost a third of this bar's width to report something that is true
+   for a second at a time. */
+.save-state {
+  width: 0;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 0;
+  background: var(--ink-4);
+  opacity: 0;
+  transition: opacity var(--t-base) var(--e-out), width var(--t-base) var(--e-out),
+    margin-right var(--t-base) var(--e-out);
+}
+
+.save-state--saving,
+.save-state--offline,
+.save-state--refused {
+  width: 7px;
+  margin-right: 5px;
+  opacity: 1;
+}
+
+.save-state--saving {
+  animation: breathe 1.4s var(--e-out) infinite;
+}
+
+.save-state--offline {
+  background: var(--yellow);
+  animation: none;
+}
+
+/* Some changes were refused for good (too large to store, or not a shape the
+   platform takes): they are undone, and the dot stays until the window is
+   reloaded, so it is not missed. */
+.save-state--refused {
+  background: var(--danger);
+  animation: none;
+}
+
+/* The flash over where a picked edit or new memo landed — soft tint wash only,
+   never a left accent bar. */
+.history-flash {
+  animation: history-flash 1.6s var(--e-out);
+}
+
+@keyframes history-flash {
+  0% { background: var(--blue-tint); }
+  70% { background: var(--blue-tint); }
+  100% { background: transparent; }
+}
+
+/* An older version, or a page you can only read, says so above the title and
+   in the flow. It used to float over the head's air on a -44px margin, but the
+   head gave that air back (28px, not 78px), and the notice sat on the title.
+
+   Its edges are the words' edges. It takes the page's own margins and measure
+   (set beside `.doc`'s), and each margin gets half of whatever room the
+   measure leaves between them: `.doc`'s padding and `.doc__inner`'s auto
+   margins, worked out for one box. */
+.history-banner {
+  --slack: max(0px, 100% - var(--gutter-start) - var(--gutter-end) - var(--column));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  margin: 12px calc(var(--gutter-end) + var(--slack) / 2) 0
+    calc(var(--gutter-start) + var(--slack) / 2);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* A page read from the trash says so, with the two ways out of it. */
+.trash-banner {
+  padding-block: 5px;
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.trash-banner > span,
+.shelved-banner > span {
+  flex: 1;
+}
+
+.trash-banner .btn,
+.shelved-banner .btn {
+  min-height: 26px;
+  font-size: 13px;
+}
+
+.trash-banner .btn--outline,
+.shelved-banner .btn--outline {
+  background: var(--paper);
+}
+
+/* Archived project page: calm neutral notice, content stays editable. */
+.shelved-banner {
+  padding-block: 5px;
+  background: var(--fill);
+  color: var(--ink-2);
+}
+
+/* A full-page database fills the pane (min-height: 100%). Under the notice it
+   fills what is LEFT, or every view-only database scrolled by the notice. */
+.page-surface:has(> .history-banner + .db) {
+  display: flex;
+  flex-direction: column;
+}
+
+.page-surface:has(> .history-banner ~ .db) > .db {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* A cover drawn straight under the notice would touch it. */
+.history-banner + .doc--covered,
+.history-banner + .page-cache-host .doc--covered {
+  margin-top: 12px;
+}

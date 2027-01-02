@@ -1,0 +1,352 @@
+/* ============================================================================
+   Memo Stream (UC-64) — Notion-native soft surfaces, no wireframe card
+   strokes, flush database tabs, borderless auto-growing composer, and
+   floating compact hover actions.
+   ========================================================================== */
+
+.memo-stream-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.memo-page-surface {
+  padding: 0 var(--gutter) 84px;
+}
+
+.memo-col {
+  width: 100%;
+  max-width: var(--column);
+  margin: 0 auto;
+}
+
+/* ── Page Header ─────────────────────────────────────────────────────────── */
+
+.memo-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 36px 0 18px;
+}
+
+.memo-head__title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+
+.memo-head__count {
+  color: var(--ink-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Borderless Lifted Composer ──────────────────────────────────────────── */
+
+.memo-composer {
+  position: relative;
+  padding: 14px 16px 10px;
+  border: 0;
+  border-radius: var(--r-lg);
+  margin-bottom: 22px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--t-fast) var(--e-out), background var(--t-fast) var(--e-out);
+}
+
+.memo-composer .memo-doc {
+  --read: 15px;
+  --lead: 1.65;
+  line-break: strict;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+}
+
+.memo-composer .memo-doc .blocks {
+  min-height: 54px;
+}
+
+/* Strip full-page chrome inside compact memo editors */
+.memo-doc--compact .blocks {
+  padding: 0;
+  margin: 0;
+}
+
+.memo-doc--compact .block {
+  margin: 2px 0;
+}
+
+.memo-doc--compact .block__gutter,
+.memo-doc--compact .block__add,
+.memo-doc--compact .block__handle {
+  display: none;
+}
+
+.memo-composer .memo-doc .block.is-lonely > .block__content .block__editable[data-blank]::before {
+  content: "写下此刻的想法…（支持 Markdown、#标签 与 / 命令）";
+}
+
+.memo-entry.is-editing .memo-doc .block.is-lonely > .block__content .block__editable[data-blank]::before {
+  content: "写点什么，或输入 / 插入格式块…";
+}
+
+.memo-doc--compact .block.block--image img,
+.memo-blocks-view .block--image img {
+  max-height: 220px;
+}
+
+.memo-composer:focus-within {
+  box-shadow: 0 2px 10px rgba(15, 15, 15, 0.08), 0 0 0 1.5px var(--blue);
+}
+
+:root[data-theme="dark"] .memo-composer {
+  background: var(--elevated);
+  box-shadow: rgba(0, 0, 0, 0.32) 0 2px 6px, rgba(255, 255, 255, 0.06) 0 0 0 1px;
+}
+
+:root[data-theme="dark"] .memo-composer:focus-within {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42), 0 0 0 1.5px var(--blue);
+}
+
+.memo-composer.is-shake {
+  animation: memo-shake 240ms ease;
+}
+
+@keyframes memo-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.memo-composer__textarea {
+  width: 100%;
+  min-height: 54px;
+  max-height: 260px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.65;
+  resize: none;
+  overflow-y: auto;
+  text-wrap: stable;
+}
+
+.memo-composer__textarea::placeholder {
+  color: var(--ink-4);
+}
+
+.memo-composer__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  margin-top: 8px;
+}
+
+.memo-composer__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: -6px;
+}
+
+.memo-composer__tools .btn {
+  min-height: 26px;
+  padding: 0 7px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.memo-composer__tools .btn:hover {
+  color: var(--ink);
+}
+
+.memo-composer__submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.memo-kbd {
+  color: var(--ink-4);
+  font-family: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.memo-composer__submit .btn--primary {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+  transition: opacity var(--t-fast) var(--e-out), background-color var(--t-tap) var(--e-out);
+}
+
+.memo-composer__submit .btn--primary.is-idle {
+  opacity: 0.72;
+}
+
+/* ── Autocomplete & Mention Pickers ──────────────────────────────────────── */
+
+.memo-suggest-pop {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% - 36px);
+  left: 14px;
+  min-width: 220px;
+  max-width: 300px;
+  max-height: 220px;
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  overflow-y: auto;
+}
+
+/* ── Flush Database-Style Filter Toolbar ─────────────────────────────────── */
+
+.memo-toolbar {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 14px;
+}
+
+.memo-toolbar__tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.memo-toolbar__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.memo-tab {
+  position: relative;
+  display: inline-flex;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.memo-tab:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.memo-tab.is-active {
+  color: var(--ink);
+}
+
+.memo-tab.is-active::after {
+  position: absolute;
+  right: 6px;
+  bottom: -1px;
+  left: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  content: "";
+}
+
+.memo-tab__num {
+  color: var(--ink-4);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.memo-search {
+  display: flex;
+  height: 26px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--t-fast) var(--e-out), color var(--t-fast) var(--e-out);
+}
+
+.memo-search:hover {
+  background: var(--fill);
+}
+
+.memo-search:focus-within {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.memo-search input {
+  width: 116px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  transition: width var(--t-fast) var(--e-out);
+}
+
+.memo-search input:focus,
+.memo-search input:not(:placeholder-shown) {
+  width: 168px;
+}
+
+.memo-search input::placeholder {
+  color: var(--ink-4);
+}
+
+/* ── Mobile Horizontal Tag Pills ─────────────────────────────────────────── */
+
+.memo-mobile-tags {
+  display: none;
+  gap: 6px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.memo-mobile-tags::-webkit-scrollbar {
+  display: none;
+}
+
+.memo-mobile-tag-pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.memo-mobile-tag-pill.is-active {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 550;
+}

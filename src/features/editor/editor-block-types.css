@@ -1,0 +1,651 @@
+/* ── Blocks: pages shown in place ───────────────────────────────────────
+   A block is marked as a page is wherever one stands: its mark at the start
+   of its first line, and everything it holds one step in after the mark, as
+   the lines of a Notion toggle are, a thin line running down from under the
+   mark. A block inside another is one more step in, its mark inside the
+   block that holds it, so the page reads as it nests; nothing of a block
+   stands in the margin. The frame starts where its mark does: its list
+   indent (from the block holding it) is its margin, the step for its mark
+   its padding. */
+.page-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-left: calc(var(--frame-shift, 0) * var(--indent));
+  padding-left: var(--indent);
+}
+
+.page-frame::before {
+  position: absolute;
+  top: calc(var(--head-center) + 15px);
+  bottom: 5px;
+  left: 12px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--hairline-strong);
+  content: "";
+  pointer-events: none;
+  transition: background var(--t-fast) var(--e-out);
+}
+
+/* Only the innermost block under the pointer answers it. */
+.page-frame:hover:not(:has(.page-frame:hover))::before,
+.page-frame.is-menu-open::before {
+  background: var(--ink-4);
+}
+
+.page-frame.is-dragging {
+  opacity: 0.4;
+}
+
+/* Its mark — the block's glyph (a page's icon) at rest, under the pointer the
+   triangle that folds it — is level with its first line, whatever that line
+   is; a block opening on the same line as the one holding it puts its mark
+   beside that one's. The mark is the block's handle too: drag it to move the
+   block, right-click it for the block's menu. */
+.page-frame {
+  --head-center: calc(3px + var(--read) * var(--lead) / 2);
+}
+
+.page-frame[data-head-kind="heading1"] { --head-center: calc(var(--read) * 2 + var(--read) * 1.75 * 1.35 / 2); }
+.page-frame[data-head-kind="heading2"] { --head-center: calc(var(--read) * 1.75 + var(--read) * 1.5 * 1.35 / 2); }
+.page-frame[data-head-kind="heading3"] { --head-center: calc(var(--read) * 1.375 + var(--read) * 1.25 * 1.4 / 2); }
+.page-frame[data-head-kind="heading4"] { --head-center: calc(var(--read) * 1.125 + var(--read) * 1.125 * 1.45 / 2); }
+.page-frame[data-head-kind="heading5"] { --head-center: calc(var(--read) * 0.875 + var(--read) * 1.5 / 2); }
+.page-frame[data-head-kind="page-title"] { --head-center: calc(3px + var(--read) * 1.125 * 1.35 / 2); }
+.page-frame[data-head-kind="callout"] { --head-center: calc(18px + var(--read) * var(--lead) / 2); }
+
+.page-frame__mark {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--head-center) - 11px);
+  left: 2px;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.page-frame__mark:active {
+  cursor: grabbing;
+}
+
+.page-frame__mark-icon,
+.page-frame__mark-twist {
+  grid-area: 1 / 1;
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-out);
+}
+
+.page-frame__mark-icon {
+  display: grid;
+  place-items: center;
+}
+
+.page-frame__mark-emoji {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.page-frame__mark-twist {
+  opacity: 0;
+  transform: rotate(90deg);
+}
+
+.page-frame__mark:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.page-frame__mark:hover .page-frame__mark-icon,
+.page-frame__mark:focus-visible .page-frame__mark-icon {
+  opacity: 0;
+}
+
+.page-frame__mark:hover .page-frame__mark-twist,
+.page-frame__mark:focus-visible .page-frame__mark-twist {
+  opacity: 1;
+}
+
+/* While text is being drag-selected the marks keep still: a mark that lights
+   up under the pointer would chase it down the page. */
+.blocks.is-selecting .page-frame__mark {
+  pointer-events: none;
+}
+
+/* Its handle, Notion's ⋮⋮, in the column every line's is, level with the
+   mark: the frame stands its depth and its level (the blocks holding it)
+   in from the page's column, and the handle is taken back by both — shown
+   for the innermost block under the pointer, and while its menu is open. */
+.page-frame__handle {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--head-center) - 12px);
+  left: calc(-19px - (var(--depth-base, 0) + var(--frame-level, 0)) * var(--indent) - var(--table-outset, 0px));
+  display: grid;
+  width: 12px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-4);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.page-frame:hover:not(:has(.page-frame:hover)) > .page-frame__handle,
+.page-frame.is-menu-open > .page-frame__handle,
+.page-frame__handle:focus-visible {
+  opacity: 1;
+}
+
+.page-frame__handle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-3);
+}
+
+.blocks.is-selecting .page-frame__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .page-frame__handle {
+    opacity: 1;
+  }
+}
+
+/* How many places link to the block: a count on its mark's lower corner, so
+   it goes wherever the mark goes — folded or shown — and never over a word. */
+.page-frame__refs,
+.block__page-refs {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  min-width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+  transform: translateX(-100%);
+  transition: color var(--t-tap) var(--e-out), box-shadow var(--t-tap) var(--e-out);
+}
+
+/* Its right edge a pixel past the mark's, clear of the words. */
+.page-frame__refs {
+  top: var(--head-center);
+  left: 25px;
+}
+
+.page-frame[data-head-kind="database"] > .page-frame__refs {
+  left: calc(25px - var(--table-outset, 0px));
+}
+
+.page-frame__refs:hover,
+.block__page-refs:hover {
+  box-shadow: inset 0 0 0 1px var(--ink-4);
+  color: var(--ink-2);
+}
+
+/* A named block's first line is its name, over its words, as a page's title
+   is — a size down from a page's. */
+.page-frame__title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  padding: 3px 2px;
+  color: var(--ink);
+  font-size: var(--read);
+  font-weight: 600;
+  line-height: var(--lead);
+}
+
+.page-frame__title-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name opens the block as a page of its own, as a page shown in another
+   opens from its title. */
+.page-frame__title-open {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 0;
+  border-radius: var(--r-sm);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.page-frame__title-open:hover .page-frame__title-label {
+  text-decoration: underline;
+  text-decoration-color: var(--ink-4);
+  text-underline-offset: 0.16em;
+}
+
+/* Landed on, or just made: the line lights up and the block is tinted for a
+   moment. */
+.page-frame.is-flash::before {
+  background: var(--blue);
+}
+
+.page-frame.is-flash {
+  border-radius: var(--r-xs);
+  animation: block-flash 1.8s var(--e-out) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-frame.is-flash {
+    animation: none;
+    background: var(--block-flash);
+  }
+}
+
+/* ── A block shown in more than one page ───────────────────────────────
+   Every page a block is shown in is its parent as much as the page it was
+   made in, so it is drawn the same in each: no frame, no bar, no font of its
+   own. Its line and grip sit in this page's margin; its paragraphs at this
+   page's measure. A line that is nothing but a shown link IS the block. */
+.mounts {
+  display: flex;
+  flex-direction: column;
+}
+
+.mount-doc > .blocks {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Selected as a line of this page, the block is tinted as a line would be. */
+.block.is-selected > .mount {
+  border-radius: var(--r-xs);
+  background: var(--block-selected);
+}
+
+.mount-note {
+  padding: 3px 2px;
+  color: var(--ink-3);
+  font-size: calc(var(--read) * 0.875);
+}
+
+/* Read only in this page: the line is dotted. */
+.page-frame.is-locked::before {
+  background: repeating-linear-gradient(to bottom, var(--hairline-strong) 0 3px, transparent 3px 6px);
+}
+
+.page-frame.is-locked:hover:not(:has(.page-frame:hover))::before {
+  background: repeating-linear-gradient(to bottom, var(--ink-4) 0 3px, transparent 3px 6px);
+}
+
+.page-menu__name {
+  overflow: hidden;
+  max-width: 240px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Headings claim their space above via `--h-top`, never below — a heading
+   must sit closer to the text it introduces than to the paragraph it follows. */
+.block--heading1 { --h-top: calc(var(--read) * 2);     --h-bottom: 5px; --h-size: calc(var(--read) * 1.75);  --h-lead: 1.35; }
+.block--heading2 { --h-top: calc(var(--read) * 1.75);  --h-bottom: 4px; --h-size: calc(var(--read) * 1.5);   --h-lead: 1.35; }
+.block--heading3 { --h-top: calc(var(--read) * 1.375); --h-bottom: 4px; --h-size: calc(var(--read) * 1.25);  --h-lead: 1.4; }
+.block--heading4 { --h-top: calc(var(--read) * 1.125); --h-bottom: 3px; --h-size: calc(var(--read) * 1.125); --h-lead: 1.45; }
+.block--heading5 { --h-top: calc(var(--read) * 0.875); --h-bottom: 3px; --h-size: var(--read);                --h-lead: 1.5; }
+
+.doc .blocks > :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5):first-child {
+  --h-top: calc(var(--read) * 0.5);
+}
+
+.doc :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) + :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) {
+  --h-top: calc(var(--read) * 0.75);
+}
+
+:is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) > .block__content {
+  padding-top: var(--h-top);
+  padding-bottom: var(--h-bottom);
+}
+
+.block__editable {
+  position: relative;
+  min-width: 0;
+  min-height: calc(1em * var(--lead));
+  min-height: 1lh;
+  flex: 1;
+  padding: 0;
+  margin: 0;
+  outline: 0;
+  overflow-wrap: break-word;
+  font-size: var(--read);
+  font-weight: var(--doc-body-weight, 400);
+  line-height: var(--lead);
+  white-space: pre-wrap;
+}
+
+/* Editable blocks keep preceding lines stable while typing; read-only surfaces
+   enable balanced headings and orphan-aware body wrapping. */
+.doc__title[contenteditable="true"],
+.blocks:not(.is-read-only) .block__editable {
+  text-wrap: stable;
+}
+
+.doc__title:not([contenteditable="true"]),
+.blocks.is-read-only .block:not([data-color$="_background"]) :is(h1, h2, h3, h4, h5).block__editable {
+  text-wrap: balance;
+}
+
+.blocks.is-read-only :is(.block--text, .block--bullet, .block--numbered, .block--todo, .block--quote, .block--callout) .block__editable {
+  text-wrap: pretty;
+}
+
+/* The editable tracks visible words with data-blank, including IME preedit.
+   Saved content stays unchanged until composition ends. A leftover <br> does
+   not count as words. The out-of-flow single-line placeholder geometry is
+   shared with `.title-field::before` above so narrow/mobile viewports and
+   aligned blocks never wrap placeholders onto neighboring blocks. */
+
+/* A paragraph only advertises the slash menu while you are standing in it, or
+   when it is the page's one empty line. Structural blocks always name
+   themselves, because an empty heading is otherwise invisible. Each rule
+   reaches only the row's OWN words (`> .block__content`): a sub-page's row
+   has no words, so it is "empty", and the page shown in it is not. */
+.block > .block__content .block__editable[data-blank]:focus::before,
+.block.is-lonely > .block__content .block__editable[data-blank]::before,
+.block--heading1 > .block__content .block__editable[data-blank]::before,
+.block--heading2 > .block__content .block__editable[data-blank]::before,
+.block--heading3 > .block__content .block__editable[data-blank]::before,
+.block--heading4 > .block__content .block__editable[data-blank]::before,
+.block--heading5 > .block__content .block__editable[data-blank]::before,
+.block--quote > .block__content .block__editable[data-blank]::before,
+.block--callout > .block__content .block__editable[data-blank]::before,
+.block--todo > .block__content .block__editable[data-blank]::before,
+.block--bullet > .block__content .block__editable[data-blank]::before,
+.block--numbered > .block__content .block__editable[data-blank]::before {
+  opacity: 1;
+  /* The fade lives on the shown state, so a placeholder eases IN when a block
+     empties but disappears the instant a character lands on top of it. */
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+/* A link is Notion's (Winston, round 65: "the links are blue, but they need
+   to be similar to Notion"): the words keep the ink they stand in, at 70%,
+   over an underline of that ink at 40% — never blue, and a link in a red
+   line is a lighter red. Rested on, it offers Notion's link card. */
+.block__editable a,
+.title-field a,
+.stbl__text a {
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.7;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-skip-ink: auto;
+  text-decoration-thickness: max(1px, 0.05em);
+  text-underline-offset: 0.24em;
+  transition: text-decoration-color var(--t-fast) var(--e-out);
+}
+
+.block__editable a:hover,
+.title-field a:hover,
+.stbl__text a:hover {
+  text-decoration-color: color-mix(in srgb, currentColor 80%, transparent);
+}
+
+.block__editable code {
+  margin-inline: 0.14em;
+  padding: 0.12em 0.36em;
+  border-radius: var(--r-xs);
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--heinote-font-code);
+  font-size: 0.875em;
+  line-height: 1.4;
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+}
+
+/* Document headings: 28px (700), 24px, 20px, 18px and 16px (600). */
+h1.block__editable {
+  color: var(--strong-ink, var(--ink-strong));
+  font-size: var(--h-size);
+  font-weight: 700;
+  line-height: var(--h-lead);
+  letter-spacing: normal;
+}
+
+h2.block__editable,
+h3.block__editable,
+h4.block__editable,
+h5.block__editable {
+  color: var(--strong-ink, var(--ink-strong));
+  font-size: var(--h-size);
+  font-weight: 600;
+  line-height: var(--h-lead);
+  letter-spacing: normal;
+}
+
+/* Markers sit in their own fixed column so the text edges of a list and a
+   paragraph line up exactly. */
+.block__marker {
+  display: flex;
+  width: 22px;
+  height: calc(var(--read) * var(--lead));
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-size: var(--read);
+  line-height: 1;
+  user-select: none;
+}
+
+.block__marker--numbered {
+  justify-content: flex-end;
+  padding-right: 5px;
+  font-size: calc(var(--read) * 0.94);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.block__marker--bullet {
+  font-size: calc(var(--read) * 1.15);
+}
+
+.checkbox {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  box-shadow: inset 0 0 0 1.2px var(--ink-3);
+  color: transparent;
+  transition: background var(--t-fast) var(--e-out), box-shadow var(--t-fast) var(--e-out),
+    color var(--t-fast) var(--e-out);
+}
+
+.checkbox:hover {
+  background: var(--fill-hover);
+}
+
+.checkbox.is-checked {
+  background: var(--blue);
+  box-shadow: inset 0 0 0 1.2px var(--blue);
+  color: var(--blue-ink);
+}
+
+.checkbox.is-checked svg {
+  animation: check-in 160ms var(--e-pop);
+}
+
+@keyframes check-in {
+  from { transform: scale(0.4); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.block--todo.is-done .block__editable {
+  --strong-ink: var(--ink-3);
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.block--quote > .block__content {
+  padding-left: 0;
+}
+
+.block--quote:not([data-color]) > .block__content {
+  --strong-ink: var(--ink);
+  color: var(--ink-2);
+}
+
+.block--quote .block__editable {
+  padding: 1px 0 1px 15px;
+  border-left: 3px solid color-mix(in srgb, currentColor 32%, transparent);
+  font-size: var(--read);
+}
+
+.block--callout > .block__content {
+  gap: 6px;
+  padding: 14px 14px 14px 12px;
+  border-radius: var(--r-sm);
+  margin: 6px 0;
+  background: var(--callout-bg);
+}
+
+.block__callout-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  margin-top: calc((var(--read) * var(--lead) - 24px) / 2);
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  font-size: var(--read);
+  line-height: 1;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.block__callout-icon:not(:disabled):hover {
+  background: var(--fill-hover);
+}
+
+.block--divider > .block__content {
+  padding: 14px 2px;
+}
+
+/* A rule is a pause, not a border: Notion draws it in the faintest hairline,
+ *  so the page reads as sections of words rather than boxed parts. */
+.block__rule {
+  width: 100%;
+  height: 1px;
+  border: 0;
+  margin: 0;
+  background: var(--hairline);
+}
+
+.block--code > .block__content {
+  padding: 0;
+  margin: 6px 0;
+}
+
+.block__code {
+  position: relative;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  padding: 30px 14px 14px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+}
+
+pre.block__editable {
+  overflow-x: auto;
+  font-family: var(--heinote-font-code);
+  font-size: 13.5px;
+  line-height: 1.6;
+  line-break: auto;
+  tab-size: 2;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+  text-wrap: wrap;
+}
+
+/* highlight.js token colours live in `src/styles/content-rich.css`. */
+
+.block__code-bar {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.block__code-lang { max-width: min(100%, 240px); }
+
+.block__code-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.block__code-source-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.block__code-source-toggle:hover:not(:disabled),
+.block__code-source-toggle:focus-visible:not(:disabled),
+.block__code-source-toggle.is-active {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.block__code-source-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.block__code-bar .icon-btn {
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+}
+
+.block--code:hover .block__code-bar .icon-btn,
+.block__code-bar .icon-btn:focus-visible {
+  opacity: 1;
+}
+
+.block__code--diagram.is-source-open:not(.is-diagram-empty) .block__code-source {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}

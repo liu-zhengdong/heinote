@@ -1,0 +1,407 @@
+/* HeiNote follows Notion's typography and surface scale.
+   Desktop: 44px top bar, 14px navigation, 16px body and 40px page titles.
+   Narrow views retain the rail and drawer. User sidebar widths remain saved.
+   Page controls appear on hover or focus. The concrete data-theme owns dark
+   colours; motion tokens govern feedback and panel transitions.
+   Shared content tokens live in `content-tokens.css` (also inlined by static
+   HTML exports); app-chrome tokens and dark overrides live below. */
+:root {
+  color-scheme: light dark;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
+
+  /* App-chrome surfaces */
+  --sidebar: #f4f4f1;
+  --elevated: #ffffff;
+  --scrim: rgba(15, 15, 15, 0.3);
+
+  /* Editor selection, search & marquee highlights */
+  --selection: rgba(35, 131, 226, 0.28);
+  --block-selected: rgba(35, 131, 226, 0.14);
+  --block-flash: rgba(35, 131, 226, 0.2);
+  --search-match-bg: #fdecc8;
+  --search-match-ink: #402c1b;
+  --search-match-underline: #cb912f;
+  --search-match-active-bg: #f6b756;
+  --search-match-active-ink: #2b1d0e;
+  --quote-anchor-bg: rgba(203, 145, 47, 0.11);
+  --quote-anchor-line: rgba(203, 145, 47, 0.56);
+  --quote-anchor-active-bg: rgba(203, 145, 47, 0.28);
+  --quote-anchor-active-line: #cb912f;
+  --quote-anchor-ink: #946317;
+  --marquee-fill: rgba(35, 131, 226, 0.08);
+  --marquee-edge: rgba(35, 131, 226, 0.35);
+
+  /* Elevation. One shadow for every floating surface, exactly as Notion draws
+     it: a hairline ring, a close shadow, and a wide soft one. */
+  --shadow-pop:
+    rgba(15, 15, 15, 0.05) 0 0 0 1px,
+    rgba(15, 15, 15, 0.1) 0 3px 6px,
+    rgba(15, 15, 15, 0.2) 0 9px 24px;
+  --shadow-panel: rgba(15, 15, 15, 0.08) -2px 0 12px;
+  --shadow-card: rgba(15, 15, 15, 0.1) 0 1px 2px, rgba(15, 15, 15, 0.06) 0 0 0 1px;
+  --shadow-card-hover: rgba(15, 15, 15, 0.1) 0 2px 6px, rgba(15, 15, 15, 0.08) 0 0 0 1px;
+  --shadow-island: rgba(15, 15, 15, 0.05) 0 0 0 1px, rgba(15, 15, 15, 0.04) 0 2px 8px;
+  /* Small floating pills (sync indicator, toasts, the draft pill) share the
+     one elevation — this name had gone undefined, leaving them shadowless. */
+  --shadow-menu: var(--shadow-pop);
+
+  /* Motion */
+  --e-out: cubic-bezier(0.2, 0, 0, 1);
+  --e-pop: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-tap: 20ms;
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --t-slow: 320ms;
+
+  /* Geometry. The three widths of one navigator: the list is the wide answer,
+     the rail is the narrow one, and the drawer is the rail's way of being the
+     list for as long as it is being read. `--fold` is mirrored in
+     `src/hooks/useFold.ts` — below it the rail draws DIFFERENT controls, not
+     smaller ones, so React needs the number too. */
+  --fold: 560px;
+  --sidebar-w: 216px;
+  --sidebar-rail: 46px;
+  --sidebar-drawer: 232px;
+  --column-default: 704px;
+  --column-default: 44ric;
+  --column: var(--reading-width, var(--column-default));
+  --gutter: 28px;
+  --topbar-h: 44px;
+
+  /* Global stacking layers — local z-index (1–6) stays inside its own context. */
+  --z-dock: 32;
+  --z-peek: 35;
+  --z-drawer: 40;
+  --z-rail: 41;
+  --z-panel: 50;
+  --z-viewer: 60;
+  --z-editbar: 65;
+  --z-modal: 80;
+  --z-popover: 85;
+  --z-tooltip: 90;
+  --z-toast: 200;
+
+  color: var(--ink);
+  background: var(--paper);
+  font-family: var(--heinote-font-body);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* App-chrome dark overrides — shared content dark tokens live in
+   `content-tokens.css`. `ui-context` resolves "system" against
+   `prefers-color-scheme` and always writes a concrete `data-theme`. */
+:root[data-theme="dark"] {
+  --sidebar: #202020;
+  --elevated: #252525;
+  --fill: rgba(255, 255, 255, 0.03);
+  --fill-hover: rgba(255, 255, 255, 0.055);
+  --fill-active: rgba(255, 255, 255, 0.08);
+  --fill-strong: rgba(255, 255, 255, 0.13);
+  --scrim: rgba(0, 0, 0, 0.55);
+
+  --selection: rgba(35, 131, 226, 0.35);
+  --block-selected: rgba(35, 131, 226, 0.22);
+  --block-flash: rgba(35, 131, 226, 0.3);
+  --search-match-bg: #6b4f1d;
+  --search-match-ink: #fff7e6;
+  --search-match-underline: #ffdc49;
+  --search-match-active-bg: #b87a1c;
+  --search-match-active-ink: #ffffff;
+  --quote-anchor-bg: rgba(255, 220, 73, 0.12);
+  --quote-anchor-line: rgba(255, 220, 73, 0.52);
+  --quote-anchor-active-bg: rgba(255, 220, 73, 0.28);
+  --quote-anchor-active-line: #ffdc49;
+  --quote-anchor-ink: #f0c954;
+  --marquee-fill: rgba(35, 131, 226, 0.12);
+  --marquee-edge: rgba(35, 131, 226, 0.45);
+
+  --shadow-pop:
+    rgba(255, 255, 255, 0.07) 0 0 0 1px,
+    rgba(0, 0, 0, 0.4) 0 3px 6px,
+    rgba(0, 0, 0, 0.5) 0 9px 24px;
+  --shadow-panel: rgba(0, 0, 0, 0.4) -2px 0 12px;
+  --shadow-card: rgba(0, 0, 0, 0.3) 0 1px 2px, rgba(255, 255, 255, 0.07) 0 0 0 1px;
+  --shadow-card-hover: rgba(0, 0, 0, 0.4) 0 2px 6px, rgba(255, 255, 255, 0.1) 0 0 0 1px;
+  --shadow-island: rgba(255, 255, 255, 0.06) 0 0 0 1px, rgba(0, 0, 0, 0.35) 0 2px 10px;
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--paper);
+}
+
+::selection {
+  background: var(--selection);
+}
+
+button,
+input,
+textarea,
+select {
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+button:not(:disabled),
+select:not(:disabled),
+[role="option"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--blue) 57%, transparent);
+  outline-offset: 1px;
+}
+
+code,
+pre,
+samp {
+  font-family: var(--heinote-font-code);
+}
+
+kbd {
+  font-family: var(--heinote-font-body);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+/* Scrollbars stay out of the way until the surface is used. */
+.scroller {
+  overflow: auto;
+  scrollbar-color: transparent transparent;
+  scrollbar-width: thin;
+  transition: scrollbar-color var(--t-base) var(--e-out);
+}
+
+.scroller:hover,
+.scroller:focus-within {
+  scrollbar-color: var(--fill-strong) transparent;
+}
+
+.scroller::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.scroller::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  background-clip: content-box;
+  transition: background var(--t-base) var(--e-out);
+}
+
+.scroller:hover::-webkit-scrollbar-thumb,
+.scroller:focus-within::-webkit-scrollbar-thumb {
+  background: var(--fill-strong);
+  background-clip: content-box;
+}
+
+/* Wide tables keep a slim, always-visible horizontal scrollbar whenever they
+   overflow, so columns beyond the viewport stay discoverable and draggable
+   with a mouse as well as a trackpad. Resetting `scrollbar-color: auto` breaks
+   the inherited `transparent transparent` from ancestor `.scroller`, which
+   would otherwise suppress `::-webkit-scrollbar` in Chromium 121+ and hide the
+   bar until the page is hovered. Standard `scrollbar-width` is scoped to
+   Firefox (`-moz-appearance`) for the same reason. */
+.db__table-wrap,
+.stbl__scroll,
+.memo-table-wrap {
+  scrollbar-color: auto;
+}
+
+@supports (-moz-appearance: none) {
+  .db__table-wrap,
+  .stbl__scroll,
+  .memo-table-wrap {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ink-4) transparent;
+  }
+
+  .db__table-wrap:hover,
+  .db__table-wrap:focus-within,
+  .stbl__scroll:hover,
+  .stbl__scroll:focus-within,
+  .memo-table-wrap:hover,
+  .memo-table-wrap:focus-within {
+    scrollbar-color: var(--ink-3) transparent;
+  }
+}
+
+.db__table-wrap::-webkit-scrollbar,
+.stbl__scroll::-webkit-scrollbar,
+.memo-table-wrap::-webkit-scrollbar {
+  height: 10px;
+}
+
+.db__table-wrap::-webkit-scrollbar-track,
+.stbl__scroll::-webkit-scrollbar-track,
+.memo-table-wrap::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.db__table-wrap::-webkit-scrollbar-thumb,
+.stbl__scroll::-webkit-scrollbar-thumb,
+.memo-table-wrap::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-4) 80%, transparent);
+  background-clip: content-box;
+}
+
+.db__table-wrap:hover::-webkit-scrollbar-thumb,
+.db__table-wrap:focus-within::-webkit-scrollbar-thumb,
+.stbl__scroll:hover::-webkit-scrollbar-thumb,
+.stbl__scroll:focus-within::-webkit-scrollbar-thumb,
+.memo-table-wrap:hover::-webkit-scrollbar-thumb,
+.memo-table-wrap:focus-within::-webkit-scrollbar-thumb {
+  background: var(--ink-4);
+  background-clip: content-box;
+}
+
+.db__table-wrap::-webkit-scrollbar-thumb:hover,
+.db__table-wrap::-webkit-scrollbar-thumb:active,
+.stbl__scroll::-webkit-scrollbar-thumb:hover,
+.stbl__scroll::-webkit-scrollbar-thumb:active,
+.memo-table-wrap::-webkit-scrollbar-thumb:hover,
+.memo-table-wrap::-webkit-scrollbar-thumb:active {
+  background: var(--ink-3);
+  background-clip: content-box;
+}
+
+/* Boards and code blocks keep sideways scrollbars hidden: a board shows a
+   slice of its next column and code blocks scroll via trackpad or wheel. */
+:is(.board, pre.block__editable) {
+  scrollbar-width: none;
+}
+
+:is(.board, pre.block__editable)::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+
+.btn {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+/* Longhands on the shared hover, so a variant that paints its own background
+   (the primary button) is never reset by the base rule underneath it. */
+.btn:hover:not(:disabled) {
+  background-color: var(--fill-hover);
+  color: var(--ink);
+}
+
+.btn:active:not(:disabled) {
+  background-color: var(--fill-active);
+}
+
+/* Notion's primary button: flat blue, white label, a small radius, a hairline
+   of inner shadow at the bottom edge. It is spent on the verb that commits —
+   New, Invite, Restore — and nowhere else. */
+.btn--primary {
+  padding: 0 10px;
+  background-color: var(--blue);
+  box-shadow: inset 0 -1px 0 rgba(15, 15, 15, 0.1), 0 0 0 1px rgba(15, 15, 15, 0.04);
+  color: var(--blue-ink);
+  font-weight: 500;
+}
+
+.btn--primary:hover:not(:disabled),
+.btn--primary:active:not(:disabled) {
+  background-color: var(--blue-press);
+  color: var(--blue-ink);
+}
+
+.btn--outline {
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink);
+}
+
+.btn--danger {
+  color: var(--danger);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+/* Square icon buttons. 28px is Notion's chrome hit target; the icon inside is
+   16-18px so the fill reads as a halo, not a chip. */
+.icon-btn {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out),
+    opacity var(--t-fast) var(--e-out);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.icon-btn:active:not(:disabled) {
+  background: var(--fill-active);
+}
+
+.icon-btn.is-on {
+  color: var(--blue);
+}
+
+/* The control whose menu is open keeps a pressed face until the menu closes,
+   so the eye can find what it opened. */
+.icon-btn.is-active {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.icon-btn--sm {
+  width: 24px;
+  height: 24px;
+}

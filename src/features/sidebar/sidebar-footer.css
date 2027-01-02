@@ -1,0 +1,282 @@
+/* Workspace-level chrome, not content. Sits cleanly at the foot of both the
+   desktop directory pane (SpaceSwitcher + Admin/Settings dock) and the mobile
+   drawer, staying spatially anchored with the railed footer. */
+.sidebar__foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 8px 0 6px;
+  padding: 7px 0 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.sidebar__foot-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  container-type: inline-size;
+}
+
+.sidebar__foot-row > .space-switcher {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar__foot-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding-left: 4px;
+  border-left: 1px solid var(--hairline);
+}
+
+.sidebar__foot-actions > .icon-btn {
+  width: 26px;
+  height: 26px;
+  color: var(--ink-3);
+}
+
+.sidebar__foot-actions > .icon-btn:hover {
+  color: var(--ink);
+}
+
+@container (max-width: 174px) {
+  .sidebar__foot-row {
+    gap: 2px;
+  }
+
+  .sidebar__foot-row > .space-switcher {
+    gap: 5px;
+    padding: 4px 3px;
+  }
+
+  .sidebar__foot-row .space-switcher__chevron {
+    display: none;
+  }
+
+  .sidebar__foot-actions {
+    gap: 0;
+    padding-left: 2px;
+  }
+
+  .sidebar__foot-actions > .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+.sidebar__remote-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.sidebar__remote-host {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__remote-host > svg {
+  flex: none;
+}
+
+.sidebar__remote-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar__remote-warn {
+  color: var(--yellow);
+}
+
+.sidebar__remote-danger {
+  color: var(--danger);
+}
+
+.sidebar__remote-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+/* Who you are sits with the other account-level chrome, as an avatar only.
+   The name is one hover away. */
+.sidebar__me {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+}
+
+.sidebar :is(.icon-btn, .rail-invite, .sidebar__new):disabled,
+.rail :is(.icon-btn, .sidebar__new):disabled { cursor: default; opacity: .4; }
+.sidebar__foot .space-switcher:focus-visible,
+.rail__group--foot .space-switcher:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* The trash as a tab: the same rows as the old trash menu, but the list owns
+   the whole section — a search under the toolbar, then every trashed page. */
+.trash-view { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+.trash-view__search { flex: none; padding: 2px 8px 6px; }
+.trash-view__search .move-to__search { width: 100%; }
+.trash-view__list { flex: 1; min-height: 0; max-height: none; margin-top: 0; padding: 0 2px 8px; overflow-y: auto; -webkit-user-select: none; user-select: none; }
+.trash-view__list.has-selection-bar { padding-bottom: 12px; }
+.trash-view .move-to__icon { font-size: 16px; }
+.trash-view .trash__item { align-items: flex-start; min-height: 42px; padding-top: 6px; padding-bottom: 6px; }
+.trash-view .trash__item .move-to__icon { margin-top: 1px; }
+.trash-view .trash__actions { margin-top: 0; align-self: center; }
+.trash-view .move-to__empty { padding: 20px 8px; text-align: center; }
+
+/* The permanent-deletion ask: a small card over the dimmed page. */
+.confirm { width: min(380px, 100%); padding: 24px; }
+.confirm h2 { margin: 0 0 12px; color: var(--ink); font-size: 17px; line-height: 1.4; }
+.confirm p { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
+.confirm__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+
+@property --tab-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tab-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes sidebar-tabs-fade-start {
+  to { --tab-fade-start: var(--tab-fade-size); }
+}
+
+@keyframes sidebar-tabs-fade-end {
+  from { --tab-fade-end: var(--tab-fade-size); }
+}
+
+@media (max-width: 559.98px) {
+  .sidebar--sheet .sidebar__head {
+    gap: 6px;
+    padding: 4px 10px 4px;
+  }
+
+  .sidebar--sheet .sidebar__topbar { gap: 6px; padding-bottom: 0; }
+  .sidebar--sheet .sidebar__search,
+  .sidebar--sheet .sidebar__new { min-height: 40px; }
+  .sidebar--sheet .sidebar__new { min-width: 40px; }
+
+  .sidebar--sheet .sidebar__views {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    scroll-snap-type: inline proximity;
+    scroll-padding-inline: 28px;
+    -webkit-overflow-scrolling: touch;
+    --tab-fade-size: 28px;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--tab-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--tab-fade-end) 100% no-repeat no-clip;
+    transition: --tab-fade-start 0.2s, --tab-fade-end 0.2s;
+  }
+
+  .sidebar--sheet .sidebar__views::-webkit-scrollbar { display: none; }
+
+  .sidebar--sheet .sidebar__views.more-start { --tab-fade-start: var(--tab-fade-size); }
+  .sidebar--sheet .sidebar__views.more-end { --tab-fade-end: var(--tab-fade-size); }
+
+  @supports (animation-timeline: scroll(self inline)) {
+    .sidebar--sheet .sidebar__views {
+      animation: sidebar-tabs-fade-start linear both, sidebar-tabs-fade-end linear both;
+      animation-timeline: scroll(self inline);
+      animation-range: 0 var(--tab-fade-size), calc(100% - var(--tab-fade-size)) 100%;
+      transition: none;
+    }
+  }
+
+  .sidebar--sheet .sidebar__view {
+    position: relative;
+    isolation: isolate;
+    flex: none;
+    height: auto;
+    min-height: 44px;
+    gap: 5px;
+    padding: 0 11px;
+    background: transparent;
+    font-size: 13.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
+
+  .sidebar--sheet .sidebar__view::before {
+    content: "";
+    position: absolute;
+    inset: 5px 0;
+    z-index: -1;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    transition: background var(--t-tap) var(--e-out);
+  }
+
+  .sidebar--sheet .sidebar__view:hover { background: transparent; }
+  .sidebar--sheet .sidebar__view:hover::before { background: var(--fill-hover); }
+
+  .sidebar--sheet .sidebar__view[aria-selected="true"] {
+    background: transparent;
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .sidebar--sheet .sidebar__view[aria-selected="true"]::before {
+    background: var(--fill-active);
+  }
+
+  .sidebar--sheet .sidebar__view-icon { width: 16px; height: 16px; }
+  .sidebar--sheet .sidebar__view-label { flex: none; overflow: visible; }
+  .sidebar--sheet .sidebar__tools { margin-top: 2px; }
+
+  .sidebar--sheet .tree-row { min-height: 44px; font-size: 14.5px; }
+  .sidebar--sheet .tree-row__actions { opacity: 1; }
+  .sidebar--sheet .tree-row__action,
+  .sidebar--sheet .tree-row__toggle { min-width: 34px; min-height: 34px; }
+  .sidebar--sheet .sidebar__foot { margin: 0; padding: 8px 10px 4px; border-top: 0; box-shadow: inset 0 0.5px 0 var(--hairline); }
+  .sidebar--sheet .sidebar__foot-actions { padding-left: 0; border-left: 0; }
+  .sidebar--sheet .sidebar__foot .space-switcher { min-height: 44px; }
+  .sidebar--sheet .sidebar__foot .icon-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+}
+
+@media (forced-colors: active) {
+  .sidebar--sheet .sidebar__view[aria-selected="true"]::before {
+    border-color: Highlight;
+  }
+
+  .tree-row.is-multi-selected,
+  .trash__item.is-multi-selected {
+    outline: 1px solid Highlight;
+  }
+
+  .sidebar__marquee {
+    border-color: Highlight;
+  }
+}

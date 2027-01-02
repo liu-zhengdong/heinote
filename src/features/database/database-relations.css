@@ -1,0 +1,669 @@
+/* ── Relations ────────────────────────────────────────────────────────── */
+
+/* A linked page, in a cell or on a card: its glyph and title, clickable to
+   the page. A page that is gone or out of reach keeps its place as a dashed
+   ghost — it may come back, and the link may still be meant. */
+.db-rel {
+  display: inline-flex;
+  height: 20px;
+  max-width: 160px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.db-rel svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.db-rel:hover {
+  background: var(--fill-hover);
+}
+
+.db-rel__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-rel--ghost {
+  border: 1px dashed var(--hairline-strong);
+  background: none;
+  color: var(--ink-4);
+  cursor: default;
+}
+
+.db-rel--ghost:hover {
+  background: none;
+}
+
+.db-rel__list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.db-rel-cell {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+}
+
+/* The × a chip carries when it can be dropped — the cell's, styled as the
+   multi-select pill's remove is. */
+.db-rel__remove {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 2px;
+  color: var(--ink-4);
+}
+
+.db-rel__remove:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+@media (hover: hover) {
+  .db-rel__remove {
+    width: 0;
+    margin-left: -4px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--t-fast) var(--e-out);
+  }
+
+  .db-rel-cell:hover .db-rel__remove,
+  .db-rel:hover .db-rel__remove,
+  .db-rel-cell:focus-within .db-rel__remove,
+  .db-rel__remove:focus-visible {
+    width: 12px;
+    margin-left: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* The picker's New page row, at the foot of its list. */
+.db-multi-menu__new {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: left;
+}
+
+.db-multi-menu__new:hover,
+.db-multi-menu__new.is-active {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.db-multi-menu__create-label {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* Sub-items tree controls inside the table name cell. */
+.db__sub-toggle {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+}
+
+.db__sub-toggle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.db__sub-chev {
+  transition: transform 0.14s ease;
+}
+
+.db__sub-chev.is-open {
+  transform: rotate(90deg);
+}
+
+.db__sub-spacer {
+  display: inline-block;
+  width: 20px;
+  flex: none;
+}
+
+.db__sub-count {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.db__sub-add {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.db__table tbody tr:hover .db__sub-add,
+.db__row-actions:focus-within .db__sub-add,
+.db__sub-add:focus-visible {
+  opacity: 1;
+}
+
+.db__sub-add:hover {
+  background: var(--fill-hover);
+  color: var(--ink-1);
+}
+
+/* Formula cell and inline formula editor popover. */
+.db__formula--number {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-props__value .db__formula--number {
+  justify-content: flex-start;
+}
+
+.db__formula--error {
+  color: var(--red, #d93025);
+}
+
+.formula-panel {
+  display: flex;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.formula-panel__title {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.formula-panel__input {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink-1);
+  font-family: var(--heinote-font-code);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: 0;
+}
+
+.formula-panel__input:focus {
+  border-color: var(--accent, #2383e2);
+}
+
+.formula-panel__status {
+  min-height: 18px;
+  font-size: 12px;
+}
+
+.formula-panel__error {
+  color: var(--red, #d93025);
+}
+
+.formula-panel__preview {
+  color: var(--ink-2);
+}
+
+.formula-panel__preview code {
+  padding: 1px 4px;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  font-family: var(--heinote-font-code);
+}
+
+.formula-panel__hint {
+  color: var(--ink-4);
+}
+
+.formula-panel__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.formula-panel__label {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.formula-panel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.formula-panel__chip {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.formula-panel__chip:hover {
+  background: var(--fill-hover);
+  color: var(--ink-1);
+}
+
+.formula-panel__chip--fn {
+  font-family: var(--heinote-font-code);
+  font-size: 11.5px;
+}
+
+.formula-panel__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.formula-panel__btn {
+  padding: 4px 10px;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.formula-panel__btn:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.formula-panel__btn--primary {
+  background: var(--accent, #2383e2);
+  color: #fff;
+}
+
+.formula-panel__btn--primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.formula-panel__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The relation column's panel: the fixed target, its limit, its mirror's
+   switch and the mirror's name. */
+.rel-panel {
+  display: flex;
+  min-width: 240px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.rel-panel__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rel-panel__label {
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.rel-panel__value {
+  color: var(--ink-2);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rel-panel__toggle {
+  cursor: pointer;
+}
+
+.rel-panel__input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  color: inherit;
+  font-size: 13px;
+  outline: 0;
+}
+
+/* A menu row that states rather than offers — a mirror's origin. */
+.menu__item.is-static {
+  color: var(--ink-4);
+  cursor: default;
+}
+
+/* ── Pictures in properties ───────────────────────────────────────────── */
+
+/* An Image property shows its pictures small, each at its own shape (a
+   panorama is cut to a sensible width), the way Notion's Files & media cells
+   do. Before its bytes arrive a picture is its box, in the warm grey wash. */
+.img-thumbs {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.img-thumb.is-failed {
+  display: inline-grid;
+  place-items: center;
+  color: var(--ink-4);
+}
+
+.img-thumb {
+  display: inline-block;
+  height: 22px;
+  min-width: 16px;
+  max-width: 56px;
+  flex: none;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.img-thumb img,
+.img-prop__thumb img,
+.db-card__image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.img-thumbs__more {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* A cell's line of pictures takes the cell's width and shows as many as fit
+   whole; one cut by the edge is hidden and counted in "+N" after the line. */
+.img-thumbs--fit {
+  display: flex;
+  flex: 0 1 auto;
+}
+
+.img-thumbs--fit + .img-thumbs__more {
+  margin-left: 4px;
+}
+
+.img-thumb[data-cut] {
+  visibility: hidden;
+}
+
+/* A table cell holding pictures: the whole cell is the button that opens
+   their list, and each picture in it opens full size, as an image block's
+   does — so it wears the same magnifier. They shrink with the row, so a
+   minimal table stays compact. */
+.db__images {
+  display: flex;
+  width: 100%;
+  height: var(--db-row, 33px);
+  align-items: center;
+  padding: 0 8px;
+  overflow: hidden;
+  text-align: left;
+}
+
+.db__images .img-thumb {
+  height: calc(var(--db-row, 33px) - 11px);
+}
+
+.db__images [data-picture] {
+  cursor: zoom-in;
+}
+
+.db__images.is-empty::after {
+  min-width: 0;
+  overflow: hidden;
+  color: transparent;
+  content: "Empty";
+  font-size: 14px;
+  text-overflow: ellipsis;
+  transition: color var(--t-fast) var(--e-out);
+  white-space: nowrap;
+}
+
+.db__table tr:hover .db__images.is-empty::after,
+.db__images.is-empty:focus-visible::after,
+.page-props__row .db__images.is-empty::after {
+  color: var(--ink-4);
+}
+
+/* Pictures dragged over a cell, or over its list: the drop line's blue. */
+.db__images.is-drop,
+.img-prop.is-drop {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+
+/* In a row's page the pictures are a little larger: there is room. */
+.page-props__row .db__images {
+  height: auto;
+  min-height: 34px;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+}
+
+.page-props__row .db__images:hover {
+  background: var(--fill-hover);
+}
+
+.page-props__row .img-thumb {
+  height: 28px;
+  max-width: 72px;
+}
+
+/* In a row's page there is room for every picture: the line wraps. */
+.page-props__row .img-thumbs--fit {
+  flex-wrap: wrap;
+}
+
+.db-chips .img-thumb {
+  height: 20px;
+}
+
+/* The list behind a cell: each picture by name and size, opened full size
+   from its row, taken out from its ×. */
+.img-prop {
+  display: flex;
+  width: 288px;
+  max-height: min(60vh, 380px);
+  flex-direction: column;
+  padding: 6px;
+  border-radius: inherit;
+}
+
+.img-prop__list {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  gap: 2px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.img-prop__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  border-radius: var(--r-sm);
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.img-prop__item:hover {
+  background: var(--fill-hover);
+}
+
+.img-prop__item.is-dragging {
+  opacity: 0.4;
+}
+
+/* The grip a picture is dragged into another place by, there on approach. */
+.img-prop__grip {
+  display: grid;
+  width: 16px;
+  height: 24px;
+  flex: none;
+  margin-right: -6px;
+  color: var(--ink-4);
+  cursor: grab;
+  opacity: 0;
+  place-items: center;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.img-prop__item:hover .img-prop__grip {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .img-prop__grip {
+    opacity: 1;
+  }
+}
+
+.img-prop__open {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 4px;
+  text-align: left;
+}
+
+.img-prop__thumb {
+  display: block;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.img-prop__copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.img-prop__name {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.img-prop__size,
+.img-prop__empty {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.img-prop__copied {
+  color: var(--text-green, #2f9e44);
+}
+
+.img-prop__empty {
+  padding: 8px 8px 4px;
+  margin: 0;
+}
+
+.img-prop__add {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.img-prop__add:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* Adding: Add images under the list, or — an empty cell — Notion's upload
+   panel: the flat blue button, and under it what pastes. */
+.img-prop__upload {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+.img-prop__list + .img-prop__upload {
+  border-top: 1px solid var(--hairline);
+  margin-top: 4px;
+}
+
+.img-prop__upload.is-first {
+  gap: 2px;
+  padding: 6px 4px 2px;
+}
+
+.img-prop__upload-button {
+  width: 100%;
+  min-height: 32px;
+}

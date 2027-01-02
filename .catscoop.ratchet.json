@@ -15,18 +15,6 @@
     "newStateMaxFiles": 3
   },
   "files": {
-    "src/app/workspace.css": 829,
-    "src/features/account/settings.css": 959,
-    "src/features/admin/admin.css": 2199,
-    "src/features/canvas/canvas.css": 1486,
-    "src/features/chat/page-chat.css": 1643,
-    "src/features/database/database.css": 4456,
-    "src/features/editor/editor.css": 4305,
-    "src/features/editor/slides/slides.css": 865,
-    "src/features/memos/memos.css": 1266,
-    "src/features/sidebar/sidebar.css": 1490,
-    "src/features/todos/todos.css": 1505,
-    "src/styles/index.css": 1059,
     "tools/onenote-wasm/src/lib.rs": 1724
   },
   "funcs": {

@@ -1,0 +1,475 @@
+/* ── Left-Border Quote-Style Comment Thread ──────────────────────────────── */
+
+.memo-comment-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  margin-top: 10px;
+  margin-left: -8px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.memo-comment-summary:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.memo-comment-thread {
+  padding: 2px 0 2px 14px;
+  border-left: 1px solid var(--hairline);
+  margin-top: 10px;
+}
+
+.memo-comment-thread__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.memo-comment-item {
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  margin-bottom: 4px;
+  margin-left: -8px;
+}
+
+.memo-comment-item:hover {
+  background: var(--fill-hover);
+}
+
+.memo-comment-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.memo-comment-item__actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+}
+
+.memo-comment-item:hover .memo-comment-item__actions,
+.memo-comment-item:focus-within .memo-comment-item__actions {
+  opacity: 1;
+}
+
+.memo-comment-item__body {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.memo-entry__sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.memo-entry__sync-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.memo-entry__sync-actions .btn {
+  min-height: 22px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+.memo-comment-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.memo-comment-composer textarea {
+  flex: 1;
+  min-height: 32px;
+  max-height: 100px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--ink);
+  outline: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.memo-comment-composer textarea:focus {
+  box-shadow: 0 0 0 1.5px var(--blue);
+}
+
+/* ── Load More, Empty State & Modals ─────────────────────────────────────── */
+
+.memo-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0 6px;
+}
+
+.memo-empty {
+  padding: 56px 16px;
+  color: var(--ink-3);
+  font-size: 14px;
+  text-align: center;
+}
+
+.memo-empty p {
+  margin: 4px 0;
+}
+
+.memo-modal {
+  width: min(460px, 100%);
+  padding: 20px 22px;
+}
+
+.memo-modal h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.memo-modal__input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  outline: 0;
+}
+
+.memo-modal__input:focus {
+  border-color: var(--blue);
+}
+
+.memo-modal__note {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  margin-top: 12px;
+  background: var(--callout-bg);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.memo-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.memo-lightbox {
+  width: min(720px, 100%);
+  padding: 14px;
+}
+
+.memo-lightbox img {
+  display: block;
+  width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  border-radius: var(--r-sm);
+}
+
+/* ── Sidebar Tag Tree ────────────────────────────────────────────────────── */
+
+.memo-tag-row .tree-row__actions {
+  right: 4px;
+  z-index: 2;
+}
+
+.memo-tag-row:hover .tree-row__main {
+  padding-right: 60px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .memo-entry__actions,
+  .memo-comment-item__actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+}
+
+@media (max-width: 559.98px) {
+  .memo-page-surface {
+    padding-inline: 16px;
+  }
+
+  .memo-head {
+    padding: 14px 0 12px;
+  }
+
+  .memo-head__title {
+    font-size: 28px;
+  }
+
+  .memo-composer {
+    padding: 12px 13px 8px;
+    margin-bottom: 16px;
+  }
+
+  .memo-composer__tools .btn span,
+  .memo-kbd {
+    display: none;
+  }
+
+  .memo-mobile-tags {
+    display: flex;
+  }
+
+  .memo-entry {
+    padding: 12px 13px 13px;
+  }
+
+  .memo-entry__actions {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .memo-search input {
+    width: 92px;
+  }
+
+  .memo-search input:focus,
+  .memo-search input:not(:placeholder-shown) {
+    width: 124px;
+  }
+}
+
+.memo-math-inline {
+  display: inline-flex;
+  align-items: baseline;
+  vertical-align: baseline;
+}
+
+.memo-math-block {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: 8px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.memo-math-block .katex-display {
+  margin: 0;
+}
+
+/* ── Voice Recorder Bar & Audio Blocks ───────────────────────────────────── */
+
+.memo-audio-block {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.memo-audio-block__caption {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.memo-composer__tools .btn.is-recording,
+.memo-inline-edit__left .btn.is-recording,
+.memo-comment-mic.is-recording {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.memo-inline-edit__left {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.memo-inline-edit__left .btn {
+  min-height: 24px;
+  padding: 0 7px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.memo-inline-edit__left .btn:hover {
+  color: var(--ink);
+}
+
+.memo-comment-draft-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.memo-comment-mic {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.memo-comment-mic:hover {
+  color: var(--ink);
+}
+
+.memo-recorder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(235, 87, 87, 0.28);
+  border-radius: var(--r-md);
+  margin-top: 8px;
+  background: var(--danger-tint);
+}
+
+.memo-recorder.is-paused {
+  border-color: var(--hairline-strong);
+  background: var(--fill);
+}
+
+.memo-recorder--compact {
+  gap: 8px;
+  padding: 6px 8px;
+  margin-top: 6px;
+}
+
+.memo-recorder--error {
+  border-color: rgba(235, 87, 87, 0.32);
+  background: var(--danger-tint);
+}
+
+.memo-recorder__err-text {
+  min-width: 0;
+  flex: 1 1 220px;
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.memo-recorder__lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.memo-recorder__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: memo-rec-pulse 1.15s ease-in-out infinite;
+}
+
+.memo-recorder__dot.is-paused {
+  background: var(--ink-3);
+  animation: none;
+}
+
+@keyframes memo-rec-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.84); }
+}
+
+.memo-recorder__label {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.memo-recorder__timer {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.memo-recorder__wave {
+  display: inline-flex;
+  height: 22px;
+  flex: 1 1 96px;
+  min-width: 72px;
+  max-width: 180px;
+  align-items: center;
+  gap: 2px;
+}
+
+.memo-recorder__bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 999px;
+  background: var(--danger);
+  opacity: 0.72;
+  transition: height 80ms linear;
+}
+
+.memo-recorder.is-paused .memo-recorder__bar {
+  background: var(--ink-3);
+  opacity: 0.4;
+}
+
+.memo-recorder__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.memo-recorder__actions .btn {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 559.98px) {
+  .memo-inline-edit__hint {
+    display: none;
+  }
+
+  .memo-recorder {
+    gap: 8px;
+  }
+
+  .memo-recorder__wave {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memo-recorder__dot {
+    animation: none;
+  }
+}

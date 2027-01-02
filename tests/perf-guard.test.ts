@@ -28,9 +28,10 @@ const IFRAME_COMPONENT_ALLOWLIST = new Set([
 const BACKDROP_FILTER_CSS_ALLOWLIST = new Set([
   "components/desktop-chrome.css",
   "components/page-outline.css",
-  "features/canvas/canvas.css",
+  "features/canvas/canvas-chrome.css",
+  "features/canvas/canvas-projection.css",
   "features/editor/file-preview.css",
-  "styles/index.css",
+  "styles/overlays.css",
 ]);
 
 type AstNode = Record<string, unknown> & { type: string; start?: number; end?: number };

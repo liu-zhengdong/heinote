@@ -15,7 +15,7 @@ interface CssRuleBlock {
 /** Semantic Markdown blockquotes are the ONLY allowed left vertical bars. */
 function isAllowedMarkdownBlockquote(rel: string, selector: string): boolean {
   const norm = selector.replace(/\s+/g, " ").trim();
-  if (rel === "features/editor/editor.css" && norm === ".block--quote .block__editable") return true;
+  if (rel === "features/editor/editor-block-types.css" && norm === ".block--quote .block__editable") return true;
   if (rel === "features/export/export-reader.css" && norm === ".public-reader__content blockquote") return true;
   return false;
 }
@@ -237,7 +237,7 @@ test("style guard self-test: catches multiline box-shadow, fractional px, split 
     .block--quote .block__editable { border-left: 3px solid currentColor; }
     .sidebar__resize::after { position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--blue); }
   `;
-  assert.deepEqual(findLeftAccentViolationsInCss("features/editor/editor.css", allowedHairlineAndBlockquote), []);
+  assert.deepEqual(findLeftAccentViolationsInCss("features/editor/editor-block-types.css", allowedHairlineAndBlockquote), []);
 
   const tsxInline = `<div style={{ borderLeft: "3px solid var(--blue)", boxShadow: "inset 2.5px 0 0 #4f7cff" }} />`;
   assert.equal(findLeftAccentViolationsInTs("components/Foo.tsx", tsxInline).length, 2);
@@ -291,6 +291,6 @@ test("style guard: Web CSS stacks forbid Microsoft YaHei, calibrate font fallbac
   assert.match(tokensCss, /@font-face\s*\{[^}]*font-family:\s*"Noto Sans SC Fallback"[^}]*size-adjust:/s);
   assert.match(tokensCss, /@font-face\s*\{[^}]*font-family:\s*"Noto Sans Mono Fallback"[^}]*size-adjust:/s);
 
-  const chatCss = readFileSync(join(SRC_ROOT, "features/chat/page-chat.css"), "utf8");
+  const chatCss = readFileSync(join(SRC_ROOT, "features/chat/page-chat-messages.css"), "utf8");
   assert.match(chatCss, /\.chat-msg__body\s*\{[^}]*text-autospace:\s*normal;[^}]*text-wrap:\s*pretty;/s);
 });

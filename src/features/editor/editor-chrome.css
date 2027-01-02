@@ -1,0 +1,473 @@
+/* Mermaid styles live in `src/styles/content-rich.css`. */
+
+/* A page's line — a line holding nothing but its link — is marked as a
+   block is: its icon at the start of the line, the triangle under the
+   pointer, its count on the icon's corner; its name after it, where a shown
+   block's words start — folding a block leaves its mark exactly where it
+   was. */
+
+.block__page-mark {
+  position: relative;
+  display: grid;
+  flex: none;
+  margin-right: 4px;
+}
+
+.block__page-toggle {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.block__page-refs {
+  top: 11px;
+  left: 23px;
+}
+
+/* Notion's "+": every line, under the pointer, offers one in the margin,
+   adding a line below (Alt: above) with the menu open on it. With the
+   line's handle it stands in one column for the whole page, 37px before the
+   page's words, whatever list or block the line is in (Winston: "the + and
+   drag button should be aligned"): a line's words are `--block-depth` list
+   steps and `--frames` blocks in from that column, and the pair is taken
+   back by both — so it never stands on a block's line, nor between a mark
+   and its words (round 62: the pair keeps to the room the "+" alone had). */
+.block__add {
+  position: absolute;
+  z-index: 2;
+  top: calc(3px + (var(--read) * var(--lead) - 22px) / 2);
+  right: calc(100% + 19px + (var(--block-depth, 0) + var(--frames, 0)) * var(--indent));
+  display: grid;
+  width: 18px;
+  height: 22px;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-4);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.block:hover > .block__content > .block__add,
+.block__add:focus-visible {
+  opacity: 1;
+}
+
+.block__add:hover {
+  background: var(--fill-hover);
+  color: var(--ink-3);
+}
+
+/* While words are being drag-selected it stays hidden: otherwise the "+" of
+   whichever line is under the pointer lights up in turn and chases it. */
+.blocks.is-selecting .block__add {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Every line's handle — Notion's ⋮⋮ (Winston, round 61 for a table; every
+   line's since), level with the line's first row, the "+" to its left. The
+   pair keeps to the room every line's "+" had (Winston, round 62: the "+"
+   had run out past the page's edge where the margin is narrow): the "+"
+   starts 37px before the words and the handle fills the rest, up to the
+   edge where a table's own row grips stand (7px out). Dragged, the handle
+   moves the line; pressed or right-clicked, it opens the line's menu. */
+.block__handle {
+  position: absolute;
+  z-index: 2;
+  top: calc(3px + (var(--read) * var(--lead) - 24px) / 2);
+  right: calc(100% + 7px + (var(--block-depth, 0) + var(--frames, 0)) * var(--indent));
+  display: grid;
+  width: 12px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-4);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.block:hover > .block__content > .block__handle,
+.block.is-selected > .block__content > .block__handle,
+.block__handle:focus-visible {
+  opacity: 1;
+}
+
+.block__handle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-3);
+}
+
+.blocks.is-selecting .block__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* With no pointer to approach it, a table's way to its menu stays shown; a
+   line's comes with the line selected. */
+@media (hover: none) {
+  .block--table > .block__content > .block__handle {
+    opacity: 1;
+  }
+}
+
+/* A table's pair is level with its first row, and shifts when a wide table
+   breaks symmetrically into desktop margins. */
+.block--table > .block__content > .block__add {
+  top: calc(2px + (var(--read) * 0.875 * 1.6 + 17px) / 2 - 12px);
+  right: calc(100% + 19px + (var(--block-depth, 0) + var(--frames, 0)) * var(--indent) + var(--table-outset, 0px));
+  height: 24px;
+}
+
+.block--table > .block__content > .block__handle {
+  top: calc(2px + (var(--read) * 0.875 * 1.6 + 17px) / 2 - 12px);
+  right: calc(100% + 7px + (var(--block-depth, 0) + var(--frames, 0)) * var(--indent) + var(--table-outset, 0px));
+}
+
+/* A heading's pair is beside its first line, not up in the room it keeps
+   above. */
+:is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) > .block__content > .block__add {
+  top: calc(var(--h-top) + (var(--h-size) * var(--h-lead) - 22px) / 2);
+}
+
+:is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) > .block__content > .block__handle {
+  top: calc(var(--h-top) + (var(--h-size) * var(--h-lead) - 24px) / 2);
+}
+
+.block.is-link-line > .block__content > :is(.block__add, .block__handle) {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.block__page-twist {
+  position: absolute;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.block__page-toggle:not(:disabled):not(.is-static):hover {
+  background: var(--fill-hover);
+}
+
+.block__page-toggle:not(:disabled):not(.is-static):hover .block__page-icon {
+  opacity: 0;
+}
+
+.block__page-toggle:not(:disabled):not(.is-static):hover .block__page-twist {
+  opacity: 1;
+}
+
+.block__page-icon {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-2);
+  font-size: 18px;
+  line-height: 1;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.block__page-icon > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* A page's row — a sub-page's, a folded block's, a line that is nothing but
+   a link — is one height whatever its font, its mark and name centred in it,
+   so a block whose first line is a row sets its mark level with the row's
+   (`data-head-kind="row"`). */
+.block.is-link-line > .block__content {
+  min-height: 32px;
+  align-items: center;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.page-frame[data-head-kind="row"] { --head-center: 16px; }
+
+/* A line that is nothing but a link is drawn as the row of what it links:
+   the link's own mark gives way to the row's, at the start of the line; its
+   name is a row's name, where a row's is, its line box a row name's —
+   `normal`, as a sub-page's name has it. It stays a line of words: the caret
+   can still reach it. */
+.block.is-link-line > .block__content .block__editable {
+  line-height: normal;
+}
+
+.block.is-link-line > .block__content .mention::before {
+  display: none;
+}
+
+.block.is-link-line > .block__content .mention::after {
+  font-weight: 600;
+}
+
+/* A page shown whole in another: its title over its words, its mark at the
+   start of the title as a block's is; the title opens it. */
+.mount-title {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  padding: 1px 0;
+  color: var(--ink);
+  font-size: calc(var(--read) * 1.125);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.mount-title__open {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 2px 2px;
+  border-radius: var(--r-sm);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.mount-title__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mount-title__open:hover .mount-title__label {
+  text-decoration: underline;
+  text-decoration-color: var(--ink-4);
+  text-underline-offset: 0.16em;
+}
+
+/* ── Format toolbar ───────────────────────────────────────────────────── */
+
+.format-bar {
+  display: flex;
+  height: 33px;
+  align-items: center;
+  padding: 0 2px;
+}
+
+.format-bar__group {
+  display: flex;
+  align-items: center;
+  padding: 0 2px;
+}
+
+.format-bar__group + .format-bar__group {
+  border-left: 1px solid var(--hairline);
+}
+
+.format-bar .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-xs);
+}
+
+.format-bar__turn {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.format-bar__turn:hover {
+  background: var(--fill-hover);
+}
+
+.format-bar__json {
+  font-size: 13px;
+  padding: 0 7px;
+}
+
+.format-bar__selection {
+  padding: 0 7px;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.link-editor {
+  display: flex;
+  width: 320px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+}
+
+.link-editor input {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-size: 14px;
+  outline: 0;
+}
+
+.link-editor input:focus {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.page-link-picker {
+  display: flex;
+  width: min(300px, calc(100vw - 32px));
+  flex-direction: column;
+}
+
+.page-link-picker__head {
+  padding: 6px 6px 2px;
+}
+
+.page-link-picker__head input {
+  width: 100%;
+}
+
+.page-link-picker .mention-menu {
+  width: 100%;
+  max-height: min(260px, 50vh);
+}
+
+/* ── Slash menu ───────────────────────────────────────────────────────── */
+
+/* One line an entry, as Notion's menu is: its glyph and its name, and —
+   where Markdown writes it too — that Markdown shortcut hint. */
+.slash {
+  width: 248px;
+}
+
+.slash .menu__label {
+  flex: 1;
+}
+
+.slash__hint {
+  font-family: var(--heinote-font-code);
+  font-size: 11px;
+}
+
+.slash__empty {
+  padding: 10px 14px 12px;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+/* ── Images and files ─────────────────────────────────────────────────── */
+
+.block__media {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+}
+
+.block--file .block__media {
+  align-items: stretch;
+}
+
+/* A line set in the middle or at the end: its words, and the pictures among
+   them, stand there. */
+.block[data-align="center"] > .block__content .block__editable {
+  text-align: center;
+}
+
+.block[data-align="right"] > .block__content .block__editable {
+  text-align: right;
+}
+
+.block--file > .block__content {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/* The caption is the block's text: small and quiet, and out of the way until
+   it has words or the caret. */
+.block--file .block__editable {
+  width: 100%;
+  padding-top: 6px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.block--file.is-empty .block__editable:not(:focus) {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.block__file-status .btn {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+/* Notion's two handles, halfway down each side, shown on hover. */
+.block__resize {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 44px;
+  max-height: 45%;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 4px;
+  background: rgba(15, 15, 15, 0.55);
+  cursor: col-resize;
+  opacity: 0;
+  touch-action: none;
+  transform: translateY(-50%);
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.block__resize--left {
+  left: 6px;
+}
+
+.block__resize--right {
+  right: 6px;
+}
+
+.block__image-tool {
+  display: inline-flex;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 12px;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+@media (hover: hover) {
+  .block__image-tool:hover {
+    background: var(--fill-hover);
+    color: var(--ink);
+  }
+}
+
+.block__image-tool:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.block__image-tool.is-copied {
+  color: var(--text-green, #2f9e44);
+}

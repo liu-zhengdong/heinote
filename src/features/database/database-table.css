@@ -1,0 +1,675 @@
+/* ============================================================================
+   Database
+
+   A database is the same page model in a grid. The chrome above it is a toolbar
+   of quiet text buttons; the rows underneath are hairlines, never boxes.
+   ========================================================================== */
+
+.db {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  padding: 0 var(--gutter) 24px;
+}
+
+/* The notice over a database page stands on the database's margins, not a
+   text column's (see `.history-banner`). It outweighs `.history-banner`, so
+   the text column's margins never reach it, at any width. */
+.history-banner:has(+ .db) {
+  --gutter-start: var(--gutter);
+  --gutter-end: var(--gutter);
+  --column: 100%;
+}
+
+/* A full-page database aligns its title with the grid, not with a text
+   column — the table is the content here. */
+.db__head {
+  padding-top: 28px;
+  padding-bottom: 4px;
+}
+
+/* Compact, as a table among words should be (Winston: "make it more compact,
+   remove unnecessary gaps"): the name's row is 34px, the tabs' 32px, and
+   neither keeps a gap under its rule. `--bar-h` is the row's height, which
+   the open tab's underline reads to sit on the rule. */
+.db__toolbar {
+  --bar-h: 34px;
+
+  display: flex;
+  height: var(--bar-h);
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper);
+}
+
+/* An inline database's name, and — under it, once there is a second view —
+   its tabs: the rule runs under whichever row is last. */
+.db__title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+}
+
+.db__tabs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+}
+
+.db__toolbar:has(+ .db__toolbar--tabs) {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+
+.db__toolbar--tabs {
+  --bar-h: 32px;
+}
+
+/* On a database's own page the toolbar stays in reach while the rows scroll.
+   It sticks directly to the top of `.page-surface`, which sits below `.topbar`
+   in flex flow. Inline in a document it scrolls away with the database it belongs
+   to — a toolbar parked at the top of a meeting note, for a table you scrolled
+   past, belongs to nothing. */
+.dbv--page > .db__toolbar {
+  position: sticky;
+  z-index: 12;
+  top: 0;
+}
+
+/* The strip scrolls sideways when there are more views than room, and a
+   scroll container clips to its padding box — so the padding is what gives the
+   underline, which hangs below each tab, somewhere to be drawn. Without it the
+   open view was marked by ink weight alone. */
+.db__views {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  align-self: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.db__views::-webkit-scrollbar {
+  display: none;
+}
+
+.view-tab {
+  position: relative;
+  display: flex;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.view-tab__name {
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The add button is a tab-shaped control, not a tab: no underline, no
+   selected state, just the next thing the strip can hold. */
+.view-tab--add {
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+}
+
+.view-tab--add::after {
+  display: none;
+}
+
+/* The narrow database's one view control: the view you are on, and a chevron
+   that says the others are a press away. Hidden until the container asks. */
+.db__view-switch {
+  display: none;
+  min-width: 0;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  margin-right: auto;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.db__view-switch:hover {
+  background: var(--fill-hover);
+}
+
+.db__view-switch > svg:last-child {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.view-tab:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.view-tab.is-active {
+  color: var(--ink);
+}
+
+/* The underline slides between tabs instead of cutting; it is the only place
+   in the app where an indicator travels. */
+.view-tab::after {
+  position: absolute;
+  right: 4px;
+  /* On the row's rule: half the room the 26px tab leaves in its row. */
+  bottom: calc((var(--bar-h, 34px) - 27px) / -2);
+  left: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  content: "";
+  transform: scaleX(0);
+  transition: transform var(--t-base) var(--e-out);
+}
+
+.view-tab.is-active::after {
+  transform: scaleX(1);
+}
+
+.db__tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+/* Each tool is its mark; a filter or a sort in force adds what it is — the
+   value, the column — and turns blue, the way Notion's chip does. */
+.db__tool {
+  display: inline-flex;
+  min-width: 26px;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.db__tool.is-open {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .db__tool:hover {
+    background: var(--fill-hover);
+    color: var(--ink-2);
+  }
+}
+
+.db__tool.is-on {
+  color: var(--blue);
+}
+
+/* Primary New action parked at the toolbar's trailing edge, replacing the
+   table/list bottom row so idle tables terminate flush with their last row. */
+.db__new-btn {
+  display: inline-flex;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  background: var(--blue);
+  box-shadow: inset 0 -1px 0 rgba(15, 15, 15, 0.1), 0 0 0 1px rgba(15, 15, 15, 0.04);
+  color: var(--blue-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.db__new-btn:hover {
+  background: var(--blue-press);
+}
+
+.db__new-btn:active {
+  background: var(--blue-press);
+}
+
+/* In a document a database is read more than it is arranged: its tools come
+   with the pointer (or the keyboard), and stay while one is in use — a
+   filter or sort in force, the search open, a menu out. A touch screen has
+   no pointer to bring them, so there they always show. */
+@media (hover: hover) {
+  .dbv--inline > .db__toolbar:not(.is-held) > .db__tools {
+    opacity: 0;
+  }
+
+  .dbv--inline:is(:hover, :focus-within) > .db__toolbar > .db__tools {
+    opacity: 1;
+  }
+}
+
+.db__search {
+  width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-size: 13px;
+  opacity: 0;
+  outline: 0;
+  transition: width var(--t-base) var(--e-out), opacity var(--t-base) var(--e-out),
+    padding var(--t-base) var(--e-out);
+}
+
+.db__search.is-open {
+  width: 160px;
+  padding: 5px 8px;
+  opacity: 1;
+}
+
+/* Its scrollbar waits for the pointer, so the table says itself that there is
+   more of it: the far edge fades while columns are past it, and the name
+   column draws its edge once columns have gone under it — the table's own
+   borders scroll away with them. Both follow the scroll; a table that fits
+   has no scroll timeline, and neither. Where the browser has no scroll
+   timelines, the wrap's tableEdges ref (table-edges.ts) writes the same two
+   properties instead; the fade tracks the scroll pixel for pixel, so only
+   the name edge keeps a short transition. */
+@property --table-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --name-edge {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.db__table-wrap {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding-bottom: 4px;
+  mask-image: linear-gradient(to left, transparent, #000 var(--table-fade));
+  transition: --name-edge 150ms var(--e-out);
+}
+
+@supports (animation-timeline: scroll()) {
+  .db__table-wrap {
+    /* The duration says "auto" out loud, and in its own longhand: written
+       inside the shorthand the minifier expands it to 0s, and a
+       scroll-driven animation with a time duration counts as finished at
+       once — progress pinned at 1, the name edge drawn at scroll zero. */
+    animation: table-fade linear both, name-edge linear both;
+    animation-duration: auto, auto;
+    animation-timeline: scroll(self inline);
+    animation-range: calc(100% - 48px) 100%, 0 16px;
+  }
+
+  @keyframes table-fade {
+    from { --table-fade: 48px; }
+    to { --table-fade: 0px; }
+  }
+
+  @keyframes name-edge {
+    to { --name-edge: var(--hairline-strong); }
+  }
+}
+
+/* Every column is as wide as its view says — `table-layout: fixed`, the
+   widths on the <col>s and the table's own width from TableLayout — so what
+   a cell holds never pushes its column wider. Names and Text values wrap
+   onto the lines below instead and the row grows to hold them, as Notion's
+   do; a column whose "Wrap text" is off cuts them off at its edge. */
+.db__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(var(--read) * 0.92);
+  table-layout: fixed;
+}
+
+.db__table th,
+.db__table td {
+  height: var(--db-row, 33px);
+  padding: 0;
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: middle;
+}
+
+/* A row taller than one line — words wrapping in one of its cells — keeps
+   every cell's first line level at its top, as Notion's rows do. */
+.db__table td {
+  overflow: hidden;
+  vertical-align: top;
+}
+
+.db__table th {
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* The name column's head is already placed (it stays put, below); every
+   other head is the place its edge's handle hangs from. */
+.db__table th:not(.db__name) {
+  position: relative;
+}
+
+/* A column's edge, dragged to size it. The handle straddles the line
+   between two heads; a blue line (Notion's) says it is held or can be. */
+.db__resize {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.db__resize::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--blue);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--t-tap) var(--e-out);
+}
+
+.db__resize:hover::after,
+.db__resize.is-active::after {
+  opacity: 1;
+}
+
+/* The table's last edge has no neighbour to straddle: it stays inside. */
+.db__table th:last-child .db__resize {
+  right: 0;
+}
+
+.db__table th:last-child .db__resize::after {
+  left: auto;
+  right: 0;
+}
+
+/* While a column is being sized, the pointer says so wherever it goes and
+   nothing it passes is selected. */
+html.is-resizing-column,
+html.is-resizing-column * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* A column's head is its menu's button (a label for a reader who may only
+   look): its mark and its name, the name cut short rather than wrapped so a
+   long one cannot make the header row two lines tall. */
+.db__th {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: var(--db-row, 33px);
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  overflow: hidden;
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.db__th > svg {
+  flex: none;
+}
+
+/* The name column's label stands over the names: its mark takes the room a
+   row's page mark and its gap do (18px and 7px against 14px and 6px). */
+.db__table th.db__name .db__th {
+  gap: 11px;
+}
+
+.db__th-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.db__th:hover,
+.db__th.is-open {
+  background: var(--fill-hover);
+}
+
+/* A column head held by its name is picked up like a panel row's by its
+   grip: its own column fades to a ghost, and the gap it lands in gets a
+   blue edge and a wash down the whole column, so the rows read where it
+   goes before it is let go. */
+.db__table col.is-col-dragging {
+  opacity: 0.4;
+}
+
+.db__table col.is-col-spot {
+  background: var(--blue-tint);
+}
+
+.db__table th.is-col-drop-before::before,
+.db__table th.is-col-drop-after::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 2px;
+  background: var(--blue);
+  content: "";
+}
+
+.db__table th.is-col-drop-before::before {
+  left: 0;
+}
+
+.db__table th.is-col-drop-after::after {
+  right: 0;
+}
+
+.db__table tbody tr {
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.db__table tbody tr:hover {
+  background: var(--fill);
+}
+
+.db__table tbody tr.is-peeked {
+  background: var(--blue-tint);
+}
+
+/* The name is what a row IS, so it stays put while the properties scroll past
+   it. In a 424px pane the properties are ALWAYS off to the right, and a table
+   you can scroll sideways out of its own subject is a table you cannot read.
+   Its width is its <col>'s (TableLayout's TITLE_DEFAULT_WIDTH until it is
+   dragged). */
+.db__name {
+  position: sticky;
+  z-index: 3;
+  left: 0;
+  background: var(--paper);
+  box-shadow: inset -1px 0 0 var(--name-edge);
+}
+
+.db__table tbody tr:hover .db__name {
+  background: color-mix(in srgb, var(--ink) 4%, var(--paper));
+}
+
+.db__table tbody tr.is-peeked .db__name {
+  background: color-mix(in srgb, var(--blue) 12%, var(--paper));
+}
+
+.db__add-property > button {
+  display: flex;
+  width: 36px;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-4);
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.db__add-property > button:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.db__row-name {
+  display: flex;
+  width: 100%;
+  min-height: var(--db-row, 33px);
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+
+/* A row's name is a value typed where it stands, in the cell (or the list's
+   line), so the whole of it wears the text cursor; only the page mark of a
+   row with anything in it wears the hand. */
+.db__name.is-renamable,
+.db-list__name.is-renamable {
+  cursor: text;
+}
+
+/* A name at rest clips at the column's edge with an ellipsis — unless its
+   column wraps (below) — the padding the room its letters' descenders keep
+   inside the clip. */
+:is(.db__row-name, .db-list__name) > :is(.db__row-title, .db-list__title):where(:not([data-empty], .title-field)) {
+  overflow: hidden;
+  min-width: 0;
+  padding-block: 0.2em;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The page mark of a row with anything in it — its icon, or a page's —
+   which opens it. */
+.db__row-mark {
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.db__row-mark:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.db__row-mark:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+/* An untitled row has no name to follow: its "Untitled" is quiet, is not a
+   link, and a click on it types the name. */
+:is(.db__row-title, .db-list__title)[data-empty] {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ink-4);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.db__row-title, .db-list__title)[data-empty]::before {
+  content: "Untitled";
+}
+
+/* The name being typed, in its own cell. It takes the cell's width rather
+   than setting it: a text field's own width (twenty characters) made the name
+   column 273px in a 346px table at the window's default size, so the column
+   stood over "Add property" however far the table was scrolled. The column's
+   width is `.db__name`'s to say. */
+.db__row-title.title-field {
+  width: 0;
+  min-width: 0;
+  flex: 1;
+  height: var(--db-row, 33px);
+  padding: calc((var(--db-row, 33px) - 20px) / 2) 0;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: pre;
+}
+
+/* A name in a column that wraps — every column, until its "Wrap text" is
+   turned off — wraps cleanly up to two lines with an ellipsis so long titles
+   never stretch a row out of rhythm. Its first line stays level with every
+   other cell, and editing opens the full inline field at the same baseline. */
+.db__row-name.is-wrapped {
+  align-items: flex-start;
+  padding-block: calc((var(--db-row, 33px) - 1lh) / 2);
+}
+
+.db__row-name.is-wrapped .db__row-icon,
+.db__row-name.is-wrapped > .db__row-actions {
+  height: 1lh;
+}
+
+.db__row-name.is-wrapped > .db__row-title:not([data-empty]):not(.title-field) {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-block: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.db__row-name.is-wrapped > .db__row-title[data-empty] {
+  padding-block: 0;
+}
+
+/* Typed, a wrapping name keeps the lines it has at rest. */
+.db__row-name.is-wrapped .db__row-title.title-field {
+  height: auto;
+  padding-block: 0;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

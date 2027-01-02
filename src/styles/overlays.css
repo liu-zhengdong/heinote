@@ -1,0 +1,649 @@
+/* ── Floating surfaces ────────────────────────────────────────────────── */
+
+/* Everything that floats over the page — menus, pickers, the slash menu, the
+   format toolbar — is one surface: white, Notion's ring-and-shadow, the menu
+   radius. One recipe, so nothing drifts into looking older than the rest. */
+/* Above dialogs (80): a menu opened from inside one — Share's role pickers —
+   must never open underneath it. Below tooltips (90) and toasts (100). */
+.pop {
+  z-index: var(--z-popover);
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: top left;
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-pop);
+}
+
+.pop[data-placement^="top"] {
+  transform: translateY(4px) scale(0.98);
+  transform-origin: bottom left;
+}
+
+.pop.is-shown {
+  opacity: 1;
+  transform: none;
+}
+
+.menu {
+  display: flex;
+  min-width: 180px;
+  max-height: min(70vh, 420px);
+  flex-direction: column;
+  padding: 5px;
+  overflow-y: auto;
+  outline: 0;
+  scrollbar-width: thin;
+}
+
+.menu__section + .menu__section {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* A line in a menu saying why its choices cannot be made just now. */
+.menu__note {
+  max-width: 260px;
+  padding: 4px 10px 6px;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.menu__section-title {
+  padding: 6px 9px 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.menu__item {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 9px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+
+/* Highlight is driven by the roving list, not by :hover, so the keyboard and
+   the mouse can never disagree about which row is active. It is Notion's: the
+   same warm grey wash as every other hover, with the text left as it was. */
+.menu__item.is-active:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.menu__item.is-danger {
+  color: var(--danger);
+}
+
+.menu__item.is-danger.is-active:not(:disabled) {
+  background: var(--danger-tint);
+}
+
+.menu__icon {
+  display: grid;
+  width: 18px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-2);
+}
+
+.menu__item.is-danger .menu__icon {
+  color: var(--danger);
+}
+
+.menu__item.is-selected .menu__label {
+  font-weight: 500;
+}
+
+.menu__item.is-selected:not(.is-active) .menu__check {
+  color: var(--blue);
+}
+
+/* The page menu opens on Notion's three fonts, each drawn in itself. The
+   chosen one is blue; picking one leaves the menu open, so the page can be
+   seen changing behind it. */
+.menu--page {
+  min-width: 236px;
+}
+
+.font-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding-bottom: 4px;
+}
+
+.font-row__option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 4px 5px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+}
+
+.font-row__option.is-active {
+  background: var(--fill-hover);
+}
+
+.font-row__sample {
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.font-row__option--default .font-row__sample { font-family: var(--heinote-font-body); }
+.font-row__option--serif .font-row__sample { font-family: var(--heinote-font-serif); }
+.font-row__option--mono .font-row__sample { font-family: var(--heinote-font-code); }
+
+.font-row__label {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.font-row__option.is-selected .font-row__sample,
+.font-row__option.is-selected .font-row__label {
+  color: var(--blue);
+}
+
+.menu__copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.menu__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu__description {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.menu__hint {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.menu__check {
+  display: inline-flex;
+  align-items: center;
+}
+
+.menu__divider {
+  height: 1px;
+  margin: 4px 9px;
+  background: var(--hairline);
+}
+
+.tooltip {
+  z-index: var(--z-tooltip);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  background: rgb(15, 15, 15);
+  box-shadow: rgba(15, 15, 15, 0.1) 0 3px 6px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  line-height: 1.35;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-out);
+}
+
+.tooltip.is-shown {
+  opacity: 1;
+  transform: none;
+}
+
+.tooltip kbd {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+/* ── Modal overlays ───────────────────────────────────────────────────── */
+
+.overlay {
+  position: fixed;
+  z-index: var(--z-modal);
+  display: grid;
+  inset: 0;
+  padding: 24px;
+  place-items: start center;
+}
+
+/* While a dialog is leaving, its scrim is still painted but must not eat the
+   click that comes next — otherwise the first press after closing anything is
+   silently swallowed. */
+.overlay:not(.is-shown),
+.panel__scrim:not(.is-shown) {
+  pointer-events: none;
+}
+
+.overlay__scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  opacity: 0;
+  transition: opacity var(--t-base) var(--e-out);
+}
+
+.overlay.is-shown .overlay__scrim {
+  opacity: 1;
+}
+
+.overlay__card {
+  position: relative;
+  z-index: 1;
+  max-height: 100%;
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  transform: translateY(-8px) scale(0.98);
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-base) var(--e-pop);
+}
+
+.overlay.is-shown .overlay__card {
+  opacity: 1;
+  transform: none;
+}
+
+/* ── Toasts ───────────────────────────────────────────────────────────── */
+
+/* The corner's one stack: persistent activity pills (syncing, drafts
+   awaiting a decision) keep the bottom position and transient toasts push
+   on top — one container, not three elements fixed to the same point. */
+.corner-stack {
+  position: fixed;
+  z-index: var(--z-toast);
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+/* A toast is a quiet pill, a sibling of the sync indicator that answers
+   from the same corner: paper surface, small ink-3 words, only the mark
+   carrying the tone. */
+.toast {
+  display: flex;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 12px;
+  border-radius: 15px;
+  background: var(--paper);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-menu);
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity var(--t-base) var(--e-out), transform var(--t-base) var(--e-pop);
+}
+
+.toast.is-shown {
+  opacity: 1;
+  transform: none;
+}
+
+.toast__message {
+  min-width: 0;
+  flex: 0 1 auto;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.toast__action {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 10px;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.toast__action:hover {
+  background: var(--fill-hover);
+}
+
+.toast__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.toast--success .toast__icon {
+  color: var(--green);
+}
+
+.toast--error .toast__icon {
+  color: var(--danger);
+}
+
+.toast .icon-btn {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-4);
+}
+
+.toast .icon-btn:hover {
+  color: var(--ink);
+}
+
+/* ── Avatars ──────────────────────────────────────────────────────────── */
+
+.avatar {
+  position: relative;
+  display: inline-grid;
+  width: var(--avatar-size, 24px);
+  height: var(--avatar-size, 24px);
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--avatar-color, var(--fill-strong));
+  color: #fff;
+  font-size: calc(var(--avatar-size, 24px) * 0.4);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.avatar__presence {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 34%;
+  height: 34%;
+  border: 1.5px solid var(--paper);
+  border-radius: 50%;
+  background: var(--green);
+}
+
+/* A photo with a presence dot: the frame carries the dot, the photo fills it. */
+.avatar--framed {
+  background: none;
+}
+
+.avatar--framed > .avatar--photo {
+  width: 100%;
+  height: 100%;
+}
+
+.avatar--photo {
+  display: inline-block;
+  object-fit: cover;
+  background: var(--fill-strong);
+}
+
+.avatar-stack {
+  display: flex;
+  align-items: center;
+}
+
+.avatar-stack .avatar + .avatar {
+  margin-left: -7px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+/* Agent 令牌 A：行内展开。令牌身份（头像+显示名）与最近写操作一起展示。 */
+.agent-mark { display: inline-grid; width: var(--av, 28px); height: var(--av, 28px); flex: none; place-items: center; border-radius: 50%; overflow: hidden; }
+.agent-mark > svg { width: 62%; height: 62%; }
+.agent-mark--upload { border: 1.5px dashed var(--hairline-strong); color: var(--ink-3); background: transparent; }
+
+.seg { display: inline-flex; min-height: 32px; align-items: stretch; padding: 2px; border-radius: var(--r-md); background: var(--fill); }
+.seg > button { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: var(--r-sm); color: var(--ink-2); font-size: 13.5px; }
+.seg > button.is-on { background: var(--elevated); color: var(--ink); font-weight: 550; box-shadow: rgba(15, 15, 15, 0.06) 0 1px 3px, rgba(15, 15, 15, 0.1) 0 0 0 1px; }
+.seg--compact { min-height: 26px; gap: 2px; border-radius: 8px; }
+.seg--compact > button { padding: 3px 12px; border-radius: var(--r-md); font-size: 12.5px; }
+
+.account-muted { margin: 8px 0; color: var(--ink-2); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.account-error { margin: 8px 0; color: var(--danger); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+
+/* Boot and failure states share one centred stack. */
+.state-screen {
+  display: grid;
+  height: 100%;
+  padding: 24px;
+  gap: 10px;
+  place-content: center;
+  place-items: center;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.state-screen h1 {
+  margin: 6px 0 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.state-screen p {
+  max-width: 420px;
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Two ways on, side by side: the quiet one first, the primary last. */
+.state-screen__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.state-screen__mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: var(--r-lg);
+  background: var(--fill);
+  color: var(--ink-3);
+}
+
+.state-screen__mark--danger {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+/* The boot mark breathes rather than spins: one slow pulse reads as "loading"
+   without implying measurable progress. */
+.state-screen--loading .state-screen__mark {
+  animation: breathe 1.6s var(--e-out) infinite;
+}
+
+@keyframes breathe {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+@media (max-height: 420px) {
+  .overlay {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ============================================================================
+   Touch base
+   Added 2026-09-08 with the platform-wide mobile pass. Each official app ships
+   its own stylesheet and runs inside an iframe, so nothing in the host app's
+   globals.css reaches in here — this floor has to be repeated per app, and it
+   is identical in all of them. Keep them in step (chats holds the reference
+   copy, as with everything else in src/shared).
+
+   Note on iframes and breakpoints: an app embedded in an OS window gets that
+   window's content box AS its viewport, so this file's existing
+   `@media (max-width: …)` blocks are already container queries in disguise and
+   were deliberately left alone. Nothing here changes them.
+   ========================================================================== */
+
+@media (pointer: coarse) {
+  /* iOS Safari zooms the page whenever a focused control computes under 16px,
+     and never zooms back out. Every control in this app is 11–14px.
+
+     `!important` rather than a more specific selector, on purpose: this is a
+     platform floor that has to outrank whatever a component decided, and the
+     component rules here run from `.composer textarea` to
+     `.editor__when input[type="date"]`, so no fixed specificity wins them all.
+     `max(16px, 1em)` can only ever RAISE a size *relative to what the control
+     inherits*, which is not the same as relative to the size the control
+     declares: `1em` is the INHERITED size, so an input styled larger than its
+     parent — a page title at 25-36px inside 16px body copy — is crushed to
+     16px by this floor rather than left alone. Every such control opts out
+     with `.t-control-size-keep`, the same hatch a control that must stay
+     smaller uses: `.doc__title` and `.dbv-inline__title` carry it. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.t-control-size-keep),
+  textarea:not(.t-control-size-keep),
+  select:not(.t-control-size-keep) {
+    font-size: max(16px, 1em) !important;
+  }
+
+  /* A Text value's unseen copy sets its textarea's height, so it breaks its
+     lines at the size the textarea is given. */
+  .db__text::after {
+    font-size: max(16px, 1em) !important;
+  }
+
+  /* Chromium's grey tap flash lands on its own delay and reads as lag beside
+     the app's own press states. */
+  a,
+  button,
+  [role="button"],
+  summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* ── Fullscreen Exit Pill ─────────────────────────────────────────────── */
+
+.fullscreen-exit-pill {
+  position: fixed;
+  z-index: calc(var(--z-viewer) + 2);
+  top: max(12px, env(safe-area-inset-top, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-island);
+  opacity: 0.48;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.fullscreen-exit-pill:hover,
+.fullscreen-exit-pill:focus-within {
+  opacity: 1;
+}
+
+.fullscreen-exit-pill__icon,
+.fullscreen-exit-pill__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.fullscreen-exit-pill__icon {
+  width: 26px;
+  justify-content: center;
+  padding: 0;
+}
+
+.fullscreen-exit-pill__btn {
+  padding: 0 9px;
+}
+
+.fullscreen-exit-pill__icon:hover,
+.fullscreen-exit-pill__btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.fullscreen-exit-pill__btn kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 10.5px;
+}
+
+@media print {
+  :root[data-theme="dark"] {
+    --paper: #ffffff;
+    --surface: #ffffff;
+    --ink-strong: #111110;
+    --ink: #37352f;
+    --ink-2: rgba(55, 53, 47, 0.65);
+    --ink-3: rgba(55, 53, 47, 0.5);
+    --hairline: rgba(55, 53, 47, 0.09);
+    --hairline-strong: rgba(55, 53, 47, 0.16);
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #37352f !important;
+  }
+
+  .corner-stack,
+  .fullscreen-exit-pill {
+    display: none !important;
+  }
+}

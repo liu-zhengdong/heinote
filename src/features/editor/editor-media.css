@@ -1,0 +1,567 @@
+/* ── Cards: a link shown as a video or a post ─────────────────────────── */
+
+/* Notion's embeds (EmbedBlock, round 65). A video is YouTube's own still
+   and play button until pressed — its privacy-enhanced player then — at the
+   column's width and the video's shape; the scrim and the white title over
+   the still are YouTube's, drawn as YouTube draws them. A post is X's own
+   embed of it once that has drawn, its words until then, as wide as X's.
+   Their tools and handles wait on approach, as an image's. */
+/* The row's content is a flex line: a card takes its width, or a video —
+   whose still and player stand out of the flow — is nothing wide and so
+   nothing tall. */
+.embed {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 4px 0;
+}
+
+.embed__frame {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  background: #000;
+}
+
+.embed--video.is-vertical {
+  width: 320px;
+}
+
+.embed--video.is-vertical .embed__frame {
+  aspect-ratio: 9 / 16;
+}
+
+.embed__frame iframe {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  inset: 0;
+}
+
+.embed__still {
+  position: absolute;
+  display: block;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  cursor: pointer;
+}
+
+.embed__still img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.embed__heading {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 72px 32px 14px;
+  background: linear-gradient(rgba(0, 0, 0, 0.62), transparent);
+  color: #fff;
+  font-family: var(--heinote-font-body);
+  text-align: left;
+}
+
+.embed__title {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.embed__author {
+  font-size: 12.5px;
+  opacity: 0.85;
+}
+
+.embed__play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 68px;
+  height: 48px;
+  transform: translate(-50%, -50%);
+}
+
+.embed__play-shape {
+  fill: #212121;
+  fill-opacity: 0.8;
+  transition: fill var(--t-tap) var(--e-out), fill-opacity var(--t-tap) var(--e-out);
+}
+
+.embed__still:hover .embed__play-shape,
+.embed__still:focus-visible .embed__play-shape {
+  fill: #f00;
+  fill-opacity: 1;
+}
+
+.embed__tools {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.embed:hover .embed__tools,
+.embed__tools:focus-within {
+  opacity: 1;
+}
+
+/* A card is sized as a picture is (round 66): the picture's two handles on
+   its sides, over whatever it shows, and a player under a drag takes none of
+   the pointer. */
+.embed .block__resize {
+  z-index: 2;
+}
+
+.embed:hover .block__resize,
+.embed.is-resizing .block__resize {
+  opacity: 1;
+}
+
+.embed.is-resizing {
+  user-select: none;
+}
+
+.embed.is-resizing iframe {
+  pointer-events: none;
+}
+
+/* A post, as compact as Notion's bookmark (round 66: "the width is bigger
+   than height; the image and videos inside should be small"): 550px, its
+   author on one line, its words beside its pictures and clamped, so the card
+   stays wider than it is tall; nothing in it to press but the card. */
+.embed--post {
+  width: 550px;
+  container-type: inline-size;
+}
+
+.embed__post {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink);
+  font-family: var(--heinote-font-body);
+  text-decoration: none;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.embed__post:hover {
+  background: var(--fill);
+}
+
+.embed__post-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.embed__post-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  line-height: 20px;
+}
+
+.embed__avatar {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--fill);
+  object-fit: cover;
+}
+
+.embed__who {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* The author's line gives way in order: the handle first, then the name —
+   the date always stays whole. */
+.embed__name {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.embed__handle,
+.embed__date {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.embed__handle {
+  min-width: 0;
+  flex: 0 1000 auto;
+}
+
+.embed__date {
+  flex: none;
+}
+
+.embed__date::before {
+  content: "· ";
+}
+
+.embed__x {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  opacity: 0.8;
+}
+
+.embed__text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.embed__text.is-quiet {
+  color: var(--ink-3);
+}
+
+/* The post's pictures, small at its side: up to four in one square, laid out
+   as X lays them out; a video's still wears a play mark and a GIF says so. */
+.embed__media {
+  display: grid;
+  overflow: hidden;
+  width: 96px;
+  height: 96px;
+  flex: none;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--fill);
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+.embed__media[data-count="2"],
+.embed__media[data-count="3"],
+.embed__media[data-count="4"] {
+  grid-template-columns: 1fr 1fr;
+}
+
+.embed__media[data-count="3"],
+.embed__media[data-count="4"] {
+  grid-template-rows: 1fr 1fr;
+}
+
+.embed__media[data-count="3"] > :first-child {
+  grid-row: span 2;
+}
+
+.embed__media-cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fill-strong);
+}
+
+.embed__media-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.embed__media-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(15, 15, 15, 0.6);
+  color: #fff;
+  transform: translate(-50%, -50%);
+}
+
+.embed__media-badge {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(15, 15, 15, 0.6);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.embed__media.is-sensitive {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+/* A narrow card keeps its words readable: the handle goes (the name and
+   the day say whose post it is), and below 360px the pictures step down. */
+@container (max-width: 440px) {
+  .embed__handle {
+    display: none;
+  }
+}
+
+@container (max-width: 360px) {
+  .embed__media {
+    width: 64px;
+    height: 64px;
+  }
+}
+
+.embed--broken {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+@media (hover: none) {
+  .embed__tools {
+    opacity: 1;
+  }
+}
+
+/* Notion's link card (LinkHoverCard): where a rested-on link goes — pressed,
+   it opens there — then Copy, Edit and, for a video or a post, Embed. One
+   quiet line of the ink, in a popover's white. */
+.link-card {
+  display: flex;
+  max-width: min(440px, calc(100vw - 24px));
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  font-size: 13px;
+}
+
+.link-card__address {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.link-card__address:hover {
+  background: var(--fill-hover);
+}
+
+.link-card__address > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.link-card__url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-card__icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.link-card__action {
+  height: 26px;
+  flex: none;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  color: var(--ink);
+  font-weight: 500;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.link-card__icon:hover,
+.link-card__action:hover {
+  background: var(--fill-hover);
+}
+
+/* The paste menu offering a link's card, Notion's "Paste as". */
+.card-offer {
+  min-width: 200px;
+}
+
+/* An image or file block with nothing in it yet: Notion's grey bar. */
+.block__media-empty {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--ink-3);
+  font-size: 14px;
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.block__media-empty:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.block__file {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Replacing a file is there when the pointer is. */
+.block__file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.block__file-replace {
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.block:hover .block__file-replace,
+.block__file-replace:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .block__file-replace {
+    opacity: 1;
+  }
+}
+
+.block__file-open {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: var(--read);
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.block__file-open:hover {
+  background: var(--fill-hover);
+}
+
+.block__file-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.block__file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block__file-size {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.block__file-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.block__file-status.is-failed {
+  color: var(--danger);
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+/* Full-size picture viewer styles live in image-viewer.css. */

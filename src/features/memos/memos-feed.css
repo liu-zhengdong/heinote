@@ -1,0 +1,365 @@
+/* ── Borderless Soft-Surface Memo Feed ───────────────────────────────────── */
+
+.memo-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.memo-entry {
+  position: relative;
+  padding: 14px 16px 15px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: rgba(55, 53, 47, 0.028);
+  transition: background var(--t-fast) var(--e-out);
+}
+
+.memo-entry:hover {
+  background: rgba(55, 53, 47, 0.05);
+}
+
+:root[data-theme="dark"] .memo-entry {
+  background: var(--sidebar);
+}
+
+:root[data-theme="dark"] .memo-entry:hover {
+  background: var(--elevated);
+}
+
+.memo-entry.is-editing {
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-theme="dark"] .memo-entry.is-editing {
+  background: var(--elevated);
+  box-shadow: rgba(0, 0, 0, 0.32) 0 2px 6px, rgba(255, 255, 255, 0.06) 0 0 0 1px;
+}
+
+.memo-entry__head {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.memo-entry__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.memo-pin-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  background: var(--tag-yellow-bg);
+  color: var(--tag-yellow-ink);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Floating compact Notion action bar */
+.memo-entry__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-1px);
+  transition: opacity var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-out);
+}
+
+.memo-entry:hover .memo-entry__actions,
+.memo-entry:focus-within .memo-entry__actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.memo-entry__actions .icon-btn--sm {
+  width: 24px;
+  height: 24px;
+  color: var(--ink-2);
+}
+
+.memo-entry__actions .icon-btn--sm.is-on {
+  color: var(--yellow);
+}
+
+.memo-entry__actions .icon-btn--sm.is-danger:hover:not(:disabled) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.memo-body {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.65;
+  line-break: strict;
+  overflow-wrap: anywhere;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  hanging-punctuation: allow-end last;
+  text-wrap: pretty;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.memo-blocks-view {
+  --read: 15px;
+  --lead: 1.65;
+  padding: 0;
+  margin: 0;
+  line-break: strict;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+}
+
+.memo-blocks-view--compact {
+  --read: 14px;
+  --lead: 1.55;
+}
+
+.memo-blocks-view .block {
+  margin: 2px 0;
+}
+
+.memo-blocks-view .block__content {
+  min-height: 1.45em;
+}
+
+.memo-blocks-view :is(strong, b) {
+  color: var(--strong-ink, var(--ink-strong));
+  font-weight: 700;
+  font-synthesis-weight: auto;
+}
+
+.memo-blocks-view [data-color]:not([data-color$="_background"]) {
+  --strong-ink: var(--tone-text, currentColor);
+}
+
+.memo-code-wrap {
+  position: relative;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+}
+
+.memo-body code,
+.memo-blocks-view pre,
+.memo-blocks-view code {
+  line-break: auto;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  hanging-punctuation: none;
+}
+
+.memo-code-lang {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.memo-file-chip,
+.memo-embed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.memo-file-chip:hover,
+.memo-embed-chip:hover {
+  background: var(--fill-hover);
+}
+
+.memo-date-chip {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.memo-table-wrap {
+  overflow-x: auto;
+  margin: 4px 0;
+  padding-bottom: 4px;
+}
+
+.memo-table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.memo-table th,
+.memo-table td {
+  min-width: 72px;
+  padding: 5px 10px;
+  border: 1px solid var(--hairline-strong);
+  text-align: left;
+}
+
+.memo-table th {
+  background: var(--fill);
+  font-weight: 600;
+}
+
+.memo-body.is-collapsed {
+  max-height: 158px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
+}
+
+/* Deterministic Notion multi-tint tag pills */
+.memo-tag-chip {
+  display: inline;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  margin: 0 2px;
+  background: var(--tag-default-bg);
+  color: var(--tag-default-ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.55;
+  cursor: pointer;
+  -webkit-user-select: text;
+  user-select: text;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: filter var(--t-tap) var(--e-out);
+}
+
+.memo-tag-chip:hover {
+  filter: brightness(0.92);
+}
+
+:root[data-theme="dark"] .memo-tag-chip:hover {
+  filter: brightness(1.15);
+}
+
+.memo-tag-chip--blue   { background: var(--tag-blue-bg);   color: var(--tag-blue-ink); }
+.memo-tag-chip--green  { background: var(--tag-green-bg);  color: var(--tag-green-ink); }
+.memo-tag-chip--purple { background: var(--tag-purple-bg); color: var(--tag-purple-ink); }
+.memo-tag-chip--orange { background: var(--tag-orange-bg); color: var(--tag-orange-ink); }
+.memo-tag-chip--yellow { background: var(--tag-yellow-bg); color: var(--tag-yellow-ink); }
+.memo-tag-chip--pink   { background: var(--tag-pink-bg);   color: var(--tag-pink-ink); }
+.memo-tag-chip--gray   { background: var(--tag-gray-bg);   color: var(--tag-gray-ink); }
+
+.memo-mention-chip {
+  display: inline;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--hairline-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.memo-mention-chip:hover {
+  background: var(--fill-hover);
+}
+
+.memo-expand-toggle {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.memo-expand-toggle:hover {
+  color: var(--ink);
+}
+
+.memo-thumb {
+  max-width: 240px;
+  max-height: 180px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.memo-thumb img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  object-fit: cover;
+}
+
+.memo-inline-edit textarea {
+  display: block;
+  width: 100%;
+  min-height: 25px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  outline: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  resize: none;
+  overflow: hidden;
+  text-wrap: stable;
+}
+
+.memo-inline-edit--comment textarea {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.memo-inline-edit__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.memo-inline-edit__hint {
+  color: var(--ink-4);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.memo-inline-edit__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.memo-inline-edit__actions .btn {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}

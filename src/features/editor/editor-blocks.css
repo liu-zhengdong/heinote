@@ -1,0 +1,562 @@
+/* ── Blocks ───────────────────────────────────────────────────────────── */
+
+.blocks {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.blocks:focus {
+  outline: none;
+}
+
+/* Below-the-fold progressive chunks: skip off-screen layout/paint while
+   expanding the paint-containment box to the full `.doc` width so wide-table
+   breakout, gutter controls, and right-margin badges are never clipped.
+   `pointer-events: none` lets empty-margin drags fall through to `.doc` for
+   marquee selection, matching unchunked blocks. */
+.blocks__chunk {
+  --chunk-slack: max(0px, (100cqi - 100%) / 2);
+  --chunk-start: calc(var(--gutter-start) + var(--chunk-slack));
+  --chunk-end: calc(var(--doc-pad-end) + var(--chunk-slack));
+  display: flex;
+  flex-direction: column;
+  margin-inline: calc(-1 * var(--chunk-start)) calc(-1 * var(--chunk-end));
+  padding-inline: var(--chunk-start) var(--chunk-end);
+  pointer-events: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto var(--chunk-height, 1800px);
+}
+
+.blocks__chunk > * {
+  pointer-events: auto;
+}
+
+.blocks__tail {
+  height: 1px;
+  pointer-events: none;
+}
+
+/* A page whose body is still being pulled in (UC-48): quiet lines where its
+   words will be — breathed, never spun. */
+.page-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 2px;
+}
+
+.page-loading__line {
+  display: block;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--fill-active);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+.page-loading__line:nth-child(2) { width: 82%; }
+.page-loading__line:nth-child(3) { width: 56%; }
+
+/* The others on the page: their caret, their name at it and what they
+   select, in their avatar's colour (RemoteCarets). */
+.remote-carets {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.remote-caret {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--caret-color);
+}
+
+.remote-caret__name {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  padding: 1px 5px;
+  border-radius: 4px 4px 4px 0;
+  background: var(--caret-color);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.remote-selection {
+  position: absolute;
+  background: var(--caret-color);
+  opacity: 0.2;
+}
+
+/* A line's list indent counts from the block holding it (`--depth-base`,
+   set by its frame), which has stepped in for its mark already. */
+.block {
+  position: relative;
+  margin-left: calc((var(--block-depth, 0) - var(--depth-base, 0)) * var(--indent));
+}
+
+.doc .block {
+  margin-top: var(--block-gap, 0px);
+}
+
+/* Keep `.blocks__chunk > .block:first-child` margin-top so chunked long docs keep uniform spacing. */
+.doc .blocks > .block:first-child,
+.doc .page-frame > .block:first-child {
+  margin-top: 0;
+}
+
+.block__content {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  padding: 3px 2px;
+  border-radius: var(--r-xs);
+}
+
+.block.is-selected > .block__content,
+.block.is-selected[data-color$="_background"] > .block__content {
+  background: var(--block-selected);
+}
+
+/* A person's colours: a block's, or a run of text's. Each name sets one
+   text tone and one background tone; `_background` asks for the second. They
+   come before the selection rule below, which paints over a coloured block. */
+[data-color^="gray"] { --tone-text: var(--text-gray); --tone-bg: var(--bg-gray); }
+[data-color^="brown"] { --tone-text: var(--text-brown); --tone-bg: var(--bg-brown); }
+[data-color^="orange"] { --tone-text: var(--text-orange); --tone-bg: var(--bg-orange); }
+[data-color^="yellow"] { --tone-text: var(--text-yellow); --tone-bg: var(--bg-yellow); }
+[data-color^="green"] { --tone-text: var(--text-green); --tone-bg: var(--bg-green); }
+[data-color^="blue"] { --tone-text: var(--text-blue); --tone-bg: var(--bg-blue); }
+[data-color^="purple"] { --tone-text: var(--text-purple); --tone-bg: var(--bg-purple); }
+[data-color^="pink"] { --tone-text: var(--text-pink); --tone-bg: var(--bg-pink); }
+[data-color^="red"] { --tone-text: var(--text-red); --tone-bg: var(--bg-red); }
+
+.block[data-color]:not([data-color$="_background"]) > .block__content,
+.block__editable [data-color]:not([data-color$="_background"]),
+.stbl__text [data-color]:not([data-color$="_background"]) {
+  --strong-ink: var(--tone-text);
+  color: var(--tone-text);
+}
+
+.block[data-color$="_background"] > .block__content,
+.block__editable [data-color$="_background"],
+.stbl__text [data-color$="_background"] {
+  background: var(--tone-bg);
+}
+
+.block__editable [data-color$="_background"],
+.stbl__text [data-color$="_background"] {
+  border-radius: var(--r-xs);
+}
+
+/* The box a drag in the margins draws. It is in the page's own coordinates,
+   so it stays put while the page scrolls under it. */
+.marquee {
+  position: absolute;
+  z-index: 6;
+  border: 1px solid var(--marquee-edge);
+  border-radius: 2px;
+  background: var(--marquee-fill);
+  pointer-events: none;
+}
+
+/* A link to a block lands on it with a short flash, then lets it go — a line
+   drawn as what it shows (a page, a database) flashes as that. */
+.block.is-flash > :is(.block__content, .mount, .db-frame) {
+  animation: block-flash 1.8s var(--e-out) forwards;
+}
+
+@keyframes block-flash {
+  0%, 35% { background: var(--block-flash); }
+  100% { background: transparent; }
+}
+
+/* Without motion the tint does not fade: it holds, and goes with the class. */
+@media (prefers-reduced-motion: reduce) {
+  .block.is-flash > :is(.block__content, .mount, .db-frame) {
+    animation: none;
+    background: var(--block-flash);
+  }
+}
+
+::highlight(search-landing) {
+  background-color: var(--search-match-bg);
+  color: var(--search-match-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--search-match-underline);
+  text-decoration-thickness: 1.5px;
+}
+
+::highlight(page-find) {
+  background-color: var(--search-match-bg);
+  color: var(--search-match-ink);
+}
+
+::highlight(page-find-current) {
+  background-color: var(--search-match-active-bg);
+  color: var(--search-match-active-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--search-match-underline);
+  text-decoration-thickness: 1.5px;
+}
+
+/* Subtle persistent underline & wash for phrases quoted in page chat. */
+::highlight(chat-quote) {
+  background-color: var(--quote-anchor-bg);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--quote-anchor-line);
+  text-decoration-thickness: 1.5px;
+}
+
+::highlight(chat-quote-active) {
+  background-color: var(--quote-anchor-active-bg);
+  text-decoration: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--quote-anchor-active-line);
+  text-decoration-thickness: 1.5px;
+}
+
+/* Whole-block hover emphasis when hovering a badge or whole-paragraph quote:
+   pure soft background wash matching `.block.is-selected` / `.block.is-flash`, never a left stripe. */
+.block.is-quote-hover > :is(.block__content, .mount, .db-frame) {
+  background: var(--quote-anchor-bg);
+}
+
+/* Right-margin subtle quote count pill on quoted blocks. */
+.block__quote-badge {
+  position: absolute;
+  top: 4px;
+  left: calc(100% + 10px);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface, var(--paper));
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0.72;
+  transition: opacity var(--t-fast) var(--e-out), color var(--t-fast) var(--e-out), background var(--t-fast) var(--e-out), border-color var(--t-fast) var(--e-out);
+}
+
+.block:hover > .block__content > .block__quote-badge,
+.block__quote-badge:hover,
+.block__quote-badge:focus-visible,
+.block__quote-badge.is-open,
+.block__quote-badge.has-unread {
+  opacity: 1;
+}
+
+.block__quote-badge:hover,
+.block__quote-badge:focus-visible,
+.block__quote-badge.is-open {
+  color: var(--quote-anchor-ink);
+  border-color: var(--quote-anchor-line);
+  background: var(--quote-anchor-bg);
+}
+
+.block__quote-badge:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.block__quote-badge-edited {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+.block__quote-badge-unread {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--blue);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+/* Tuck badge inside the top-right edge when right gutter is narrow. */
+.doc--full .block__quote-badge,
+.doc:has(.page-outline--pinned) .block__quote-badge {
+  left: auto;
+  right: 4px;
+  top: -11px;
+}
+
+@container page (max-width: 820px) {
+  .block__quote-badge {
+    left: auto;
+    right: 4px;
+    top: -11px;
+  }
+}
+
+@media print {
+  .block__quote-badge {
+    display: none !important;
+  }
+}
+
+/* Quick-peek Popover opened from a quoted block's badge or read-only phrase. */
+.quote-pop {
+  width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  background: var(--elevated);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.quote-pop__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.quote-pop__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.quote-pop__close {
+  width: 22px;
+  height: 22px;
+}
+
+.quote-pop__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.quote-pop__item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--e-out), border-color var(--t-fast) var(--e-out);
+}
+
+.quote-pop__item:hover,
+.quote-pop__item:focus-visible,
+.quote-pop__item.is-focused {
+  background: var(--fill);
+  border-color: var(--hairline);
+}
+
+.quote-pop__item:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.quote-pop__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+.quote-pop__author {
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quote-pop__tag {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.quote-pop__tag--agent {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.quote-pop__tag--public {
+  background: var(--fill-strong, var(--fill));
+  color: var(--ink-2);
+}
+
+.quote-pop__tag--edited {
+  background: var(--quote-anchor-bg);
+  color: var(--quote-anchor-ink);
+}
+
+.quote-pop__unread {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--blue);
+}
+
+.quote-pop__time {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.quote-pop__snippet {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: var(--r-sm);
+  background: var(--quote-anchor-bg);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+
+.quote-pop__snippet > svg {
+  flex: none;
+  color: var(--quote-anchor-ink);
+}
+
+.quote-pop__snippet > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quote-pop__body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.quote-pop__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface, var(--paper));
+}
+
+.quote-pop__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--e-out), color var(--t-fast) var(--e-out);
+}
+
+.quote-pop__action:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.quote-pop__action--primary {
+  color: var(--blue);
+}
+
+.quote-pop__action--primary:hover {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+/* The largest space belongs at the largest boundary. Consecutive items of one
+   list are one object and close up; the gap between a list and what follows it
+   is the paragraph gap, and stays. */
+.doc .block--bullet + .block--bullet,
+.doc .block--numbered + .block--numbered,
+.doc .block--todo + .block--todo {
+  margin-top: 0;
+}
+
+.block--bullet + .block--bullet > .block__content,
+.block--numbered + .block--numbered > .block__content,
+.block--todo + .block--todo > .block__content {
+  padding-top: 0;
+}
+
+/* Headings control their own top spacing via `--h-top` and sit closer to the following block. */
+.doc :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5),
+.doc :is(.block--heading1, .block--heading2, .block--heading3, .block--heading4, .block--heading5) + .block {
+  margin-top: 0;
+}
+
+.block.is-dragging {
+  opacity: 0.4;
+}
+
+/* The insertion line. It spans the text column only, and it sits on the edge
+   the pointer is nearest — the same read as Notion's blue rule. */
+.block[data-drop]::after {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+  content: "";
+  pointer-events: none;
+}
+
+.block[data-drop="above"]::after {
+  top: -1px;
+}
+
+.block[data-drop="below"]::after {
+  bottom: -1px;
+}
+
+.block[data-drop="inside"]::after {
+  bottom: -1px;
+  left: var(--indent);
+}

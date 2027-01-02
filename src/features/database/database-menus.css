@@ -1,0 +1,604 @@
+/* ── One database, two places ─────────────────────────────────────────── */
+
+/* The database is its own container, so its toolbar answers to the width it
+   was actually given — a database inline in a 372px column and the same one
+   full-page in a 900px window are different problems. */
+.dbv {
+  --db-row: 30px;
+
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  /* The others' carets drawn over this surface count from here. */
+  position: relative;
+  container: dbv / inline-size;
+}
+
+/* ── Minimal mode ─────────────────────────────────────────────────────── */
+
+/* A table drawn as a plain Markdown table: the names in a closed hairline
+   grid, the head row set apart by weight and the faintest wash, and rows
+   five pixels shorter. Everything that is the database's own furniture —
+   marks, row icons, "Add property", "New page", the page count — is not
+   drawn at all (DatabaseView leaves it out), so nothing here hides it. */
+.dbv--minimal {
+  --db-row: 26px;
+}
+
+.dbv--minimal > .db__toolbar {
+  border-bottom: 0;
+}
+
+.dbv--minimal .db__table th {
+  border-top: 1px solid var(--hairline);
+  /* Opaque, because the name column's head stays put while the rest of the
+     row scrolls under it. */
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.dbv--minimal .db__table .db__name {
+  border-left: 1px solid var(--hairline);
+}
+
+.dbv--minimal .db__row-title.db__row-title {
+  font-weight: 400;
+}
+
+/* Inline in a document, a minimal table's tools wait until the table is
+   approached (rule 4), so at rest the page reads as words and a table. The
+   toolbar keeps its height, so nothing moves when they appear; the view's
+   name stays, since it says which table this is. The keyboard approaches it
+   too — but a button keeps the focus a click gave it, so it is keyboard
+   focus (`:focus-visible`), not any focus, that holds the tools up. */
+.dbv--quiet .db__tools,
+.dbv--quiet .view-tab--add {
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.dbv--quiet:hover .db__tools,
+.dbv--quiet:has(:focus-visible) .db__tools,
+.dbv--quiet:hover .view-tab--add,
+.dbv--quiet:has(:focus-visible) .view-tab--add {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dbv--quiet .db__tools,
+  .dbv--quiet .view-tab--add {
+    opacity: 1;
+  }
+}
+
+/* Inline, it is a block of the document: full column width, a name you can
+   type into, and room above and below so it reads as an object set into the
+   text rather than as more text. */
+/* A database is drawn as a page shown in place: its mark at the start of its
+   title, its views one step in. Folded, it is its row. */
+.db-frame {
+  padding-top: 6px;
+  padding-bottom: 2px;
+}
+
+/* A database's head is its toolbar's row, its name in the middle of it; it
+   draws its own edges, so it hangs no line down the side as a group does.
+   It stands in the page's text column, as Notion's does — its table's edge
+   where the words' is (Winston: "should we somehow align them?") — its icon
+   before its name (`.dbv-inline__icon`) rather than in a column of its own,
+   so the frame keeps no room for a mark and draws none. */
+.page-frame[data-head-kind="database"] {
+  --head-center: 17px;
+
+  padding-left: 0;
+}
+
+.page-frame[data-head-kind="database"]::before,
+.page-frame[data-head-kind="database"] > .page-frame__mark {
+  display: none;
+}
+
+.dbv-inline__icon {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  margin-right: 4px;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 1;
+  place-items: center;
+}
+
+.block.is-selected > .db-frame {
+  border-radius: var(--r-xs);
+  background: var(--block-selected);
+}
+
+/* Where a database's views will be, while they load the first time: the
+   room a table of a few rows takes, so the page does not jump. */
+.dbv-loading {
+  min-height: 96px;
+}
+
+.dbv-inline {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  /* The others' carets drawn over this surface count from here. */
+  position: relative;
+}
+
+/* When expanded symmetrically beyond the reading column, hold the computed
+   width instead of letting the column flex container clamp it back. */
+.dbv-inline[data-wide="true"] {
+  flex: none;
+}
+
+/* Keep an unusually wide sticky name column from swallowing the entire inline
+   viewport when flush with the reading column; narrower @container / mobile
+   rules below override this at equal specificity. */
+:where(.dbv--inline) .db__table-wrap {
+  --db-name-max: 68cqi;
+}
+
+/* Cap tall inline databases to a scrollable viewport with sticky headers so
+   readers can scroll past a long embedded table to the prose below without
+   losing sight of column headers; short tables shrink to their natural height. */
+.dbv--inline:not(.dbv--inline-tall) > :is(.db__table-wrap, .db-list, .db-gallery, .board, .db-cal, .db-feed) {
+  max-height: var(--db-inline-max-h, min(420px, 56dvh));
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+}
+
+.dbv--inline:not(.dbv--inline-tall) > .db__table-wrap {
+  padding-bottom: 0;
+}
+
+.dbv--inline.dbv--inline-capped > :is(.db__table-wrap, .db-list, .db-gallery, .board, .db-cal, .db-feed) {
+  border-bottom: 1px solid var(--hairline-strong);
+}
+
+.dbv--inline:not(.dbv--inline-tall) > .db__table-wrap .db__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--paper);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+
+.dbv--inline:not(.dbv--inline-tall).dbv--minimal > .db__table-wrap .db__table thead th {
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+}
+
+.dbv--inline:not(.dbv--inline-tall) > .db__table-wrap .db__table thead th.db__name {
+  z-index: 6;
+}
+
+.dbv--inline:not(.dbv--inline-tall) > .db__table-wrap .db__table tfoot td.db__name {
+  z-index: 4;
+}
+
+/* Full-page, the margin is the page's gutter. */
+.dbv--page .db__table-wrap {
+  padding-right: var(--gutter);
+  margin-right: calc(-1 * var(--gutter));
+}
+
+/* Its name starts where the words of what holds it do. */
+.dbv-inline__title {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: calc(var(--read) * 1.125);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  outline: 0;
+}
+
+.dbv-inline__title::placeholder {
+  color: var(--ink-4);
+}
+
+.dbv-missing {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  color: var(--ink-3);
+  font-size: calc(var(--read) * 0.92);
+}
+
+/* The one view a linked view draws, named where the tabs would stand: a
+   label, not a tab — it does not switch and does not show the active mark. */
+.view-tab--pinned {
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.view-tab--pinned:hover {
+  background: none;
+}
+
+.view-tab--pinned::after {
+  display: none;
+}
+
+/* A linked view's caption: what it is — a link, to this database, of this
+   view — and the way out of it to the database itself. */
+.block-cap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.block-cap svg {
+  flex: none;
+  color: var(--ink-4);
+}
+
+.block-cap__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-cap__open {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.block-cap__open:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+/* A filter value or a sort name can be long; the button keeps its size. */
+.db__tool-label {
+  max-width: 104px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* In a narrow database the tools keep their marks and give up their words.
+   The tooltip and the accessible name still say what each one is doing. */
+/* Below this the tab strip cannot show the open view and its neighbours and
+   the tools at once, so it becomes the switcher. */
+@container dbv (max-width: 520px) {
+  .db__table-wrap {
+    --db-name-max: 52cqi;
+  }
+
+  .db__tabs:has(.db__view-switch) > .db__views {
+    display: none;
+  }
+
+  .db__view-switch {
+    display: inline-flex;
+  }
+}
+
+@container dbv (max-width: 480px) {
+  .db__tool {
+    width: 28px;
+    padding: 0;
+  }
+
+  .db__tool-label,
+  .db__new-btn-label {
+    display: none;
+  }
+
+  .db__new-btn {
+    width: 26px;
+    padding: 0;
+  }
+
+  .db__search.is-open {
+    width: 112px;
+  }
+
+  .view-tab__name {
+    max-width: 88px;
+  }
+}
+
+/* The view's own settings. Its name is typed straight into the top of the
+   menu, the way Notion's is — rename is not a separate trip. */
+.view-menu {
+  display: flex;
+  min-width: 224px;
+  flex-direction: column;
+}
+
+.view-menu__name {
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  margin: 7px 7px 1px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink);
+  font-size: 13.5px;
+  outline: 0;
+}
+
+.view-menu__name:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 62%, transparent), 0 0 0 3px var(--blue-tint);
+}
+
+.view-menu .menu {
+  padding-top: 2px;
+}
+
+/* A column's menu: its mark and its name at the top, the name typed straight
+   in, as the view's is. */
+.prop-menu {
+  display: flex;
+  min-width: 248px;
+  flex-direction: column;
+}
+
+.prop-menu__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 7px 7px 1px;
+}
+
+/* The column's mark, pressed to choose another (Notion's icon picker). */
+.prop-menu__glyph {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink-2);
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.prop-menu__glyph:hover,
+.prop-menu__glyph.is-open {
+  background: var(--fill-hover);
+}
+
+.prop-menu__name {
+  min-width: 0;
+  height: 30px;
+  flex: 1;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink);
+  font-size: 13.5px;
+  outline: 0;
+}
+
+.prop-menu__name:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 62%, transparent), 0 0 0 3px var(--blue-tint);
+}
+
+.prop-menu .menu {
+  padding-top: 2px;
+}
+
+/* "Change type" says the type it is now, beside the arrow to the others. */
+.prop-menu__type {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* A Status's options (its column's "Edit property"): To-do, In progress and
+   Complete, each with "+" at its head; every option a pill on a row that
+   drags by its grip and opens its own menu. */
+.status-menu {
+  display: flex;
+  width: 264px;
+  max-height: min(70vh, 420px);
+  flex-direction: column;
+  padding: 5px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.status-menu__group + .status-menu__group {
+  margin-top: 4px;
+}
+
+.status-menu__head {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 0 9px;
+}
+
+.status-menu__title {
+  position: relative;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.status-menu__option {
+  position: relative;
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  border-radius: var(--r-sm);
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.status-menu__option:hover,
+.status-menu__option:has(.status-menu__open.is-open) {
+  background: var(--fill-hover);
+}
+
+.status-menu__option.is-dragging {
+  opacity: 0.4;
+}
+
+.status-menu__grip {
+  display: grid;
+  width: 18px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-4);
+  cursor: grab;
+}
+
+.status-menu__open {
+  display: flex;
+  min-width: 0;
+  height: 30px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 2px;
+  text-align: left;
+}
+
+.status-menu__default {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.status-menu__chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+}
+
+.status-menu__default + .status-menu__chevron {
+  margin-left: 0;
+}
+
+/* Where a dragged option or sort would land: Notion's blue drop line. */
+.status-menu__option.is-drop-before::before,
+.status-menu__option.is-drop-after::after,
+.status-menu__title.is-drop-after::after,
+.sort-panel__line.is-drop-before::before,
+.sort-panel__line.is-drop-after::after,
+.img-prop__item.is-drop-before::before,
+.img-prop__item.is-drop-after::after {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+  content: "";
+  pointer-events: none;
+}
+
+.status-menu__option.is-drop-before::before,
+.sort-panel__line.is-drop-before::before,
+.img-prop__item.is-drop-before::before {
+  top: -1px;
+}
+
+.status-menu__option.is-drop-after::after,
+.sort-panel__line.is-drop-after::after,
+.img-prop__item.is-drop-after::after {
+  bottom: -1px;
+}
+
+.status-menu__title.is-drop-after::after {
+  right: auto;
+  bottom: -6px;
+  left: -5px;
+  width: 232px;
+}
+
+.status-menu__new {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 4px 4px 20px;
+}
+
+.status-menu__new input,
+.option-menu__name {
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink);
+  font-size: 13.5px;
+  outline: 0;
+}
+
+.status-menu__new input:focus,
+.option-menu__name:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 62%, transparent), 0 0 0 3px var(--blue-tint);
+}
+
+.status-menu__new input[aria-invalid="true"],
+.option-menu__name[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px var(--danger), 0 0 0 3px var(--danger-tint);
+}
+
+.status-menu__hint,
+.option-menu__hint {
+  padding: 4px 2px 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+/* A select's or multi-select's options: the status menu's flat sibling —
+   the same pills and settings, no groups and no grips, each row whole. */
+.options-menu__option {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  text-align: left;
+}
+
+.options-menu__option:hover {
+  background: var(--fill-hover);
+}
+
+.options-menu__option .status-menu__chevron {
+  margin-left: auto;
+}
+
+.options-menu__none {
+  padding: 8px 9px;
+  color: var(--ink-4);
+  font-size: 13px;
+}
+
+.options-menu .status-menu__new {
+  padding-left: 4px;
+}

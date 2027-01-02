@@ -1,0 +1,668 @@
+/* A view's sorts — Notion's sort panel: a line per key, first key first,
+   its column (on a grey face, with its mark) and its direction as the
+   platform's own pickers under a quiet face, × to take it away; Add sort
+   and Delete sort below. */
+.sort-panel {
+  display: flex;
+  width: min(392px, calc(100vw - 16px));
+  flex-direction: column;
+  padding-top: 5px;
+}
+
+.sort-panel__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 5px;
+}
+
+.sort-panel__line {
+  position: relative;
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.sort-panel__line.is-dragging {
+  opacity: 0.4;
+}
+
+.sort-panel__grip {
+  display: grid;
+  width: 18px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-4);
+  cursor: grab;
+}
+
+.sort-panel__field { min-width: 0; flex: 0 1 auto; }
+
+.sort-panel__field--column { flex: 1 1 0; }
+
+/* Every line's direction is as wide as the widest, so the lines line up. */
+.sort-panel__field:not(.sort-panel__field--column) {
+  width: 152px;
+  flex: none;
+}
+
+.sort-panel__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--ink-2);
+}
+
+.sort-panel__remove {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.sort-panel .menu {
+  padding-top: 4px;
+}
+
+/* A view's filters — Notion's filter panel: a line per condition, the
+   lead word Where or And before its property, its operator and its value,
+   × to take it away. One group sits among them with a border and its own
+   And/Or; everything reads as one AND. */
+.filter-panel {
+  display: flex;
+  width: min(560px, calc(100vw - 16px));
+  flex-direction: column;
+  padding-top: 5px;
+}
+
+.filter-panel__title {
+  padding: 2px 9px 5px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.filter-panel__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 5px;
+}
+
+.cond {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.cond__lead {
+  width: 40px;
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.filter-panel__field { min-width: 0; flex: 0 1 auto; }
+
+.filter-panel__field--property { flex: 1 1 0; min-width: 96px; }
+
+.filter-panel__field--op { width: 118px; flex: none; }
+
+.filter-panel__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--ink-2);
+}
+
+.filter-panel__label,
+.sort-panel__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-panel__input {
+  width: 120px;
+  height: 28px;
+  flex: none;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 13px;
+  outline: 0;
+}
+
+.filter-panel__input:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 62%, transparent), 0 0 0 3px var(--blue-tint);
+}
+
+.cond__remove {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.cond__remove:hover {
+  color: var(--danger);
+}
+
+/* The group is the filter's one box: its logic at its head, its conditions
+   inside, indented where it stands among the plain ones. */
+.group-box {
+  padding: 4px 6px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  margin: 2px 0 2px 40px;
+}
+
+.group-box__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 2px;
+}
+
+.filter-panel__field--logic { flex: none; }
+
+.filter-panel__add-in {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  margin: 2px 0 0 42px;
+  color: var(--ink-3);
+  font-size: 12px;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.filter-panel__add-in:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.filter-panel .menu {
+  padding-top: 4px;
+}
+
+/* The columns a view draws: a line per property, its mark and name and the
+   eye that takes it out; the name stays — a table's spine — tagged Title. */
+.cols-panel {
+  display: flex;
+  width: 270px;
+  flex-direction: column;
+  padding-top: 5px;
+}
+
+.cols-panel__search {
+  height: 28px;
+  flex: none;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  margin: 2px 7px 5px;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 13px;
+  outline: 0;
+}
+
+.cols-panel__search:focus {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 62%, transparent), 0 0 0 3px var(--blue-tint);
+}
+
+.cols-panel__rows {
+  display: flex;
+  max-height: 300px;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 5px;
+  overflow-y: auto;
+}
+
+.cols-panel__group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cols-panel__row {
+  position: relative;
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+}
+
+.cols-panel__row:hover {
+  background: var(--fill-hover);
+}
+
+.cols-panel__grip {
+  display: grid;
+  width: 16px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-4);
+  cursor: grab;
+}
+
+/* The name column has no grip; keep its name in line with the rows'. */
+.cols-panel__row.is-locked .cols-panel__mark {
+  margin-left: 24px;
+}
+
+.cols-panel__row.is-dragging {
+  opacity: 0.4;
+}
+
+/* Where a dragged column would land: the same blue line a sort's uses. */
+.cols-panel__row.is-drop-before::before,
+.cols-panel__row.is-drop-after::after {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+  content: "";
+  pointer-events: none;
+}
+
+.cols-panel__row.is-drop-before::before { top: -1px; }
+
+.cols-panel__row.is-drop-after::after { bottom: -1px; }
+
+.cols-panel__step {
+  flex: none;
+  color: var(--ink-4);
+}
+
+.cols-panel__mark {
+  display: grid;
+  width: 18px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-2);
+}
+
+.cols-panel__name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cols-panel__eye {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.cols-panel__row.is-hidden .cols-panel__name { color: var(--ink-3); }
+
+.cols-panel__row.is-hidden .cols-panel__eye { color: var(--ink-4); }
+
+.cols-panel__tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  color: var(--ink-4);
+  font-size: 10.5px;
+}
+
+.cols-panel__section {
+  padding: 7px 6px 3px;
+  color: var(--ink-4);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.cols-panel__none {
+  padding: 8px 6px;
+  color: var(--ink-4);
+  font-size: 12.5px;
+}
+
+.cols-panel .menu {
+  padding-top: 4px;
+}
+
+/* A group is a header over its rows: the chevron turns as it folds, the
+   value's pill or name, how many rows are in it, and its New — tucked right
+   after the count, quiet until the row is approached. Folded rows are gone
+   from the grid entirely. */
+.grp-row td {
+  height: 36px;
+  border-right-color: transparent;
+  vertical-align: middle;
+}
+
+.db__table tbody tr.grp-row:hover,
+.db__table tbody tr.grp-row:hover .db__name {
+  background: color-mix(in srgb, var(--ink) 2%, var(--paper));
+}
+
+.grp-h {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+}
+
+.db__table .grp-h {
+  padding: 0 10px 0 8px;
+}
+
+.grp-h__toggle {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 4px 0;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+
+.grp-h__chev {
+  flex: none;
+  color: var(--ink-3);
+  transform: rotate(90deg);
+  transition: transform var(--t-fast) var(--e-out);
+}
+
+.grp-h__chev.is-closed {
+  transform: rotate(0deg);
+}
+
+.grp-h__label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grp-h__none { color: var(--ink-3); }
+
+.grp-h__count {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grp-h__add {
+  display: inline-flex;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out),
+    opacity var(--t-fast) var(--e-out);
+}
+
+.grp-h__add:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.grp-row:hover .grp-h__add,
+.grp-h:hover .grp-h__add,
+.grp-h__add:focus-visible { opacity: 1; }
+
+/* A column counting under a group's rows puts its subtotal in the header
+   row, aligned with its column's own padding and numeric side. */
+.grp-sum {
+  padding: 0 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.grp-sum--number {
+  text-align: right;
+}
+
+.db__table tr.is-folded { display: none; }
+
+.db-list__group {
+  height: 36px;
+  padding: 0 8px;
+}
+
+.db__table tbody tr,
+.db-list__row,
+.db-card {
+  scroll-margin-top: 48px;
+  scroll-margin-bottom: 32px;
+}
+
+/* The footer's cells stick to the table's bottom as the rows scroll past:
+   each column's calculation, its answer in a steady face. */
+.db__table tfoot td {
+  position: sticky;
+  height: 30px;
+  bottom: 0;
+  padding: 0 8px;
+  border-right-color: transparent;
+  border-bottom: 0;
+  background: var(--paper);
+  box-shadow: 0 -1px 0 var(--hairline-strong);
+  color: var(--ink-2);
+  font-size: 12px;
+  vertical-align: middle;
+  z-index: 1;
+}
+
+.db__table tfoot td.db__calc-td--number {
+  text-align: right;
+}
+
+.db__calc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.db__calc.is-unset {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.db__table tfoot td:hover .db__calc.is-unset,
+.db__table tfoot td:focus-within .db__calc.is-unset,
+.db__calc.is-unset:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .db__calc.is-unset {
+    opacity: 0.55;
+  }
+}
+
+.db__calc-fn {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.db__table tfoot td:not(.db__calc-td--number) .db__calc-fn:has(button) {
+  margin-left: -6px;
+}
+
+.db__calc-val {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.db__calc-val.is-empty,
+.db__calc--none { color: var(--ink-4); }
+
+/* One option's settings, in the panel's place: the way back, its name,
+   default, delete and colour — one scroller, the panel's own. */
+.option-menu__back {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px 0 4px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.option-menu__back:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.option-menu__name {
+  margin: 4px 4px 1px;
+}
+
+.option-menu__hint {
+  padding: 4px 6px 0;
+}
+
+.option-menu .menu {
+  max-height: none;
+  padding: 2px 0 0;
+  overflow: visible;
+}
+
+.panel__head h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db__row-icon {
+  display: grid;
+  width: 18px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+/* An unset date reads "Empty", like every other unset property, and only
+   where empty values are shown at all: always in a page's properties, on
+   approach in a table. The picker's own "mm/dd/yyyy" is never shown. */
+.db__date {
+  position: relative;
+  display: block;
+}
+
+.db__date.is-empty .db__cell--date:not(:focus)::-webkit-datetime-edit {
+  color: transparent;
+}
+
+.db__date.is-empty::after {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  left: 8px;
+  overflow: hidden;
+  color: var(--ink-4);
+  content: "Empty";
+  font-size: 14px;
+  opacity: 0;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.db__table tr:hover .db__date.is-empty::after,
+.page-props__row .db__date.is-empty::after {
+  opacity: 1;
+}
+
+.db__date.is-empty:focus-within::after {
+  opacity: 0;
+}
+
+/* The picker's calendar mark appears when the field is approached. */
+.db__cell--date::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.db__date:hover .db__cell--date::-webkit-calendar-picker-indicator,
+.db__cell--date:focus::-webkit-calendar-picker-indicator {
+  opacity: 0.6;
+}
+
+/* Set values, small: the list, gallery and board cards cannot give every
+   property a column, so each shows what was actually set. */
+.db-chips {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.db-chip {
+  display: inline-flex;
+  height: 20px;
+  max-width: 160px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A multi-select's pills go bare on a card — each is already its own tag;
+   a box around them would say nothing more. A checkbox chip holds the
+   column's name beside its box. */
+.db-chip--multi {
+  height: auto;
+  padding: 0;
+  background: none;
+}
+
+.db-chip--check .checkbox {
+  width: 13px;
+  height: 13px;
+}

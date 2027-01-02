@@ -1,0 +1,449 @@
+@import "../../styles/content-rich.css";
+
+/* ============================================================================
+   Document
+
+   The column is the whole layout. `--column` is the text measure and
+   `--gutter` is the empty space that holds the block controls, so revealing a
+   drag handle can never reflow a paragraph.
+   ========================================================================== */
+
+/* Separate `.db` density from `.doc` long-form Chinese reading cadence. */
+.db {
+  --read: 16px;
+  --lead: 1.5;
+  /* The others' carets on this database's own surface are drawn here
+     (RemoteCarets). */
+  position: relative;
+}
+
+.doc {
+  --read: 16px;
+  --lead: 1.7;
+  --block-gap: 6px;
+  --indent: 26px;
+  /* The air above a page's title — where "Add icon · Add cover" appears when
+     the head is approached. Every head keeps this much, so the row always
+     has room of its own and never lands on the title. */
+  --head-top: 80px;
+  position: relative;
+  display: block;
+  container: doc / inline-size;
+  padding: 0 var(--doc-pad-end) 0 var(--gutter-start);
+  line-break: strict;
+  text-autospace: normal;
+  text-spacing-trim: normal;
+  hanging-punctuation: allow-end last;
+}
+
+/* The left margin holds a line's "+", so it never runs narrower than that
+   needs; a block's mark is in its words' column, not here. The right margin
+   holds nothing, and gives that room back where the page is narrow.
+
+   The notice above the page (`.history-banner`) stands on the page's column,
+   so every rule that sizes the page's margins or measure sizes the notice's
+   too: `.history-banner` beside `.doc`, and beside `.doc--full` the notice
+   over a full width page. `:where()` gives that one no more weight than
+   `.doc--full` has, so the container queries below win over both alike. */
+.doc,
+.history-banner {
+  --gutter-start: max(var(--gutter), 40px);
+  --gutter-end: var(--gutter);
+  --doc-pad-end: var(--gutter-end);
+}
+
+/* Shared monotonic gutter scale for both standard and full-width documents
+   (covers workspace and standalone PublicShare pages alike without ruler jumps). */
+@container page (min-width: 900px) {
+  .doc {
+    --gutter: 60px;
+  }
+}
+
+@container page (min-width: 520.02px) and (max-width: 899.98px) {
+  .doc {
+    --gutter: 40px;
+  }
+}
+
+.doc--full:not(.is-reading-override),
+.history-banner:has(+ :where(.doc--full:not(.is-reading-override))),
+.history-banner:has(+ .page-cache-host .doc--full:not(.is-reading-override)) {
+  --column: 100%;
+}
+
+.doc--full.is-reading-resizing {
+  --column: var(--reading-preview);
+}
+
+/* Wider full-width columns need slightly looser leading so eyes track cleanly
+   across long line returns without doubling back. */
+@container doc (min-width: 840px) {
+  .doc--full > .doc__inner {
+    --lead: 1.78;
+  }
+}
+
+.doc__inner {
+  max-width: var(--column);
+  margin: 0 auto;
+}
+
+.doc__cover {
+  position: relative;
+  height: clamp(88px, 24vh, 220px);
+  /* The page's whole width, as Notion's cover is: the page's margins are the
+     cover's too, so the icon — in the words' column — stands in from its
+     edge rather than sitting in its corner. */
+  margin: 0 calc(-1 * var(--doc-pad-end)) 0 calc(-1 * var(--gutter-start));
+  background-position: center;
+  background-size: cover;
+  animation: cover-in var(--t-slow) var(--e-out);
+}
+
+/* A picture from the member's computer, cropped to the cover's shape; the
+   quiet fill shows until its bytes are here. */
+.doc__cover--image {
+  overflow: hidden;
+  background: var(--fill);
+}
+
+.doc__cover-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@keyframes cover-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.doc__cover-actions {
+  position: absolute;
+  right: var(--gutter-end);
+  bottom: 12px;
+  left: var(--gutter-start);
+  display: flex;
+  max-width: var(--column);
+  justify-content: flex-end;
+  margin: 0 auto;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.doc__cover:hover .doc__cover-actions,
+.doc__cover-actions:focus-within {
+  opacity: 1;
+}
+
+.doc__cover-actions .btn {
+  background: var(--elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+}
+
+/* The desktop page head keeps Notion's space above the title. */
+.doc__head {
+  position: relative;
+  /* Its own block: an icon hung over the cover by a negative margin must
+     not carry the head up with it, or the head would lie over the cover's
+     foot and take the presses meant for Change cover and Remove. */
+  display: flow-root;
+  padding-top: var(--head-top);
+}
+
+/* Under a cover with no icon, the title stands clear of the cover, the Add
+   row in the air between them. */
+.doc--covered .doc__head {
+  padding-top: calc(var(--head-top) + 14px);
+}
+
+.doc--covered .doc__decorate {
+  top: 8px;
+}
+
+/* Under a cover with an icon, the icon hangs over the cover's edge by half of
+   itself, as Notion's does, and the title follows the icon. */
+.doc--covered.doc--iconed .doc__head {
+  padding-top: 0;
+}
+
+.doc__icon {
+  display: block;
+  margin-left: -4px;
+  margin-bottom: 32px;
+  font-size: 72px;
+  line-height: 1;
+  border-radius: var(--r-sm);
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.doc__icon:hover {
+  background: var(--fill-hover);
+}
+
+/* A page's icon wherever a picture stands in for it — the list, a menu, a
+   mention's mark, the page's head: round-cornered, drawn to its box. */
+.page-icon-image {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.doc__icon-img {
+  border-radius: var(--r-sm);
+  object-fit: cover;
+}
+
+.doc--covered .doc__icon {
+  position: relative;
+  margin-top: -0.55em;
+}
+
+/* Add icon / Add cover. Present but invisible until the head is approached,
+   so a finished page is just a title. */
+.doc__decorate {
+  position: absolute;
+  top: max(0px, calc(var(--head-top) - 32px));
+  left: -6px;
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.doc__head:hover .doc__decorate,
+.doc__decorate:focus-within {
+  opacity: 1;
+}
+
+.doc__decorate .btn {
+  height: 28px;
+  min-height: 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.doc__title-wrap {
+  position: relative;
+  margin-bottom: 22px;
+}
+
+/* Page titles tuned for comfortable Chinese display hierarchy (34px / 1.3). */
+.doc__title {
+  width: 100%;
+  min-height: calc(1lh + 4px);
+  padding: 2px 2px;
+  border: 0;
+  margin: 0 0 22px -2px;
+  background: none;
+  color: var(--ink-strong);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: normal;
+  overflow-wrap: break-word;
+  outline: 0;
+}
+
+.doc__title-wrap > .doc__title {
+  margin-bottom: 0;
+}
+
+/* ── Names as they are typed ──────────────────────────────────────────── */
+
+/* A page's name typed — in its head, or in a row, a list line or a card
+   being renamed (TitleField) — is a line of words that can carry links, as
+   Notion's is, so it is `contenteditable` rather than a text field. The
+   placeholder hangs off `data-blank`, which the field sets from its own
+   words (a browser leaves a <br> in an emptied field, so `:empty` would
+   lie), and is out of flow, so the caret stands where the first letter
+   will. In a page's head a long name wraps, as Notion's does; in a row it
+   stays on its line. */
+/* Strip full-page chrome inside compact standalone editors (Memos, Todos). */
+.memo-doc--compact .blocks {
+  padding: 0;
+  margin: 0;
+}
+
+.memo-doc--compact .block {
+  margin: 2px 0;
+}
+
+.memo-doc--compact .block__gutter,
+.memo-doc--compact .block__add,
+.memo-doc--compact .block__handle {
+  display: none;
+}
+
+.memo-doc--compact .block.block--image img {
+  max-height: 220px;
+}
+
+.title-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+  cursor: text;
+  outline: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.title-field::before,
+.block__editable::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  box-sizing: border-box;
+  padding-inline: inherit;
+  padding-block-start: inherit;
+  overflow: hidden;
+  color: var(--ink-4);
+  content: attr(data-placeholder);
+  opacity: 0;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-field[data-blank]::before {
+  opacity: 1;
+}
+
+/* Linked words in a name at rest — a table's or a list's row, a card: a
+   link's lighter ink, under the row's own underline; a click on them opens
+   the link, a click on the rest of the name the page. On a card they stand
+   above the open button stretched over it, or the card would swallow the
+   click. */
+.name-link {
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.name-link:hover {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 0.18em;
+}
+
+.card-open .name-link {
+  position: relative;
+  z-index: 2;
+}
+
+/* A name typed into its row is a line of words, not a text field, so the
+   touch base's floor for small fields is repeated for it here: iOS zooms to
+   any editable under 16px. */
+@media (pointer: coarse) {
+  .title-field:not(.doc__title) {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
+/* Notion's page font: Default, Serif or Mono, chosen per page and read by
+   everyone in it. It is the page's words that change — the title and every
+   block, placeholders and captions included, and every other place the page
+   says something: a sub-page's or a folded block's name on its row, a named
+   block's title, a page shown in it, and a database in it — its title, its
+   pages' names and what its cells hold. Never the chrome around them (tabs,
+   buttons, column heads, counts); and code stays code, because `pre` and
+   `code` name the mono themselves. */
+.doc {
+  --font-page: var(--heinote-font-body);
+  --font-page-italic: var(--heinote-font-body-italic);
+}
+
+.doc--font-serif {
+  --font-page: var(--heinote-font-serif);
+  --font-page-italic: var(--heinote-font-serif-italic);
+}
+
+.doc--font-mono {
+  --font-page: var(--heinote-font-code);
+  --font-page-italic: var(--heinote-font-code);
+  /* The code face has no italic, and synthesis is off app-wide: without this
+     a ⌘I in a Mono page would change nothing anyone could see. */
+  font-synthesis: style;
+}
+
+.doc__title,
+.block__editable,
+.doc :is(
+  .page-frame__title-label,
+  .mount-title__label,
+  .dbv-inline__title,
+  .db__row-title,
+  .db__cell,
+  .db__text,
+  .db__meta,
+  .db__link,
+  .db__multi-empty,
+  .db__person,
+  .db__person input,
+  .board__card-title,
+  .db-list__title,
+  .db-card__title,
+  .db-cal__item
+) {
+  font-family: var(--font-page, var(--heinote-font-body));
+}
+
+/* An italic run slants, the way Word and Notion slant Chinese: the browser
+   synthesises the lean the CJK faces lack (synthesis is off app-wide, so it
+   is named back on here), while the Latin in the same run takes its real
+   italic face. The Kai convention for CJK emphasis — upright, brush-set —
+   was tried and read as "nothing changed" beside the body face, so the
+   lean is what a Chinese italic shows. `font-synthesis-weight` stays on so
+   a bold italic CJK run still emboldens. */
+.doc :is(em, i) {
+  font-family: var(--font-page-italic, inherit);
+  font-synthesis-style: auto;
+  font-synthesis-weight: auto;
+}
+
+/* Bold runs pair a true 700 weight with `--ink-strong` luminance contrast so
+   emphasis stands out clearly in both light and dark themes. Keeping
+   `font-synthesis-weight: auto` also protects Serif/Mono pages and initial
+   fallback paints before Noto Sans SC Variable arrives. */
+.doc :is(strong, b) {
+  color: var(--strong-ink, var(--ink-strong));
+  font-weight: 700;
+  font-synthesis-weight: auto;
+}
+
+/* Tracking tuned for Inter would crowd Palatino's display sizes and pull a
+   monospace off its grid. */
+.doc--font-serif .doc__title,
+.doc--font-serif h1.block__editable {
+  letter-spacing: -0.01em;
+}
+
+.doc--font-serif :is(h2, h3, h4, h5).block__editable,
+.doc--font-serif .dbv-inline__title,
+.doc--font-mono .doc__title,
+.doc--font-mono :is(h1, h2, h3, h4, h5).block__editable,
+.doc--font-mono .dbv-inline__title {
+  letter-spacing: 0;
+}
+
+/* Clicking the empty space under the last block appends a paragraph, the way
+   an empty page invites the first line. */
+/* Clicking under the last block appends a paragraph, the way an empty page
+   invites the first line — and it is the ONLY bottom space now. The document
+   used to carry 30vh of its own padding on top of this, so the end of a short
+   page was three screens of nothing in a window 460px tall. */
+.doc__pad {
+  display: block;
+  width: 100%;
+  min-height: clamp(80px, 22vh, 160px);
+  cursor: text;
+}

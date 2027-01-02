@@ -1,0 +1,243 @@
+/* ── Move to ─────────────────────────────────────────────────────────────
+   Notion's page picker for sending blocks elsewhere: a search field, then the
+   pages, each with the path above it so two of the same name can be told
+   apart. Sized for the 640-wide window. */
+.move-to {
+  display: flex;
+  width: min(300px, calc(100vw - 32px));
+  flex-direction: column;
+  padding: 6px;
+}
+
+.move-to__search {
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 14px;
+  outline: 0;
+}
+
+.move-to__list {
+  max-height: min(260px, 50vh);
+  margin-top: 4px;
+  overflow-y: auto;
+}
+
+.move-to__item {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  text-align: left;
+}
+
+/* The trash is the same list, a little wider, each row with when it went
+   there — or, under the pointer, Restore and Delete permanently. */
+.trash {
+  width: min(380px, calc(100vw - 32px));
+}
+
+.trash .move-to__list {
+  max-height: min(420px, 60vh);
+}
+
+.trash__item {
+  cursor: pointer;
+}
+
+.trash__when,
+.trash__actions {
+  flex: none;
+  margin-left: auto;
+}
+
+.trash__when {
+  color: var(--ink-4);
+  font-size: 12px;
+}
+
+.trash__actions {
+  display: none;
+  gap: 2px;
+}
+
+.trash__item:is(:hover, :focus-within) .trash__when {
+  display: none;
+}
+
+.trash__item:is(:hover, :focus-within) .trash__actions {
+  display: flex;
+}
+
+.move-to__item.is-active {
+  background: var(--fill-hover);
+}
+
+.move-to__icon {
+  display: grid;
+  width: 18px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+  font-size: 15px;
+}
+
+.move-to__copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.move-to__title,
+.move-to__crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-to__title {
+  font-size: 13.5px;
+}
+
+.move-to__crumb {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.move-to__shared {
+  display: grid;
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  place-items: center;
+}
+
+.move-to__empty {
+  padding: 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* ============================================================================
+   Responsive
+
+   Two authorities, and they answer different questions.
+
+   THE WINDOW decides how many panes there are. `--fold` (560px) is the width
+   below which the list and the page can no longer both be a usable size, and
+   it is the only media query in this file that matters, because `src/hooks/
+   useFold.ts` holds the same number: below it the rail draws DIFFERENT
+   controls, not smaller ones, so React has to know too.
+
+   THE COLUMN decides everything about the document. How wide the gutter is,
+   whether the block controls fit beside the text, how big a title should be —
+   these are questions about the measure the page is set on, and that measure
+   changes when the list folds while the window does not move at all. So they
+   are container queries on `.page-surface`, not media queries on the window.
+   ========================================================================== */
+
+@container page (min-width: 900px) {
+  .db {
+    --gutter: 96px;
+  }
+
+  .history-banner {
+    --gutter: 60px;
+  }
+}
+
+@container page (min-width: 520.02px) and (max-width: 899.98px) {
+  .history-banner {
+    --gutter: 40px;
+  }
+}
+
+@container page (max-width: 640px) {
+  .db {
+    --gutter: 40px;
+  }
+}
+
+/* Narrow, the margins keep just the room they need: the left one the "+"
+   (see `.doc`), the right one little. Document mobile typography lives in
+   editor.css so standalone PublicShare pages share the same rules. */
+@container page (max-width: 520px) {
+  .doc,
+  .db,
+  .history-banner {
+    --gutter: 26px;
+  }
+
+  .doc,
+  .history-banner {
+    --gutter-end: 12px;
+  }
+}
+
+/* At the very bottom the right margin all but goes; the left keeps what the
+   "+" needs. */
+@container page (max-width: 380px) {
+  .doc,
+  .db,
+  .history-banner {
+    --gutter: 22px;
+  }
+
+  .doc,
+  .history-banner {
+    --gutter-end: 10px;
+  }
+}
+
+@media (max-width: 559.98px) {
+  .trash-banner {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-block: 8px;
+  }
+
+  .trash-banner .btn {
+    min-height: 44px;
+  }
+}
+
+@media print {
+  .app-shell,
+  .app-main,
+  .workspace-pane,
+  .pane-island,
+  .pane-island__body,
+  .page-surface {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+
+  .rail,
+  .sidebar-rail,
+  .sidebar,
+  .sidebar-resize,
+  .topbar,
+  .tabbar,
+  .page-outline,
+  .page-find,
+  .mobile-dock-wrap,
+  .mobile-edit-bar,
+  .side-peek,
+  .workspace-pane:not(.is-focused) {
+    display: none !important;
+  }
+}

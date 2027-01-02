@@ -1,0 +1,231 @@
+/* Lightbox */
+
+.chat-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-viewer);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.chat-lightbox img {
+  max-width: 92vw;
+  max-height: 88vh;
+  border-radius: var(--r-md);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.chat-lightbox__close {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* Unread Popover & Badges */
+
+.chat-unread-pop {
+  width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-unread-pop__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.chat-unread-pop__total {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  font-size: 11px;
+}
+
+.chat-unread-pop__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 16px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.chat-unread-pop__list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.chat-unread-pop__item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-unread-pop__item:hover {
+  background: var(--fill-hover);
+}
+
+.chat-unread-pop__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-unread-pop__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chat-unread-pop__badge {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill-hover);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-unread-pop__badge.is-mention {
+  background: var(--danger);
+  color: #fff;
+}
+
+.chat-unread-pop__excerpt {
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-unread-pop__tags {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 1px;
+}
+
+.chat-unread-pop__space {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.chat-unread-pop__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: var(--r-sm);
+  background: var(--sidebar);
+  color: var(--ink-2);
+  font-size: 10.5px;
+}
+
+.chat-unread-pop__tag.is-mention {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.chat-unread-pop__tag.is-public {
+  background: var(--tag-blue-bg);
+  color: var(--tag-blue-ink);
+}
+
+.chat-unread-pop__foot {
+  padding: 6px 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.chat-unread-pop__notify-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chat-unread-pop__notify-btn:hover:not(:disabled) {
+  background: var(--blue-tint);
+}
+
+.chat-unread-pop__notify-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Topbar & Sidebar chat indicators */
+
+.topbar__chat-btn {
+  position: relative;
+}
+
+.topbar__chat-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.topbar__chat-dot.is-mention {
+  background: var(--danger);
+}
+
+.tree-row__chat-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  margin-right: 4px;
+}
+
+.tree-row__chat-dot.is-mention {
+  background: var(--danger);
+}

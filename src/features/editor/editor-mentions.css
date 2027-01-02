@@ -1,0 +1,643 @@
+/* ── Mentions ─────────────────────────────────────────────────────────── */
+
+/* A mention is one token among the words: the page's icon and its title as it
+   is now, underlined the way Notion underlines one. Its words live in
+   attributes and are drawn here — the text holds a single invisible
+   character — so the caret steps over the token whole, and a page renamed is
+   redrawn without touching the text around it. */
+.mention {
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.mention:hover {
+  background: var(--fill-hover);
+}
+
+/* The browser's selection colour cannot reach drawn words. */
+.mention.is-selected {
+  background: var(--selection);
+}
+
+/* A picture among the words stands on the line like a large letter, as a
+   picture "in line" does in Google Docs: as wide as it is set, never wider
+   than the column, as tall as its shape makes it, the words beside it at its
+   middle and a little air between them. Its bytes are painted
+   behind the one invisible character (editor/pictures.ts); its lower right
+   corner sizes it. */
+.mention[data-mention="image"] {
+  position: relative;
+  display: inline-block;
+  width: 240px;
+  max-width: 100%;
+  margin: 6px;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--r-sm);
+  color: transparent;
+  cursor: zoom-in;
+  vertical-align: middle;
+}
+
+.mention[data-mention="image"],
+.mention[data-mention="image"]:hover,
+.mention[data-mention="image"].is-selected {
+  background-color: var(--fill);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+.mention[data-mention="image"]:hover {
+  box-shadow: 0 0 0 2px var(--hairline-strong);
+}
+
+.mention[data-mention="image"].is-selected {
+  box-shadow: 0 0 0 2px var(--blue);
+}
+
+/* Its two side bars, a card's (`.block__resize`) and Notion's: under the
+   pointer, a slim bar inside each edge, centred top to bottom, dark with a
+   white rim so it shows on any picture. A press on one sizes the picture,
+   its shape kept (pictures.ts); the arrow says it goes sideways. */
+.blocks:not(.is-read-only) .mention[data-mention="image"]:hover::before,
+.blocks:not(.is-read-only) .mention[data-mention="image"]:hover::after,
+.mention[data-mention="image"].is-resizing::before,
+.mention[data-mention="image"].is-resizing::after {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 44px;
+  max-height: 45%;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 4px;
+  background: rgba(15, 15, 15, 0.55);
+  content: "";
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.mention[data-mention="image"]::before {
+  left: 4px;
+}
+
+.mention[data-mention="image"]::after {
+  right: 4px;
+}
+
+.mention[data-mention="image"]:is(.is-sizing, .is-resizing) {
+  cursor: col-resize;
+}
+
+/* The bar under the pointer, or held, lights up — wider, in blue — so it is
+   plainly the thing to drag. */
+.blocks:not(.is-read-only) .mention[data-mention="image"].is-sizing-left::before,
+.blocks:not(.is-read-only) .mention[data-mention="image"].is-sizing-right::after {
+  width: 8px;
+  background: var(--blue);
+}
+
+/* Something carried (carry.ts) waits faded where it stands, and a small
+   copy of it is held where it was picked up: flat, a little translucent,
+   lifted off the page by its shadow alone. Where it would land is marked —
+   a cursor among the words, a line between lines (drop-spot.ts) — gliding
+   from place to place; nothing else moves until it is let go. */
+[data-carried] {
+  opacity: 0.35;
+  transition: opacity 120ms ease-out;
+}
+
+.carry-copy {
+  position: fixed;
+  z-index: var(--z-viewer);
+  top: 0;
+  left: 0;
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-pop);
+  opacity: 0.88;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.carry-copy--picture {
+  background: var(--fill) center / contain no-repeat;
+}
+
+.carry-copy--lines {
+  overflow: hidden;
+  padding: 0 8px;
+  background: var(--paper);
+  white-space: nowrap;
+}
+
+.carry-copy--link {
+  display: flex;
+  overflow: hidden;
+  align-items: center;
+  padding: 4px 10px;
+  background: var(--paper);
+  font-size: var(--read);
+  white-space: nowrap;
+}
+
+.carry-copy--lines :is(.block__add, .block__handle, .block__page-refs, .block__quote-badge) {
+  display: none;
+}
+
+.carry-copy__count {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  place-items: center;
+}
+
+.blocks.is-carrying,
+.blocks.is-carrying * {
+  cursor: grabbing;
+}
+
+/* Over the copy: the copy is held by the pointer, which is where the mark
+   is, and the mark must never be hidden under it. */
+.drop-marker {
+  position: fixed;
+  z-index: calc(var(--z-viewer) + 1);
+  top: 0;
+  left: 0;
+  border-radius: 2px;
+  background: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-tint);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 90ms ease-out, width 90ms ease-out, height 90ms ease-out, opacity 100ms ease-out;
+}
+
+.drop-marker.is-shown {
+  opacity: 1;
+}
+
+/* Between lines, its start is a dot, as the line a block lands on is. */
+.drop-marker.is-line::before {
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  content: "";
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-marker,
+  .carry-copy {
+    transition: none !important;
+  }
+}
+
+/* A picture alone on its line keeps its air above and below, but stands
+   where the line's words would start — in line with a list item's words,
+   under one. */
+.mention[data-mention="image"][data-alone] {
+  margin-right: 0;
+  margin-left: 0;
+}
+
+.picture-tools {
+  position: fixed;
+  z-index: var(--z-drawer);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.picture-tools__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.picture-tools__sep {
+  width: 0;
+  height: 16px;
+  border-left: 1px solid var(--hairline);
+  margin: 0 2px;
+}
+
+.picture-tools.is-touch-selected {
+  padding: 4px;
+  gap: 3px;
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+
+.picture-tools.is-touch-selected .block__image-tool {
+  min-width: 34px;
+  min-height: 34px;
+  width: auto;
+  height: 34px;
+  padding: 0 7px;
+}
+
+.token-tools__primary,
+.token-tools__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.token-tools__primary {
+  color: var(--blue);
+}
+
+.block__editable a.is-selected,
+.mention[data-mention="file"].is-selected,
+.mention[data-mention="page"].is-selected {
+  border-radius: var(--r-xs);
+  box-shadow: 0 0 0 2px var(--blue);
+  background: var(--blue-tint);
+}
+
+.block__image-tool.is-active,
+.block__image-tool[aria-pressed="true"] {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+/* On its way up, a picture is drawn from the bytes in hand, a little faded;
+   one that could not be saved is marked, and a click tries it again. */
+.mention[data-mention="image"][data-upload="uploading"] {
+  opacity: 0.6;
+}
+
+.mention[data-mention="image"][data-upload="failed"] {
+  box-shadow: 0 0 0 2px var(--danger);
+  cursor: pointer;
+}
+
+/* A line a picture makes tall keeps its bullet, number or box beside its
+   words, at the foot of the picture, as Google Docs does. */
+.block__content:has(> .block__marker):has(.mention[data-mention="image"]) {
+  align-items: baseline;
+}
+
+/* A link to a page — a block is one — reads as a mark, then the name,
+   underlined. The mark is the icon it was given, or a page's glyph; on hover
+   it turns into the triangle that shows the page here, and it stays one —
+   pointing down — while it is shown. */
+.mention[data-mention="page"]::before {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.1em;
+  line-height: 1.15em;
+  text-align: center;
+  vertical-align: -0.22em;
+  transition: transform var(--t-fast) var(--e-out);
+}
+
+.mention[data-mention="page"]::before {
+  content: attr(data-icon);
+}
+
+.mention[data-mention="page"]:not([data-icon])::before {
+  background: var(--ink-3);
+  content: "";
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E") center / 88% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E") center / 88% no-repeat;
+}
+
+/* A database's glyph is its table, as in the page list. */
+.mention[data-mention="page"][data-glyph="database"]:not([data-icon])::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'/%3E%3C/svg%3E") center / 88% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'/%3E%3C/svg%3E") center / 88% no-repeat;
+}
+
+.mention[data-mention="page"][data-glyph="canvas"]:not([data-icon])::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='22' x2='2' y1='6' y2='6'/%3E%3Cline x1='22' x2='2' y1='18' y2='18'/%3E%3Cline x1='6' x2='6' y1='2' y2='22'/%3E%3Cline x1='18' x2='18' y1='2' y2='22'/%3E%3C/svg%3E") center / 88% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='22' x2='2' y1='6' y2='6'/%3E%3Cline x1='22' x2='2' y1='18' y2='18'/%3E%3Cline x1='6' x2='6' y1='2' y2='22'/%3E%3Cline x1='18' x2='18' y1='2' y2='22'/%3E%3C/svg%3E") center / 88% no-repeat;
+}
+
+/* A page mention marked by a picture icon: the mark is painted with the
+   file's bytes once they are read (`data-icon-painted` set by
+   pictures.ts), round-cornered as the page list draws it. */
+.mention[data-mention="page"][data-icon-painted]::before {
+  background-image: var(--mention-icon);
+  background-position: center;
+  background-size: cover;
+  border-radius: 22%;
+  -webkit-mask: none;
+  mask: none;
+  content: "";
+}
+
+.blocks:not(.is-read-only) .mention[data-mention="page"]:not([data-state]):hover::before,
+.mention[data-mention="page"][data-expanded]:not([data-state])::before {
+  background: var(--ink-3);
+  content: "";
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 6.5v11l8.5-5.5z' fill='black'/%3E%3C/svg%3E") center / 92% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 6.5v11l8.5-5.5z' fill='black'/%3E%3C/svg%3E") center / 92% no-repeat;
+}
+
+.mention[data-mention="page"][data-expanded]:not([data-state])::before {
+  transform: rotate(90deg);
+}
+
+.mention[data-mention="page"]::after {
+  content: attr(data-label);
+  /* No underline: the mark plus a firmer weight read the name as a link. */
+  font-weight: 600;
+}
+
+.mention[data-state]::after {
+  color: var(--ink-3);
+}
+
+.mention[data-state="trashed"]::after {
+  text-decoration-line: line-through;
+}
+
+/* Nothing to show in place: a page removed or out of reach, or one on
+   screen already, which is never shown twice. */
+.mention[data-mention="page"][data-state]::before {
+  opacity: 0.4;
+}
+
+.mention[data-mention="page"][data-state="here"]::after {
+  color: inherit;
+}
+
+/* A date reads "@Today", its @ quieter than the day. */
+.mention[data-mention="date"]::before {
+  color: var(--ink-3);
+  content: "@";
+}
+
+.mention[data-mention="date"]::after {
+  color: var(--ink-2);
+  content: attr(data-label);
+}
+
+/* Inline file attachment token: compact pill alongside text or sibling files,
+   automatically wrapping side by side; promotes to a wider quiet card when
+   alone on its line (unless explicitly pinned to `data-display="inline"`). */
+.mention[data-mention="file"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, 100%);
+  padding: 2px 9px 2px 7px;
+  margin: 2px 4px 2px 0;
+  border-radius: var(--r-sm, 7px);
+  border: 1px solid var(--hairline);
+  background: var(--fill-subtle, rgba(0, 0, 0, 0.03));
+  color: var(--ink);
+  font-size: 0.875em;
+  line-height: 1.45;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--t-fast) var(--e-out), border-color var(--t-fast) var(--e-out);
+}
+
+.mention[data-mention="file"]:hover {
+  background: var(--fill-hover, rgba(0, 0, 0, 0.06));
+  border-color: var(--hairline-strong, var(--hairline));
+}
+
+.mention[data-mention="file"].is-selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.mention[data-mention="file"]::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  background: var(--ink-2);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.mention[data-mention="file"][data-kind="pdf"]::before {
+  background: var(--text-red, #c93b3b);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"][data-kind="document"]::before,
+.mention[data-mention="file"][data-kind="text"]::before {
+  background: var(--text-blue, #2b6cb0);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"][data-kind="code"]::before {
+  background: var(--text-blue, #2b6cb0);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='16 18 22 12 16 6'/%3E%3Cpolyline points='8 6 2 12 8 18'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='16 18 22 12 16 6'/%3E%3Cpolyline points='8 6 2 12 8 18'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"][data-kind="spreadsheet"]::before {
+  background: var(--text-green, #2a7b4f);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3Cpath d='M3 15h18'/%3E%3Cpath d='M9 3v18'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3Cpath d='M3 15h18'/%3E%3Cpath d='M9 3v18'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"][data-kind="video"]::before {
+  background: var(--text-purple, #7c4dff);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpolygon points='10 8 16 12 10 16 10 8'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpolygon points='10 8 16 12 10 16 10 8'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"][data-kind="audio"]::before {
+  background: var(--text-pink, #c43b7f);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"][data-kind="archive"]::before {
+  background: var(--text-orange, #b9641b);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20' height='5' x='2' y='3' rx='1'/%3E%3Cpath d='M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8'/%3E%3Cpath d='M10 12h4'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20' height='5' x='2' y='3' rx='1'/%3E%3Cpath d='M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8'/%3E%3Cpath d='M10 12h4'/%3E%3C/svg%3E");
+}
+
+.mention[data-mention="file"]::after {
+  content: attr(data-label) " · " attr(data-size);
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention[data-mention="file"][data-alone]:not([data-display="inline"]),
+.mention[data-mention="file"][data-display="card"] {
+  display: inline-flex;
+  max-width: min(460px, 100%);
+  padding: 8px 13px 8px 11px;
+  margin: 4px 6px 4px 0;
+  gap: 9px;
+  border-radius: var(--r-md, 10px);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.mention[data-mention="file"][data-alone]:not([data-display="inline"])::before,
+.mention[data-mention="file"][data-display="card"]::before {
+  width: 18px;
+  height: 18px;
+}
+
+.mention[data-mention="file"][data-upload="uploading"] {
+  opacity: 0.72;
+}
+
+.mention[data-mention="file"][data-upload="uploading"][data-progress]::after {
+  content: attr(data-label) " · 上传中 " attr(data-progress);
+}
+
+.mention[data-mention="file"][data-upload="failed"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.mention[data-mention="file"][data-upload="failed"]::after {
+  content: attr(data-label) " · 上传失败（点击重试）";
+  color: var(--danger);
+}
+
+.mention-menu {
+  width: 300px;
+}
+
+.mention-menu .menu__item {
+  min-height: 34px;
+  padding: 3px 10px;
+  gap: 8px;
+}
+
+.mention-menu .menu__icon {
+  width: 22px;
+  height: 22px;
+  background: none;
+  box-shadow: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* ── Backlinks ────────────────────────────────────────────────────────── */
+
+.doc__backlinks {
+  margin: 2px 0 4px;
+}
+
+.doc__backlinks-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 14px;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.doc__backlinks-toggle:hover {
+  background: var(--fill-hover);
+}
+
+.doc__backlinks-list {
+  padding: 0;
+  margin: 2px 0 0;
+  list-style: none;
+}
+
+.doc__backlink {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.doc__backlink:hover {
+  background: var(--fill-hover);
+}
+
+.doc__backlink-icon {
+  display: grid;
+  width: 18px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.doc__backlink-title {
+  overflow: hidden;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-4);
+  text-overflow: ellipsis;
+  text-underline-offset: 0.18em;
+  white-space: nowrap;
+}
+
+.doc__backlink-meta {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.block-backlinks {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+}
+
+.block-backlinks__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-backlinks__icon {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.block-backlinks .menu__description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}

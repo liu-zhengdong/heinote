@@ -1,0 +1,534 @@
+/* ============================================================================
+   Sidebar
+   ========================================================================== */
+
+/* Desktop dual-track floating island: the warm grey tray holds both the
+   stationary 46px verb rail (col 1) and the resizable directory pane (col 2)
+   with no harsh vertical divider between them. */
+.sidebar {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  grid-area: 1 / 2;
+  background: transparent;
+  font-size: 14px;
+}
+
+.sidebar--sheet {
+  grid-area: auto;
+  background: var(--sidebar);
+}
+
+/* Stationary left verb rail on desktop: Create + Search at the top, view tabs
+   down the middle (with Trash anchored to the foot), and account controls at
+   the bottom. */
+.rail {
+  position: relative;
+  z-index: var(--z-rail);
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 0 10px 2px;
+  gap: 2px;
+  grid-area: 1 / 1;
+  background: transparent;
+}
+
+.rail__group {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.rail__group--verbs {
+  padding-bottom: 8px;
+}
+
+.rail__group--verbs::after {
+  width: 20px;
+  height: 1px;
+  margin-top: 5px;
+  background: var(--hairline);
+  content: "";
+}
+
+.rail__group--views {
+  min-height: 0;
+  flex: 1;
+  padding: 2px 0 4px;
+  gap: 2px;
+}
+
+.rail__group--foot {
+  padding-top: 6px;
+  gap: 3px;
+}
+
+.rail__group--foot::before {
+  width: 20px;
+  height: 1px;
+  margin-bottom: 3px;
+  background: var(--hairline);
+  content: "";
+}
+
+.rail__btn {
+  position: relative;
+  width: 32px;
+  height: 30px;
+  border-radius: var(--r-md);
+  color: var(--ink-3);
+}
+
+.rail__new {
+  width: 30px;
+  height: 30px;
+}
+
+.rail__tab {
+  position: relative;
+  color: var(--ink-3);
+}
+
+.rail__badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: inline-flex;
+  min-width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.rail__tab--trash {
+  margin-top: auto;
+}
+
+.rail__tab.is-active,
+.rail__tab.is-active:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.rail--collapsed .rail__tab.is-active {
+  background: transparent;
+}
+
+.rail--collapsed .rail__tab.is-active:hover {
+  background: var(--fill-hover);
+}
+
+.rail__tab.is-active .sidebar__view-icon--files { color: var(--blue); }
+.rail__tab.is-active .sidebar__view-icon--memos { color: var(--green); }
+.rail__tab.is-active .sidebar__view-icon--todos { color: var(--blue); }
+.rail__tab.is-active .sidebar__view-icon--favorites { color: var(--yellow); }
+.rail__tab.is-active .sidebar__view-icon--shared { color: var(--green); }
+.rail__tab.is-active .sidebar__view-icon--graph { color: var(--text-purple); }
+.rail__tab.is-active .sidebar__view-icon--trash { color: var(--danger); }
+.rail__tab.is-active .sidebar__view-icon--admin { color: var(--blue); }
+
+.rail .sidebar__search {
+  width: 32px;
+  height: 30px;
+  flex: none;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--r-md);
+  color: var(--ink-2);
+}
+
+.rail .sidebar__search:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* The seam. It sits in the quiet gutter between the directory pane and the
+   floating document island — draggable so the reader controls directory width. */
+.sidebar__resize {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: -3px;
+  bottom: 8px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar__resize::after {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.sidebar__resize:hover::after,
+.sidebar__resize.is-dragging::after {
+  opacity: 1;
+}
+
+.sidebar.is-resizing,
+.sidebar.is-resizing * {
+  transition: none !important;
+}
+
+.sidebar__head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px 6px;
+}
+
+.sidebar__head--pane {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  padding: 10px 8px 6px 6px;
+}
+
+.sidebar__head--pane > .sidebar__new-split {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.sidebar__topbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.sidebar__search {
+  display: flex;
+  min-width: 0;
+  height: 30px;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--ink-3);
+  font-size: 13px;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__search:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.sidebar__search > svg,
+.sidebar__search > kbd {
+  flex: none;
+}
+
+.sidebar__search > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__search > kbd {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.sidebar__new {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  transition: box-shadow var(--t-fast) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__new:hover,
+.sidebar__new.is-active {
+  box-shadow: var(--shadow-card-hover);
+  color: var(--blue);
+}
+
+/* Option A: Desktop primary split button for 1-click New Note + type menu. */
+.sidebar__new-split {
+  display: flex;
+  height: 32px;
+  flex: none;
+  align-items: stretch;
+  margin: 2px 8px 6px 6px;
+  border-radius: 7px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  container-type: inline-size;
+  transition: box-shadow var(--t-fast) var(--e-out);
+}
+
+.sidebar__new-split:hover:not(.is-disabled) {
+  box-shadow: var(--shadow-card-hover);
+}
+
+.sidebar__new-split.is-disabled :is(.sidebar__new-main, .sidebar__new-more):disabled {
+  opacity: 1;
+}
+
+.sidebar__new-split.is-disabled {
+  opacity: 0.45;
+}
+
+.sidebar__new-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__new-main:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--blue);
+}
+
+.sidebar__new-icon {
+  flex: none;
+  color: var(--blue);
+}
+
+.sidebar__new-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__new-kbd {
+  margin-left: auto;
+  flex: none;
+  color: var(--ink-4);
+  font-family: var(--heinote-font-code);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.sidebar__new-sep {
+  width: 1px;
+  flex: none;
+  margin: 6px 0;
+  background: var(--hairline);
+}
+
+.sidebar__new-more {
+  display: inline-grid;
+  width: 28px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__new-more:hover:not(:disabled),
+.sidebar__new-more.is-active {
+  background: var(--fill-hover);
+  color: var(--ink-strong);
+}
+
+@container (max-width: 158px) {
+  .sidebar__new-kbd {
+    display: none;
+  }
+}
+
+/* An empty section is the one place nothing can be hovered and no row can be
+   acted on, so the create affordance becomes visible there and only there. */
+.rail-invite {
+  display: flex;
+  width: 100%;
+  min-height: 27px;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 14px;
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.rail-invite:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.sidebar__views {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar__view {
+  display: flex;
+  min-width: 0;
+  height: 32px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__view:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.sidebar__view.is-active {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.sidebar__view-icon {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.sidebar__view.is-active .sidebar__view-icon--files { color: var(--blue); }
+.sidebar__view.is-active .sidebar__view-icon--memos { color: var(--green); }
+.sidebar__view.is-active .sidebar__view-icon--favorites { color: var(--yellow); }
+.sidebar__view.is-active .sidebar__view-icon--shared { color: var(--green); }
+.sidebar__view.is-active .sidebar__view-icon--graph { color: var(--text-purple); }
+.sidebar__view.is-active .sidebar__view-icon--trash { color: var(--danger); }
+
+.sidebar__view-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__view-count {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.sidebar__view-badge,
+.sidebar__join-badge {
+  display: inline-flex;
+  min-width: 17px;
+  height: 17px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sidebar__join-requests {
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sidebar__join-requests .join-requests {
+  padding: 2px 8px 0;
+}
+
+.sidebar__view-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+
+.sidebar__tools {
+  display: flex;
+  min-height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 8px 0 4px;
+  padding: 0 2px 0 8px;
+}
+
+.sidebar__section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.sidebar__section-count {
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar__section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.25;
+  transition: opacity var(--t-fast) var(--e-out);
+}
+
+.sidebar__tools:hover .sidebar__section-actions,
+.sidebar__section-actions:focus-within,
+.sidebar__section-actions.is-active {
+  opacity: 1;
+}

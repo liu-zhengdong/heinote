@@ -1,0 +1,713 @@
+/* What a row offers when it is pointed at: the pencil that types its name
+   and Open. */
+.db__row-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* A row's grip — the ⋮⋮ it is dragged by, quiet until the row (or the card)
+   is pointed at or the grip itself is focused. On a gallery card it is the
+   pencil's left-hand neighbour, floating over the card's corner. */
+.row-grip {
+  display: grid;
+  width: 18px;
+  height: 22px;
+  flex: none;
+  margin-left: -4px;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-4);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out);
+}
+
+.row-grip:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.row-grip:active {
+  cursor: grabbing;
+}
+
+.db__table tr:hover .row-grip,
+.db-list__row:hover .row-grip,
+.db-card .row-grip:focus-visible,
+.row-grip:focus-visible,
+.db-list__row:focus-within .row-grip,
+.db__table tr:focus-within .row-grip {
+  opacity: 1;
+}
+
+.db-card > .row-grip {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  left: 6px;
+  width: 24px;
+  height: 24px;
+  margin-left: 0;
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-2);
+}
+
+.db-card:hover > .row-grip,
+.db-card:focus-within > .row-grip {
+  opacity: 1;
+}
+
+/* Where a dragged row would land: the same blue line a sort or a status
+   option wears — a row's top or bottom edge, a card's left or right. */
+.db__table tr.is-rdrop-before > td,
+.db-list__row.is-rdrop-before {
+  box-shadow: inset 0 2px 0 var(--blue);
+}
+
+.db__table tr.is-rdrop-after > td,
+.db-list__row.is-rdrop-after {
+  box-shadow: inset 0 -2px 0 var(--blue);
+}
+
+.db-list__group.is-rdrop-after {
+  box-shadow: inset 0 -2px 0 var(--blue);
+}
+
+.board__card.is-rdrop-before {
+  background: var(--blue-tint);
+  transform: translateY(3px);
+}
+
+.board__card.is-rdrop-after {
+  background: var(--blue-tint);
+  transform: translateY(-3px);
+}
+
+.db-card.is-rdrop-before {
+  background: var(--blue-tint);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateX(3px);
+}
+
+.db-card.is-rdrop-after {
+  background: var(--blue-tint);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateX(-3px);
+}
+
+.db__open {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  cursor: pointer;
+  color: var(--ink-2);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out);
+}
+
+.db__open:hover {
+  background: var(--fill-hover);
+}
+
+.db__table tr:hover .db__open,
+.db__open:focus-visible {
+  opacity: 1;
+}
+
+/* Where a pointer can hover, a row's pencil and Open float over the end of
+   its name when the row is pointed at, as Notion's Open does, rather than
+   keeping a gap at the end of every name: hidden, Open still took ~60px from
+   the name, so a column dragged narrow cut "Grace" to "G…" with room to
+   spare. A touch screen, where they always show, keeps them beside the
+   name. */
+@media (hover: hover) {
+  .db__row-name {
+    position: relative;
+  }
+
+  .db__row-name > .db__row-actions {
+    --row-actions-bg: var(--paper);
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    margin-left: 0;
+    padding-left: 16px;
+    background: linear-gradient(to right, transparent, var(--row-actions-bg) 14px);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-50%);
+    transition: opacity var(--t-fast) var(--e-out);
+  }
+
+  .db__table tbody tr:hover .db__row-name > .db__row-actions {
+    --row-actions-bg: color-mix(in srgb, var(--ink) 4%, var(--paper));
+  }
+
+  .db__table tbody tr.is-peeked .db__row-name > .db__row-actions {
+    --row-actions-bg: color-mix(in srgb, var(--blue) 12%, var(--paper));
+  }
+
+  .db__table tr:hover .db__row-name > .db__row-actions,
+  .db__row-name > .db__row-actions:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .db__row-name > .db__row-actions:focus-within :is(.db__open, .db__sub-add) {
+    opacity: 1;
+  }
+
+  .db__row-name.is-wrapped > .db__row-actions {
+    top: calc((var(--db-row, 33px) - 1lh) / 2);
+    transform: none;
+  }
+
+  .db__row-name > .db__row-actions :is(.db__open, .db__sub-add) {
+    background: var(--paper);
+    box-shadow: var(--shadow-card);
+  }
+
+  .db__row-name > .db__row-actions :is(.db__open, .db__sub-add):hover {
+    background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  }
+}
+
+.db__cell {
+  width: 100%;
+  height: var(--db-row, 33px);
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  outline: 0;
+  transition: box-shadow var(--t-fast) var(--e-out);
+}
+
+.db__cell:focus {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+
+/* A Text value (TextValue): its words wrap and the cell grows to hold them,
+   as Notion's does. A textarea cannot grow to its words in every browser, so
+   it shares one grid cell with an unseen copy of them, which sets the
+   height; the two share every measure that decides where a line breaks. A
+   one-line value's words sit where they always have, centred in the row. */
+.db__text {
+  display: grid;
+  min-width: 0;
+}
+
+/* `* { box-sizing }` never reaches a pseudo-element: without its own, the
+   copy's padding went on top of its min-height and a one-line cell stood
+   16px taller than its words. */
+.db__text::after {
+  box-sizing: border-box;
+  content: attr(data-value) " ";
+  visibility: hidden;
+}
+
+.db__text > .db__cell,
+.db__text::after {
+  min-width: 0;
+  height: auto;
+  min-height: var(--db-row, 33px);
+  padding: calc((var(--db-row, 33px) - 1lh) / 2) 8px;
+  font-size: 14px;
+  grid-area: 1 / 1;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.db__text > .db__cell {
+  display: block;
+  overflow: hidden;
+  appearance: none;
+  resize: none;
+}
+
+/* A column whose "Wrap text" is off: one line, cut off at its edge. The line
+   is the row's whole height, as an input's is, so a value holding a line
+   break shows its first line alone — padding would let the next one peek in
+   under it. */
+.db__text.is-one-line:not(.db__text--table)::after {
+  content: none;
+}
+
+.db__text.is-one-line:not(.db__text--table) > .db__cell {
+  height: var(--db-row, 33px);
+  padding-block: 0;
+  line-height: var(--db-row, 33px);
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+/* A table Text cell at rest: scans cleanly at up to 2 lines (or 1 when "文本换行"
+   is off) with ellipsis so long notes never stretch a row. Padding lives on the
+   outer cell rather than the clamped span so a third line never peeks beneath
+   the clamp. Clicking or pressing Enter/Space opens the floating editor directly
+   over the cell without reflowing the table. */
+.db__text--table {
+  display: block;
+}
+
+.db__text--table::after {
+  content: none;
+}
+
+.db__text--table > .db__cell--text-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: var(--db-row, 33px);
+  padding: calc((var(--db-row, 33px) - 1lh) / 2) 8px;
+  cursor: text;
+  line-height: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+.db__text--table > .db__cell--text-preview:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+
+.db__text--table.is-readonly > .db__cell--text-preview {
+  cursor: pointer;
+}
+
+.db__text--table.is-readonly.is-empty > .db__cell--text-preview {
+  cursor: default;
+}
+
+.db__text-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.db__text--table.is-one-line .db__text-clamp {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+
+.db__text-placeholder {
+  display: block;
+  overflow: hidden;
+  color: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--e-out);
+}
+
+.db__table tr:hover .db__text-placeholder,
+.db__cell--text-preview:focus-visible .db__text-placeholder {
+  color: var(--ink-4);
+}
+
+/* Floating in-place editor / viewer anchored directly over a table Text cell. */
+.pop.pop--cell-text {
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-pop), inset 0 0 0 2px var(--blue);
+  transform: scale(0.99);
+  transform-origin: top left;
+}
+
+.pop.pop--cell-text.is-readonly {
+  box-shadow: var(--shadow-pop);
+}
+
+.pop.pop--cell-text.is-shown {
+  transform: none;
+}
+
+.pop.pop--cell-text:not(.is-shown) {
+  pointer-events: none;
+}
+
+.db__cell-pop {
+  width: var(--cell-pop-width, 300px);
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.db__text--pop > .db__cell,
+.db__text--pop::after {
+  min-height: var(--cell-pop-min-h, var(--db-row, 33px));
+}
+
+.db__text--pop > .db__cell:focus {
+  box-shadow: none;
+}
+
+.db__cell-pop-read {
+  min-height: var(--cell-pop-min-h, var(--db-row, 33px));
+  padding: calc((var(--db-row, 33px) - 1lh) / 2) 8px;
+  color: var(--ink);
+  font-size: 14px;
+  outline: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.pop--sheet .db__cell-pop {
+  width: 100%;
+  max-width: none;
+  max-height: 55dvh;
+}
+
+.pop--sheet .db__text--pop > .db__cell,
+.pop--sheet .db__text--pop::after,
+.pop--sheet .db__cell-pop-read {
+  min-height: 112px;
+  padding: 8px 2px;
+}
+
+.pop--sheet .filter-panel__title {
+  display: none;
+}
+
+.pop--sheet .db-multi-menu {
+  padding: 8px 12px 10px;
+}
+
+.pop--sheet .db-multi-menu__search {
+  height: 36px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.pop--sheet .db-multi-menu__option {
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+
+.pop--sheet .db-multi-menu__list,
+.pop--sheet .cols-panel__rows,
+.pop--sheet .status-menu,
+.pop--sheet .img-prop {
+  max-height: none;
+}
+
+.db__cell--select {
+  position: relative;
+  display: flex;
+  height: var(--db-row, 33px);
+  align-items: center;
+  padding: 0 8px;
+}
+
+.db__cell-select { width: 100%; min-width: 0; }
+
+/* The single-line values: number, url, email and phone type in one input
+   on the row's line. A number stands right-aligned in tabular figures, the
+   way Notion's does, so a column of them lines up. */
+.db__line {
+  display: block;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.db__line.is-empty {
+  display: flex;
+  height: var(--db-row, 33px);
+  align-items: center;
+  padding: 0 8px;
+}
+
+.db__cell--line {
+  height: var(--db-row, 33px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db__cell--number {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A set address reads as the link it is — the same ink at 70% over a 40%
+   underline the words' own links wear — and, where the cell cannot be
+   typed, is the link, so it can be followed. */
+.db__link,
+.db__cell--link {
+  color: inherit;
+  opacity: 0.7;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-thickness: max(1px, 0.05em);
+  text-underline-offset: 0.2em;
+}
+
+.db__link {
+  display: inline-block;
+  height: var(--db-row, 33px);
+  max-width: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: var(--db-row, 33px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-chip > .db__link {
+  height: auto;
+  max-width: 160px;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* A checkbox is its box — the to-do block's, so the app has one kind of
+   tick — on the row's line. */
+.db__check {
+  display: flex;
+  height: var(--db-row, 33px);
+  align-items: center;
+  padding-left: 8px;
+}
+
+/* The meta columns read the row's own record; they are drawn as words, not
+   inputs — nothing writes them. */
+.db__meta {
+  display: flex;
+  height: var(--db-row, 33px);
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--ink-2);
+  font-size: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.db__meta[data-meta="id"] .db__meta-value {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.db__meta-value:empty::after {
+  color: var(--ink-4);
+  content: "Empty";
+}
+
+/* A multi-select is its options as pills, the ones it holds — as many as
+   fit, the list a click away. */
+.db__multi {
+  display: block;
+  min-width: 0;
+}
+
+.db__multi-cell {
+  display: flex;
+  width: 100%;
+  height: var(--db-row, 33px);
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  overflow: hidden;
+  cursor: default;
+}
+
+.db__multi-pills {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.db__multi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.db__multi-remove {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+}
+
+.db__multi-remove:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+@media (hover: hover) {
+  .db__multi-remove {
+    width: 0;
+    margin-left: -2px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--t-fast) var(--e-out);
+  }
+
+  .db__multi-cell:hover .db__multi-remove,
+  .db__multi-pill:hover .db__multi-remove,
+  .db__multi-cell:focus-within .db__multi-remove,
+  .db__multi-remove:focus-visible {
+    width: 14px;
+    margin-left: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.db__multi-empty {
+  color: var(--ink-4);
+  font-size: 14px;
+}
+
+/* The multi-select's own menu: a filter at the top, the offered options —
+   picked ones marked — under it, and the quiet note that options are born
+   in the column's menu. */
+.db-multi-menu {
+  width: 220px;
+  padding: 6px;
+}
+
+.db-multi-menu__search {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  color: inherit;
+  font-size: 13px;
+  outline: 0;
+}
+
+.db-multi-menu__list {
+  margin-top: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.db-multi-menu__option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 13px;
+  justify-content: space-between;
+  text-align: left;
+}
+
+.db-multi-menu__option:hover,
+.db-multi-menu__option.is-active {
+  background: var(--fill-hover);
+}
+
+.db-multi-menu__option > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.db-multi-menu__empty,
+.db-multi-menu__none {
+  padding: 5px 8px;
+  color: var(--ink-4);
+  font-size: 13px;
+}
+
+.db-multi-menu__hint {
+  display: flex;
+  margin-top: 4px;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-4);
+  font-size: 11px;
+  gap: 12px;
+}
+
+.db-multi-menu__hint svg {
+  vertical-align: -1px;
+}
+
+/* A range is the two days with an arrow between; the end field joins once
+   a start is set, the way Notion's "End date" does. */
+.db__date:not(.is-empty) {
+  display: flex;
+  align-items: center;
+}
+
+.db__date > .db__cell {
+  flex: 1;
+  min-width: 0;
+}
+
+.db__date-arrow {
+  padding: 0 2px;
+  color: var(--ink-4);
+  font-size: 14px;
+}
+
+.db__person {
+  display: flex;
+  height: var(--db-row, 33px);
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+
+.db__person input {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  outline: 0;
+}
+
+/* Empty cells stay empty. The placeholder is a hint on approach, not a value. */
+.db__cell::placeholder,
+.db__person input::placeholder {
+  color: transparent;
+  transition: color var(--t-fast) var(--e-out);
+}
+
+.db__table tr:hover .db__cell::placeholder,
+.db__table tr:hover .db__person input::placeholder,
+.db__cell:focus::placeholder,
+.db__person input:focus::placeholder,
+.page-props__row .db__cell::placeholder,
+.page-props__row .db__person input::placeholder {
+  color: var(--ink-4);
+}

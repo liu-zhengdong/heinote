@@ -1,0 +1,679 @@
+/* ── List ─────────────────────────────────────────────────────────────── */
+
+.db-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+}
+
+.db-list__row {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: calc(var(--read) * 0.95);
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out);
+}
+
+.db-list__row:hover {
+  background: var(--fill-hover);
+}
+
+.db-list__row.is-peeked {
+  background: var(--fill-active);
+}
+
+/* The name — the page's mark and its words, a link to the page — and the
+   space beside it, where the name is typed. */
+.db-list__name {
+  display: flex;
+  min-width: 0;
+  min-height: 26px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+}
+
+.db-list__icon {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--ink-3);
+  place-items: center;
+}
+
+/* The name being typed — the same field the table's cell is. */
+.db-list__title.title-field {
+  width: 0;
+  min-width: 0;
+  height: 26px;
+  flex: 1;
+  padding: 3px 0;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: pre;
+}
+
+.db-list__row .db__row-actions {
+  margin-left: 0;
+}
+
+.db-list__row:hover .db__open,
+.db-list__row:focus-within .db__open {
+  opacity: 1;
+}
+
+/* In a row the chips never wrap: a second line would make one row twice the
+   height of its neighbours for a tag. */
+.db-list .db-chips {
+  max-width: 55%;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* ── Gallery ──────────────────────────────────────────────────────────── */
+
+.db-gallery {
+  display: grid;
+  padding-top: 12px;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+}
+
+.db-card {
+  --card-well: color-mix(in srgb, var(--ink) 3%, var(--paper));
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  transition: box-shadow var(--t-fast) var(--e-out), background var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-out);
+}
+
+.db-card:hover,
+.db-card.is-peeked {
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* The card's picture is the page: its first lines, set small, fading out
+   before they are cut off — which reads as "there is more" rather than as a
+   paragraph that stops in the middle of a word. */
+.db-card__preview {
+  position: relative;
+  display: flex;
+  height: 88px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  overflow: hidden;
+  background: var(--card-well);
+  box-shadow: inset 0 -0.5px 0 var(--hairline);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.db-card__preview::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 36px;
+  background: linear-gradient(transparent, var(--card-well));
+  content: "";
+}
+
+.db-card__preview > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A page with nothing in it yet shows what it IS instead of an empty well. */
+.db-card__preview.is-blank {
+  align-items: center;
+  justify-content: center;
+}
+
+.db-card__preview.is-blank::after {
+  display: none;
+}
+
+/* A card's picture: an Image property's first image, filling the top of the
+   card as the first lines would, cut to fit. */
+.db-card__image {
+  display: block;
+  height: 88px;
+  flex: none;
+  overflow: hidden;
+  background: var(--card-well);
+  box-shadow: inset 0 -0.5px 0 var(--hairline);
+}
+
+/* The page's cover, as the top of its card. */
+.db-card__cover-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.db-card__preview--cover::after {
+  display: none;
+}
+
+.db-card__glyph {
+  display: grid;
+  color: var(--ink-4);
+  font-size: 26px;
+  line-height: 1;
+  place-items: center;
+}
+
+.db-card__body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px 11px;
+}
+
+.db-card__title {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.db-card__title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Card names: open on a click, rename from the pencil ──────────────── */
+
+/* The name is the card's open button, stretched over the whole card, so a
+   click anywhere on it opens the page while the pencil — drawn above the
+   stretch — stays its own control. The card, not the button, is the positioned
+   box the stretch fills. */
+.card-open::after {
+  position: absolute;
+  z-index: 1;
+  border-radius: inherit;
+  content: "";
+  inset: 0;
+}
+
+.card-open:focus-visible {
+  outline: 0;
+}
+
+.card-open:focus-visible::after {
+  outline: 2px solid color-mix(in srgb, var(--blue) 57%, transparent);
+  outline-offset: 1px;
+}
+
+/* Renaming, the name is a field on the card: its own type, a hairline box so
+   it is plain you are typing, and the rest of the card left as it was. */
+.card-title-input {
+  width: calc(100% + 8px);
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--r-xs);
+  margin: -2px -4px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong), 0 0 0 3px var(--blue-tint);
+  outline: 0;
+}
+
+/* A card's name holds its words and a mark side by side at rest (flex); typed,
+   it is one line of words, and a flex line of `contenteditable` loses its
+   caret. */
+.card-title-input.title-field {
+  display: block;
+}
+
+/* The pencil: a small white button in the card's corner, there only while the
+   card is pointed at or reached by keyboard. */
+.card-rename {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-2);
+  opacity: 0;
+  place-items: center;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out);
+}
+
+.card-rename:hover {
+  background: color-mix(in srgb, var(--ink) 6%, var(--elevated));
+  color: var(--ink);
+}
+
+.board__card:hover .card-rename,
+.db-card:hover .card-rename,
+.card-rename:focus-visible,
+.board__card:focus-within .card-rename,
+.db-card:focus-within .card-rename {
+  opacity: 1;
+}
+
+.db-card.is-renaming {
+  box-shadow: var(--shadow-card-hover);
+}
+
+.db-card--new {
+  min-height: 142px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* Cards with nothing on top are their names and properties alone. */
+.db-gallery--bare .db-card--new {
+  min-height: 44px;
+}
+
+.db-card--new:hover {
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--ink-2);
+}
+
+/* ── Calendar ─────────────────────────────────────────────────────────── */
+
+.db-cal {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding-top: 8px;
+}
+
+.db-cal__bar {
+  display: flex;
+  min-width: 0;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+}
+
+.db-cal__month {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.db-cal__nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.db-cal__today {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.db-cal__grid {
+  display: grid;
+  border-top: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.db-cal__weekday {
+  overflow: hidden;
+  padding: 5px 6px;
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-cal__day {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 78px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.db-cal__day.is-outside {
+  background: var(--fill);
+}
+
+.db-cal__date {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  align-self: flex-end;
+  padding: 0 5px;
+  border-radius: 11px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  place-items: center;
+}
+
+.db-cal__day.is-outside .db-cal__date {
+  color: var(--ink-4);
+}
+
+/* Today is Notion's red dot, the one coloured object in the grid. */
+.db-cal__day.is-today .db-cal__date {
+  background: var(--today);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.db-cal__add {
+  position: absolute;
+  top: 5px;
+  left: 4px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  opacity: 0;
+  place-items: center;
+  transition: opacity var(--t-fast) var(--e-out), background var(--t-tap) var(--e-out);
+}
+
+.db-cal__day:hover .db-cal__add,
+.db-cal__add:focus-visible {
+  opacity: 1;
+}
+
+.db-cal__add:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.db-cal__item {
+  display: block;
+  width: 100%;
+  padding: 2px 6px;
+  overflow: hidden;
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-cal__item:hover {
+  background: color-mix(in srgb, var(--ink) 4%, var(--paper));
+}
+
+.db-cal__more {
+  padding: 0 6px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+/* A calendar in a narrow column keeps all seven days and gives up height and
+   type instead — a week that scrolls sideways is not a week. */
+@container dbv (max-width: 460px) {
+  .db-cal__day {
+    min-height: 62px;
+    padding: 3px;
+  }
+
+  .db-cal__weekday {
+    padding: 4px;
+    font-size: 10.5px;
+  }
+
+  .db-cal__item {
+    padding: 1px 4px;
+    font-size: 10.5px;
+  }
+}
+
+/* Tags. One shape in the option's colour (`data-tone`, the colour the
+   person gave it); the same chip appears in cells, the peek, the cards and
+   the board's column heads, so a status always looks like itself. A long
+   name is cut short inside its pill rather than pushing past its cell. */
+.tag {
+  --tag-bg: var(--tag-default-bg);
+  --tag-ink: var(--tag-default-ink);
+  --tag-dot: var(--tag-default-dot);
+
+  display: inline-flex;
+  height: 20px;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--tag-bg);
+  color: var(--tag-ink);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.tag__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Notion's status pills: a dot in the pill's own colour, so the state reads
+   before the word does. */
+.tag--status {
+  padding-left: 7px;
+}
+
+.tag--status::before {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tag-dot);
+  content: "";
+}
+
+/* An option's colour swatch, in its menu. */
+.option-swatch {
+  --tag-bg: var(--tag-default-bg);
+
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-xs);
+  background: var(--tag-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+[data-tone="gray"] { --tag-bg: var(--tag-gray-bg); --tag-ink: var(--tag-gray-ink); --tag-dot: var(--text-gray); }
+[data-tone="brown"] { --tag-bg: var(--tag-brown-bg); --tag-ink: var(--tag-brown-ink); --tag-dot: var(--text-brown); }
+[data-tone="orange"] { --tag-bg: var(--tag-orange-bg); --tag-ink: var(--tag-orange-ink); --tag-dot: var(--text-orange); }
+[data-tone="yellow"] { --tag-bg: var(--tag-yellow-bg); --tag-ink: var(--tag-yellow-ink); --tag-dot: var(--text-yellow); }
+[data-tone="green"] { --tag-bg: var(--tag-green-bg); --tag-ink: var(--tag-green-ink); --tag-dot: var(--text-green); }
+[data-tone="blue"] { --tag-bg: var(--tag-blue-bg); --tag-ink: var(--tag-blue-ink); --tag-dot: var(--text-blue); }
+[data-tone="purple"] { --tag-bg: var(--tag-purple-bg); --tag-ink: var(--tag-purple-ink); --tag-dot: var(--text-purple); }
+[data-tone="pink"] { --tag-bg: var(--tag-pink-bg); --tag-ink: var(--tag-pink-ink); --tag-dot: var(--text-pink); }
+[data-tone="red"] { --tag-bg: var(--tag-red-bg); --tag-ink: var(--tag-red-ink); --tag-dot: var(--text-red); }
+
+/* ── Board ────────────────────────────────────────────────────────────── */
+
+.board {
+  display: flex;
+  align-items: flex-start;
+  padding: 12px 0 0;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+
+/* A column is as wide as a card needs to be readable and no wider; inside a
+   narrow database it gives up 40px so a little of the next column shows —
+   the cue that the board goes on sideways. */
+.board__column {
+  display: flex;
+  width: clamp(208px, 56cqi, 260px);
+  flex: none;
+  flex-direction: column;
+  padding: 0 4px 8px;
+  border-radius: var(--r-md);
+  gap: 6px;
+  transition: background var(--t-fast) var(--e-out);
+}
+
+.board__column.is-drop-target {
+  background: var(--fill);
+}
+
+.board__column-head {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.board__count {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.board__column-head .icon-btn {
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  opacity: 0;
+}
+
+.board__column:hover .board__column-head .icon-btn {
+  opacity: 1;
+}
+
+.board__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  gap: 6px;
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  transition: background var(--t-tap) var(--e-out), transform var(--t-fast) var(--e-out),
+    opacity var(--t-fast) var(--e-out);
+}
+
+.board__card:hover {
+  background: var(--fill);
+}
+
+.board__card.is-dragging {
+  opacity: 0.35;
+}
+
+.board__card-title {
+  display: flex;
+  min-width: 0;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+}
+
+/* A board card's name wraps, as Notion's does; a gallery card's is one line. */
+.board__card-title .card-open__name {
+  overflow-wrap: anywhere;
+}
+
+.board__card.is-renaming {
+  box-shadow: var(--shadow-card-hover);
+}
+
+.board__card p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.board__add {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 14px;
+  opacity: 0;
+  transition: background var(--t-tap) var(--e-out), opacity var(--t-fast) var(--e-out);
+}
+
+.board__column:hover .board__add,
+.board__column:not(:has(.board__card)) .board__add,
+.board__add:focus-visible {
+  opacity: 1;
+}
+
+.board__add:hover {
+  background: var(--fill-hover);
+}
+
+/* A database this member can only view: nothing that would change it. */
+.dbv--readonly .db__add-property,
+.dbv--readonly .view-tab--add {
+  display: none;
+}
