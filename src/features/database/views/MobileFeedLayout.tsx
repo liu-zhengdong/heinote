@@ -153,11 +153,6 @@ export function MobileFeedLayout({
         );
       }) : renderSlice(rows)}
       {!rows.length ? <div className="db-feed__empty">Empty</div> : null}
-      {readOnly ? null : (
-        <button type="button" className="db-feed__add" onClick={() => onAddInline()}>
-          <Plus size={15} />New
-        </button>
-      )}
     </div>
   );
 }

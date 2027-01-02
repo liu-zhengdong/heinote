@@ -100,6 +100,14 @@ function revealColumn(head: HTMLElement): void {
  *
  *  Views are the database's (shared); which one is open is the reader's
  *  (personal, remembered per database); the search box is this instance's. */
+function useRevealRenamingRow(rootRef: { current: HTMLDivElement | null }, renaming: { id: string; reveal?: boolean } | null) {
+  useEffect(() => {
+    if (!renaming?.reveal) return;
+    const rowEl = rootRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(renaming.id)}"]`);
+    rowEl?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [renaming, rootRef]);
+}
+
 export function DatabaseView({
   databaseId,
   variant,
@@ -136,8 +144,9 @@ export function DatabaseView({
   const mobile = useFold();
   const [mobileGrid, setMobileGrid] = useState(false);
   // The row whose name is being typed — a table's or a list's row, or a card.
-  const [renaming, setRenaming] = useState<{ id: string; caret: RenameCaret } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; caret: RenameCaret; reveal?: boolean } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  useRevealRenamingRow(rootRef, renaming);
 
   /* The database and its rows, each redrawn only when it changes: typing in
      a page elsewhere leaves every database as it is. */
@@ -304,7 +313,7 @@ export function DatabaseView({
     if (created && Object.keys(seeded).length) {
       commitWrites(computeSeededRowMutations(livePages, databaseId, author, canEdit, properties, created, seeded));
     }
-    if (open === "cell" || open === "card") setRenaming({ id, caret: "end" });
+    if (open === "cell" || open === "card") setRenaming({ id, caret: "end", reveal: true });
     else openPeek(id);
   };
 

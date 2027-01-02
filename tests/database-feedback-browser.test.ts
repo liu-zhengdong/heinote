@@ -181,3 +181,90 @@ test("inline select/multi_select Enter-to-create, sub-items tree, and formula ed
   await expect(table.locator("tbody tr")).toHaveCount(rowsBefore + 1);
   await expect(table.locator("tbody")).toContainText("新增测试行");
 });
+
+test("long database toolbar New scrolls newly created item into view across table, list, and gallery; hidden calc column & mobile feed stay clean", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await register(page, "db_reveal_user");
+  const token = await createToken(page, "DB 滚动回归验收");
+
+  const created = await agent(token, "POST", "/api/v1/databases", {
+    requestId: "db-reveal-create",
+    title: "长表新建回归",
+    database: {
+      properties: [{ id: "prop_num", name: "数值", type: "number" }],
+      views: [
+        { id: "v_table", name: "表格", kind: "table", calcs: { prop_num: "sum" }, hidden: ["prop_num"] },
+        { id: "v_list", name: "列表", kind: "list" },
+        { id: "v_gallery", name: "画廊", kind: "gallery" },
+      ],
+    },
+  });
+  expect(created.status).toBe(201);
+  const dbId = created.body.id as string;
+  let rev = created.body.revision as string;
+  for (let i = 1; i <= 40; i++) {
+    const r = await agent(token, "POST", `/api/v1/databases/${dbId}/rows`, {
+      requestId: `db-reveal-row-${i}`,
+      baseRevision: rev,
+      title: `条目 ${String(i).padStart(2, "0")}`,
+      properties: { prop_num: String(i) },
+    });
+    expect(r.status).toBe(201);
+    rev = r.body.databaseRevision ?? rev;
+  }
+
+  await page.reload();
+  await page.locator(".tree-row__main").filter({ hasText: "长表新建回归" }).first().click();
+  const table = page.locator("table.db__table").first();
+  await expect(table.locator("tbody tr")).toHaveCount(40);
+
+  // Hiding the only calculated column must not render a blank 30px tfoot row.
+  await expect(table.locator("tfoot")).toHaveCount(0);
+
+  const assertFocusedVisible = async () => {
+    const box = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { className: el.className, top: r.top, bottom: r.bottom, vh: window.innerHeight };
+    });
+    expect(box).not.toBeNull();
+    expect(box!.className).toContain("title-field");
+    expect(box!.top).toBeGreaterThanOrEqual(40);
+    expect(box!.bottom).toBeLessThanOrEqual(box!.vh);
+  };
+
+  // Table view: clicking toolbar New from scrollTop=0 scrolls new row into view before typing.
+  await page.locator(".db__new-btn").first().click();
+  await assertFocusedVisible();
+  await page.keyboard.type("表格新建可见");
+  await page.keyboard.press("Enter");
+  await expect(table.locator("tbody tr")).toHaveCount(41);
+
+  // List view: switch to list, reset scroll to top, click toolbar New -> visible before typing.
+  await page.getByRole("tab", { name: "列表", exact: true }).click();
+  await expect(page.locator(".db-list__row")).toHaveCount(41);
+  await page.locator(".page-surface").evaluate((el) => { el.scrollTop = 0; });
+  await page.locator(".db__new-btn").first().click();
+  await assertFocusedVisible();
+  await page.keyboard.type("列表新建可见");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".db-list__row")).toHaveCount(42);
+
+  // Gallery view: switch to gallery, reset scroll to top, click toolbar New -> card visible before typing.
+  await page.getByRole("tab", { name: "画廊", exact: true }).click();
+  await expect(page.locator(".db-card[data-page-id]")).toHaveCount(42);
+  await page.locator(".page-surface").evaluate((el) => { el.scrollTop = 0; });
+  await page.locator(".db__new-btn").first().click();
+  await assertFocusedVisible();
+  await page.keyboard.type("画廊新建可见");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".db-card[data-page-id]")).toHaveCount(43);
+
+  // Mobile 390px default feed: toolbar has + button and feed has no duplicate bottom + New.
+  await page.getByRole("tab", { name: "表格", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".db-feed")).toBeVisible();
+  await expect(page.locator(".db-feed__add")).toHaveCount(0);
+  await expect(page.locator(".db__new-btn").first()).toBeVisible();
+});

@@ -2419,6 +2419,13 @@ button.db__th:hover,
   padding: 0 8px;
 }
 
+.db__table tbody tr,
+.db-list__row,
+.db-card {
+  scroll-margin-top: 48px;
+  scroll-margin-bottom: 32px;
+}
+
 /* The footer's cells stick to the table's bottom as the rows scroll past:
    each column's calculation, its answer in a steady face. */
 .db__table tfoot td {
@@ -4123,29 +4130,6 @@ button.db__th:hover,
   padding: 20px 16px;
   color: var(--ink-3);
   font-size: 13.5px;
-}
-
-.db-feed__add {
-  display: flex;
-  width: 100%;
-  min-height: 44px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 16px;
-  color: var(--ink-3);
-  font-size: 14px;
-  font-weight: 500;
-  touch-action: manipulation;
-  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
-}
-
-.dbv--inline .db-feed__add {
-  padding-inline: 2px;
-}
-
-.db-feed__add:active {
-  background: var(--fill);
-  color: var(--ink-2);
 }
 
 @media (max-width: 559.98px) {

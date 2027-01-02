@@ -604,6 +604,8 @@ export function TableLayout({
        helpers are stable refs-and-callbacks closed over the render. */
   }, [allProperties, bare, collapsedSubs, foldedGroups, groupedBy, groups, minimal, mobile, namesWrap, onAddInline, onAddSubItem, onOpen, oneLine, onRename, onSetProperty, onStartRename, onStopRename, peekId, properties, readOnly, renameCaret, renamingId, reorderable, rows, subItemsParentId, titleLabel, view.calcs]);
 
+  const hasVisibleCalcs = Boolean(view.calcs && (view.calcs[TITLE_COLUMN] || properties.some((property) => Boolean(view.calcs?.[property.id]))));
+
   return (
     <div ref={tableEdges} className="db__table-wrap" role="region" tabIndex={0} aria-label="Database table">
       <table className="db__table" style={{ width: tableWidth }}>
@@ -667,7 +669,7 @@ export function TableLayout({
           </tr>
         </thead>
         {body}
-        {view.calcs && Object.keys(view.calcs).length ? (
+        {hasVisibleCalcs ? (
           <tfoot>
             <tr>
               {/* The footer counts what the rows show — filter and search
