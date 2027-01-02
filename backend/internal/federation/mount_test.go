@@ -98,6 +98,7 @@ func handshakeStatus(t *testing.T, host, peer *fixture, token string, want int) 
 }
 
 func TestMountKnowledgeAndLiveRevocation(t *testing.T) {
+	t.Parallel()
 	host, peer := mountPair(t)
 	kb := host.request(t, "a", "POST", "/api/knowledge-bases", row{"name": "研发", "requestId": httpx.NewUUID()}, 201)
 	id := kb["spaceId"].(string)
@@ -180,6 +181,7 @@ func TestMountKnowledgeAndLiveRevocation(t *testing.T) {
 }
 
 func TestMountPromotionApprovalAndPointer(t *testing.T) {
+	t.Parallel()
 	host, peer := mountPair(t)
 	host.exec(t, `INSERT INTO records VALUES
  ('user:a','pages','db','{"id":"db","kind":"database","title_content":[{"text":"工作表"}],"database":{"title_name":"标题","properties":[],"views":[]}}'),
@@ -247,6 +249,7 @@ func TestMountPromotionApprovalAndPointer(t *testing.T) {
 }
 
 func TestMountTicketsAndLinkRevocation(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	host, peer := mountPair(t, func(d *Deps) { d.Now = func() time.Time { return now } })
 	host.exec(t, "INSERT INTO spaces VALUES('team','Team','a'); INSERT INTO members VALUES('team','a','owner')")
@@ -289,6 +292,7 @@ func TestMountTicketsAndLinkRevocation(t *testing.T) {
 	mountCall(t, host, bearer, "POST", "/api/mount/ticket", 401)
 }
 func TestMountReplacementRollback(t *testing.T) {
+	t.Parallel()
 	host, peer := mountPair(t)
 	host.exec(t, "INSERT INTO spaces VALUES('team','Team','a'); INSERT INTO members VALUES('team','a','owner')")
 	l := host.request(t, "a", "POST", linksPath, row{"spaceId": "team", "requireApproval": false}, 201)["link"].(row)

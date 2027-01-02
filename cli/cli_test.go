@@ -19,6 +19,7 @@ import (
 )
 
 func TestParseFlagsInterleaved(t *testing.T) {
+	t.Parallel()
 	specs := []flagSpec{
 		{name: "title"},
 		{name: "link", multi: true},
@@ -44,6 +45,7 @@ func TestParseFlagsInterleaved(t *testing.T) {
 }
 
 func TestParseFlagsDashStdinValue(t *testing.T) {
+	t.Parallel()
 	p, err := parseFlags([]string{"pg_1", "--text", "-"}, []flagSpec{{name: "text"}})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -54,6 +56,7 @@ func TestParseFlagsDashStdinValue(t *testing.T) {
 }
 
 func TestUnknownFlagSuggestsClosestAndUsage(t *testing.T) {
+	t.Parallel()
 	specs := []flagSpec{
 		{name: "parent-id"},
 		{name: "space-id"},
@@ -72,6 +75,7 @@ func TestUnknownFlagSuggestsClosestAndUsage(t *testing.T) {
 }
 
 func TestSuggestClosestSubcommands(t *testing.T) {
+	t.Parallel()
 	all := make([]string, 0, len(commands))
 	for name := range commands {
 		all = append(all, name)
@@ -94,6 +98,7 @@ func TestSuggestClosestSubcommands(t *testing.T) {
 }
 
 func TestAllCommandsHaveValidMetadataAndHelp(t *testing.T) {
+	t.Parallel()
 	if len(commands) < 72 {
 		t.Fatalf("expected >=72 registered commands, got %d", len(commands))
 	}
@@ -117,6 +122,7 @@ func TestAllCommandsHaveValidMetadataAndHelp(t *testing.T) {
 }
 
 func TestIsNewerVersion(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		cand string
 		cur  string
@@ -140,6 +146,7 @@ func TestIsNewerVersion(t *testing.T) {
 }
 
 func TestRewriteMarkdownLineSkipsCodeSpans(t *testing.T) {
+	t.Parallel()
 	called := 0
 	mockUpload := func(target string) map[string]any {
 		called++
@@ -161,6 +168,7 @@ func TestRewriteMarkdownLineSkipsCodeSpans(t *testing.T) {
 }
 
 func TestTransientRetryOnlyOnSafeRequests(t *testing.T) {
+	// serial: mutates package-level transport/upload test hooks
 	origBackoffs := retryBackoffs
 	retryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
 	defer func() { retryBackoffs = origBackoffs }()
@@ -217,6 +225,7 @@ func TestTransientRetryOnlyOnSafeRequests(t *testing.T) {
 }
 
 func TestUploadFileSwitchesToChunkedAboveThreshold(t *testing.T) {
+	// serial: mutates package-level transport/upload test hooks
 	origThreshold := uploadChunkThresholdBytes
 	origPartSize := uploadPartSizeBytes
 	uploadChunkThresholdBytes = 100
@@ -270,6 +279,7 @@ func TestUploadFileSwitchesToChunkedAboveThreshold(t *testing.T) {
 }
 
 func TestAdminReadCommandsRegisteredAndQueryPaths(t *testing.T) {
+	t.Parallel()
 	wantCmds := []string{
 		"admin-overview", "admin-analytics", "admin-users", "admin-user",
 		"admin-teams", "admin-team", "admin-settings", "admin-audit",
@@ -310,6 +320,7 @@ func TestAdminReadCommandsRegisteredAndQueryPaths(t *testing.T) {
 }
 
 func TestReadSSEStreamAndChannelServer(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"listen", "channel"} {
 		spec, ok := commands[name]
 		if !ok || !spec.requireToken {
@@ -488,6 +499,7 @@ func TestReadSSEStreamAndChannelServer(t *testing.T) {
 }
 
 func TestListenExecForwardAndCursorFile(t *testing.T) {
+	t.Parallel()
 	u := buildEventsURL("http://127.0.0.1:4173", eventStreamOptions{
 		Events:        "database.row.created, database.row.updated",
 		SharedTrigger: false,
@@ -655,6 +667,7 @@ func TestDesktopRuntimeAutoDiscoveryAndPrecedence(t *testing.T) {
 }
 
 func TestBuildCreatePageBodyForCanvas(t *testing.T) {
+	t.Parallel()
 	body, _, _, err := buildCreatePageBody(nil, []string{"建筑蓝图", "--kind", "canvas", "--canvas", `{"background":"grid"}`})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -679,6 +692,7 @@ func TestBuildCreatePageBodyForCanvas(t *testing.T) {
 }
 
 func TestBuildLinkResultAndLocalDesktopDetection(t *testing.T) {
+	t.Parallel()
 	localPage := buildLinkResult("http://127.0.0.1:3000", true, linkTargetOpts{PageID: "Page_1", ChatID: "Msg_2"})
 	if localPage.PreferredURL != "heinote://open?page=Page_1&chat=Msg_2" ||
 		localPage.WebURL != "http://127.0.0.1:3000/?page=Page_1&chat=Msg_2" ||
@@ -740,6 +754,7 @@ func TestBuildLinkResultAndLocalDesktopDetection(t *testing.T) {
 }
 
 func TestCmdLinkEmitsJSON(t *testing.T) {
+	// serial: mutates process stdio or args
 	oldStdout := os.Stdout
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -771,6 +786,7 @@ func TestCmdLinkEmitsJSON(t *testing.T) {
 }
 
 func TestOneNoteImportValidationAndDirPacking(t *testing.T) {
+	t.Parallel()
 	if err := validateImportSourceAndMode("onenote", "auto"); err != nil {
 		t.Fatalf("expected valid onenote auto mode: %v", err)
 	}
@@ -858,6 +874,7 @@ func TestOneNoteImportValidationAndDirPacking(t *testing.T) {
 }
 
 func TestFolderImportDirPacking(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "2018")
 	gitDir := filepath.Join(dir, ".git")
@@ -922,6 +939,7 @@ func TestFolderImportDirPacking(t *testing.T) {
 }
 
 func TestTodoColorCommands(t *testing.T) {
+	// serial: mutates process stdio or args
 	var seen []string
 	var bodies []string
 
@@ -988,6 +1006,7 @@ func TestTodoColorCommands(t *testing.T) {
 }
 
 func TestParseExportFilename(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 22, 30, 0, 0, time.UTC)
 	cases := []struct {
 		header string
@@ -1155,6 +1174,7 @@ func TestExportCommand(t *testing.T) {
 }
 
 func TestRawPageExport(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -1212,6 +1232,7 @@ func TestRawPageExport(t *testing.T) {
 }
 
 func TestPageIconAndCoverFlags(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	iconPath := filepath.Join(tmpDir, "icon.png")
 	coverPath := filepath.Join(tmpDir, "cover.png")

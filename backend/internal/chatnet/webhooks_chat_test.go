@@ -20,6 +20,7 @@ import (
 )
 
 func TestWebhookSSRFGuard(t *testing.T) {
+	t.Parallel()
 	strict := chatnet.SecurityPolicy{AllowPrivateNet: false}
 	for _, blocked := range []string{
 		"http://169.254.169.254/latest/meta-data",
@@ -52,6 +53,7 @@ func TestWebhookSSRFGuard(t *testing.T) {
 }
 
 func TestWebhookPingSignatureRedirectRetryAndAutoPause(t *testing.T) {
+	// serial: timing-sensitive webhook debounce and auto-pause delivery
 	var (
 		mu       sync.Mutex
 		received []struct {
@@ -214,6 +216,7 @@ func TestWebhookPingSignatureRedirectRetryAndAutoPause(t *testing.T) {
 }
 
 func TestSSEEventStreamLiveReplayFilterAndDedup(t *testing.T) {
+	t.Parallel()
 	h := newTestHarness(t, true)
 
 	// Browser session (not Bearer token) -> 403 token_required
@@ -340,6 +343,7 @@ func TestSSEEventStreamLiveReplayFilterAndDedup(t *testing.T) {
 }
 
 func TestPageChatWorkspacePublicAndAgentHopLimit(t *testing.T) {
+	t.Parallel()
 	h := newTestHarness(t, true)
 
 	// 1. Memo page does not support chat -> 400

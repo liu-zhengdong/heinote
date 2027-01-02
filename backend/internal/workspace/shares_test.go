@@ -50,6 +50,7 @@ func shareGet(t *testing.T, f *workspaceFixture, user, path string, want int) *h
 }
 
 func TestPublishedTreeAndFiles(t *testing.T) {
+	t.Parallel()
 	f, link, public := sharedExample(t)
 	for _, slug := range []string{"api", "a", "a--b", "ab-", strings.Repeat("a", 49)} {
 		f.request(t, "a", "PATCH", link, row{"slug": slug}, 400)
@@ -97,6 +98,7 @@ func TestPublishedTreeAndFiles(t *testing.T) {
 }
 
 func TestJoinApprovalPromotesOnlyOnce(t *testing.T) {
+	t.Parallel()
 	f, _, public := sharedExample(t)
 	owner, visitor := f.socket(t, "a"), f.socket(t, "b")
 	path := public + "/join-requests"
@@ -154,6 +156,7 @@ func TestJoinApprovalPromotesOnlyOnce(t *testing.T) {
 }
 
 func TestJoinRevocation(t *testing.T) {
+	t.Parallel()
 	f, link, public := sharedExample(t)
 	path := public + "/join-requests"
 	for _, decision := range []string{"cancel", "reject", "archive", "delete"} {
@@ -187,6 +190,7 @@ func TestJoinRevocation(t *testing.T) {
 }
 
 func TestJoinPromotionRollback(t *testing.T) {
+	t.Parallel()
 	f, _, public := sharedExample(t)
 	j := f.request(t, "b", "POST", public+"/join-requests", row{}, 201)["request"].(row)
 	target := "/api/shares/join-requests/" + j["id"].(string) + "/resolve"

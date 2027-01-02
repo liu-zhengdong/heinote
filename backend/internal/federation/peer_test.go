@@ -61,6 +61,7 @@ func peerReturn(f *fixture, cookie *http.Cookie, assertion string) *httptest.Res
 }
 
 func TestPeerBrowserLogin(t *testing.T) {
+	t.Parallel()
 	issuer := newFixture(t, func(d *Deps) { d.PublicURL = "http://localhost:8090" })
 	target := newFixture(t, func(d *Deps) {
 		d.PublicURL = "https://notes.example"
@@ -133,6 +134,7 @@ func TestPeerBrowserLogin(t *testing.T) {
 }
 
 func TestPeerAssertion(t *testing.T) {
+	t.Parallel()
 	ts := time.Now().UnixMilli()
 	f := newFixture(t, func(d *Deps) {
 		d.PublicURL = "https://issuer.example"

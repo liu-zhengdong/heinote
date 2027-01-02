@@ -118,6 +118,7 @@ func (c feed) subscribe(id string) *collab.DocumentSnapshot {
 }
 
 func TestSocketAtomicFanoutAndRawReset(t *testing.T) {
+	t.Parallel()
 	s := startHub(t)
 	c := s.browser(t, "b")
 	c.send(ot.Record{"type": "subscribe_space", "scope": "team"})
@@ -177,6 +178,7 @@ func TestSocketAtomicFanoutAndRawReset(t *testing.T) {
 }
 
 func TestPresenceAndLiveRevocation(t *testing.T) {
+	t.Parallel()
 	s := startHub(t)
 	s.dial(t, "notes_session=b", "https://foreign.invalid", "", 403)
 	s.dial(t, "", s.server.URL, "", 403)
@@ -225,6 +227,7 @@ func TestPresenceAndLiveRevocation(t *testing.T) {
 }
 
 func TestEmbedAndMountIsolation(t *testing.T) {
+	t.Parallel()
 	s := startHub(t)
 	s.exec(t, `INSERT INTO tokens(id,hash,user_id,name,access,created_at,embed,allowed_scopes)
   VALUES('token','hash','b','test','read','now',1,'["team"]')`)
@@ -281,6 +284,7 @@ func TestEmbedAndMountIsolation(t *testing.T) {
 }
 
 func TestStopSharing(t *testing.T) {
+	t.Parallel()
 	s := startHub(t)
 	a, b := s.browser(t, "a"), s.browser(t, "b")
 	base := b.subscribe("p")

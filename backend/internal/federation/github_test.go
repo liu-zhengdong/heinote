@@ -108,6 +108,7 @@ func githubRedirect(t *testing.T, w *httptest.ResponseRecorder, dest string) {
 }
 
 func TestGitHubIdentityAndCollision(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, githubStub(t, nil))
 	f.exec(t, "UPDATE users SET handle='gh12',password='present' WHERE id='a'")
 	const join = "/s/abcdefgh?join=1"
@@ -168,6 +169,7 @@ func TestGitHubIdentityAndCollision(t *testing.T) {
 }
 
 func TestGitHubLogoutDuringExchange(t *testing.T) {
+	t.Parallel()
 	arrived, release := make(chan struct{}), make(chan struct{})
 	f := newFixture(t, githubStub(t, func() { close(arrived); <-release }))
 	token := httpx.RandomSecret()
@@ -190,6 +192,7 @@ func TestGitHubLogoutDuringExchange(t *testing.T) {
 }
 
 func TestGitHubConcurrentFirstAdmin(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, githubStub(t, nil), func(d *Deps) { d.IsRegistrationOpen = func() bool { return false } })
 	f.exec(t, "DELETE FROM users")
 	results := make(chan *httptest.ResponseRecorder, 2)
@@ -211,6 +214,7 @@ func TestGitHubConcurrentFirstAdmin(t *testing.T) {
 }
 
 func TestGitHubGuards(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	f := newFixture(t, githubStub(t, nil), func(d *Deps) { d.Now = func() time.Time { return now } })
 	for name, v := range map[string]string{"Origin": "https://other.test", "Referer": "https://other.test/page", "Sec-Fetch-Site": "cross-site"} {

@@ -12,6 +12,7 @@ import (
 )
 
 func TestAnalyzeAppHTML_CleanAndViolations(t *testing.T) {
+	t.Parallel()
 	t.Run("clean self-contained app with data-theme", func(t *testing.T) {
 		html := `<!doctype html>
 <html>
@@ -125,6 +126,7 @@ func TestAnalyzeAppHTML_CleanAndViolations(t *testing.T) {
 }
 
 func TestBuildAppDocument_PreservesLineNumbersAndSafeInjection(t *testing.T) {
+	t.Parallel()
 	src := "<!doctype html>\n<html>\n<!-- <head>fake</head> -->\n<head>\n<title>t</title>\n</head>\n<body>\n<script>\nthrow new Error('line 9');\n</script>\n</body>\n</html>"
 	doc := buildAppDocument(src, "dark", true)
 
@@ -149,6 +151,7 @@ func TestBuildAppDocument_PreservesLineNumbersAndSafeInjection(t *testing.T) {
 }
 
 func TestAppShimMatchesTypeScriptSource(t *testing.T) {
+	t.Parallel()
 	tsBytes, err := os.ReadFile(filepath.Join("..", "src", "core", "artifact.ts"))
 	if err != nil {
 		t.Fatalf("read ../src/core/artifact.ts: %v", err)
@@ -183,6 +186,7 @@ func TestAppShimMatchesTypeScriptSource(t *testing.T) {
 }
 
 func TestAppSandboxServer_MockAndReadOnlyGuard(t *testing.T) {
+	t.Parallel()
 	mockData := map[string]any{
 		"id":    "db-1",
 		"title": "待办表",
@@ -272,6 +276,7 @@ func TestAppSandboxServer_MockAndReadOnlyGuard(t *testing.T) {
 }
 
 func TestAppSandboxServer_ProxiesLiveAPI(t *testing.T) {
+	t.Parallel()
 	var seenAuth string
 	var seenPaths []string
 	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -337,6 +342,7 @@ func TestAppSandboxServer_ProxiesLiveAPI(t *testing.T) {
 }
 
 func TestAppStaticCheck_AllowsNotesFetchButBlocksRawFetch(t *testing.T) {
+	t.Parallel()
 	okHTML := `<!doctype html><html><body><script>
 		window.notes.ready().then(async () => {
 			await window.notes.fetch("weather", { path: "now" });
@@ -365,6 +371,7 @@ func TestAppStaticCheck_AllowsNotesFetchButBlocksRawFetch(t *testing.T) {
 }
 
 func TestAppCheck_EndToEndHeadlessIfBrowserAvailable(t *testing.T) {
+	t.Parallel()
 	browser := detectHeadlessBrowser("")
 	if browser == "" {
 		t.Skip("no headless browser installed in this environment")

@@ -90,6 +90,7 @@ func doHTTP(t *testing.T, h http.Handler, method, target string, body any, heade
 
 // TestCombinedServeMuxNoConflict verifies mcp + site + methodless /api/ coexist on one Go 1.22 ServeMux without panicking.
 func TestCombinedServeMuxNoConflict(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -116,6 +117,7 @@ func TestCombinedServeMuxNoConflict(t *testing.T) {
 }
 
 func TestOnboardingChangelogAndPublicSiteSSR(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	admin := seedAdminUser(t, st)
 	distDir := t.TempDir()
@@ -258,6 +260,7 @@ func TestOnboardingChangelogAndPublicSiteSSR(t *testing.T) {
 }
 
 func TestCLIDistributionProxyCacheAndChecksum(t *testing.T) {
+	t.Parallel()
 	binPayload := []byte("#!/bin/sh\necho heinote-cli-v0.2.0\n")
 	sum := sha256.Sum256(binPayload)
 	goodHex := hex.EncodeToString(sum[:])
@@ -329,6 +332,7 @@ func TestCLIDistributionProxyCacheAndChecksum(t *testing.T) {
 }
 
 func TestAndroidDistributionManifestCacheAndLocalOverride(t *testing.T) {
+	t.Parallel()
 	apkPayload := []byte("fake-android-apk-bytes-v0.2.0")
 	sum := sha256.Sum256(apkPayload)
 	goodHex := hex.EncodeToString(sum[:])
@@ -451,6 +455,7 @@ func TestAndroidDistributionManifestCacheAndLocalOverride(t *testing.T) {
 }
 
 func TestUpdatesCheckUploadAndReconcile(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	admin := seedAdminUser(t, st)
 
@@ -545,6 +550,7 @@ func (m *mockExportRunner) RevealPath(_ context.Context, filePath string) error 
 }
 
 func TestDesktopAuthExportAndControlBridges(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	secret := "desktop-test-secret-0123456789abcdef"
 

@@ -10,6 +10,7 @@ import (
 )
 
 func TestConfigRoundTripAndNormalize(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Missing config falls back to defaults.
@@ -48,6 +49,7 @@ func TestConfigRoundTripAndNormalize(t *testing.T) {
 }
 
 func TestFindAvailablePortStepsPastOccupied(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -65,6 +67,7 @@ func TestFindAvailablePortStepsPastOccupied(t *testing.T) {
 }
 
 func TestResolveActiveURLs(t *testing.T) {
+	t.Parallel()
 	ranked := []LANAddress{
 		{Address: "10.10.20.30", Iface: "en0", Virtual: false, Outbound: true, Preferred: true},
 		{Address: "192.168.50.12", Iface: "en1", Virtual: false},
@@ -108,6 +111,7 @@ func TestResolveActiveURLs(t *testing.T) {
 }
 
 func TestResolveExternalURLCommandAndLinkMessageValidation(t *testing.T) {
+	t.Parallel()
 	target := "https://example.com/docs?q=1"
 
 	winCmd := ResolveExternalURLCommand("windows", target)
@@ -153,6 +157,7 @@ func TestResolveExternalURLCommandAndLinkMessageValidation(t *testing.T) {
 }
 
 func TestParseWindowControlMessageAndBridgeJS(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw       string
 		wantOK    bool
@@ -194,6 +199,7 @@ func TestParseWindowControlMessageAndBridgeJS(t *testing.T) {
 }
 
 func TestIsTrustedWindowControlOrigin(t *testing.T) {
+	t.Parallel()
 	isLocal := func(raw string) bool {
 		return originMatchesAny(raw, "http://127.0.0.1:41932", "http://10.0.0.5:41932")
 	}
@@ -312,6 +318,7 @@ func TestIsTrustedWindowControlOrigin(t *testing.T) {
 }
 
 func TestSingleInstanceActivatesFirstInstance(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var activated atomic.Int32
 	done := make(chan struct{}, 1)

@@ -106,6 +106,7 @@ func insertPNGChunkBeforeIDAT(rawPNG []byte, chunkType string, data []byte) []by
 }
 
 func TestEncodeWebPLosslessRoundTrip(t *testing.T) {
+	t.Parallel()
 	// 1) 1x1 solid (single-symbol simple codes).
 	solid := makeSolidImage(1, 1, color.NRGBA{R: 12, G: 34, B: 56, A: 255})
 
@@ -197,6 +198,7 @@ func TestEncodeWebPLosslessRoundTrip(t *testing.T) {
 }
 
 func TestPrepareAssetFormatsCropAndExifOrient(t *testing.T) {
+	t.Parallel()
 	// 1) Valid JPEG, PNG, WebP -> 512x512 WebP.
 	src := makeSolidImage(200, 120, color.NRGBA{R: 30, G: 180, B: 90, A: 255})
 	rawWebP, err := EncodeWebPLossless(src)
@@ -286,6 +288,7 @@ func TestPrepareAssetFormatsCropAndExifOrient(t *testing.T) {
 }
 
 func TestPrepareAssetRejectionsAndLimits(t *testing.T) {
+	t.Parallel()
 	smallPNG := encodePNG(t, makeSolidImage(16, 16, color.NRGBA{R: 10, G: 20, B: 30, A: 255}))
 	smallJPEG := encodeJPEG(t, makeSolidImage(16, 16, color.NRGBA{R: 10, G: 20, B: 30, A: 255}))
 
@@ -372,6 +375,7 @@ func TestPrepareAssetRejectionsAndLimits(t *testing.T) {
 }
 
 func TestAllExifOrientations(t *testing.T) {
+	t.Parallel()
 	// 2x3 image with 6 distinct pixel colors:
 	// (0,0)=R=10  (1,0)=R=20
 	// (0,1)=R=30  (1,1)=R=40
@@ -429,6 +433,7 @@ func TestAllExifOrientations(t *testing.T) {
 }
 
 func TestAvatarStoreLifecycle(t *testing.T) {
+	t.Parallel()
 	sqlDB, err := db.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("db.Open: %v", err)

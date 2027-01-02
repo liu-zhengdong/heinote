@@ -182,6 +182,7 @@ func pkceS256(verifier string) string {
 }
 
 func TestOAuthFullLifecycleAndReplayProtection(t *testing.T) {
+	t.Parallel()
 	cimdCalls := 0
 	env := newMCPTestEnv(t, func(rawURL string) (map[string]any, error) {
 		cimdCalls++
@@ -434,6 +435,7 @@ func mcpCall(t *testing.T, h http.Handler, token, toolName string, args map[stri
 }
 
 func TestMCPJSONRPCAndToolsEndToEnd(t *testing.T) {
+	t.Parallel()
 	env := newMCPTestEnv(t, nil)
 
 	// HTTP verbs: OPTIONS 204, GET 405, DELETE 204

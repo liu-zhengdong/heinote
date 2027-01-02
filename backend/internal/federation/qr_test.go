@@ -8,6 +8,7 @@ import (
 )
 
 func TestQRLoginAndRevocation(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	f := newFixture(t, func(d *Deps) { d.QRTTL = 250 * time.Millisecond; d.Now = func() time.Time { return now } })
 	const path = "/api/auth/qr/"
@@ -65,6 +66,7 @@ func TestQRLoginAndRevocation(t *testing.T) {
 }
 
 func TestQRSimultaneousRedeem(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	f := newFixture(t, func(d *Deps) { d.Now = func() time.Time { return now } })
 	const path = "/api/auth/qr/"

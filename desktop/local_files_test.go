@@ -9,6 +9,7 @@ import (
 )
 
 func TestLocalFilesManagerLifecycleAndConflictGuard(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	workDir := t.TempDir()
 	assetsDir := filepath.Join(workDir, "assets")

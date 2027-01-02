@@ -18,6 +18,7 @@ import (
 )
 
 func TestACPRunnerEndToEndAndReplaySuppression(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell mock script test runs on unix")
 	}
@@ -144,6 +145,7 @@ done
 }
 
 func TestWebSocketClientRoundTrip(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok_123" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -212,6 +214,7 @@ func TestWebSocketClientRoundTrip(t *testing.T) {
 }
 
 func TestScanCustomACPAgent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fakeBin := filepath.Join(dir, "my-acp-bot")
 	if runtime.GOOS == "windows" {
@@ -232,6 +235,7 @@ func TestScanCustomACPAgent(t *testing.T) {
 }
 
 func TestBuildLocalAgentPromptsFreshAndResumeDelta(t *testing.T) {
+	t.Parallel()
 	msg := runnerRunStartMsg{
 		RunID:             "run_1",
 		AgentName:         "Claude Code",
@@ -339,6 +343,7 @@ func TestBuildLocalAgentPromptsFreshAndResumeDelta(t *testing.T) {
 }
 
 func TestMultimodalImageAttachmentEncoding(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "tiny.png")
 	pngBytes, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8pQAAAAASUVORK5CYII=")
@@ -385,6 +390,7 @@ func TestMultimodalImageAttachmentEncoding(t *testing.T) {
 }
 
 func TestNormalizeVerifyURL(t *testing.T) {
+	t.Parallel()
 	got := normalizeVerifyURL("https://heinote.shrc.babelgo.cn", "http://heinote.shrc.babelgo.cn/?auth_request=abc")
 	if got != "https://heinote.shrc.babelgo.cn/?auth_request=abc" {
 		t.Fatalf("expected https upgrade, got %q", got)
@@ -479,6 +485,7 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 }
 
 func TestCodexMCPInjectionSandboxPolicyAndApprovals(t *testing.T) {
+	t.Parallel()
 	// 1. Codex CLI args inject scoped MCP server via env var (token never on argv).
 	safeArgs := buildCodexAppServerArgs(agentRunRequest{
 		MCPURL:          "https://notes.example.com/mcp",
@@ -542,6 +549,7 @@ func TestCodexMCPInjectionSandboxPolicyAndApprovals(t *testing.T) {
 }
 
 func TestClaudeMCPConfigInjectionAndCleanup(t *testing.T) {
+	t.Parallel()
 	cfgPath, cleanup, err := writeClaudeMCPConfigFile("https://notes.example.com/mcp", "hnd_claude_tok")
 	if err != nil {
 		t.Fatalf("writeClaudeMCPConfigFile failed: %v", err)
@@ -584,6 +592,7 @@ func TestClaudeMCPConfigInjectionAndCleanup(t *testing.T) {
 }
 
 func TestNormalizeRunEndpointsAndPromptAccess(t *testing.T) {
+	t.Parallel()
 	msg := runnerRunStartMsg{
 		SiteURL: "http://heinote.shrc.babelgo.cn/",
 		MCPURL:  "http://heinote.shrc.babelgo.cn/mcp",

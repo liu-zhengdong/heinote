@@ -39,6 +39,7 @@ func appFixture(t *testing.T) *fixture {
 }
 
 func TestAppProxyAndPolicy(t *testing.T) {
+	// serial: appFixture mutates webhook env vars via t.Setenv
 	f := appFixture(t)
 	var hits atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +123,7 @@ func TestAppProxyAndPolicy(t *testing.T) {
 }
 
 func TestAppJobs(t *testing.T) {
+	// serial: appFixture mutates webhook env vars via t.Setenv
 	f := appFixture(t)
 	check(t, f.Store.SetBoolSetting("webhookAllowPrivateNet", true))
 	var data atomic.Value
@@ -183,6 +185,7 @@ func TestAppJobs(t *testing.T) {
 }
 
 func TestAppPublicRowsAndStream(t *testing.T) {
+	// serial: appFixture mutates webhook env vars via t.Setenv
 	f := appFixture(t)
 	const endpoint = appPublic + "/data"
 	f.request(t, "", "GET", "/api/public/tok/apps/outside", nil, 404)

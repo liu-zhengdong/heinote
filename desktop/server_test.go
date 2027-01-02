@@ -173,6 +173,7 @@ func (f *desktopFixture) checkUser() {
 }
 
 func TestDesktopEmbedded(t *testing.T) {
+	// serial: newDesktopFixtureWithConfig sets HEINOTE_APP_DIR via t.Setenv
 	f := newDesktopFixture(t, os.Getenv("HEINOTE_DESKTOP_TEST_IP"))
 	f.client.Jar, _ = cookiejar.New(nil)
 	f.call("GET", "/api/desktop/local-files/missing", nil, 403)
@@ -230,6 +231,7 @@ func TestDesktopEmbedded(t *testing.T) {
 }
 
 func TestDesktopLoopbackOriginWithPinnedShareAndHTTPSPublicURL(t *testing.T) {
+	// serial: newDesktopFixtureWithConfig sets HEINOTE_APP_DIR via t.Setenv
 	cases := []struct {
 		name      string
 		mutate    func(*Config)
@@ -344,6 +346,7 @@ func (f *desktopFixture) navigate() {
 }
 
 func TestDesktopStorageMigration(t *testing.T) {
+	// serial: newDesktopFixtureWithConfig sets HEINOTE_APP_DIR via t.Setenv
 	f := newDesktopFixture(t, "")
 	origin := dataDirPath(f.app.baseDir)
 	target := filepath.Join(t.TempDir(), "HeiNoteData")
@@ -394,6 +397,7 @@ func TestDesktopStorageMigration(t *testing.T) {
 }
 
 func TestDesktopWebUpdate(t *testing.T) {
+	// serial: newDesktopFixtureWithConfig sets HEINOTE_APP_DIR via t.Setenv
 	f := newDesktopFixture(t, "")
 	next := t.TempDir()
 	for _, tc := range []struct{ name, min string }{{"heinote-desktop-app", "0.0.0"}, {webBundleName, "999.0.0"}, {webBundleName, ""}, {webBundleName, "invalid"}} {

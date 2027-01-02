@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseDeepLinkRoute(t *testing.T) {
+	t.Parallel()
 	valid := []struct {
 		in   string
 		want string
@@ -74,6 +75,7 @@ func TestParseDeepLinkRoute(t *testing.T) {
 }
 
 func TestCollectDeepLinkArgs(t *testing.T) {
+	t.Parallel()
 	got := collectDeepLinkArgs([]string{
 		"--autostart",
 		"/tmp/note.md",
@@ -89,6 +91,7 @@ func TestCollectDeepLinkArgs(t *testing.T) {
 }
 
 func TestAcquireSingleInstanceWithLaunchForwardsFilesAndURLs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	type launchMsg struct {
 		files []string
@@ -125,6 +128,7 @@ func TestAcquireSingleInstanceWithLaunchForwardsFilesAndURLs(t *testing.T) {
 }
 
 func TestBuildWindowsProtocolCommand(t *testing.T) {
+	t.Parallel()
 	got := buildWindowsProtocolCommand(`C:\Program Files\HeiNote\HeiNote.exe`)
 	want := `"C:\Program Files\HeiNote\HeiNote.exe" "%1"`
 	if got != want {

@@ -17,6 +17,7 @@ func (f *workspaceFixture) count(t *testing.T, query string, args ...any) int {
 }
 
 func TestShareMoveAndStop(t *testing.T) {
+	t.Parallel()
 	f, _, public := sharedExample(t)
 	f.exec(t, `INSERT INTO spaces VALUES('group1','group1','a');
  INSERT INTO members VALUES('group1','a','owner'),('group1','b','editor');
@@ -92,6 +93,7 @@ func TestShareMoveAndStop(t *testing.T) {
 }
 
 func TestPurgeChunksAndRestart(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t, func(d *Deps) { d.PurgeChunkSize = 2; d.PurgeDelay = time.Millisecond })
 	f.exec(t, `INSERT INTO records VALUES
  ('user:a','pages','folder','{"id":"folder","archived":true}'),
@@ -137,6 +139,7 @@ func TestPurgeChunksAndRestart(t *testing.T) {
 }
 
 func TestNestedSharePurge(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	f.exec(t, `INSERT INTO spaces VALUES('g','g','a'); INSERT INTO members VALUES('g','a','owner'),('g','b','editor');
  INSERT INTO records VALUES ('user:a','pages','folder','{"id":"folder","archived":true}'),

@@ -9,6 +9,7 @@ import (
 )
 
 func TestRawPageMetadataDoesNotResetCollabEpoch(t *testing.T) {
+	t.Parallel()
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("Open: %v", err)

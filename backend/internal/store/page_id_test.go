@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewPageIDAndPrefixResolution(t *testing.T) {
+	t.Parallel()
 	shortRe := regexp.MustCompile(`^[0-9a-z]{8}$`)
 	seen := make(map[string]bool, 500)
 	for range 500 {

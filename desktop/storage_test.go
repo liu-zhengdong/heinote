@@ -11,6 +11,7 @@ import (
 )
 
 func TestResolveDataDir(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	def := filepath.Join(baseDir, "data")
 
@@ -33,6 +34,7 @@ func TestResolveDataDir(t *testing.T) {
 }
 
 func TestValidateTargetDataDir(t *testing.T) {
+	// serial: mutates package-level OS hooks
 	root := t.TempDir()
 	curDir := filepath.Join(root, "current-data")
 	if err := os.MkdirAll(filepath.Join(curDir, "attachments"), 0o755); err != nil {

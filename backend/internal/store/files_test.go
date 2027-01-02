@@ -10,6 +10,7 @@ import (
 )
 
 func TestFileStoreReconcileFailsClosedOnUnreadableFilesTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, err := Open(dir)
 	if err != nil {
@@ -78,6 +79,7 @@ func TestFileStoreReconcileFailsClosedOnUnreadableFilesTable(t *testing.T) {
 }
 
 func TestFileStoreReconcileRemovesUnindexedOrphansAndKeepsIndexed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, err := Open(dir)
 	if err != nil {

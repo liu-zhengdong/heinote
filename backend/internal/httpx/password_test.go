@@ -3,6 +3,7 @@ package httpx
 import "testing"
 
 func TestPasswordHashAndMatches(t *testing.T) {
+	t.Parallel()
 	encoded, err := PasswordHash("super-secret-password-123")
 	if err != nil {
 		t.Fatalf("PasswordHash: %v", err)

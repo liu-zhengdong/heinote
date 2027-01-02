@@ -3,6 +3,7 @@ package main
 import "testing"
 
 func TestIsValidWebView2Version(t *testing.T) {
+	t.Parallel()
 	valid := []string{"131.0.2903.112", " 128.0.2739.79 ", "1.0"}
 	for _, v := range valid {
 		if !isValidWebView2Version(v) {

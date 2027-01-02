@@ -13,6 +13,7 @@ import (
 )
 
 func TestAdminLifecycle(t *testing.T) {
+	t.Parallel()
 	var cleared string
 	f := setupWorkspace(t, func(d *Deps) { d.OnPasswordReset = func(handle string) { cleared = handle } })
 	path := "/api/admin/users"
@@ -62,6 +63,7 @@ func TestAdminLifecycle(t *testing.T) {
 }
 
 func TestAdminReadAndSettings(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	f.exec(t, `INSERT INTO tokens(id,hash,user_id,name,access,created_at,webhook_secret) VALUES('test',?,'a','ops','read',?,'private-data')`, httpx.SHA256Hex("ops"), httpx.NowISO())
 	f.exec(t, `INSERT INTO spaces VALUES('team','Team','a');INSERT INTO members VALUES('team','a','owner');
@@ -98,6 +100,7 @@ func TestAdminReadAndSettings(t *testing.T) {
 }
 
 func TestAdminQuotaAndAnalytics(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	path := "/api/admin/quota-settings"
 	before := f.request(t, "a", "GET", path, nil, 200)

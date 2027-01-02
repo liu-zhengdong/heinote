@@ -47,6 +47,7 @@ func readVault(t *testing.T, source string, entries map[string]string) (*builder
 }
 
 func TestObsidianBasesAndEmbeds(t *testing.T) {
+	t.Parallel()
 	b, pages := readVault(t, "obsidian", map[string]string{
 		"Vault/.obsidian/app.json": "{}",
 		"Vault/队列/条2.md":           "---\r\ncreated: 2026-01-02\r\nstatus: Z\r\ncode: 001-2\r\n---\r\n[[../索引]] #需求\n![[../图.png]]\n![[../附.pdf]]",
@@ -114,6 +115,7 @@ views:
 }
 
 func TestNotionFolderAndRichBlocks(t *testing.T) {
+	t.Parallel()
 	b, pages := readVault(t, "notion", map[string]string{
 		"Export/Home [123456789aaa].md": `# Home
 

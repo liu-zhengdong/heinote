@@ -102,6 +102,7 @@ func (f *fixture) submit(a collab.Actor, requestID string, subs ...collab.PageOp
 }
 
 func TestConcurrentCommitAndLog(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	const id = "页😀"
 	base := f.snap(t, id)
@@ -147,6 +148,7 @@ func TestConcurrentCommitAndLog(t *testing.T) {
 }
 
 func TestAtomicRejectionAndAuthorization(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	base := f.snap(t, "p")
 	other := f.snap(t, "页😀")
@@ -194,6 +196,7 @@ func TestAtomicRejectionAndAuthorization(t *testing.T) {
 }
 
 func TestEpochAndPrunedReplay(t *testing.T) {
+	t.Parallel()
 	for _, conflict := range []string{"epoch_conflict", "seq_pruned"} {
 		t.Run(conflict, func(t *testing.T) {
 			f := setup(t)
@@ -245,6 +248,7 @@ func TestEpochAndPrunedReplay(t *testing.T) {
 }
 
 func TestOrphansAndPruning(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.put(t, "team", "blocks", "1_p_t", ot.Record{"id": "t", "page": "p", "kind": "table", "order": 2048, "content": []any{},
 		"table": ot.Record{"columns": []ot.Record{{"id": "c"}}, "rows": ot.Record{"r": ot.Record{}}}})

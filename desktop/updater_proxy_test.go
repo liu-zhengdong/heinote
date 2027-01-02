@@ -21,6 +21,7 @@ import (
 )
 
 func TestParseWindowsProxyString(t *testing.T) {
+	t.Parallel()
 	githubURL, _ := url.Parse("https://api.github.com/repos/liu-zhengdong/heinote/releases/latest")
 	corpURL, _ := url.Parse("http://notes.corp.internal:3000/")
 	intranetURL, _ := url.Parse("http://intranet:3000/")
@@ -69,6 +70,7 @@ func TestParseWindowsProxyString(t *testing.T) {
 }
 
 func TestParseMacScutilProxy(t *testing.T) {
+	t.Parallel()
 	sample := `<dictionary> {
   ExceptionsList : <array> {
     0 : *.local
@@ -97,6 +99,7 @@ func TestParseMacScutilProxy(t *testing.T) {
 }
 
 func TestCompareSemver(t *testing.T) {
+	t.Parallel()
 	if !IsNewerVersion("v0.1.87", "0.1.86") {
 		t.Fatal("0.1.87 should be newer than 0.1.86")
 	}
@@ -146,6 +149,7 @@ func makeTarGz(t *testing.T, files map[string]string) ([]byte, string) {
 }
 
 func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
+	t.Parallel()
 	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
 		"dist/index.html":           "<html>v0.1.88</html>",
 		"desktop-app-manifest.json": `{"name":"heinote-desktop-web","version":"0.1.88","minLauncherVersion":"0.1.87"}`,
@@ -230,6 +234,7 @@ func TestCheckDownloadStageAndResolveActiveApp(t *testing.T) {
 }
 
 func TestDownloadRejectsBadShaAndZipSlip(t *testing.T) {
+	t.Parallel()
 	// 1. Corrupt SHA-256 rejected
 	badBytes, _ := makeTarGz(t, map[string]string{"package.json": `{"version":"0.1.88"}`})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +261,7 @@ func TestDownloadRejectsBadShaAndZipSlip(t *testing.T) {
 }
 
 func TestDownloadInstallerUpdateVerifiesCachesAndRejectsBadSha(t *testing.T) {
+	t.Parallel()
 	suffix := expectedInstallerSuffix(runtime.GOOS, runtime.GOARCH)
 	if suffix == "" {
 		t.Skip("no installer suffix for current platform")
@@ -345,6 +351,7 @@ func TestDownloadInstallerUpdateVerifiesCachesAndRejectsBadSha(t *testing.T) {
 }
 
 func TestCheckUpdateViaWebRedirectBuildsCanonicalAssets(t *testing.T) {
+	t.Parallel()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead && r.URL.Path == "/liu-zhengdong/heinote/releases/latest" {
@@ -377,6 +384,7 @@ func TestCheckUpdateViaWebRedirectBuildsCanonicalAssets(t *testing.T) {
 }
 
 func TestRefreshPendingUpdateHydratesMissingInstallerAndHandlesFallback(t *testing.T) {
+	t.Parallel()
 	suffix := expectedInstallerSuffix(runtime.GOOS, runtime.GOARCH)
 	if suffix == "" {
 		t.Skip("no installer suffix for current platform")
@@ -494,6 +502,7 @@ func TestDesktopProxyPolicy(t *testing.T) {
 }
 
 func TestEnsureLocalCLICachedAndTargetResolution(t *testing.T) {
+	t.Parallel()
 	// CLIAssetName coverage
 	if got := CLIAssetName("0.1.112", "darwin", "arm64"); got != "heinote-cli-v0.1.112-darwin-arm64" {
 		t.Fatalf("unexpected darwin asset name: %q", got)

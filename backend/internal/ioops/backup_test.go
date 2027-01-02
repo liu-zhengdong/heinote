@@ -75,6 +75,7 @@ func (d *backupDAVStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestBackupWebDAVResume(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -203,6 +204,7 @@ func checkBackupArchive(t *testing.T, reader *zip.Reader, payload []byte, hash s
 }
 
 func TestWebDAVRedirect(t *testing.T) {
+	t.Parallel()
 	var visited atomic.Bool
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { visited.Store(true) }))
 	defer other.Close()
@@ -235,6 +237,7 @@ func TestWebDAVRedirect(t *testing.T) {
 }
 
 func TestBackupScheduleAndShutdown(t *testing.T) {
+	t.Parallel()
 	today := time.Date(2026, 11, 12, 3, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	cfg := backupConfig{Enabled: true, Schedule: backupClock{Hour: 3}, Retention: 1, ChunkBytes: 4 << 20}
 	state := backupStatus{LastStartedAt: new(today.UTC().Format(time.RFC3339)), LastResult: new("network")}

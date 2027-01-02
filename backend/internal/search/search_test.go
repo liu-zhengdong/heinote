@@ -121,6 +121,7 @@ func hitIDs(res SearchResult) []string {
 }
 
 func TestFoldSearchAndTrigramDetection(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string
@@ -154,6 +155,7 @@ func TestFoldSearchAndTrigramDetection(t *testing.T) {
 }
 
 func TestColdRebuildIncrementalCatchUpAndCompactionSelfHeal(t *testing.T) {
+	t.Parallel()
 	sqlDB, idx := openTestDB(t)
 	seedUser(t, sqlDB, "u1", "alice", "Alice")
 	scope := "user:u1"
@@ -217,6 +219,7 @@ func TestColdRebuildIncrementalCatchUpAndCompactionSelfHeal(t *testing.T) {
 }
 
 func TestShortChineseTrigramPunctuationAndNFKC(t *testing.T) {
+	t.Parallel()
 	sqlDB, idx := openTestDB(t)
 	seedUser(t, sqlDB, "u1", "alice", "Alice")
 	scope := "user:u1"
@@ -268,6 +271,7 @@ func TestShortChineseTrigramPunctuationAndNFKC(t *testing.T) {
 }
 
 func TestRenamedPageCascadesToBlocksChatTodosAndBacklinks(t *testing.T) {
+	t.Parallel()
 	sqlDB, idx := openTestDB(t)
 	seedUser(t, sqlDB, "u1", "alice", "爱丽丝")
 	scope := "user:u1"
@@ -370,6 +374,7 @@ func TestRenamedPageCascadesToBlocksChatTodosAndBacklinks(t *testing.T) {
 }
 
 func TestRankingMemosTodosTablesPaginationAndArchiveFilters(t *testing.T) {
+	t.Parallel()
 	sqlDB, idx := openTestDB(t)
 	seedUser(t, sqlDB, "u1", "alice", "Alice")
 	seedUser(t, sqlDB, "u2", "bob", "Bob")
@@ -542,6 +547,7 @@ func explainPlan(t *testing.T, sqlDB *sql.DB, query string, args ...any) string 
 }
 
 func TestExplainQueryPlanUsesFTS5AndIndexes(t *testing.T) {
+	t.Parallel()
 	sqlDB, idx := openTestDB(t)
 	seedUser(t, sqlDB, "u1", "alice", "Alice")
 	scope := "user:u1"
@@ -603,6 +609,7 @@ func TestExplainQueryPlanUsesFTS5AndIndexes(t *testing.T) {
 }
 
 func TestUnnamedPagesMultiPlaneAndConcurrentReads(t *testing.T) {
+	t.Parallel()
 	sqlDB, idx := openTestDB(t)
 	seedUser(t, sqlDB, "u1", "alice", "Alice")
 	scope := "user:u1"

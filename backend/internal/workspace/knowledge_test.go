@@ -8,6 +8,7 @@ import (
 )
 
 func TestKnowledgeBoundariesAndReplay(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	const path = "/api/knowledge-bases"
 	key := httpx.NewUUID()

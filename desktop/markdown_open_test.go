@@ -8,6 +8,7 @@ import (
 )
 
 func TestCollectMarkdownArgsAndPayload(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	assetsDir := filepath.Join(dir, "assets")
 	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
@@ -53,6 +54,7 @@ func TestCollectMarkdownArgsAndPayload(t *testing.T) {
 }
 
 func TestSingleInstanceForwardsOpenFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gotCh := make(chan []string, 1)
 	first, already, err := AcquireSingleInstanceWithFiles(dir, nil, func(files []string) {

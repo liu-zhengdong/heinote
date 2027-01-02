@@ -363,6 +363,7 @@ func seedScaleFixture(t *testing.T, count int) *scaleFixture {
 }
 
 func TestSQLPerfO1QueryCountAndIndexedPlans(t *testing.T) {
+	t.Parallel()
 	small := seedScaleFixture(t, 20)
 	large := seedScaleFixture(t, 200)
 
@@ -517,6 +518,7 @@ func TestSQLPerfO1QueryCountAndIndexedPlans(t *testing.T) {
 }
 
 func TestSQLPerfExpressionIndexesActive(t *testing.T) {
+	t.Parallel()
 	f := seedScaleFixture(t, 40)
 	checks := []struct {
 		label string
@@ -556,6 +558,7 @@ func TestSQLPerfExpressionIndexesActive(t *testing.T) {
 }
 
 func TestSQLPerfBlockMatchesBitmaskAndRawJSONParity(t *testing.T) {
+	t.Parallel()
 	f := seedScaleFixture(t, 5)
 	st, scope := f.store, f.scope
 	now := time.Now().UTC().Format(time.RFC3339Nano)

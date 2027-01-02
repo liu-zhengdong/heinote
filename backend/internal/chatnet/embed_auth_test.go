@@ -11,6 +11,7 @@ import (
 )
 
 func TestEmbedSessionLifecycleAndBoundaries(t *testing.T) {
+	t.Parallel()
 	h := newTestHarness(t, true)
 
 	// 1. Browser session (no token) rejected
@@ -131,6 +132,7 @@ func TestEmbedSessionLifecycleAndBoundaries(t *testing.T) {
 }
 
 func TestAgentAuthRequestsFlow(t *testing.T) {
+	t.Parallel()
 	h := newTestHarness(t, true)
 	avatarData := makeTinyPNGDataURL(t)
 

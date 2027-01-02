@@ -7,6 +7,7 @@ import (
 )
 
 func TestPageTreeMarkChecksLinearAndCycleSafe(t *testing.T) {
+	t.Parallel()
 	const n = 5000
 	pages := make(map[string]*NotePage, n+4)
 	tVal := true

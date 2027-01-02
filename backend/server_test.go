@@ -61,6 +61,7 @@ func (c *testClient) do(t *testing.T, method, path string, body any) (int, map[s
 }
 
 func TestPhase0EndToEndFlow(t *testing.T) {
+	t.Parallel()
 	srv, err := backend.Start(backend.Config{
 		DataDir:          t.TempDir(),
 		Host:             "127.0.0.1",
@@ -228,6 +229,7 @@ func TestPhase0EndToEndFlow(t *testing.T) {
 }
 
 func TestShortPageIDAndLegacyPrefixEndToEnd(t *testing.T) {
+	t.Parallel()
 	srv, err := backend.Start(backend.Config{
 		DataDir:          t.TempDir(),
 		Host:             "127.0.0.1",

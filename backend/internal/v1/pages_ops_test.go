@@ -10,6 +10,7 @@ import (
 )
 
 func TestSpacesChildPageDualNotificationMarkdownAndPatch(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 
 	// 1. GET /api/v1/spaces lists personal + shared + kb.
@@ -139,6 +140,7 @@ func TestSpacesChildPageDualNotificationMarkdownAndPatch(t *testing.T) {
 }
 
 func TestVersionsPinnedLimitAndRestore(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 
 	// Create page in shared space so bob (editor, non-admin) can test delete permission.
@@ -239,6 +241,7 @@ func TestVersionsPinnedLimitAndRestore(t *testing.T) {
 }
 
 func TestPageOperationsOTMergeAndConflicts(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 
 	code, page := env.doJSON("alice", "POST", "/api/v1/pages", map[string]any{
@@ -375,6 +378,7 @@ func TestPageOperationsOTMergeAndConflicts(t *testing.T) {
 }
 
 func TestCopyOrganizeMoveConvertFromPagesAndSlides(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 	personalScope := "user:" + env.alice.User.ID
 	env.seedFile(personalScope, "files/agent/att.png", "image/png", []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})

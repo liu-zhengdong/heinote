@@ -33,6 +33,7 @@ func fileRequest(t *testing.T, f *workspaceFixture, method, target string, body 
 }
 
 func TestFileSessions(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	const part = 64 << 10
 	data := append(bytes.Repeat([]byte{0x23, 0}, part/2), 1, 2, 3)
@@ -77,6 +78,7 @@ func TestFileSessions(t *testing.T) {
 }
 
 func TestFileScopesAndCleanup(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	f.exec(t, `INSERT INTO spaces VALUES('team','Team','a'); INSERT INTO members VALUES('team','a','owner'), ('team','b','editor'); UPDATE users SET storage_limit=100 WHERE id='a'`)
 	makeSession := func(want int) row {
@@ -123,6 +125,7 @@ func TestFileScopesAndCleanup(t *testing.T) {
 }
 
 func TestDirectFilesAndInventory(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	data := []byte("0123456789")
 	target := "/api/v1/files/personal?path=files/clip.mp4"
@@ -168,6 +171,7 @@ func TestDirectFilesAndInventory(t *testing.T) {
 }
 
 func TestConcurrentFileWriters(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	const key = "/api/files/personal?path=files/same"
 	var group sync.WaitGroup

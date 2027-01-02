@@ -140,6 +140,7 @@ func assertJSONEqual(t *testing.T, label string, got, want any) {
 }
 
 func TestGoldenHTMLEntities(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	for i, tc := range fix.HTMLEntities {
 		got := DecodeHTMLEntities(tc.Input)
@@ -150,6 +151,7 @@ func TestGoldenHTMLEntities(t *testing.T) {
 }
 
 func TestGoldenInlineMarkdown(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	for _, tc := range fix.InlineMarkdown {
 		got := MarkdownInlineToContent(tc.Input, nil)
@@ -158,6 +160,7 @@ func TestGoldenInlineMarkdown(t *testing.T) {
 }
 
 func TestGoldenStoredRunsRoundTrip(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	content := ContentOfRuns(fix.StoredRunsRoundTrip.RawRuns)
 	assertJSONEqual(t, "contentOfRuns", content, fix.StoredRunsRoundTrip.ExpectedContent)
@@ -166,6 +169,7 @@ func TestGoldenStoredRunsRoundTrip(t *testing.T) {
 }
 
 func TestGoldenMarkdownImportExport(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	seq := 0
 	idFactory := func() string {
@@ -230,6 +234,7 @@ func TestGoldenMarkdownImportExport(t *testing.T) {
 }
 
 func TestGoldenMarkdownExportSpecial(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	titleOf := func(id string) string { return fix.MarkdownExportSpecial.PageTitles[id] }
 	gotReadable := BlockTreeToMarkdown(fix.MarkdownExportSpecial.Tree, titleOf, nil, nil)
@@ -246,6 +251,7 @@ func TestGoldenMarkdownExportSpecial(t *testing.T) {
 }
 
 func TestGoldenCanvasExport(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	titleOf := func(id string) string { return fix.CanvasExport.PageTitles[id] }
 	got := CanvasTreeToMarkdown(fix.CanvasExport.Tree, titleOf, nil, nil)
@@ -255,6 +261,7 @@ func TestGoldenCanvasExport(t *testing.T) {
 }
 
 func TestGoldenFormula(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	now, err := time.Parse(time.RFC3339Nano, fix.Formula.Now)
 	if err != nil {
@@ -298,6 +305,7 @@ func TestGoldenFormula(t *testing.T) {
 }
 
 func TestGoldenDatabaseView(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	now, _ := time.Parse(time.RFC3339Nano, fix.DatabaseView.Now)
 	pageTitle := func(id string) string { return fix.DatabaseView.RefTitles[id] }
@@ -344,6 +352,7 @@ func TestGoldenDatabaseView(t *testing.T) {
 }
 
 func TestGoldenHistoryChunkingAndVersions(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	ver := fix.HistoryChunking.Version
 	parts := HistoryParts(ver)
@@ -441,6 +450,7 @@ func TestGoldenHistoryChunkingAndVersions(t *testing.T) {
 }
 
 func TestGoldenProjectorAndPageTree(t *testing.T) {
+	t.Parallel()
 	fix := loadGoldenFixture(t)
 	planes := make(map[string]PlaneRecords, len(fix.Projector.Planes))
 	for name, raw := range fix.Projector.Planes {

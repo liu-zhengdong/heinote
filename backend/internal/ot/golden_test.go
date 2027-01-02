@@ -21,6 +21,7 @@ type vector struct {
 }
 
 func TestGolden(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../../tests/fixtures/ot-golden.json")
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +198,7 @@ func evaluatePage(t *testing.T, v vector) Record {
 }
 
 func TestPageOpSchema(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []PageOp{
 		nil, {"type": "unknown"}, {"type": "delete_blocks", "blockIds": []string{}},
 		{"type": "move_blocks", "blockIds": []string{"x"}},

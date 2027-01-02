@@ -13,6 +13,7 @@ import (
 )
 
 func TestResolveActiveAppPromotesPendingUpdateOnNextLaunch(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	bundledDir := filepath.Join(t.TempDir(), "bundled")
 	stagedDir := filepath.Join(updateVersionsDir(baseDir), "0.1.98")
@@ -54,6 +55,7 @@ func TestResolveActiveAppPromotesPendingUpdateOnNextLaunch(t *testing.T) {
 }
 
 func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
+	t.Parallel()
 	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
 		"desktop-app-manifest.json": `{"name":"heinote-desktop-web","version":"0.1.98","minLauncherVersion":"0.0.0"}`,
 		"dist/index.html":           `<!doctype html>`,
@@ -125,6 +127,7 @@ func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
 }
 
 func TestCheckUpdateSilentDoesNotRedownloadWhenLauncherTooOld(t *testing.T) {
+	// serial: mutates package-level Version
 	origVersion := Version
 	Version = "0.1.97"
 	t.Cleanup(func() { Version = origVersion })

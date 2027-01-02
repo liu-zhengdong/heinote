@@ -125,6 +125,7 @@ func TestLegacyEnvCompatAndCrossInstanceLeakPrevention(t *testing.T) {
 }
 
 func TestEncodeAvatarDataURLValidation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	validPNG := filepath.Join(dir, "avatar.png")
 	// Minimal PNG header + payload.

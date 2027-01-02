@@ -51,6 +51,7 @@ func writeFrame(t *testing.T, conn *websocket.Conn, payload any) {
 }
 
 func TestRunnerWSHubDispatchSteerFallbackAndManagement(t *testing.T) {
+	t.Parallel()
 	env := newMCPTestEnv(t, nil)
 	srv := httptest.NewServer(env.mux)
 	t.Cleanup(srv.Close)

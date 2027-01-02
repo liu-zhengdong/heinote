@@ -9,6 +9,7 @@ import (
 )
 
 func TestFreshInitAndSQLiteFeatures(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := MigrateDatabase(dir); err != nil {
 		t.Fatalf("MigrateDatabase fresh: %v", err)
@@ -62,6 +63,7 @@ func TestFreshInitAndSQLiteFeatures(t *testing.T) {
 }
 
 func TestLegacyV1MigrationToV23(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sqlDB, err := Open(dir)
 	if err != nil {
@@ -129,6 +131,7 @@ func seedMinimalV1DB(t *testing.T, dir string, userVersion int) {
 }
 
 func TestMigrateIdempotentNoExtraSnapshot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	seedMinimalV1DB(t, dir, 1)
 
@@ -145,6 +148,7 @@ func TestMigrateIdempotentNoExtraSnapshot(t *testing.T) {
 }
 
 func TestMigrateFailureRollsBackAndKeepsRestorableSnapshot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	seedMinimalV1DB(t, dir, 1)
 
@@ -208,6 +212,7 @@ func TestMigrateFailureRollsBackAndKeepsRestorableSnapshot(t *testing.T) {
 }
 
 func TestMigrateRejectsGapAndFutureVersion(t *testing.T) {
+	t.Parallel()
 	// 1. Non-contiguous migration list (skipping version 2) must be rejected.
 	gapDir := t.TempDir()
 	seedMinimalV1DB(t, gapDir, 1)

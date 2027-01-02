@@ -7,6 +7,7 @@ import (
 )
 
 func TestRankLanAddressesPrefersOutboundPhysicalNIC(t *testing.T) {
+	t.Parallel()
 	ranked := RankLanAddresses([]LanAddress{
 		{Address: "172.17.0.1", Iface: "docker0", Virtual: true},
 		{Address: "100.64.0.8", Iface: "utun4", Virtual: true},
@@ -22,6 +23,7 @@ func TestRankLanAddressesPrefersOutboundPhysicalNIC(t *testing.T) {
 }
 
 func TestIsAllowedRequestOrigin(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		host        string
@@ -109,6 +111,7 @@ func TestIsAllowedRequestOrigin(t *testing.T) {
 }
 
 func TestIsSecureRequest(t *testing.T) {
+	t.Parallel()
 	loopbackReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3000/api/session", nil)
 	loopbackReq.Host = "127.0.0.1:3000"
 

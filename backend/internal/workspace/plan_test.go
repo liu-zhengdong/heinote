@@ -6,6 +6,7 @@ import (
 )
 
 func TestSubtreeUsesParentIndex(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	rows, err := f.Store.DB.Query("EXPLAIN QUERY PLAN "+treeSQL+" SELECT id FROM tree", "user:a", "p")
 	workspaceCheck(t, err)

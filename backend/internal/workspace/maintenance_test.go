@@ -9,6 +9,7 @@ import (
 )
 
 func TestMaintenancePreservesReferences(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	now := time.Now()
 	// Cross-plane preview, historical payload split in the middle of a

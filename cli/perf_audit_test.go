@@ -174,6 +174,7 @@ func auditGoPerfAndCompat(t *testing.T, rel string, src any) []string {
 }
 
 func TestCLIGoPerfAndCrossPlatformAudit(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("readdir: %v", err)
@@ -192,6 +193,7 @@ func TestCLIGoPerfAndCrossPlatformAudit(t *testing.T) {
 }
 
 func TestCLIGoPerfAuditDetector(t *testing.T) {
+	t.Parallel()
 	bad := `package sample
 import ("os"; "regexp"; "time")
 func f(xs []string) {

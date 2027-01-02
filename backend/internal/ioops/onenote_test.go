@@ -34,6 +34,7 @@ func oneBuild(t *testing.T, src, mode string) *builder {
 }
 
 func TestOneNoteNotebook(t *testing.T) {
+	t.Parallel()
 	b := oneBuild(t, oneFixture("sample-notebook.onepkg"), "auto")
 	t.Logf("WASM CAB pages=%d blobs=%d canvas=%v documents=%v", len(b.pages), len(b.files), b.report["canvasPages"], b.report["documentPages"])
 	if len(b.pages) < 8 || len(b.files) < 3 || b.report["canvasPages"].(int) < 3 || b.report["documentPages"].(int) < 3 {
@@ -84,6 +85,7 @@ func TestOneNoteNotebook(t *testing.T) {
 }
 
 func TestOneNoteZip(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{}
 	for name, fixture := range map[string]string{
 		"Open Notebook.onetoc2": "Open Notebook.onetoc2",
@@ -117,6 +119,7 @@ func TestOneNoteZip(t *testing.T) {
 }
 
 func TestOneNoteMalformed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	b := builder{ctx: t.Context(), job: &importJob{ID: "test", Path: filepath.Join(dir, "upload")}, report: row{}}
 	if err := b.oneNote(oneFixture("malformed/transaction-log-cycle.one")); err == nil {
@@ -128,6 +131,7 @@ func TestOneNoteMalformed(t *testing.T) {
 }
 
 func TestOneNoteModes(t *testing.T) {
+	t.Parallel()
 	doc := oneBuild(t, oneFixture("handwriting_recognition.one"), "document")
 	if doc.report["documentPages"] != 2 || doc.report["canvasPages"] != 0 || !strings.Contains(strings.Join(doc.report["warnings"].([]string), ""), "手写墨迹") {
 		t.Fatal(doc.report)
@@ -149,6 +153,7 @@ func TestOneNoteModes(t *testing.T) {
 }
 
 func TestOneNoteRaster(t *testing.T) {
+	t.Parallel()
 	img := image.NewRGBA(image.Rect(0, 0, 3, 2))
 	img.Set(0, 1, color.RGBA{255, 0, 0, 255})
 	for _, mime := range []string{"image/bmp", "image/tiff"} {
@@ -177,6 +182,7 @@ func TestOneNoteRaster(t *testing.T) {
 }
 
 func TestOneNoteInkLimits(t *testing.T) {
+	t.Parallel()
 	// Hit both count and payload boundaries, including rollback of the last
 	// attempted stroke when a group grows beyond 64 KiB.
 	for _, size := range []int{2, 540} {

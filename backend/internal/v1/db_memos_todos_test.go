@@ -6,6 +6,7 @@ import (
 )
 
 func TestDatabasesBidirectionalRelationFormulaAndRowEvents(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 
 	// 1. Create "项目" database and "任务" database (with number, status, formula columns).
@@ -237,6 +238,7 @@ func TestDatabasesBidirectionalRelationFormulaAndRowEvents(t *testing.T) {
 }
 
 func TestMemosPersonalRestrictionTagsSearchAndPromote(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 
 	// 1. Personal-space-only restriction rejects shared space with 400.
@@ -322,6 +324,7 @@ func TestMemosPersonalRestrictionTagsSearchAndPromote(t *testing.T) {
 }
 
 func TestTodosPersonalRestrictionFiltersAndLifecycle(t *testing.T) {
+	t.Parallel()
 	env := newTestEnv(t)
 
 	// 1. Personal-space-only restriction rejects shared space with 400.

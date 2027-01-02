@@ -6,6 +6,7 @@ import (
 )
 
 func TestLargeTree(t *testing.T) {
+	t.Parallel()
 	f := setupWorkspace(t)
 	f.exec(t, `INSERT INTO spaces VALUES('g','team','a'); INSERT INTO members VALUES('g','a','owner');
  WITH RECURSIVE page(i) AS(SELECT 0 UNION ALL SELECT i+1 FROM page WHERE i<1999)

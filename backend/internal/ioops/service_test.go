@@ -151,6 +151,7 @@ func (f *fixture) exported(who, query string) map[string]string {
 }
 
 func TestImportExportRoundTrip(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	gbk, _ := simplifiedchinese.GBK.NewEncoder().String("测试笔记")
 	body, _ := simplifiedchinese.GBK.NewEncoder().String("测试笔记\r\n\n# 原样\n")
@@ -201,6 +202,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 }
 
 func TestChunkResume(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	data := packet(t, map[string]string{"v/a.md": strings.Repeat("x", 4400)})
 	const base = "/api/v1/imports"
@@ -251,6 +253,7 @@ func TestChunkResume(t *testing.T) {
 }
 
 func TestImportRollback(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.exec(`CREATE TRIGGER interrupt_import BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT,'break'); END`)
 	data := packet(t, map[string]string{"v/a.md": "![[p.png]]", "v/p.png": "image"})
@@ -276,6 +279,7 @@ func TestImportRollback(t *testing.T) {
 }
 
 func TestImportKnowledgeAndRevocation(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.exec(`INSERT INTO knowledge_bases(space_id,home_page_id,description,archived,sort,revision,created_at) VALUES('team','home','',0,'manual',1,'t');
  INSERT INTO records(scope,collection,id,value) VALUES('team','pages','home','{"id":"home","kind":"document","title_content":[{"text":"首页"}],"share_space_id":"team"}')`)
@@ -314,6 +318,7 @@ func TestImportKnowledgeAndRevocation(t *testing.T) {
 }
 
 func TestImportOneNoteCommit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	data, err := os.ReadFile(oneFixture("sample-notebook.onepkg"))
 	if err != nil {
@@ -347,6 +352,7 @@ func (p *pausedOutput) Write(data []byte) (int, error) {
 }
 
 func TestExportIsolationAndBackpressure(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.exec(`INSERT INTO records(scope,collection,id,value) VALUES
  ('user:a','versions','v1','{"page":"a","stamp":9007199254740993}'),
@@ -377,6 +383,7 @@ func TestExportIsolationAndBackpressure(t *testing.T) {
 }
 
 func TestUploadCapacityAndExpiry(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const base = "/api/v1/imports"
 	spec := row{"source": "folder", "totalBytes": 2048, "partSize": 1024}
