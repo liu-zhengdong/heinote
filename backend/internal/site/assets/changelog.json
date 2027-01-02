@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.1.165",
+    "date": "2027-01-02",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "大幅压缩多端安装包与热更新体积：macOS DMG 切换至原生 LZMA（ULMO）压缩，移除桌面包与服务端运行包中与构建产物重复的静态资源目录并优化品牌图标 PNG，macOS 安装包由 28.8 MB 降至约 15 MB（降幅近半），Windows 安装包由 20.3 MB 降至 14.9 MB，桌面热更新包由 9.9 MB 降至 3.7 MB。"
+      },
+      {
+        "category": "improvement",
+        "text": "优化 Web 字体与公式资源加载：正文中文字体改为优先使用原生系统字体栈（macOS 苹方 / Windows Segoe UI 与等线，保持零微软雅黑回落）并移除全量内嵌 Noto Sans SC，同步裁切等宽字体非拉丁子集与 KaTeX 过时 .woff/.ttf 回退（仅保留现代 .woff2），前端字体资源由 5.63 MB 降至 0.27 MB。"
+      }
+    ]
+  },
+  {
     "version": "0.1.164",
     "date": "2027-01-02",
     "items": [
